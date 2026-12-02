@@ -143,7 +143,8 @@ e2e:
 ## e2e-ui: the E2E scenarios plus Playwright (de, en) against the release image behind the
 ## Ingress stand-in, and on the sign-in, consent and pairing pages (needs make web-install
 ## and Playwright's Chromium); E2E_RUN picks scenarios by name, e.g. the two that drive a
-## browser: make e2e-ui E2E_RUN=InTheBrowser
+## browser, with scenario 6 whose agent they look for:
+## make e2e-ui E2E_RUN='UIScenario06Revoke|InTheBrowser'
 E2E_RUN ?= .
 e2e-ui:
 	cd e2e && E2E_PLAYWRIGHT=1 go test -tags e2e -count=1 -timeout 30m -v -run '$(E2E_RUN)' .
