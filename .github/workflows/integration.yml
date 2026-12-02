@@ -157,7 +157,8 @@ jobs:
       - run: docker run --rm home-mandate:ci --version
 
   # A change to the gateway runs every scenario. A change to the UI alone runs the two that
-  # drive a browser against the real gateway: the others don't load the UI.
+  # drive a browser against the real gateway, and scenario 6 before them: the browser tests
+  # look for the agent it revokes. The others don't load the UI.
   e2e:
     name: E2E (Home Assistant + release image, UI behind Ingress)
     needs: scope
@@ -188,4 +189,4 @@ jobs:
       - run: make e2e-ui E2E_RUN="$SCENARIOS"
         env:
           E2E_RUNTIME: docker
-          SCENARIOS: ${{ contains(fromJSON(needs.scope.outputs.scopes), 'go') && '.' || 'InTheBrowser' }}
+          SCENARIOS: ${{ contains(fromJSON(needs.scope.outputs.scopes), 'go') && '.' || 'UIScenario06Revoke|InTheBrowser' }}
