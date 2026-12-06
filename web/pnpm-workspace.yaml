@@ -10,7 +10,10 @@ blockExoticSubdeps: true
 saveExact: true
 # Security fixes for transitive dependencies (remove once the parents require them):
 # source-map-js < 1.2.2: GHSA-68fv-2mgg-jv7q (build and test tooling only).
+# cross-spawn < 7.1.1: GHSA-ghv9-86vm-4v8m, GHSA-m6qr-m48x-3xhh, GHSA-w3gc-668g-rf8f (Windows
+# only; eslint at lint time only). Remove once eslint requires >= 7.1.1.
 overrides:
+  cross-spawn: 7.1.2
   source-map-js: 1.2.2
 # Advisories that do not apply here (re-check when the parent updates):
 # deepmerge <= 4.3.1: GHSA-gcqx-w48m-w2h4, low. Only @sveltejs/vite-plugin-svelte uses it,
@@ -30,14 +33,9 @@ overrides:
 # @typescript-eslint/typescript-estree use minimatch at lint time but never call escape(); the
 # fix exists only in 11.x, which they do not accept yet (they require ^10). Remove once they
 # require >= 11.0.8.
-# cross-spawn < 7.1.0: GHSA-ghv9-86vm-4v8m, critical, but only on Windows when spawning batch
-# files. Only eslint uses it, at lint time, on Linux; nothing we ship contains it. The fix
-# (7.1.0, published 2026-11-28) is younger than minimumReleaseAge: override to it from
-# 2026-12-05 and remove this entry.
 auditConfig:
   ignoreGhsas:
     - GHSA-gcqx-w48m-w2h4
     - GHSA-g3hv-75wg-m249
     - GHSA-fc5q-39xc-vjpf
     - GHSA-c859-jr93-m5j4
-    - GHSA-ghv9-86vm-4v8m
