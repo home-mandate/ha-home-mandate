@@ -41,6 +41,13 @@ export const USERS: Readonly<Record<string, string>> = { 'u-admin': 'Markus', 'u
 /** The mock's clock: Friday 2026-10-02, 19:42 in Berlin. */
 export const NOW = '2026-10-02T17:42:00Z';
 
+/**
+ * The TLS banner compares against the real clock, not NOW: a fixed date would enter the
+ * 14-day warning window one day and add a banner nobody asked for. Tests for the warning
+ * set their own date.
+ */
+const TLS_VALID_UNTIL = new Date(Date.now() + 90 * 24 * 3_600_000).toISOString();
+
 export const sessionFixture: Session = {
   user: { id: 'u-admin', name: 'Markus' },
   csrf_token: 'csrf-fixture-token',
@@ -91,7 +98,7 @@ export const systemFixture: SystemStatus = {
     ],
   },
   mcp_url: 'https://home.example:8765/mcp',
-  tls: { present: true, valid_until: '2026-12-24T10:00:00Z', renewal_failed: false, proxy: false },
+  tls: { present: true, valid_until: TLS_VALID_UNTIL, renewal_failed: false, proxy: false },
   emergency_stop: { active: false, since: null, by_name: null },
   chain: { valid: true, broken_at_seq: null, checked_at: '2026-10-02T17:38:00Z' },
   approvers_configured: 1,
