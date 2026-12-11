@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.1.4-rc.1
+
+Release candidate of the patch 0.1.4. Experimental. Changes since 0.1.3:
+
+Security
+- Built with Go 1.27.5, which fixes five vulnerabilities in Go's standard library that
+  Home-Mandate reaches through its MCP endpoint, its web UI and its reverse proxy: excessive
+  allocations in media type parsing (GO-2026-7037), excessive memory from unused JSON errors
+  (GO-2026-7038), an HTTP/2 connection through an HTTPS proxy pooled under the target
+  (GO-2026-7049), excessive CPU in IDNA processing (GO-2026-7051) and in the reverse proxy
+  with many trailers (GO-2026-7052) (#243)
+
 ## 0.1.3
 
 Patch of 0.1.2. Implements the Home-Mandate Specification v0.1.1. Changes since 0.1.2:
