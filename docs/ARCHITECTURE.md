@@ -1010,7 +1010,7 @@ Decided by the maintainer on 2026-10-01.
    (`home-mandate approver add USER_ID SERVICE de|en`).
 
 **Toolchain (2026-10-01):**
-- Go 1.27.4 for `home-mandate`; build image `golang:1.27.4-alpine` pinned
+- Go 1.27.5 for `home-mandate`; build image `golang:1.27.5-alpine` pinned
   by digest (Dockerfile).
 - HA WebSocket client: `github.com/coder/websocket`.
 - Migrations: `github.com/pressly/goose/v3` with embedded SQL files, plus own guards
