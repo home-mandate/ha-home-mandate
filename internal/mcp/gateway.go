@@ -56,9 +56,8 @@ const (
 	// maxDeferred is how many denials the audit log could not record are kept until it
 	// can be written again (SPEC-v0 section 9: at least the newest 64).
 	maxDeferred = 64
-	// journalTimeout bounds marking a confirmed request as executing: below the
-	// database's lock wait (15 s), above the longest call to Home Assistant that may hold
-	// the lock (defaultCallTimeout), so a locked database fails closed in bounded time.
+	// journalTimeout bounds storing an intent: below the database's lock wait (15 s), so a
+	// locked database fails closed in bounded time.
 	journalTimeout = 12 * time.Second
 	// defaultApprovalLimit is the upper limit of an approval wait without configuration.
 	defaultApprovalLimit = 2 * time.Minute
@@ -122,7 +121,8 @@ type (
 	}
 	Auditor interface {
 		Append(ctx context.Context, e audit.Entry) (int64, error)
-		WithEntry(ctx context.Context, e audit.Entry, action func() error) error
+		// Recordable returns nil if the entry could be written now, without writing it.
+		Recordable(ctx context.Context, e audit.Entry) error
 	}
 	// Approver asks a human to confirm an action with the decision ask; the request
 	// lives on after Start returns, until it ends (approval.Pending). CancelRequest
@@ -710,65 +710,65 @@ func exactParams(req *sdk.CallToolRequest) (map[string]any, error) {
 	return params, nil
 }
 
-// execute calls Home Assistant only while its "executed" entry is being written in the
-// same transaction: no entry, no execution. A failed call rolls the entry back and is
-// logged as failed. A confirmed action ends at expires at the latest (zero: no
-// confirmation); its request is marked executing in the journal, committed, before the
-// call, and ends with the entry.
+// execute calls Home Assistant and records the result. Before the call it makes sure that
+// the execution leaves an entry, whatever happens (SPEC-v0 section 9): its intent is
+// committed, and the entry is one the log would take. The call itself runs outside any
+// transaction: Home Assistant answers when the device is done, which may take seconds, and
+// a write lock held that long would delay every other request and the emergency stop. The
+// stop is therefore read once more right before the call. A confirmed action ends at
+// expires at the latest (zero: no confirmation).
 func (g *Gateway) execute(ctx context.Context, a agent.Agent, d pdp.Decision, call ha.ServiceCall, appr approvalRef, expires time.Time) (*sdk.CallToolResult, actionOut, error) {
-	start := g.cfg.Now()
-	executed := false
-	// Recording before executing (SPEC-v0 section 9): a confirmed action is marked
-	// executing in the journal, a direct one enters the intent store, both committed before
-	// Home Assistant is called. Without that, nothing is dispatched and the request is
-	// denied by the audit log.
+	// A confirmed action is marked executing in the journal, a direct one enters the intent
+	// store. Without that, nothing is dispatched and the request is denied by the audit log.
 	if err := g.intend(ctx, a, d, &appr); err != nil {
 		g.cfg.Logger.Error("intent not stored, action not executed", "error", err)
 		g.denyUnrecorded(ctx, a, d, appr, causeOf(err))
 		return nil, actionOut{}, errors.New(codeUnavailable)
 	}
 	g.flushDeferred(ctx)
-	e := g.approvalEntry(a, d, audit.Result{Status: audit.StatusExecuted}, appr)
-	err := g.cfg.Audit.WithEntry(context.WithoutCancel(ctx), e, func() error {
-		cctx, cancel := context.WithTimeout(ctx, g.cfg.CallTimeout)
-		defer cancel()
-		if !expires.IsZero() {
-			var cancelExpiry context.CancelFunc
-			cctx, cancelExpiry = context.WithDeadline(cctx, expires)
-			defer cancelExpiry()
-		}
-		if err := g.cfg.HA.CallService(cctx, call); err != nil {
-			return err
-		}
-		executed = true
-		return nil
-	})
-	var actionErr *audit.ActionError
-	switch {
-	case err == nil:
-		return nil, actionOut{Status: "executed"}, nil
-	case executed:
-		// Executed, but the entry could not be committed: report the truth, log loudly. The
-		// intent or journal row stays and is recorded at the next start as outcome_unknown.
-		g.cfg.Logger.Error("action executed but its audit entry was lost; recorded as outcome_unknown at the next start", "entity_id", call.EntityID, "error", err)
-		return nil, actionOut{Status: "executed"}, nil
-	case !errors.As(err, &actionErr):
-		// The entry could not be written before the call: not executed, denied by the
-		// audit log (SPEC-v0 section 9). The denial is recorded, with the journal or the
-		// intent ended if that works, so the request does not look like an execution under
-		// way after a restart; a denial the log cannot take yet is kept (denyUnrecorded).
+	executed := audit.Result{Status: audit.StatusExecuted}
+	if err := g.cfg.Audit.Recordable(context.WithoutCancel(ctx), g.approvalEntry(a, d, executed, appr)); err != nil {
+		// The denial is recorded, with the journal or the intent ended if that works, so the
+		// request does not look like an execution under way after a restart; a denial the log
+		// cannot take yet is kept (denyUnrecorded).
 		g.cfg.Logger.Error("audit log unavailable, action not executed", "error", err)
 		g.denyUnrecorded(ctx, a, d, appr, causeOf(err))
 		return nil, actionOut{}, errors.New(codeUnavailable)
 	}
-	code := "ha_error"
-	if errors.Is(err, ha.ErrDisconnected) || errors.Is(err, context.DeadlineExceeded) {
-		code = "ha_unavailable"
+	// A request the agent gave up is no emergency stop: only the call below ends with it.
+	if g.stopped(context.WithoutCancel(ctx)) {
+		g.denyOrKeep(ctx, a, d, appr, audit.Result{Status: audit.StatusDenied, DeniedBy: audit.DeniedByEmergencyStop})
+		return nil, actionOut{}, errors.New(codeDenied + ": emergency_stop")
 	}
-	g.cfg.Logger.Warn("service call failed", "entity_id", call.EntityID, "service", call.Service, "error", actionErr.Err)
-	took := max(g.cfg.Now().Sub(start).Milliseconds(), 0)
-	_ = g.recordApproval(ctx, a, d, audit.Result{Status: audit.StatusFailed, Error: code, DurationMs: took}, appr)
-	return nil, actionOut{}, errors.New(codeFailed)
+	start := g.cfg.Now()
+	if err := g.callService(ctx, call, expires); err != nil {
+		code := "ha_error"
+		if errors.Is(err, ha.ErrDisconnected) || errors.Is(err, context.DeadlineExceeded) {
+			code = "ha_unavailable"
+		}
+		g.cfg.Logger.Warn("service call failed", "entity_id", call.EntityID, "service", call.Service, "error", err)
+		took := max(g.cfg.Now().Sub(start).Milliseconds(), 0)
+		_ = g.recordApproval(ctx, a, d, audit.Result{Status: audit.StatusFailed, Error: code, DurationMs: took}, appr)
+		return nil, actionOut{}, errors.New(codeFailed)
+	}
+	if err := g.recordApproval(ctx, a, d, executed, appr); err != nil {
+		// Report the truth, log loudly. The intent or journal row stays and is recorded at the
+		// next start as outcome_unknown.
+		g.cfg.Logger.Error("action executed but its audit entry was lost; recorded as outcome_unknown at the next start", "entity_id", call.EntityID, "error", err)
+	}
+	return nil, actionOut{Status: "executed"}, nil
+}
+
+// callService calls Home Assistant for at most CallTimeout, and not beyond expires if set.
+func (g *Gateway) callService(ctx context.Context, call ha.ServiceCall, expires time.Time) error {
+	ctx, cancel := context.WithTimeout(ctx, g.cfg.CallTimeout)
+	defer cancel()
+	if !expires.IsZero() {
+		var cancelExpiry context.CancelFunc
+		ctx, cancelExpiry = context.WithDeadline(ctx, expires)
+		defer cancelExpiry()
+	}
+	return g.cfg.HA.CallService(ctx, call)
 }
 
 // enforce runs availability, PDP, rate limit and the decision for one request and logs
@@ -953,9 +953,7 @@ func (g *Gateway) intend(ctx context.Context, a agent.Agent, d pdp.Decision, app
 	if g.cfg.Intents == nil {
 		return nil
 	}
-	// The write waits behind the audit log's write lock, which an execution under way
-	// holds for the whole call to Home Assistant (WithEntry): the bound covers that call.
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), max(journalTimeout, g.cfg.CallTimeout+2*time.Second))
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), journalTimeout)
 	defer cancel()
 	id, err := g.cfg.Intents.Begin(ctx, g.entry(a, d, true, audit.Result{}))
 	if err != nil {
@@ -982,7 +980,12 @@ func causeOf(err error) string {
 // that succeeds. The oldest denial beyond the bound is lost; its intent is ended if that
 // still works, else the next start records it as outcome_unknown.
 func (g *Gateway) denyUnrecorded(ctx context.Context, a agent.Agent, d pdp.Decision, appr approvalRef, cause string) {
-	result := audit.Result{Status: audit.StatusDenied, DeniedBy: audit.DeniedByAudit, Error: cause}
+	g.denyOrKeep(ctx, a, d, appr, audit.Result{Status: audit.StatusDenied, DeniedBy: audit.DeniedByAudit, Error: cause})
+}
+
+// denyOrKeep records result, the denial of a request whose intent may be stored already, or
+// keeps it until the log can be written (denyUnrecorded).
+func (g *Gateway) denyOrKeep(ctx context.Context, a agent.Agent, d pdp.Decision, appr approvalRef, result audit.Result) {
 	g.flushDeferred(ctx)
 	g.deferMu.Lock()
 	waiting := len(g.deferred) > 0

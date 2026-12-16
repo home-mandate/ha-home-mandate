@@ -834,7 +834,7 @@ type failingAuditor struct{}
 func (failingAuditor) Append(context.Context, audit.Entry) (int64, error) {
 	return 0, errors.New("disk full")
 }
-func (failingAuditor) WithEntry(context.Context, audit.Entry, func() error) error {
+func (failingAuditor) Recordable(context.Context, audit.Entry) error {
 	return errors.New("disk full")
 }
 

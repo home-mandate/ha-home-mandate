@@ -34,9 +34,8 @@ var (
 const (
 	driverName = "sqlite"
 	// busyTimeoutMillis bounds how long a connection waits for a lock held by another one.
-	// It lies above the longest call to Home Assistant (10 s), during which the audit log
-	// holds the write lock (internal/mcp), so that other writers wait for it instead of
-	// failing (ARCHITECTURE section 9).
+	// Nothing slow runs while the write lock is held (audit.Log.Recordable), so a wait this
+	// long means that the disk or another process is in trouble.
 	busyTimeoutMillis = 15000
 	fileMode          = 0o600
 )

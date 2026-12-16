@@ -516,7 +516,12 @@ the stop are checked on every request.
   - **Recording before executing (SPEC-v0 section 9):** nothing is dispatched to Home
     Assistant before its intent is durable. For a confirmed action the journal row in state
     `executing` is the intent; a direct action (an `allow`) enters `execution_intents`
-    (`internal/intent`) and is committed before the call. The entry that records the result,
+    (`internal/intent`) and is committed before the call, and the log has to accept the
+    entry in a transaction that is rolled back (`audit.Log.Recordable`). The call itself runs
+    outside any transaction. Home Assistant answers when the device is done, and every
+    transaction takes the database's one write lock: a call inside one would hold up every
+    other request and the emergency stop. The stop is read once more right before the call,
+    without that lock. The entry that records the result,
     `executed` or `failed`, deletes the row in its transaction (`audit.Entry.Also`). At
     start, before the gateway exists, every row left by a previous process is recorded as
     `failed`/`outcome_unknown` and deleted, each with its entry in one transaction, so a
@@ -822,12 +827,11 @@ section 7, migrations 0016 to 0018; `agent_ref` is the approval ID the agent kno
 `state_before` the device's state shown with the request, `idempotency_key` the agent's
 optional key, unique per agent).
 
-Every connection waits up to 15 seconds for a lock (`busy_timeout`): longer than the
-longest call to Home Assistant (10 seconds), during which the audit log holds the write
-lock because the `executed` entry and the call share one transaction (section 5). Marking
-a confirmed request as executing in the journal is bounded to 12 seconds, so a database
-that stays locked fails closed (`journal_unavailable`, nothing executed) instead of
-holding the action.
+Every connection waits up to 15 seconds for a lock (`busy_timeout`). No transaction stays
+open during a call to Home Assistant (section 5), so a lock is held only for as long as
+the database itself works. Marking a confirmed request as executing in the journal is
+bounded to 12 seconds, so a database that stays locked fails closed
+(`journal_unavailable`, nothing executed) instead of holding the action.
 
 Further tables: `critical_entities` (the household's critical marks), the settings
 `mandate_issuer` and `audit_log_id`; the key of the audit checkpoints lies in

@@ -279,15 +279,11 @@ func (s *Store) rejectRefresh(ctx context.Context, tx *sql.Tx, r refreshRow, cod
 	return err
 }
 
-// EmergencyStopActive reports whether the emergency stop is active.
+// EmergencyStopActive reports whether the emergency stop is active. It reads outside a
+// transaction: every transaction takes the write lock (internal/store), and who has to know
+// about the stop must not wait for a writer.
 func (s *Store) EmergencyStopActive(ctx context.Context) (bool, error) {
-	var stopped bool
-	err := s.inTx(ctx, func(tx *sql.Tx) error {
-		var err error
-		stopped, err = emergencyStop(ctx, tx)
-		return err
-	})
-	return stopped, err
+	return emergencyStop(ctx, s.db)
 }
 
 // SetEmergencyStop activates or releases the emergency stop and reports whether that
@@ -368,9 +364,14 @@ func (s *Store) EmergencyStopState(ctx context.Context) (StopState, error) {
 	return st, nil
 }
 
-func emergencyStop(ctx context.Context, tx *sql.Tx) (bool, error) {
+// rowQuerier is a transaction or the connection pool.
+type rowQuerier interface {
+	QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row
+}
+
+func emergencyStop(ctx context.Context, q rowQuerier) (bool, error) {
 	var value string
-	err := tx.QueryRowContext(ctx, `SELECT value FROM settings WHERE key = ?`, settingEmergencyStop).Scan(&value)
+	err := q.QueryRowContext(ctx, `SELECT value FROM settings WHERE key = ?`, settingEmergencyStop).Scan(&value)
 	if errors.Is(err, sql.ErrNoRows) {
 		return false, nil
 	}

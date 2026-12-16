@@ -114,21 +114,20 @@ func TestAlsoRunsInTheEntrysTransaction(t *testing.T) {
 		t.Fatal(err)
 	}
 	e.Also = mark(2)
-	if err := l.WithEntry(ctx, e, func() error { return nil }); err != nil {
+	if _, err := l.Append(ctx, e); err != nil {
 		t.Fatal(err)
 	}
 	e.Also = mark(3)
-	if err := l.WithEntry(ctx, e, func() error { return errors.New("ha down") }); err == nil {
-		t.Fatal("failed action committed")
+	if err := l.Recordable(ctx, e); err != nil {
+		t.Fatal(err)
 	}
 	boom := errors.New("journal broken")
 	e.Also = func(context.Context, *sql.Tx) error { return boom }
 	if _, err := l.Append(ctx, e); !errors.Is(err, boom) {
 		t.Errorf("failing Also: %v", err)
 	}
-	ran := false
-	if err := l.WithEntry(ctx, e, func() error { ran = true; return nil }); !errors.Is(err, boom) || ran {
-		t.Errorf("failing Also before the action: %v, ran %v", err, ran)
+	if err := l.Recordable(ctx, e); !errors.Is(err, boom) {
+		t.Errorf("Recordable with a failing Also: %v", err)
 	}
 	var marks, entries int
 	_ = db.QueryRow(`SELECT count(*) FROM marks`).Scan(&marks)
