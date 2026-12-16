@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.1.5
+
+Patch of 0.1.4. Implements the Home-Mandate Specification v0.1.1. Changes since 0.1.4:
+
+Fixed
+- A slow device no longer holds up other requests: Home Assistant is called outside the
+  database transaction (#249)
+
 ## 0.1.4
 
 Patch of 0.1.3. Implements the Home-Mandate Specification v0.1.1. Changes since 0.1.3:
