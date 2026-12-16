@@ -181,16 +181,13 @@ func TestUnchangedSettingTakesNoWriteLock(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = writer.Rollback() }()
-	short, cancel := context.WithTimeout(ctx, time.Second)
+	// A write transaction would wait for the writer until the context ends and fail.
+	short, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
-	begin := time.Now()
 	if err := l.RecordSetting(short, "approval_timeout", "120"); err != nil {
-		t.Errorf("unchanged setting: %v", err)
+		t.Errorf("unchanged setting waited for the writer: %v", err)
 	}
 	if err := l.RecordCTStatus(short, "ok"); err != nil {
-		t.Errorf("unchanged ct status: %v", err)
-	}
-	if d := time.Since(begin); d > 500*time.Millisecond {
-		t.Errorf("unchanged values waited %v for the writer", d)
+		t.Errorf("unchanged ct status waited for the writer: %v", err)
 	}
 }

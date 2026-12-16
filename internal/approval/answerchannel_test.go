@@ -48,7 +48,7 @@ func stillOpen(t *testing.T, svc *Service, p Pending) {
 	select {
 	case res := <-p.Done:
 		t.Errorf("request %s ended: %+v", p.ID, res)
-	case <-time.After(20 * time.Millisecond):
+	case <-time.After(200 * time.Millisecond):
 	}
 }
 
@@ -186,7 +186,7 @@ func TestAnOldNonceAfterARestartIsDiscarded(t *testing.T) {
 	select {
 	case res := <-old.Done:
 		t.Errorf("the old request got a result: %+v", res)
-	case <-time.After(20 * time.Millisecond):
+	case <-time.After(200 * time.Millisecond):
 	}
 	rows := je.rows(t)
 	if len(rows) != 1 || rows[0].ID != old.ID || rows[0].State != stateEnded || rows[0].Outcome != OutcomeCancelled ||
