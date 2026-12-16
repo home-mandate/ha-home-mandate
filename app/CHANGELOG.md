@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.1.5
+
+Patch of 0.1.4. Implements the Home-Mandate Specification v0.1.1. Changes since 0.1.4:
+
+Security
+- While Home Assistant was slow to answer a call, the emergency stop waited for it, and with
+  several slow calls it failed and was not stored; an action waiting behind them could still
+  be executed after the stop was pressed. The gateway held the write lock of its database
+  during the call. Home Assistant is now called outside the database transaction, and the
+  emergency stop is checked once more right before each call (GHSA-c32j-pq45-2v6m, #249)
+
 ## 0.1.4
 
 Patch of 0.1.3. Implements the Home-Mandate Specification v0.1.1. Changes since 0.1.3:
