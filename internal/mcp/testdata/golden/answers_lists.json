@@ -1,0 +1,1197 @@
+{
+  "list_devices/all": {
+    "result": {
+      "_meta": {
+        "io.modelcontextprotocol/serverInfo": {
+          "name": "home-mandate",
+          "version": "test"
+        }
+      },
+      "content": [
+        {
+          "text": "{\"areas\":[{\"count\":3,\"floor\":true,\"id\":\"floor:ground\",\"name\":\"Ground floor\"},{\"count\":3,\"id\":\"garden\",\"name\":\"Garden\"},{\"count\":1,\"id\":\"hallway\",\"name\":\"Hallway\"},{\"count\":2,\"id\":\"kitchen\",\"name\":\"Kitchen\"},{\"count\":1,\"id\":\"porch\",\"name\":\"Porch\"}],\"categories\":[{\"count\":1,\"name\":\"alarm\"},{\"count\":1,\"name\":\"camera\"},{\"count\":1,\"name\":\"climate\"},{\"count\":1,\"name\":\"cover\"},{\"count\":1,\"name\":\"gate\"},{\"count\":1,\"name\":\"light\"},{\"count\":4,\"name\":\"lock\"},{\"count\":1,\"name\":\"media\"},{\"count\":1,\"name\":\"other\"},{\"count\":1,\"name\":\"scene\"},{\"count\":1,\"name\":\"script\"},{\"count\":1,\"name\":\"sensor\"},{\"count\":1,\"name\":\"switch\"}],\"devices\":[{\"category\":\"alarm\",\"entity_id\":\"alarm_control_panel.home\",\"state\":\"disarmed\"},{\"areas\":[\"porch\"],\"category\":\"camera\",\"entity_id\":\"camera.porch\",\"state\":\"idle\"},{\"category\":\"climate\",\"entity_id\":\"climate.living_room\",\"name\":\"Living room\",\"state\":\"heat\"},{\"areas\":[\"kitchen\",\"floor:ground\"],\"category\":\"cover\",\"entity_id\":\"cover.blinds\",\"name\":\"Blinds\",\"state\":\"open\"},{\"category\":\"gate\",\"entity_id\":\"cover.garage\",\"name\":\"Garage door\",\"state\":\"closed\"},{\"areas\":[\"kitchen\",\"floor:ground\"],\"category\":\"light\",\"entity_id\":\"light.kitchen\",\"name\":\"Kitchen\",\"state\":\"on\"},{\"areas\":[\"garden\"],\"category\":\"lock\",\"entity_id\":\"lock.back_door\",\"state\":\"locked\"},{\"category\":\"lock\",\"entity_id\":\"lock.cellar\",\"state\":\"locked\"},{\"areas\":[\"hallway\",\"floor:ground\"],\"category\":\"lock\",\"entity_id\":\"lock.front_door\",\"name\":\"Front door\",\"state\":\"locked\"},{\"areas\":[\"garden\"],\"category\":\"lock\",\"entity_id\":\"lock.garden_gate\",\"state\":\"locked\"},{\"category\":\"media\",\"entity_id\":\"media_player.tv\",\"name\":\"TV\",\"state\":\"playing\"},{\"category\":\"other\",\"entity_id\":\"number.wallbox\",\"state\":\"16\"},{\"category\":\"scene\",\"entity_id\":\"scene.evening\",\"name\":\"Evening\",\"state\":\"unknown\"},{\"category\":\"script\",\"entity_id\":\"script.goodnight\",\"name\":\"Good night\",\"state\":\"off\"},{\"category\":\"sensor\",\"entity_id\":\"sensor.temperature\",\"name\":\"Temperature\",\"state\":\"21.5\"},{\"areas\":[\"garden\"],\"category\":\"switch\",\"entity_id\":\"switch.pump\",\"name\":\"Pump\",\"state\":\"off\"}],\"total\":16}",
+          "type": "text"
+        }
+      ],
+      "resultType": "complete",
+      "structuredContent": {
+        "areas": [
+          {
+            "count": 3,
+            "floor": true,
+            "id": "floor:ground",
+            "name": "Ground floor"
+          },
+          {
+            "count": 3,
+            "id": "garden",
+            "name": "Garden"
+          },
+          {
+            "count": 1,
+            "id": "hallway",
+            "name": "Hallway"
+          },
+          {
+            "count": 2,
+            "id": "kitchen",
+            "name": "Kitchen"
+          },
+          {
+            "count": 1,
+            "id": "porch",
+            "name": "Porch"
+          }
+        ],
+        "categories": [
+          {
+            "count": 1,
+            "name": "alarm"
+          },
+          {
+            "count": 1,
+            "name": "camera"
+          },
+          {
+            "count": 1,
+            "name": "climate"
+          },
+          {
+            "count": 1,
+            "name": "cover"
+          },
+          {
+            "count": 1,
+            "name": "gate"
+          },
+          {
+            "count": 1,
+            "name": "light"
+          },
+          {
+            "count": 4,
+            "name": "lock"
+          },
+          {
+            "count": 1,
+            "name": "media"
+          },
+          {
+            "count": 1,
+            "name": "other"
+          },
+          {
+            "count": 1,
+            "name": "scene"
+          },
+          {
+            "count": 1,
+            "name": "script"
+          },
+          {
+            "count": 1,
+            "name": "sensor"
+          },
+          {
+            "count": 1,
+            "name": "switch"
+          }
+        ],
+        "devices": [
+          {
+            "category": "alarm",
+            "entity_id": "alarm_control_panel.home",
+            "state": "disarmed"
+          },
+          {
+            "areas": [
+              "porch"
+            ],
+            "category": "camera",
+            "entity_id": "camera.porch",
+            "state": "idle"
+          },
+          {
+            "category": "climate",
+            "entity_id": "climate.living_room",
+            "name": "Living room",
+            "state": "heat"
+          },
+          {
+            "areas": [
+              "kitchen",
+              "floor:ground"
+            ],
+            "category": "cover",
+            "entity_id": "cover.blinds",
+            "name": "Blinds",
+            "state": "open"
+          },
+          {
+            "category": "gate",
+            "entity_id": "cover.garage",
+            "name": "Garage door",
+            "state": "closed"
+          },
+          {
+            "areas": [
+              "kitchen",
+              "floor:ground"
+            ],
+            "category": "light",
+            "entity_id": "light.kitchen",
+            "name": "Kitchen",
+            "state": "on"
+          },
+          {
+            "areas": [
+              "garden"
+            ],
+            "category": "lock",
+            "entity_id": "lock.back_door",
+            "state": "locked"
+          },
+          {
+            "category": "lock",
+            "entity_id": "lock.cellar",
+            "state": "locked"
+          },
+          {
+            "areas": [
+              "hallway",
+              "floor:ground"
+            ],
+            "category": "lock",
+            "entity_id": "lock.front_door",
+            "name": "Front door",
+            "state": "locked"
+          },
+          {
+            "areas": [
+              "garden"
+            ],
+            "category": "lock",
+            "entity_id": "lock.garden_gate",
+            "state": "locked"
+          },
+          {
+            "category": "media",
+            "entity_id": "media_player.tv",
+            "name": "TV",
+            "state": "playing"
+          },
+          {
+            "category": "other",
+            "entity_id": "number.wallbox",
+            "state": "16"
+          },
+          {
+            "category": "scene",
+            "entity_id": "scene.evening",
+            "name": "Evening",
+            "state": "unknown"
+          },
+          {
+            "category": "script",
+            "entity_id": "script.goodnight",
+            "name": "Good night",
+            "state": "off"
+          },
+          {
+            "category": "sensor",
+            "entity_id": "sensor.temperature",
+            "name": "Temperature",
+            "state": "21.5"
+          },
+          {
+            "areas": [
+              "garden"
+            ],
+            "category": "switch",
+            "entity_id": "switch.pump",
+            "name": "Pump",
+            "state": "off"
+          }
+        ],
+        "total": 16
+      }
+    }
+  },
+  "list_devices/area_kitchen": {
+    "result": {
+      "_meta": {
+        "io.modelcontextprotocol/serverInfo": {
+          "name": "home-mandate",
+          "version": "test"
+        }
+      },
+      "content": [
+        {
+          "text": "{\"devices\":[{\"areas\":[\"kitchen\",\"floor:ground\"],\"category\":\"cover\",\"entity_id\":\"cover.blinds\",\"name\":\"Blinds\",\"state\":\"open\"},{\"areas\":[\"kitchen\",\"floor:ground\"],\"category\":\"light\",\"entity_id\":\"light.kitchen\",\"name\":\"Kitchen\",\"state\":\"on\"}],\"total\":2}",
+          "type": "text"
+        }
+      ],
+      "resultType": "complete",
+      "structuredContent": {
+        "devices": [
+          {
+            "areas": [
+              "kitchen",
+              "floor:ground"
+            ],
+            "category": "cover",
+            "entity_id": "cover.blinds",
+            "name": "Blinds",
+            "state": "open"
+          },
+          {
+            "areas": [
+              "kitchen",
+              "floor:ground"
+            ],
+            "category": "light",
+            "entity_id": "light.kitchen",
+            "name": "Kitchen",
+            "state": "on"
+          }
+        ],
+        "total": 2
+      }
+    }
+  },
+  "list_devices/bad_cursor": {
+    "result": {
+      "_meta": {
+        "io.modelcontextprotocol/serverInfo": {
+          "name": "home-mandate",
+          "version": "test"
+        }
+      },
+      "content": [
+        {
+          "text": "invalid_params: cursor",
+          "type": "text"
+        }
+      ],
+      "isError": true,
+      "resultType": "complete"
+    }
+  },
+  "list_devices/category_lock": {
+    "result": {
+      "_meta": {
+        "io.modelcontextprotocol/serverInfo": {
+          "name": "home-mandate",
+          "version": "test"
+        }
+      },
+      "content": [
+        {
+          "text": "{\"devices\":[{\"areas\":[\"garden\"],\"category\":\"lock\",\"entity_id\":\"lock.back_door\",\"state\":\"locked\"},{\"category\":\"lock\",\"entity_id\":\"lock.cellar\",\"state\":\"locked\"},{\"areas\":[\"hallway\",\"floor:ground\"],\"category\":\"lock\",\"entity_id\":\"lock.front_door\",\"name\":\"Front door\",\"state\":\"locked\"},{\"areas\":[\"garden\"],\"category\":\"lock\",\"entity_id\":\"lock.garden_gate\",\"state\":\"locked\"}],\"total\":4}",
+          "type": "text"
+        }
+      ],
+      "resultType": "complete",
+      "structuredContent": {
+        "devices": [
+          {
+            "areas": [
+              "garden"
+            ],
+            "category": "lock",
+            "entity_id": "lock.back_door",
+            "state": "locked"
+          },
+          {
+            "category": "lock",
+            "entity_id": "lock.cellar",
+            "state": "locked"
+          },
+          {
+            "areas": [
+              "hallway",
+              "floor:ground"
+            ],
+            "category": "lock",
+            "entity_id": "lock.front_door",
+            "name": "Front door",
+            "state": "locked"
+          },
+          {
+            "areas": [
+              "garden"
+            ],
+            "category": "lock",
+            "entity_id": "lock.garden_gate",
+            "state": "locked"
+          }
+        ],
+        "total": 4
+      }
+    }
+  },
+  "list_devices/first_page": {
+    "result": {
+      "_meta": {
+        "io.modelcontextprotocol/serverInfo": {
+          "name": "home-mandate",
+          "version": "test"
+        }
+      },
+      "content": [
+        {
+          "text": "{\"areas\":[{\"count\":3,\"floor\":true,\"id\":\"floor:ground\",\"name\":\"Ground floor\"},{\"count\":3,\"id\":\"garden\",\"name\":\"Garden\"},{\"count\":1,\"id\":\"hallway\",\"name\":\"Hallway\"},{\"count\":2,\"id\":\"kitchen\",\"name\":\"Kitchen\"},{\"count\":1,\"id\":\"porch\",\"name\":\"Porch\"}],\"categories\":[{\"count\":1,\"name\":\"alarm\"},{\"count\":1,\"name\":\"camera\"},{\"count\":1,\"name\":\"climate\"},{\"count\":1,\"name\":\"cover\"},{\"count\":1,\"name\":\"gate\"},{\"count\":1,\"name\":\"light\"},{\"count\":4,\"name\":\"lock\"},{\"count\":1,\"name\":\"media\"},{\"count\":1,\"name\":\"other\"},{\"count\":1,\"name\":\"scene\"},{\"count\":1,\"name\":\"script\"},{\"count\":1,\"name\":\"sensor\"},{\"count\":1,\"name\":\"switch\"}],\"devices\":[{\"category\":\"alarm\",\"entity_id\":\"alarm_control_panel.home\",\"state\":\"disarmed\"},{\"areas\":[\"porch\"],\"category\":\"camera\",\"entity_id\":\"camera.porch\",\"state\":\"idle\"},{\"category\":\"climate\",\"entity_id\":\"climate.living_room\",\"name\":\"Living room\",\"state\":\"heat\"}],\"next_cursor\":\"climate.living_room\",\"total\":16}",
+          "type": "text"
+        }
+      ],
+      "resultType": "complete",
+      "structuredContent": {
+        "areas": [
+          {
+            "count": 3,
+            "floor": true,
+            "id": "floor:ground",
+            "name": "Ground floor"
+          },
+          {
+            "count": 3,
+            "id": "garden",
+            "name": "Garden"
+          },
+          {
+            "count": 1,
+            "id": "hallway",
+            "name": "Hallway"
+          },
+          {
+            "count": 2,
+            "id": "kitchen",
+            "name": "Kitchen"
+          },
+          {
+            "count": 1,
+            "id": "porch",
+            "name": "Porch"
+          }
+        ],
+        "categories": [
+          {
+            "count": 1,
+            "name": "alarm"
+          },
+          {
+            "count": 1,
+            "name": "camera"
+          },
+          {
+            "count": 1,
+            "name": "climate"
+          },
+          {
+            "count": 1,
+            "name": "cover"
+          },
+          {
+            "count": 1,
+            "name": "gate"
+          },
+          {
+            "count": 1,
+            "name": "light"
+          },
+          {
+            "count": 4,
+            "name": "lock"
+          },
+          {
+            "count": 1,
+            "name": "media"
+          },
+          {
+            "count": 1,
+            "name": "other"
+          },
+          {
+            "count": 1,
+            "name": "scene"
+          },
+          {
+            "count": 1,
+            "name": "script"
+          },
+          {
+            "count": 1,
+            "name": "sensor"
+          },
+          {
+            "count": 1,
+            "name": "switch"
+          }
+        ],
+        "devices": [
+          {
+            "category": "alarm",
+            "entity_id": "alarm_control_panel.home",
+            "state": "disarmed"
+          },
+          {
+            "areas": [
+              "porch"
+            ],
+            "category": "camera",
+            "entity_id": "camera.porch",
+            "state": "idle"
+          },
+          {
+            "category": "climate",
+            "entity_id": "climate.living_room",
+            "name": "Living room",
+            "state": "heat"
+          }
+        ],
+        "next_cursor": "climate.living_room",
+        "total": 16
+      }
+    }
+  },
+  "list_devices/floor": {
+    "result": {
+      "_meta": {
+        "io.modelcontextprotocol/serverInfo": {
+          "name": "home-mandate",
+          "version": "test"
+        }
+      },
+      "content": [
+        {
+          "text": "{\"devices\":[{\"areas\":[\"kitchen\",\"floor:ground\"],\"category\":\"cover\",\"entity_id\":\"cover.blinds\",\"name\":\"Blinds\",\"state\":\"open\"},{\"areas\":[\"kitchen\",\"floor:ground\"],\"category\":\"light\",\"entity_id\":\"light.kitchen\",\"name\":\"Kitchen\",\"state\":\"on\"},{\"areas\":[\"hallway\",\"floor:ground\"],\"category\":\"lock\",\"entity_id\":\"lock.front_door\",\"name\":\"Front door\",\"state\":\"locked\"}],\"total\":3}",
+          "type": "text"
+        }
+      ],
+      "resultType": "complete",
+      "structuredContent": {
+        "devices": [
+          {
+            "areas": [
+              "kitchen",
+              "floor:ground"
+            ],
+            "category": "cover",
+            "entity_id": "cover.blinds",
+            "name": "Blinds",
+            "state": "open"
+          },
+          {
+            "areas": [
+              "kitchen",
+              "floor:ground"
+            ],
+            "category": "light",
+            "entity_id": "light.kitchen",
+            "name": "Kitchen",
+            "state": "on"
+          },
+          {
+            "areas": [
+              "hallway",
+              "floor:ground"
+            ],
+            "category": "lock",
+            "entity_id": "lock.front_door",
+            "name": "Front door",
+            "state": "locked"
+          }
+        ],
+        "total": 3
+      }
+    }
+  },
+  "list_devices/limit_too_large": {
+    "result": {
+      "_meta": {
+        "io.modelcontextprotocol/serverInfo": {
+          "name": "home-mandate",
+          "version": "test"
+        }
+      },
+      "content": [
+        {
+          "text": "invalid_params: limit must be between 1 and 500",
+          "type": "text"
+        }
+      ],
+      "isError": true,
+      "resultType": "complete"
+    }
+  },
+  "list_devices/next_page": {
+    "result": {
+      "_meta": {
+        "io.modelcontextprotocol/serverInfo": {
+          "name": "home-mandate",
+          "version": "test"
+        }
+      },
+      "content": [
+        {
+          "text": "{\"devices\":[{\"areas\":[\"kitchen\",\"floor:ground\"],\"category\":\"cover\",\"entity_id\":\"cover.blinds\",\"name\":\"Blinds\",\"state\":\"open\"},{\"category\":\"gate\",\"entity_id\":\"cover.garage\",\"name\":\"Garage door\",\"state\":\"closed\"},{\"areas\":[\"kitchen\",\"floor:ground\"],\"category\":\"light\",\"entity_id\":\"light.kitchen\",\"name\":\"Kitchen\",\"state\":\"on\"}],\"next_cursor\":\"light.kitchen\",\"total\":16}",
+          "type": "text"
+        }
+      ],
+      "resultType": "complete",
+      "structuredContent": {
+        "devices": [
+          {
+            "areas": [
+              "kitchen",
+              "floor:ground"
+            ],
+            "category": "cover",
+            "entity_id": "cover.blinds",
+            "name": "Blinds",
+            "state": "open"
+          },
+          {
+            "category": "gate",
+            "entity_id": "cover.garage",
+            "name": "Garage door",
+            "state": "closed"
+          },
+          {
+            "areas": [
+              "kitchen",
+              "floor:ground"
+            ],
+            "category": "light",
+            "entity_id": "light.kitchen",
+            "name": "Kitchen",
+            "state": "on"
+          }
+        ],
+        "next_cursor": "light.kitchen",
+        "total": 16
+      }
+    }
+  },
+  "list_devices/search": {
+    "result": {
+      "_meta": {
+        "io.modelcontextprotocol/serverInfo": {
+          "name": "home-mandate",
+          "version": "test"
+        }
+      },
+      "content": [
+        {
+          "text": "{\"devices\":[{\"category\":\"gate\",\"entity_id\":\"cover.garage\",\"name\":\"Garage door\",\"state\":\"closed\"},{\"areas\":[\"garden\"],\"category\":\"lock\",\"entity_id\":\"lock.back_door\",\"state\":\"locked\"},{\"areas\":[\"hallway\",\"floor:ground\"],\"category\":\"lock\",\"entity_id\":\"lock.front_door\",\"name\":\"Front door\",\"state\":\"locked\"}],\"total\":3}",
+          "type": "text"
+        }
+      ],
+      "resultType": "complete",
+      "structuredContent": {
+        "devices": [
+          {
+            "category": "gate",
+            "entity_id": "cover.garage",
+            "name": "Garage door",
+            "state": "closed"
+          },
+          {
+            "areas": [
+              "garden"
+            ],
+            "category": "lock",
+            "entity_id": "lock.back_door",
+            "state": "locked"
+          },
+          {
+            "areas": [
+              "hallway",
+              "floor:ground"
+            ],
+            "category": "lock",
+            "entity_id": "lock.front_door",
+            "name": "Front door",
+            "state": "locked"
+          }
+        ],
+        "total": 3
+      }
+    }
+  },
+  "list_devices/unknown_category": {
+    "result": {
+      "_meta": {
+        "io.modelcontextprotocol/serverInfo": {
+          "name": "home-mandate",
+          "version": "test"
+        }
+      },
+      "content": [
+        {
+          "text": "{\"devices\":[],\"total\":0}",
+          "type": "text"
+        }
+      ],
+      "resultType": "complete",
+      "structuredContent": {
+        "devices": [],
+        "total": 0
+      }
+    }
+  },
+  "list_my_permissions/all": {
+    "result": {
+      "_meta": {
+        "io.modelcontextprotocol/serverInfo": {
+          "name": "home-mandate",
+          "version": "test"
+        }
+      },
+      "content": [
+        {
+          "text": "{\"groups\":[{\"actions\":{\"arm\":\"allow\",\"read\":\"allow\"},\"category\":\"alarm\",\"entity_ids\":[\"alarm_control_panel.home\"]},{\"actions\":{\"read\":\"allow\",\"snapshot\":\"allow\"},\"category\":\"camera\",\"entity_ids\":[\"camera.porch\"]},{\"actions\":{\"read\":\"allow\",\"set_mode\":\"allow\",\"set_temperature\":\"allow\"},\"category\":\"climate\",\"entity_ids\":[\"climate.living_room\"]},{\"actions\":{\"close\":\"allow\",\"open\":\"allow\",\"read\":\"allow\",\"set_position\":\"allow\",\"stop\":\"allow\"},\"category\":\"cover\",\"entity_ids\":[\"cover.blinds\"]},{\"actions\":{\"close\":\"allow\",\"open\":\"allow\",\"read\":\"allow\"},\"category\":\"gate\",\"entity_ids\":[\"cover.garage\"]},{\"actions\":{\"read\":\"allow\",\"set\":\"allow\",\"turn_off\":\"allow\",\"turn_on\":\"allow\"},\"category\":\"light\",\"entity_ids\":[\"light.kitchen\"]},{\"actions\":{\"lock\":\"allow\",\"open\":\"allow\",\"read\":\"allow\",\"unlock\":\"ask\"},\"category\":\"lock\",\"entity_ids\":[\"lock.back_door\",\"lock.cellar\",\"lock.garden_gate\"]},{\"actions\":{\"lock\":\"allow\",\"read\":\"allow\",\"unlock\":\"ask\"},\"category\":\"lock\",\"entity_ids\":[\"lock.front_door\"]},{\"actions\":{\"pause\":\"allow\",\"play\":\"allow\",\"read\":\"allow\",\"set_volume\":\"allow\"},\"category\":\"media\",\"entity_ids\":[\"media_player.tv\"]},{\"actions\":{\"read\":\"allow\",\"set\":\"allow\"},\"category\":\"other\",\"entity_ids\":[\"number.wallbox\"]},{\"actions\":{\"activate\":\"allow\",\"read\":\"allow\"},\"category\":\"scene\",\"entity_ids\":[\"scene.evening\"]},{\"actions\":{\"read\":\"allow\",\"run\":\"allow\"},\"category\":\"script\",\"entity_ids\":[\"script.goodnight\"]},{\"actions\":{\"read\":\"allow\"},\"category\":\"sensor\",\"entity_ids\":[\"sensor.temperature\"]},{\"actions\":{\"read\":\"allow\",\"turn_off\":\"allow\",\"turn_on\":\"allow\"},\"category\":\"switch\",\"entity_ids\":[\"switch.pump\"]}],\"total\":16}",
+          "type": "text"
+        }
+      ],
+      "resultType": "complete",
+      "structuredContent": {
+        "groups": [
+          {
+            "actions": {
+              "arm": "allow",
+              "read": "allow"
+            },
+            "category": "alarm",
+            "entity_ids": [
+              "alarm_control_panel.home"
+            ]
+          },
+          {
+            "actions": {
+              "read": "allow",
+              "snapshot": "allow"
+            },
+            "category": "camera",
+            "entity_ids": [
+              "camera.porch"
+            ]
+          },
+          {
+            "actions": {
+              "read": "allow",
+              "set_mode": "allow",
+              "set_temperature": "allow"
+            },
+            "category": "climate",
+            "entity_ids": [
+              "climate.living_room"
+            ]
+          },
+          {
+            "actions": {
+              "close": "allow",
+              "open": "allow",
+              "read": "allow",
+              "set_position": "allow",
+              "stop": "allow"
+            },
+            "category": "cover",
+            "entity_ids": [
+              "cover.blinds"
+            ]
+          },
+          {
+            "actions": {
+              "close": "allow",
+              "open": "allow",
+              "read": "allow"
+            },
+            "category": "gate",
+            "entity_ids": [
+              "cover.garage"
+            ]
+          },
+          {
+            "actions": {
+              "read": "allow",
+              "set": "allow",
+              "turn_off": "allow",
+              "turn_on": "allow"
+            },
+            "category": "light",
+            "entity_ids": [
+              "light.kitchen"
+            ]
+          },
+          {
+            "actions": {
+              "lock": "allow",
+              "open": "allow",
+              "read": "allow",
+              "unlock": "ask"
+            },
+            "category": "lock",
+            "entity_ids": [
+              "lock.back_door",
+              "lock.cellar",
+              "lock.garden_gate"
+            ]
+          },
+          {
+            "actions": {
+              "lock": "allow",
+              "read": "allow",
+              "unlock": "ask"
+            },
+            "category": "lock",
+            "entity_ids": [
+              "lock.front_door"
+            ]
+          },
+          {
+            "actions": {
+              "pause": "allow",
+              "play": "allow",
+              "read": "allow",
+              "set_volume": "allow"
+            },
+            "category": "media",
+            "entity_ids": [
+              "media_player.tv"
+            ]
+          },
+          {
+            "actions": {
+              "read": "allow",
+              "set": "allow"
+            },
+            "category": "other",
+            "entity_ids": [
+              "number.wallbox"
+            ]
+          },
+          {
+            "actions": {
+              "activate": "allow",
+              "read": "allow"
+            },
+            "category": "scene",
+            "entity_ids": [
+              "scene.evening"
+            ]
+          },
+          {
+            "actions": {
+              "read": "allow",
+              "run": "allow"
+            },
+            "category": "script",
+            "entity_ids": [
+              "script.goodnight"
+            ]
+          },
+          {
+            "actions": {
+              "read": "allow"
+            },
+            "category": "sensor",
+            "entity_ids": [
+              "sensor.temperature"
+            ]
+          },
+          {
+            "actions": {
+              "read": "allow",
+              "turn_off": "allow",
+              "turn_on": "allow"
+            },
+            "category": "switch",
+            "entity_ids": [
+              "switch.pump"
+            ]
+          }
+        ],
+        "total": 16
+      }
+    }
+  },
+  "list_my_permissions/area_kitchen": {
+    "result": {
+      "_meta": {
+        "io.modelcontextprotocol/serverInfo": {
+          "name": "home-mandate",
+          "version": "test"
+        }
+      },
+      "content": [
+        {
+          "text": "{\"groups\":[{\"actions\":{\"close\":\"allow\",\"open\":\"allow\",\"read\":\"allow\",\"set_position\":\"allow\",\"stop\":\"allow\"},\"category\":\"cover\",\"entity_ids\":[\"cover.blinds\"]},{\"actions\":{\"read\":\"allow\",\"set\":\"allow\",\"turn_off\":\"allow\",\"turn_on\":\"allow\"},\"category\":\"light\",\"entity_ids\":[\"light.kitchen\"]}],\"total\":2}",
+          "type": "text"
+        }
+      ],
+      "resultType": "complete",
+      "structuredContent": {
+        "groups": [
+          {
+            "actions": {
+              "close": "allow",
+              "open": "allow",
+              "read": "allow",
+              "set_position": "allow",
+              "stop": "allow"
+            },
+            "category": "cover",
+            "entity_ids": [
+              "cover.blinds"
+            ]
+          },
+          {
+            "actions": {
+              "read": "allow",
+              "set": "allow",
+              "turn_off": "allow",
+              "turn_on": "allow"
+            },
+            "category": "light",
+            "entity_ids": [
+              "light.kitchen"
+            ]
+          }
+        ],
+        "total": 2
+      }
+    }
+  },
+  "list_my_permissions/bad_cursor": {
+    "result": {
+      "_meta": {
+        "io.modelcontextprotocol/serverInfo": {
+          "name": "home-mandate",
+          "version": "test"
+        }
+      },
+      "content": [
+        {
+          "text": "invalid_params: cursor",
+          "type": "text"
+        }
+      ],
+      "isError": true,
+      "resultType": "complete"
+    }
+  },
+  "list_my_permissions/category_lock": {
+    "result": {
+      "_meta": {
+        "io.modelcontextprotocol/serverInfo": {
+          "name": "home-mandate",
+          "version": "test"
+        }
+      },
+      "content": [
+        {
+          "text": "{\"groups\":[{\"actions\":{\"lock\":\"allow\",\"open\":\"allow\",\"read\":\"allow\",\"unlock\":\"ask\"},\"category\":\"lock\",\"entity_ids\":[\"lock.back_door\",\"lock.cellar\",\"lock.garden_gate\"]},{\"actions\":{\"lock\":\"allow\",\"read\":\"allow\",\"unlock\":\"ask\"},\"category\":\"lock\",\"entity_ids\":[\"lock.front_door\"]}],\"total\":4}",
+          "type": "text"
+        }
+      ],
+      "resultType": "complete",
+      "structuredContent": {
+        "groups": [
+          {
+            "actions": {
+              "lock": "allow",
+              "open": "allow",
+              "read": "allow",
+              "unlock": "ask"
+            },
+            "category": "lock",
+            "entity_ids": [
+              "lock.back_door",
+              "lock.cellar",
+              "lock.garden_gate"
+            ]
+          },
+          {
+            "actions": {
+              "lock": "allow",
+              "read": "allow",
+              "unlock": "ask"
+            },
+            "category": "lock",
+            "entity_ids": [
+              "lock.front_door"
+            ]
+          }
+        ],
+        "total": 4
+      }
+    }
+  },
+  "list_my_permissions/first_page": {
+    "result": {
+      "_meta": {
+        "io.modelcontextprotocol/serverInfo": {
+          "name": "home-mandate",
+          "version": "test"
+        }
+      },
+      "content": [
+        {
+          "text": "{\"groups\":[{\"actions\":{\"arm\":\"allow\",\"read\":\"allow\"},\"category\":\"alarm\",\"entity_ids\":[\"alarm_control_panel.home\"]},{\"actions\":{\"read\":\"allow\",\"snapshot\":\"allow\"},\"category\":\"camera\",\"entity_ids\":[\"camera.porch\"]},{\"actions\":{\"read\":\"allow\",\"set_mode\":\"allow\",\"set_temperature\":\"allow\"},\"category\":\"climate\",\"entity_ids\":[\"climate.living_room\"]}],\"next_cursor\":\"climate.living_room\",\"total\":16}",
+          "type": "text"
+        }
+      ],
+      "resultType": "complete",
+      "structuredContent": {
+        "groups": [
+          {
+            "actions": {
+              "arm": "allow",
+              "read": "allow"
+            },
+            "category": "alarm",
+            "entity_ids": [
+              "alarm_control_panel.home"
+            ]
+          },
+          {
+            "actions": {
+              "read": "allow",
+              "snapshot": "allow"
+            },
+            "category": "camera",
+            "entity_ids": [
+              "camera.porch"
+            ]
+          },
+          {
+            "actions": {
+              "read": "allow",
+              "set_mode": "allow",
+              "set_temperature": "allow"
+            },
+            "category": "climate",
+            "entity_ids": [
+              "climate.living_room"
+            ]
+          }
+        ],
+        "next_cursor": "climate.living_room",
+        "total": 16
+      }
+    }
+  },
+  "list_my_permissions/floor": {
+    "result": {
+      "_meta": {
+        "io.modelcontextprotocol/serverInfo": {
+          "name": "home-mandate",
+          "version": "test"
+        }
+      },
+      "content": [
+        {
+          "text": "{\"groups\":[{\"actions\":{\"close\":\"allow\",\"open\":\"allow\",\"read\":\"allow\",\"set_position\":\"allow\",\"stop\":\"allow\"},\"category\":\"cover\",\"entity_ids\":[\"cover.blinds\"]},{\"actions\":{\"read\":\"allow\",\"set\":\"allow\",\"turn_off\":\"allow\",\"turn_on\":\"allow\"},\"category\":\"light\",\"entity_ids\":[\"light.kitchen\"]},{\"actions\":{\"lock\":\"allow\",\"read\":\"allow\",\"unlock\":\"ask\"},\"category\":\"lock\",\"entity_ids\":[\"lock.front_door\"]}],\"total\":3}",
+          "type": "text"
+        }
+      ],
+      "resultType": "complete",
+      "structuredContent": {
+        "groups": [
+          {
+            "actions": {
+              "close": "allow",
+              "open": "allow",
+              "read": "allow",
+              "set_position": "allow",
+              "stop": "allow"
+            },
+            "category": "cover",
+            "entity_ids": [
+              "cover.blinds"
+            ]
+          },
+          {
+            "actions": {
+              "read": "allow",
+              "set": "allow",
+              "turn_off": "allow",
+              "turn_on": "allow"
+            },
+            "category": "light",
+            "entity_ids": [
+              "light.kitchen"
+            ]
+          },
+          {
+            "actions": {
+              "lock": "allow",
+              "read": "allow",
+              "unlock": "ask"
+            },
+            "category": "lock",
+            "entity_ids": [
+              "lock.front_door"
+            ]
+          }
+        ],
+        "total": 3
+      }
+    }
+  },
+  "list_my_permissions/limit_too_large": {
+    "result": {
+      "_meta": {
+        "io.modelcontextprotocol/serverInfo": {
+          "name": "home-mandate",
+          "version": "test"
+        }
+      },
+      "content": [
+        {
+          "text": "invalid_params: limit must be between 1 and 500",
+          "type": "text"
+        }
+      ],
+      "isError": true,
+      "resultType": "complete"
+    }
+  },
+  "list_my_permissions/next_page": {
+    "result": {
+      "_meta": {
+        "io.modelcontextprotocol/serverInfo": {
+          "name": "home-mandate",
+          "version": "test"
+        }
+      },
+      "content": [
+        {
+          "text": "{\"groups\":[{\"actions\":{\"close\":\"allow\",\"open\":\"allow\",\"read\":\"allow\",\"set_position\":\"allow\",\"stop\":\"allow\"},\"category\":\"cover\",\"entity_ids\":[\"cover.blinds\"]},{\"actions\":{\"close\":\"allow\",\"open\":\"allow\",\"read\":\"allow\"},\"category\":\"gate\",\"entity_ids\":[\"cover.garage\"]},{\"actions\":{\"read\":\"allow\",\"set\":\"allow\",\"turn_off\":\"allow\",\"turn_on\":\"allow\"},\"category\":\"light\",\"entity_ids\":[\"light.kitchen\"]}],\"next_cursor\":\"light.kitchen\",\"total\":16}",
+          "type": "text"
+        }
+      ],
+      "resultType": "complete",
+      "structuredContent": {
+        "groups": [
+          {
+            "actions": {
+              "close": "allow",
+              "open": "allow",
+              "read": "allow",
+              "set_position": "allow",
+              "stop": "allow"
+            },
+            "category": "cover",
+            "entity_ids": [
+              "cover.blinds"
+            ]
+          },
+          {
+            "actions": {
+              "close": "allow",
+              "open": "allow",
+              "read": "allow"
+            },
+            "category": "gate",
+            "entity_ids": [
+              "cover.garage"
+            ]
+          },
+          {
+            "actions": {
+              "read": "allow",
+              "set": "allow",
+              "turn_off": "allow",
+              "turn_on": "allow"
+            },
+            "category": "light",
+            "entity_ids": [
+              "light.kitchen"
+            ]
+          }
+        ],
+        "next_cursor": "light.kitchen",
+        "total": 16
+      }
+    }
+  },
+  "list_my_permissions/search": {
+    "result": {
+      "_meta": {
+        "io.modelcontextprotocol/serverInfo": {
+          "name": "home-mandate",
+          "version": "test"
+        }
+      },
+      "content": [
+        {
+          "text": "{\"groups\":[{\"actions\":{\"close\":\"allow\",\"open\":\"allow\",\"read\":\"allow\"},\"category\":\"gate\",\"entity_ids\":[\"cover.garage\"]},{\"actions\":{\"lock\":\"allow\",\"open\":\"allow\",\"read\":\"allow\",\"unlock\":\"ask\"},\"category\":\"lock\",\"entity_ids\":[\"lock.back_door\"]},{\"actions\":{\"lock\":\"allow\",\"read\":\"allow\",\"unlock\":\"ask\"},\"category\":\"lock\",\"entity_ids\":[\"lock.front_door\"]}],\"total\":3}",
+          "type": "text"
+        }
+      ],
+      "resultType": "complete",
+      "structuredContent": {
+        "groups": [
+          {
+            "actions": {
+              "close": "allow",
+              "open": "allow",
+              "read": "allow"
+            },
+            "category": "gate",
+            "entity_ids": [
+              "cover.garage"
+            ]
+          },
+          {
+            "actions": {
+              "lock": "allow",
+              "open": "allow",
+              "read": "allow",
+              "unlock": "ask"
+            },
+            "category": "lock",
+            "entity_ids": [
+              "lock.back_door"
+            ]
+          },
+          {
+            "actions": {
+              "lock": "allow",
+              "read": "allow",
+              "unlock": "ask"
+            },
+            "category": "lock",
+            "entity_ids": [
+              "lock.front_door"
+            ]
+          }
+        ],
+        "total": 3
+      }
+    }
+  },
+  "list_my_permissions/unknown_category": {
+    "result": {
+      "_meta": {
+        "io.modelcontextprotocol/serverInfo": {
+          "name": "home-mandate",
+          "version": "test"
+        }
+      },
+      "content": [
+        {
+          "text": "{\"groups\":[],\"total\":0}",
+          "type": "text"
+        }
+      ],
+      "resultType": "complete",
+      "structuredContent": {
+        "groups": [],
+        "total": 0
+      }
+    }
+  }
+}

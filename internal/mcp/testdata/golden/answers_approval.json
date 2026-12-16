@@ -1,0 +1,379 @@
+{
+  "denied/approval_cancel": {
+    "result": {
+      "_meta": {
+        "io.modelcontextprotocol/serverInfo": {
+          "name": "home-mandate",
+          "version": "test"
+        }
+      },
+      "content": [
+        {
+          "text": "conflict: the request was answered or has ended; approval_status gives its outcome",
+          "type": "text"
+        }
+      ],
+      "isError": true,
+      "resultType": "complete"
+    }
+  },
+  "denied/approval_status": {
+    "result": {
+      "_meta": {
+        "io.modelcontextprotocol/serverInfo": {
+          "name": "home-mandate",
+          "version": "test"
+        }
+      },
+      "content": [
+        {
+          "text": "denied: approval_rejected",
+          "type": "text"
+        }
+      ],
+      "isError": true,
+      "resultType": "complete"
+    }
+  },
+  "denied/perform_action": {
+    "result": {
+      "_meta": {
+        "io.modelcontextprotocol/serverInfo": {
+          "name": "home-mandate",
+          "version": "test"
+        }
+      },
+      "content": [
+        {
+          "text": "NOT EXECUTED YET. unlock on lock.garden_gate is waiting for a human to approve it; nothing has happened so far. Do not tell the user it was done. Keep calling approval_status with approval_id apr_<ref> until the status is no longer pending or 0000-00-00T00:00:00Z (<left> from now) has passed; each call waits up to 100ms. Do not call perform_action again for this. approval_cancel withdraws the request.",
+          "type": "text"
+        }
+      ],
+      "resultType": "complete",
+      "structuredContent": {
+        "approval_id": "apr_<ref>",
+        "next": "approval_status",
+        "open_until": "0000-00-00T00:00:00Z",
+        "phase": "waiting",
+        "poll_again": true,
+        "status": "pending"
+      }
+    }
+  },
+  "executed/approval_cancel": {
+    "result": {
+      "_meta": {
+        "io.modelcontextprotocol/serverInfo": {
+          "name": "home-mandate",
+          "version": "test"
+        }
+      },
+      "content": [
+        {
+          "text": "conflict: the request was answered or has ended; approval_status gives its outcome",
+          "type": "text"
+        }
+      ],
+      "isError": true,
+      "resultType": "complete"
+    }
+  },
+  "executed/approval_status": {
+    "result": {
+      "_meta": {
+        "io.modelcontextprotocol/serverInfo": {
+          "name": "home-mandate",
+          "version": "test"
+        }
+      },
+      "content": [
+        {
+          "text": "{\"status\":\"executed\"}",
+          "type": "text"
+        }
+      ],
+      "resultType": "complete",
+      "structuredContent": {
+        "status": "executed"
+      }
+    }
+  },
+  "executed/ha_calls": [
+    {
+      "Data": {},
+      "Domain": "lock",
+      "EntityID": "lock.back_door",
+      "Service": "unlock"
+    }
+  ],
+  "executed/perform_action": {
+    "result": {
+      "_meta": {
+        "io.modelcontextprotocol/serverInfo": {
+          "name": "home-mandate",
+          "version": "test"
+        }
+      },
+      "content": [
+        {
+          "text": "NOT EXECUTED YET. unlock on lock.back_door is waiting for a human to approve it; nothing has happened so far. Do not tell the user it was done. Keep calling approval_status with approval_id apr_<ref> until the status is no longer pending or 0000-00-00T00:00:00Z (<left> from now) has passed; each call waits up to 100ms. Do not call perform_action again for this. approval_cancel withdraws the request.",
+          "type": "text"
+        }
+      ],
+      "resultType": "complete",
+      "structuredContent": {
+        "approval_id": "apr_<ref>",
+        "next": "approval_status",
+        "open_until": "0000-00-00T00:00:00Z",
+        "phase": "waiting",
+        "poll_again": true,
+        "status": "pending"
+      }
+    }
+  },
+  "failed/approval_status": {
+    "result": {
+      "_meta": {
+        "io.modelcontextprotocol/serverInfo": {
+          "name": "home-mandate",
+          "version": "test"
+        }
+      },
+      "content": [
+        {
+          "text": "failed",
+          "type": "text"
+        }
+      ],
+      "isError": true,
+      "resultType": "complete"
+    }
+  },
+  "failed/perform_action": {
+    "result": {
+      "_meta": {
+        "io.modelcontextprotocol/serverInfo": {
+          "name": "home-mandate",
+          "version": "test"
+        }
+      },
+      "content": [
+        {
+          "text": "NOT EXECUTED YET. unlock on lock.cellar is waiting for a human to approve it; nothing has happened so far. Do not tell the user it was done. Keep calling approval_status with approval_id apr_<ref> until the status is no longer pending or 0000-00-00T00:00:00Z (<left> from now) has passed; each call waits up to 100ms. Do not call perform_action again for this. approval_cancel withdraws the request.",
+          "type": "text"
+        }
+      ],
+      "resultType": "complete",
+      "structuredContent": {
+        "approval_id": "apr_<ref>",
+        "next": "approval_status",
+        "open_until": "0000-00-00T00:00:00Z",
+        "phase": "waiting",
+        "poll_again": true,
+        "status": "pending"
+      }
+    }
+  },
+  "malformed/approval_cancel": {
+    "result": {
+      "_meta": {
+        "io.modelcontextprotocol/serverInfo": {
+          "name": "home-mandate",
+          "version": "test"
+        }
+      },
+      "content": [
+        {
+          "text": "validating \"arguments\": validating root: required: missing properties: [\"approval_id\"]",
+          "type": "text"
+        }
+      ],
+      "isError": true,
+      "resultType": "complete"
+    }
+  },
+  "malformed/approval_status": {
+    "result": {
+      "_meta": {
+        "io.modelcontextprotocol/serverInfo": {
+          "name": "home-mandate",
+          "version": "test"
+        }
+      },
+      "content": [
+        {
+          "text": "not_found: no such approval request",
+          "type": "text"
+        }
+      ],
+      "isError": true,
+      "resultType": "complete"
+    }
+  },
+  "pending/approval_status": {
+    "result": {
+      "_meta": {
+        "io.modelcontextprotocol/serverInfo": {
+          "name": "home-mandate",
+          "version": "test"
+        }
+      },
+      "content": [
+        {
+          "text": "NOT EXECUTED YET. unlock on lock.front_door is waiting for a human to approve it; nothing has happened so far. Do not tell the user it was done. Keep calling approval_status with approval_id apr_<ref> until the status is no longer pending or 0000-00-00T00:00:00Z (<left> from now) has passed; each call waits up to 100ms. Do not call perform_action again for this. approval_cancel withdraws the request.",
+          "type": "text"
+        }
+      ],
+      "resultType": "complete",
+      "structuredContent": {
+        "approval_id": "apr_<ref>",
+        "next": "approval_status",
+        "open_until": "0000-00-00T00:00:00Z",
+        "phase": "waiting",
+        "poll_again": true,
+        "status": "pending"
+      }
+    }
+  },
+  "pending/perform_action": {
+    "result": {
+      "_meta": {
+        "io.modelcontextprotocol/serverInfo": {
+          "name": "home-mandate",
+          "version": "test"
+        }
+      },
+      "content": [
+        {
+          "text": "NOT EXECUTED YET. unlock on lock.front_door is waiting for a human to approve it; nothing has happened so far. Do not tell the user it was done. Keep calling approval_status with approval_id apr_<ref> until the status is no longer pending or 0000-00-00T00:00:00Z (<left> from now) has passed; each call waits up to 100ms. Do not call perform_action again for this. approval_cancel withdraws the request.",
+          "type": "text"
+        }
+      ],
+      "resultType": "complete",
+      "structuredContent": {
+        "approval_id": "apr_<ref>",
+        "next": "approval_status",
+        "open_until": "0000-00-00T00:00:00Z",
+        "phase": "waiting",
+        "poll_again": true,
+        "status": "pending"
+      }
+    }
+  },
+  "unknown/approval_cancel": {
+    "result": {
+      "_meta": {
+        "io.modelcontextprotocol/serverInfo": {
+          "name": "home-mandate",
+          "version": "test"
+        }
+      },
+      "content": [
+        {
+          "text": "not_found: no such approval request",
+          "type": "text"
+        }
+      ],
+      "isError": true,
+      "resultType": "complete"
+    }
+  },
+  "unknown/approval_status": {
+    "result": {
+      "_meta": {
+        "io.modelcontextprotocol/serverInfo": {
+          "name": "home-mandate",
+          "version": "test"
+        }
+      },
+      "content": [
+        {
+          "text": "not_found: no such approval request",
+          "type": "text"
+        }
+      ],
+      "isError": true,
+      "resultType": "complete"
+    }
+  },
+  "withdrawn/approval_cancel": {
+    "result": {
+      "_meta": {
+        "io.modelcontextprotocol/serverInfo": {
+          "name": "home-mandate",
+          "version": "test"
+        }
+      },
+      "content": [
+        {
+          "text": "{\"approval_id\":\"apr_<ref>\",\"status\":\"withdrawn\"}",
+          "type": "text"
+        }
+      ],
+      "resultType": "complete",
+      "structuredContent": {
+        "approval_id": "apr_<ref>",
+        "status": "withdrawn"
+      }
+    }
+  },
+  "withdrawn/approval_cancel_again": {
+    "result": {
+      "_meta": {
+        "io.modelcontextprotocol/serverInfo": {
+          "name": "home-mandate",
+          "version": "test"
+        }
+      },
+      "content": [
+        {
+          "text": "conflict: the request was answered or has ended; approval_status gives its outcome",
+          "type": "text"
+        }
+      ],
+      "isError": true,
+      "resultType": "complete"
+    }
+  },
+  "withdrawn/approval_status": {
+    "result": {
+      "_meta": {
+        "io.modelcontextprotocol/serverInfo": {
+          "name": "home-mandate",
+          "version": "test"
+        }
+      },
+      "content": [
+        {
+          "text": "denied: approval_withdrawn",
+          "type": "text"
+        }
+      ],
+      "isError": true,
+      "resultType": "complete"
+    }
+  },
+  "withdrawn/perform_action_again_cooling_down": {
+    "result": {
+      "_meta": {
+        "io.modelcontextprotocol/serverInfo": {
+          "name": "home-mandate",
+          "version": "test"
+        }
+      },
+      "content": [
+        {
+          "text": "denied: approval_cooldown: you may ask again for this device at 0000-00-00T00:00:00Z (in 60 s); asking earlier is refused without notifying anyone",
+          "type": "text"
+        }
+      ],
+      "isError": true,
+      "resultType": "complete",
+      "structuredContent": {
+        "retry_after": 60,
+        "retry_at": "0000-00-00T00:00:00Z",
+        "status": "denied"
+      }
+    }
+  }
+}
