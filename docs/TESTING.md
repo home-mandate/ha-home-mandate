@@ -8,6 +8,7 @@ a negative test, no release without green end-to-end tests.**
 | Level | Tool | Runs | Purpose |
 |---|---|---|---|
 | Unit | `go test`, table-driven | every push to a branch | Every function, every branch |
+| Golden files | Every audit entry the gateway writes and every answer an agent gets (`tools/list` included), stored in `internal/mcp/testdata/golden`; `go test ./internal/mcp -run Golden -update` rewrites them | every push to a branch | A change of what agents and the log see is deliberate: it shows as a diff in the pull request |
 | Static analysis and secrets | `go vet`, staticcheck, `make secrets` (gitleaks over the whole history) | every push to a branch; the secret scan for every change | No known bug pattern, no secret in any commit |
 | Conformance | Cases from `home-mandate/spec` (embedded in the Go module) against our own PDP; `mandate-conformance` against `tools/conformance` (process binding: classes evaluator, selection, audit, audit-anchored; HTTP binding: class pdp), `make conformance` | every pull request (Go cases: every push); every release attaches both reports with build provenance (`conformance-report.yml`) | Evaluation and selection exactly per specification, through Home-Mandate's own decision path |
 | Negative | Own test cases per package, catalog in section 4 | every push to a branch | Attacks and invalid input are rejected |
@@ -16,7 +17,7 @@ a negative test, no release without green end-to-end tests.**
 | End to end | MCP client + OAuth + HA container, UI with Playwright | every pull request that touches the gateway, for the UI alone the two scenarios with a browser; every release candidate against its published image, with an update from the previous version | Complete flows from the perspective of agent and human |
 | UI unit | Vitest + Svelte Testing Library | every push to a branch | Components, form logic, formatting |
 | i18n | Own checks in CI (section 5) | every push to a branch | No missing, orphaned or broken translations |
-| Mutation | gremlins, `make mutation`, the security-relevant packages in `MUTATION_PKGS` (Makefile); the evaluator of `home-mandate/spec` in the specification's own release gate | every Sunday (`scheduled.yml`); every release candidate, in its release gate | Tests detect deliberately injected faults: at least 90 % of the covered mutants killed per package, a package still below that at least its score so far |
+| Mutation | gremlins, `make mutation`, the security-relevant packages in `MUTATION_PKGS` (Makefile); the evaluator of `home-mandate/spec` in the specification's own release gate | every Sunday (`scheduled.yml`); every release candidate, in its release gate | Tests detect deliberately injected faults: at least 90 % of the covered mutants killed per package |
 
 All Go tests run with `-race`.
 
@@ -40,6 +41,7 @@ Fuzz targets (`FUZZ_TARGETS` in the Makefile; a new parser of input from outside
 | Target | Input from outside | Checked besides "no panic" |
 |---|---|---|
 | `internal/ha:FuzzDecodeMessage` | Messages of Home Assistant's WebSocket API | Only typed messages, results and events with an ID |
+| `internal/catalog:FuzzEvents` | State and registry events of Home Assistant, malformed events, events during a refresh and reconnects | Whenever the catalog is ready it equals a fresh full sync of the same house; every listed device can be looked up, no other |
 | `internal/mcp:FuzzGatewayRequest` | Any body posted to the MCP endpoint, with and without the agent's token | No 5xx; Home Assistant is called only for what the mandate allows, never without a token |
 | `internal/mcp:FuzzToolArguments` | Arguments of `perform_action` for every action of the vocabulary and temperature unit | Defined errors only; only declared parameters reach the call; the executed value is the evaluated value |
 | `internal/approval:FuzzHandleEvent` | Data and user of `mobile_app_notification_action` and `_cleared` events | A request ends only on its exact nonce; only an approver's approve approves |
