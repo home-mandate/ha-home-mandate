@@ -334,7 +334,8 @@ func TestActivities(t *testing.T) {
 
 func TestIndexSearchBackfills(t *testing.T) {
 	l, db := newLog(t)
-	appendAll(t, l, []audit.Entry{decision("hm-client:x", "Wohnzimmer-Bot", "light.living", "living", "allow", "rule")})
+	appendAll(t, l, []audit.Entry{decision("hm-client:x", "Wohnzimmer-Bot", "light.living", "living", "allow", "rule"),
+		{Event: audit.EventAgentRevoked, Actor: &audit.Actor{Kind: "user", ID: "u"}, Agent: &audit.Agent{ClientID: "hm-client:y", DisplayName: "Revoker"}}})
 	if _, err := db.Exec(`DELETE FROM audit_search`); err != nil {
 		t.Fatal(err)
 	}
@@ -342,11 +343,20 @@ func TestIndexSearchBackfills(t *testing.T) {
 		t.Fatalf("found without index: %v", got)
 	}
 	n, err := l.IndexSearch(context.Background())
-	if err != nil || n != 1 {
+	if err != nil || n != 2 {
 		t.Fatalf("IndexSearch = %d, %v", n, err)
 	}
 	if got := search(t, l, "wohnzimmer", nil, nil); !slices.Equal(got, []int64{1}) {
 		t.Errorf("after backfill: %v", got)
+	}
+	// The backfill takes the device and its areas as well, and an entry without a request.
+	for _, q := range []string{"light.living", "living"} {
+		if got := search(t, l, q, nil, nil); !slices.Equal(got, []int64{1}) {
+			t.Errorf("after backfill, %q: %v", q, got)
+		}
+	}
+	if got := search(t, l, "revoker", nil, nil); !slices.Equal(got, []int64{2}) {
+		t.Errorf("after backfill, entry without request: %v", got)
 	}
 	if n, _ := l.IndexSearch(context.Background()); n != 0 {
 		t.Errorf("second backfill indexed %d", n)

@@ -542,6 +542,37 @@ func TestRateLimitOfTheCandidates(t *testing.T) {
 	if snap, _ := New(cfg).Snapshot(context.Background(), clientID); snap.MaxActionsPerHour() != 0 {
 		t.Errorf("without a mandate = %d", snap.MaxActionsPerHour())
 	}
+	// A candidate without a limit does not lift the limit of the others, wherever it
+	// stands; a revoked candidate does not count; a tie keeps the limit.
+	for name, tc := range map[string]struct {
+		infos []mandate.Info
+		want  int
+	}{
+		"unlimited last":  {[]mandate.Info{{MaxActionsPerHour: 60}, {MaxActionsPerHour: 20}, {MaxActionsPerHour: 0}}, 20},
+		"unlimited first": {[]mandate.Info{{MaxActionsPerHour: 0}, {MaxActionsPerHour: 30}}, 30},
+		"all unlimited":   {[]mandate.Info{{MaxActionsPerHour: 0}, {MaxActionsPerHour: 0}}, 0},
+		"revoked lower":   {[]mandate.Info{{MaxActionsPerHour: 60}, {MaxActionsPerHour: 5, Status: mandate.StatusRevoked}}, 60},
+		"tie":             {[]mandate.Info{{MaxActionsPerHour: 7}, {MaxActionsPerHour: 7}}, 7},
+	} {
+		var candidates []mandate.Candidate
+		for _, info := range tc.infos {
+			candidates = append(candidates, stored(doc, info))
+		}
+		cfg.Mandates = fakeMandates{candidates: candidates}
+		snap, err := New(cfg).Snapshot(context.Background(), clientID)
+		if err != nil || snap.MaxActionsPerHour() != tc.want {
+			t.Errorf("%s: MaxActionsPerHour = %d, %v, want %d", name, snap.MaxActionsPerHour(), err, tc.want)
+		}
+	}
+}
+
+// The endpoint does not wait for slow clients for ever (Slowloris): fixed timeouts for
+// the header, the whole request and the answer.
+func TestServerHasTimeouts(t *testing.T) {
+	srv := server(http.NotFoundHandler())
+	if srv.ReadHeaderTimeout != 5*time.Second || srv.ReadTimeout != 10*time.Second || srv.WriteTimeout != 10*time.Second {
+		t.Errorf("timeouts header %v, read %v, write %v", srv.ReadHeaderTimeout, srv.ReadTimeout, srv.WriteTimeout)
+	}
 }
 
 // An invalid stored mandate has no digest from the evaluation; the decision still names
