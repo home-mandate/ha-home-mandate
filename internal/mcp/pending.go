@@ -107,7 +107,7 @@ func newAgentRef() string {
 	return agentRefPrefix + hex.EncodeToString(b[:])
 }
 
-// reserve counts a request of the agent towards maxPendingAsks until it ends (release);
+// reserve counts a request of the agent towards maxPendingAsks until it ends (releaseLocked);
 // false if the agent has that many waiting already.
 func (g *Gateway) reserve(clientID string) bool {
 	g.mu.Lock()
@@ -119,13 +119,7 @@ func (g *Gateway) reserve(clientID string) bool {
 	return true
 }
 
-// release ends what reserve counted; g.mu must not be held.
-func (g *Gateway) release(clientID string) {
-	g.mu.Lock()
-	defer g.mu.Unlock()
-	g.releaseLocked(clientID)
-}
-
+// releaseLocked ends what reserve counted; g.mu must be held.
 func (g *Gateway) releaseLocked(clientID string) {
 	if g.pendingAsks[clientID]--; g.pendingAsks[clientID] <= 0 {
 		delete(g.pendingAsks, clientID)

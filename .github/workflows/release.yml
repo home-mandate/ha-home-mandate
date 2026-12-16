@@ -396,6 +396,46 @@ jobs:
           path: "**/testdata/fuzz/**"
           if-no-files-found: ignore
 
+  # The mutation tests of scheduled.yml, on the commit of the release candidate, one job per
+  # package, at most four at a time (next to the fuzz jobs; 20 jobs at most in the organization).
+  mutation-targets:
+    name: Mutation targets
+    needs: [verify, publish]
+    if: needs.verify.outputs.kind == 'rc'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      targets: ${{ steps.list.outputs.targets }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: list
+        run: echo "targets=$(make -s mutation-targets)" >> "$GITHUB_OUTPUT"
+
+  mutation:
+    name: Mutation tests (${{ matrix.target }})
+    needs: mutation-targets
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        target: ${{ fromJSON(needs.mutation-targets.outputs.targets) }}
+    env:
+      GOWORK: "off"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - env:
+          TARGET: ${{ matrix.target }}
+        run: make mutation MUTATION_PKGS="$TARGET"
+
   # What users will run: the scenarios against the signed image of the release candidate, and
   # an update that starts it on the data of the previous version.
   e2e-image:
@@ -442,7 +482,7 @@ jobs:
   # only if the release candidate was published and every part of the gate passed.
   gate:
     name: Release gate
-    needs: [verify, publish, gate-ci, gate-integration, fuzz-targets, fuzz, e2e-image]
+    needs: [verify, publish, gate-ci, gate-integration, fuzz-targets, fuzz, mutation-targets, mutation, e2e-image]
     if: always() && github.event_name == 'push' && needs.verify.outputs.kind == 'rc'
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -450,5 +490,5 @@ jobs:
       - env:
           RESULTS: ${{ join(needs.*.result, ' ') }}
         run: |
-          echo "verify, publish, gate-ci, gate-integration, fuzz-targets, fuzz, e2e-image: $RESULTS"
-          [ "$RESULTS" = "success success success success success success success" ]
+          echo "verify, publish, gate-ci, gate-integration, fuzz-targets, fuzz, mutation-targets, mutation, e2e-image: $RESULTS"
+          [ "$RESULTS" = "success success success success success success success success success" ]

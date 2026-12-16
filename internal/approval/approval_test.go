@@ -630,8 +630,8 @@ func TestNotificationShowsTheState(t *testing.T) {
 	if n := buildRequest(i18n.DE, req, strings.Repeat("0", 32)); !strings.Contains(n.Message, "„Garage door“ (closed)") {
 		t.Errorf("de = %q", n.Message)
 	}
-	req.State = "<b>x</b>‮"
-	if n := buildRequest(i18n.EN, req, strings.Repeat("0", 32)); strings.ContainsAny(n.Message, "<>‮") {
+	req.State = "<b>x</b>\u202e"
+	if n := buildRequest(i18n.EN, req, strings.Repeat("0", 32)); strings.ContainsAny(n.Message, "<>\u202e") {
 		t.Errorf("unclean state = %q", n.Message)
 	}
 	req.State = ""
@@ -654,8 +654,8 @@ func TestNotificationSaysTheMandateWouldDeny(t *testing.T) {
 			t.Errorf("%s = %q", lang, n.Message)
 		}
 	}
-	req.WouldDenyRule = "r-<b>x</b>‮"
-	if n := buildRequest(i18n.EN, req, strings.Repeat("0", 32)); strings.ContainsAny(n.Message, "<>‮") {
+	req.WouldDenyRule = "r-<b>x</b>\u202e"
+	if n := buildRequest(i18n.EN, req, strings.Repeat("0", 32)); strings.ContainsAny(n.Message, "<>\u202e") {
 		t.Errorf("unclean rule = %q", n.Message)
 	}
 	req.WouldDenyRule = ""

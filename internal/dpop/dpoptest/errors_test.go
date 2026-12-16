@@ -21,6 +21,8 @@ func TestErrorsArePassedOn(t *testing.T) {
 	if _, err := k.ProofWith(nil, map[string]any{"x": func() {}}); err == nil {
 		t.Error("claims that are no JSON signed")
 	}
+	// Go refuses to sign with a zero scalar; only the deprecated field D can build such a key.
+	//lint:ignore SA1019 the test needs a key that ecdsa.Sign rejects
 	broken := &Key{alg: ES256, ec: &ecdsa.PrivateKey{PublicKey: k.ec.PublicKey, D: big.NewInt(0)}}
 	if _, err := broken.Proof(Claims{Method: "POST", URL: "https://hm.test/", IssuedAt: time.Unix(0, 0)}); err == nil {
 		t.Error("signed with a zero scalar")

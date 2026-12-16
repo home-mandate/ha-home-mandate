@@ -9,20 +9,23 @@ name: Scheduled
 #   - Wednesday and Saturday: every fuzz target for ten minutes, starting from what earlier
 #     runs found. The corpus is kept in the Actions cache (unused entries are dropped after
 #     seven days, hence twice a week), and pull requests and the release start from it.
+#   - Sunday: the mutation tests (make mutation, MUTATION_PKGS in the Makefile): tests that no
+#     longer notice a change to the code they cover. A release candidate runs them too.
 # Long fuzzing by the calendar is gone: a release candidate is fuzzed long, not a date.
 # A failure opens an issue, or comments on the open one; main itself is never changed.
 on:
   schedule:
     - cron: "17 2 * * *" # security and the full run, every night
     - cron: "41 3 * * 3,6" # fuzzing, Wednesday and Saturday
+    - cron: "23 4 * * 0" # mutation tests, Sunday
   workflow_dispatch:
     inputs:
       what:
-        description: "security, full (every job on this branch) or fuzz"
+        description: "security, full (every job on this branch), fuzz or mutation"
         required: true
         default: security
         type: choice
-        options: [security, full, fuzz]
+        options: [security, full, fuzz, mutation]
 
 permissions:
   contents: read
@@ -181,9 +184,46 @@ jobs:
           path: "**/testdata/fuzz/**"
           if-no-files-found: ignore
 
+  mutation-targets:
+    name: Mutation targets
+    if: github.event.schedule == '23 4 * * 0' || inputs.what == 'mutation'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      targets: ${{ steps.list.outputs.targets }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: list
+        run: echo "targets=$(make -s mutation-targets)" >> "$GITHUB_OUTPUT"
+
+  # One job per package, so that the slowest (api, mcp) set the time, not the sum. At most four
+  # at a time: the organization runs 20 jobs at the same time at most.
+  mutation:
+    name: Mutation tests (${{ matrix.target }})
+    needs: mutation-targets
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        target: ${{ fromJSON(needs.mutation-targets.outputs.targets) }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - env:
+          TARGET: ${{ matrix.target }}
+        run: make mutation MUTATION_PKGS="$TARGET"
+
   report:
     name: Report a failure
-    needs: [branches, security, main-changed, full-ci, full-integration, corpus]
+    needs: [branches, security, main-changed, full-ci, full-integration, corpus, mutation-targets, mutation]
     if: failure() && github.event_name == 'schedule'
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -197,6 +237,7 @@ jobs:
           SECURITY: ${{ needs.branches.result }} ${{ needs.security.result }}
           FULL: ${{ needs.main-changed.result }} ${{ needs.full-ci.result }} ${{ needs.full-integration.result }}
           FUZZING: ${{ needs.corpus.result }}
+          MUTATION: ${{ needs.mutation-targets.result }} ${{ needs.mutation.result }}
         run: |
           set -euo pipefail
           report() {
@@ -211,3 +252,4 @@ jobs:
           case "$SECURITY" in *failure*) report security ;; esac
           case "$FULL" in *failure*) report "full run of main" ;; esac
           case "$FUZZING" in *failure*) report fuzzing ;; esac
+          case "$MUTATION" in *failure*) report "mutation tests" ;; esac

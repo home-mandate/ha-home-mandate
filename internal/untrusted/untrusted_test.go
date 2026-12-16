@@ -107,8 +107,8 @@ func TestForNotification(t *testing.T) {
 	for in, want := range map[string]string{
 		"plain text":                     "plain text",
 		"  spaced \t\n out  ":            "spaced out",
-		"bidi‮override":                  "bidi override",
-		"zero​width":                     "zero width",
+		"bidi\u202eoverride":                  "bidi override",
+		"zero\u200bwidth":                     "zero width",
 		"line sep":                       "line sep",
 		"**bold** _it_ `code` [x](y)":    "bold _it_ code x y",
 		"see https://evil.example.org/a": "see https evil.example.org/a",
