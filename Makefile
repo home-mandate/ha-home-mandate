@@ -31,6 +31,7 @@ FUZZ_TARGETS := \
 	internal/agent:FuzzTokens \
 	internal/mandate:FuzzPut \
 	internal/config:FuzzAppOptions \
+	internal/catalog:FuzzEvents \
 	internal/untrusted:FuzzClean
 
 # Coverage thresholds per package (docs/TESTING.md section 2). The strict packages are
