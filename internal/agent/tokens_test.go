@@ -849,3 +849,22 @@ func TestStillAuthorizedIgnoresOnlyTheExpiry(t *testing.T) {
 		t.Errorf("revoked agent: %v", err)
 	}
 }
+
+// Reading the emergency stop needs no write lock: a long write elsewhere delays nobody who
+// has to know whether it is on.
+func TestEmergencyStopIsReadDuringAWrite(t *testing.T) {
+	s, _, db := newStore(t)
+	if _, err := s.SetEmergencyStop(context.Background(), true, admin); err != nil {
+		t.Fatal(err)
+	}
+	tx, err := db.BeginTx(context.Background(), nil) // IMMEDIATE: holds the write lock
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	if on, err := s.EmergencyStopActive(ctx); err != nil || !on {
+		t.Errorf("EmergencyStopActive during a write = %v, %v", on, err)
+	}
+}

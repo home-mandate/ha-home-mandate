@@ -179,32 +179,37 @@ func TestAppendTxOnAFinishedTransaction(t *testing.T) {
 	}
 }
 
-func TestWithEntry(t *testing.T) {
+// Recordable says what Append would, and leaves nothing behind.
+func TestRecordable(t *testing.T) {
 	l, db := newLog(t)
 	ctx := context.Background()
 	count := func() (n int) {
 		_ = db.QueryRow(`SELECT count(*) FROM audit_log`).Scan(&n)
 		return n
 	}
+	hooked := 0
+	l.OnCommit(func(int64, audit.Entry) { hooked++ })
 
-	ran := false
-	if err := l.WithEntry(ctx, samples()[2], func() error { ran = true; return nil }); err != nil || !ran || count() != 1 {
-		t.Fatalf("success: err %v, ran %v, entries %d", err, ran, count())
+	if err := l.Recordable(ctx, samples()[2]); err != nil || count() != 0 || hooked != 0 {
+		t.Errorf("valid entry: err %v, entries %d, hook calls %d", err, count(), hooked)
 	}
-
-	boom := errors.New("lock jammed")
-	err := l.WithEntry(ctx, samples()[2], func() error { return boom })
-	var actionErr *audit.ActionError
-	if !errors.As(err, &actionErr) || !errors.Is(err, boom) || count() != 1 {
-		t.Errorf("failed action: err %v, entries %d (the entry must be rolled back)", err, count())
+	if err := l.Recordable(ctx, audit.Entry{Event: "unknown.event"}); err == nil {
+		t.Error("invalid entry accepted")
 	}
-
-	ran = false
-	if err := l.WithEntry(ctx, audit.Entry{Event: "unknown.event"}, func() error { ran = true; return nil }); err == nil || ran {
-		t.Errorf("invalid entry: err %v, ran %v (the action must not run)", err, ran)
+	if seq, err := l.Append(ctx, samples()[2]); err != nil || seq != 1 {
+		t.Fatalf("Append after Recordable = %d, %v", seq, err)
+	}
+	if err := l.Recordable(ctx, samples()[2]); err != nil || count() != 1 {
+		t.Errorf("second check: err %v, entries %d", err, count())
 	}
 	if r := verify(t, l); !r.Valid {
 		t.Errorf("Verify = %+v", r)
+	}
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := l.Recordable(ctx, samples()[2]); err == nil {
+		t.Error("Recordable on a closed database succeeded")
 	}
 }
 

@@ -384,11 +384,11 @@ func TestOnCommit(t *testing.T) {
 	if _, err := l.Append(context.Background(), e); err != nil {
 		t.Fatal(err)
 	}
-	if err := l.WithEntry(context.Background(), e, func() error { return nil }); err != nil {
+	if _, err := l.Append(context.Background(), e); err != nil {
 		t.Fatal(err)
 	}
-	if err := l.WithEntry(context.Background(), e, func() error { return errors.New("failed") }); err == nil {
-		t.Fatal("failed action committed")
+	if err := l.Recordable(context.Background(), e); err != nil {
+		t.Fatal(err)
 	}
 	mu.Lock()
 	defer mu.Unlock()
@@ -476,13 +476,6 @@ func TestIndexSearchErrors(t *testing.T) {
 	}
 	if _, err := l.Query(context.Background(), audit.Filter{Limit: 1, Search: "x"}); err == nil {
 		t.Error("search succeeded without its table")
-	}
-}
-
-func TestActionErrorText(t *testing.T) {
-	err := &audit.ActionError{Err: errors.New("boom")}
-	if err.Error() != "audit: action failed: boom" || !errors.Is(err, err.Err) {
-		t.Errorf("ActionError = %q", err.Error())
 	}
 }
 
