@@ -5,6 +5,7 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"strings"
 	"testing"
@@ -456,5 +457,16 @@ func TestNearDeadline(t *testing.T) {
 		if got := nearDeadline(tc.ctx); got != tc.want {
 			t.Errorf("%s: nearDeadline = %v, want %v", name, got, tc.want)
 		}
+	}
+}
+
+// A rollout to exactly maxRolloutTargets mandates is a valid request.
+func TestCheckTargetsAcceptsTheMaximum(t *testing.T) {
+	targets := make([]rolloutTarget, maxRolloutTargets)
+	for i := range targets {
+		targets[i] = rolloutTarget{MandateID: fmt.Sprintf("m-%04d", i), BaseDigest: "sha256:" + strings.Repeat("a", 64)}
+	}
+	if err := checkTargets(targets); err != nil {
+		t.Errorf("%d targets: %v", len(targets), err)
 	}
 }

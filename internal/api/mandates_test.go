@@ -433,6 +433,7 @@ func TestInvalidField(t *testing.T) {
 	nested := &jsonschema.ValidationError{Causes: []*jsonschema.ValidationError{leaf}}
 	outside := &jsonschema.ValidationError{InstanceLocation: []string{"agent", "client_id"}}
 	odd := &jsonschema.ValidationError{InstanceLocation: []string{"rules", "a/b~c"}}
+	root := &jsonschema.ValidationError{} // about the draft as a whole
 	for _, tc := range []struct {
 		err  error
 		want string
@@ -440,6 +441,7 @@ func TestInvalidField(t *testing.T) {
 		{fmt.Errorf("%w: %w", mandate.ErrInvalid, nested), "/draft/rules/1/actions"},
 		{fmt.Errorf("%w: %w", mandate.ErrInvalid, outside), "/draft"},
 		{fmt.Errorf("%w: %w", mandate.ErrInvalid, odd), "/draft/rules/a~1b~0c"},
+		{fmt.Errorf("%w: %w", mandate.ErrInvalid, root), "/draft"},
 		{fmt.Errorf("%w: rule %q: action", mandate.ErrInvalid, "b"), "/draft/rules/1"},
 		{fmt.Errorf("%w: rule %q: action", mandate.ErrInvalid, "zzz"), "/draft"},
 		{fmt.Errorf("%w: expires must be after valid_from", mandate.ErrInvalid), "/draft/expires"},
@@ -576,5 +578,41 @@ func TestApplyABaseTemplate(t *testing.T) {
 	h.ok(http.MethodPut, "/api/templates/hm-read-only/hidden", map[string]any{"hidden": true}, nil)
 	if r := h.do(http.MethodPost, "/api/mandates/"+m.ID+"/apply-template", map[string]any{"template": "hm-read-only", "base_digest": h.mandateOf(a.ClientID).Digest}); r.field() != "/template" {
 		t.Errorf("hidden template = %d %s", r.code, r.body)
+	}
+}
+
+// The defaults accept their limits: the shortest and the longest approval timeout, one
+// and maxRateLimit actions per hour; they are stored and read back as given.
+func TestSettingsAcceptTheirLimits(t *testing.T) {
+	h := newHarness(t)
+	for _, tc := range []wireDefaults{
+		{ApprovalTimeout: "PT10S", MaxActionsPerHour: 1},
+		{ApprovalTimeout: "PT60M", MaxActionsPerHour: maxRateLimit},
+	} {
+		var d wireDefaults
+		h.ok(http.MethodPut, "/api/settings", map[string]any{"approval_timeout": tc.ApprovalTimeout,
+			"max_actions_per_hour": tc.MaxActionsPerHour, "bell": false}, &d)
+		if d != tc {
+			t.Errorf("stored %+v, want %+v", d, tc)
+		}
+	}
+}
+
+// A draft is the same as the document when its editable fields have the same values,
+// whatever their order; anything else, or what is not JSON, is not.
+func TestSameDraft(t *testing.T) {
+	doc := []byte(`{"id":"m-1","rules":[{"id":"a"}],"limits":{"max_actions_per_hour":5},"enforce":true}`)
+	for draft, want := range map[string]bool{
+		`{"enforce":true,"limits":{"max_actions_per_hour":5},"rules":[{"id":"a"}]}`: true,
+		`{"enforce":true,"limits":{"max_actions_per_hour":6},"rules":[{"id":"a"}]}`: false,
+		`{"rules":[{"id":"a"}],"limits":{"max_actions_per_hour":5}}`:                false,
+		`[]`: false,
+	} {
+		if got := sameDraft(doc, json.RawMessage(draft)); got != want {
+			t.Errorf("sameDraft(%s) = %v, want %v", draft, got, want)
+		}
+	}
+	if sameDraft([]byte(`not json`), json.RawMessage(`{}`)) {
+		t.Error("a document that is not JSON is the same as a draft")
 	}
 }

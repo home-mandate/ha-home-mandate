@@ -349,7 +349,7 @@ func TestEventStreamsPerUserAndSession(t *testing.T) {
 	}
 	srv := h.wsServer()
 	if _, resp, err := h.connect(srv, adminID, nil); err == nil || resp.StatusCode != http.StatusTooManyRequests ||
-		resp.Header.Get("Retry-After") == "" {
+		resp.Header.Get("Retry-After") != strconv.Itoa(int(heartbeat/time.Second)) {
 		t.Errorf("over the limit of a user: %v", err)
 	}
 	for range maxClientsPerSession {
@@ -425,5 +425,52 @@ func TestSameOriginStream(t *testing.T) {
 		if got := sameOriginStream(r); got != tc.want {
 			t.Errorf("%+v = %v", tc, got)
 		}
+	}
+}
+
+// Signing out ends the streams of that session only: not those of another session of
+// the same user, nor those behind Ingress, which have no session; an empty session ends
+// nothing.
+func TestEndSessionEndsOnlyItsStreams(t *testing.T) {
+	h := newHarness(t)
+	mine, _ := h.srv.hub.add(annaID, "session-1")
+	other, _ := h.srv.hub.add(annaID, "session-2")
+	ingress, _ := h.srv.hub.add(annaID, "")
+	ended := func(c *client) bool {
+		select {
+		case <-c.ended:
+			return true
+		default:
+			return false
+		}
+	}
+	h.srv.hub.endSession("")
+	if ended(mine) || ended(other) || ended(ingress) {
+		t.Error("an empty session ended streams")
+	}
+	h.srv.hub.endSession("session-1")
+	if !ended(mine) || ended(other) || ended(ingress) {
+		t.Errorf("ended: own %v, other session %v, Ingress %v", ended(mine), ended(other), ended(ingress))
+	}
+}
+
+// An event of exactly maxEventBytes is still sent; only a larger one makes the UI
+// reconnect.
+func TestPublishSendsAnEventOfExactlyTheLimit(t *testing.T) {
+	h := newHarness(t)
+	c, _ := h.srv.hub.add(adminID, "")
+	h.srv.hub.publishFor(func(string) any { return strings.Repeat("x", maxEventBytes-2) }) // two quotes
+	select {
+	case data := <-c.send:
+		if len(data) != maxEventBytes {
+			t.Errorf("sent %d bytes", len(data))
+		}
+	default:
+		t.Error("an event of exactly the limit was not sent")
+	}
+	select {
+	case <-c.overflow:
+		t.Error("the stream was closed")
+	default:
 	}
 }

@@ -60,7 +60,7 @@ func TestApproverCandidates(t *testing.T) {
 func TestSlugify(t *testing.T) {
 	for in, want := range map[string]string{
 		"iPhone von Markus": "iphone_von_markus", "Küchen-iPad": "kuchen_ipad", "  Pixel 9  ": "pixel_9", "Straße 1": "strasse_1",
-		"___": "", "Ä--Ö": "a_o",
+		"___": "", "Ä--Ö": "a_o", "az AZ 09": "az_az_09",
 	} {
 		if got := slugify(in); got != want {
 			t.Errorf("slugify(%q) = %q, want %q", in, got, want)

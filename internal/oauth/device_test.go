@@ -416,3 +416,26 @@ func mustDocument(t *testing.T, h *harness, name string) []byte {
 	}
 	return compact.Bytes()
 }
+
+// RFC 8628 section 6.1: the user code is only as strong as its letters are uniform. Each
+// letter must appear with the same frequency; a modulo bias, or letters that never
+// appear, would make codes easier to guess. With 800 000 letters the frequency of each
+// lies within 0.0025 of 1/20 with near certainty (more than seven standard deviations).
+func TestUserCodeLettersAreUniform(t *testing.T) {
+	const codes = 100_000
+	counts := map[byte]int{}
+	for range codes {
+		c := newUserCode()
+		for i := range len(c) {
+			counts[c[i]]++
+		}
+	}
+	total := float64(codes * userCodeLen)
+	want := 1 / float64(len(userCodeAlphabet))
+	for i := range len(userCodeAlphabet) {
+		letter := userCodeAlphabet[i]
+		if got := float64(counts[letter]) / total; got < want-0.0025 || got > want+0.0025 {
+			t.Errorf("letter %c: frequency %.5f, want %.3f", letter, got, want)
+		}
+	}
+}

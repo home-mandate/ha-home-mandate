@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"net/netip"
+	"strconv"
 	"strings"
 	"testing"
 	"testing/iotest"
@@ -321,5 +322,46 @@ func TestConfiguredProxyAddress(t *testing.T) {
 		if r := h.do(http.MethodGet, "/api/session", nil, from(addr)); r.code != http.StatusForbidden {
 			t.Errorf("no proxy configured, %s = %d", addr, r.code)
 		}
+	}
+}
+
+// A full window answers how long until it ends, rounded up to whole seconds and counted
+// from its start; room has none left once n requests were counted.
+func TestLimitsWaitUntilTheWindowEnds(t *testing.T) {
+	c := &clock{t: testStart}
+	l := newLimits(c.Now)
+	for i := range 3 {
+		if !l.room("k", 3, time.Minute) {
+			t.Fatalf("no room after %d requests", i)
+		}
+		if ok, _ := l.allow("k", 3, time.Minute); !ok {
+			t.Fatalf("request %d refused", i+1)
+		}
+	}
+	if l.room("k", 3, time.Minute) {
+		t.Error("room in a full window")
+	}
+	c.Add(20*time.Second + 500*time.Millisecond)
+	if ok, wait := l.allow("k", 3, time.Minute); ok || wait != 40 {
+		t.Errorf("allow in a full window = %v, wait %d s, want 40", ok, wait)
+	}
+}
+
+// The windows are swept only once there are more than 10000, and then only those older
+// than an hour: one exactly an hour old stays.
+func TestLimitsForgetOldWindowsOnlyWhenMany(t *testing.T) {
+	c := &clock{t: testStart}
+	l := newLimits(c.Now)
+	for i := range 10000 {
+		l.windows[strconv.Itoa(i)] = &window{start: testStart.Add(-2 * time.Hour), count: 1}
+	}
+	l.allow("new", 1, time.Minute)
+	if n := len(l.windows); n != 10001 {
+		t.Fatalf("%d windows after 10000 and a new one, want 10001 (no sweep yet)", n)
+	}
+	l.windows["hour-old"] = &window{start: testStart.Add(-time.Hour), count: 1}
+	l.allow("newer", 1, time.Minute)
+	if _, kept := l.windows["hour-old"]; len(l.windows) != 3 || !kept {
+		t.Errorf("%d windows after the sweep, hour-old kept %v; want new, newer and hour-old", len(l.windows), kept)
 	}
 }
