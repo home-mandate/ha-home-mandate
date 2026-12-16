@@ -5,18 +5,26 @@
 package e2e
 
 import (
+	"encoding/json"
+	"net/http"
 	"os"
 	"strings"
 	"testing"
 	"time"
 )
 
+// updateCritical are the devices the household marks critical before the update.
+var updateCritical = []string{"lock.kitchen_door", "light.ceiling_lights"}
+
 // An update with existing data (RELEASING.md "How a version is tested", make e2e-update):
 // the gateway of E2E_IMAGE, the previous version, pairs an agent, stores its mandate and logs
-// a read; then the gateway of E2E_UPDATE_IMAGE starts on the same data directory. Agents,
-// mandates, the agent's token and the audit log stay, the log stays valid, every stored
-// mandate still parses, and the agent reads again. Without E2E_UPDATE_IMAGE the test is
-// skipped: it replaces the gateway, so it runs on its own.
+// a read, and holds state that matters: an explicit approver list, devices marked critical
+// and an approval request still open when it stops. Then the gateway of E2E_UPDATE_IMAGE
+// starts on the same data directory. Agents, mandates, the agent's token and the audit log
+// stay, the log stays valid, every stored mandate still parses, and the agent reads again;
+// the approvers and critical marks stay as they were, and the open request ends as
+// interrupted without anything being executed (SPEC-v0 section 11.1 item 9). Without
+// E2E_UPDATE_IMAGE the test is skipped: it replaces the gateway, so it runs on its own.
 func TestUpdateKeepsAgentsMandatesAndLog(t *testing.T) {
 	next := os.Getenv("E2E_UPDATE_IMAGE")
 	if next == "" {
@@ -28,10 +36,24 @@ func TestUpdateKeepsAgentsMandatesAndLog(t *testing.T) {
 	if _, errText := call(t, s, "get_state", map[string]any{"entity_id": "light.kitchen_lights"}); errText != "" {
 		t.Fatalf("get_state before the update: %s", errText)
 	}
+	notes := watchNotifications(t)
+	approvers := setUpApprovers(t)
+	ui := uiLogin(t, adminApprover)
+	for _, id := range updateCritical {
+		ui.ok(http.MethodPut, "api/devices/critical", map[string]any{"entity_id": id, "critical": true}, nil)
+	}
+	checkCritical(t, "before the update")
+	openToken := newAgent(t, "Update open", openAskRule)
+	open := session(t, openToken)
+	ready(t, open)
+	lightBefore := haState(t, restartLight)
+
 	agents := cli(t, "", "agent", "list")
 	mandates := cli(t, "", "mandate", "list")
 	logBefore := strings.TrimRight(auditLog(t), "\n")
 	t.Logf("from %s", strings.TrimSpace(cli(t, "", "--version")))
+	// Last before the update, so that it is still open when the previous version stops.
+	ref, _ := pendingRequest(t, open, notes, restartLight, toggle(lightBefore))
 
 	if _, err := run("rm", "-f", env.hm); err != nil {
 		t.Fatal(err)
@@ -40,6 +62,11 @@ func TestUpdateKeepsAgentsMandatesAndLog(t *testing.T) {
 		t.Fatalf("the new version does not start on the data of the previous one: %v", err)
 	}
 	t.Logf("to %s", strings.TrimSpace(cli(t, "", "--version")))
+	checkOpenRequestEnded(t, notes, openToken, ref, lightBefore)
+	if got := cli(t, "", "approver", "list"); got != approvers {
+		t.Errorf("approvers after the update:\n%s\nwant\n%s", got, approvers)
+	}
+	checkCritical(t, "after the update")
 
 	if got := cli(t, "", "agent", "list"); got != agents {
 		t.Errorf("agents after the update:\n%s\nwant\n%s", got, agents)
@@ -67,6 +94,86 @@ func TestUpdateKeepsAgentsMandatesAndLog(t *testing.T) {
 	}
 	checkVersionMove(t, logBefore, logAfter)
 	checkDowngrade(t, os.Getenv("E2E_IMAGE"), next)
+}
+
+// setUpApprovers sets the approver list explicitly, with both forms the command line has
+// (all devices critical, and a device without critical actions and a language), and
+// returns it as listed.
+func setUpApprovers(t *testing.T) string {
+	t.Helper()
+	cli(t, "", "approver", "add", env.users[adminApprover].id, approverDevice)
+	cli(t, "", "approver", "add", env.users[adminOther].id, approverDevice+":no-critical", "de")
+	list := cli(t, "", "approver", "list")
+	for _, user := range []string{adminApprover, adminOther} {
+		if !strings.Contains(list, env.users[user].id) {
+			t.Fatalf("approver %s not listed:\n%s", user, list)
+		}
+	}
+	return list
+}
+
+// openAskRule makes every action on restartLight need a confirmation, with an approval
+// timeout well beyond the update, so that the request is still open when the previous
+// version stops.
+func openAskRule(d map[string]any) {
+	askRule(restartLight)(d)
+	d["approval"].(map[string]any)["timeout"] = "PT2M"
+}
+
+// checkCritical fails unless every device of updateCritical is known and marked critical
+// in the UI.
+func checkCritical(t *testing.T, when string) {
+	t.Helper()
+	ui := uiLogin(t, adminApprover)
+	eventually(t, "the critical marks "+when, time.Minute, func() bool {
+		var catalog struct {
+			Devices []struct {
+				EntityID string `json:"entity_id"`
+				Critical bool   `json:"critical"`
+			} `json:"devices"`
+		}
+		status, body := ui.do(http.MethodGet, "api/devices", nil)
+		if status != http.StatusOK || json.Unmarshal(body, &catalog) != nil {
+			return false
+		}
+		marked := map[string]bool{}
+		for _, d := range catalog.Devices {
+			marked[d.EntityID] = d.Critical
+		}
+		for _, id := range updateCritical {
+			if !marked[id] {
+				return false
+			}
+		}
+		return true
+	})
+}
+
+// checkOpenRequestEnded: the request that was open when the previous version stopped ends
+// at the start of the new one as cancelled/interrupted. The approver's notification is
+// replaced by one without buttons, approval_status says so, the audit log records it, and
+// the light was not switched.
+func checkOpenRequestEnded(t *testing.T, notes <-chan notification, token, ref, lightBefore string) {
+	t.Helper()
+	if n := nextTitled(t, notes, "Approval request ended"); len(n.Actions) != 0 {
+		t.Errorf("the replacement has buttons: %v", n.Actions)
+	}
+	s := session(t, token)
+	ready(t, s)
+	if _, errText := call(t, s, "approval_status", map[string]any{"approval_id": ref}); errText != "denied: approval_interrupted" {
+		t.Errorf("approval_status after the update = %q", errText)
+	}
+	time.Sleep(2 * time.Second)
+	if state := haState(t, restartLight); state != lightBefore {
+		t.Errorf("%s changed from %q to %q", restartLight, lightBefore, state)
+	}
+	log := auditLog(t)
+	if !hasLine(log, `"entity_id":"`+restartLight+`"`, `"outcome":"cancelled"`, `"cause":"interrupted"`) {
+		t.Error("no cancelled/interrupted entry in the audit log")
+	}
+	if hasLine(log, `"entity_id":"`+restartLight+`"`, `"status":"executed"`) {
+		t.Error("the open request was executed")
+	}
 }
 
 // checkVersionMove: a log of audit/v0 moves on in audit/v1 (SPEC-v0 section 14). The
