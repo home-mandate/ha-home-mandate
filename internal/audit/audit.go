@@ -140,9 +140,9 @@ type Entry struct {
 	// entry ends. It is not part of the entry: it only tells the OnCommit hook which open
 	// request in the UI the entry closes.
 	ApprovalID string
-	// Also, if set, runs in the transaction that writes the entry, before the action of
-	// WithEntry: both commit or neither (the approval journal ends a request together with
-	// the entry that records its end). It is not part of the entry.
+	// Also, if set, runs in the transaction that writes the entry: both commit or neither
+	// (the approval journal ends a request together with the entry that records its end).
+	// It is not part of the entry.
 	Also func(ctx context.Context, tx *sql.Tx) error
 }
 
@@ -459,9 +459,8 @@ func (l *Log) clock() time.Time {
 	return l.now()
 }
 
-// OnCommit sets a function that is called after an entry written by Append or WithEntry
-// was committed (not for AppendTx, whose transaction belongs to the caller). It must not
-// block.
+// OnCommit sets a function that is called after an entry written by Append was
+// committed (not for AppendTx, whose transaction belongs to the caller). It must not block.
 func (l *Log) OnCommit(fn func(seq int64, e Entry)) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
@@ -491,30 +490,22 @@ func (l *Log) Append(ctx context.Context, e Entry) (int64, error) {
 	return seq, err
 }
 
-// ActionError wraps the error of the action passed to WithEntry.
-type ActionError struct{ Err error }
+// errRecordable rolls the transaction of Recordable back.
+var errRecordable = errors.New("audit: recordable")
 
-func (e *ActionError) Error() string { return "audit: action failed: " + e.Err.Error() }
-func (e *ActionError) Unwrap() error { return e.Err }
-
-// WithEntry appends e and runs action in one transaction, so that nothing is executed
-// without its entry: if the entry cannot be written, action does not run; if action
-// fails, the entry is rolled back and the error is returned as *ActionError. The write
-// lock is held while action runs.
-func (l *Log) WithEntry(ctx context.Context, e Entry, action func() error) error {
-	var seq int64
+// Recordable returns nil if e could be written now: it appends e, with its Also, in a
+// transaction that it always rolls back. Whoever is about to do something that has to be
+// recorded asks before. Nothing slow may run in a transaction instead: it holds the write
+// lock, which everything else in the database waits for, the emergency stop included.
+func (l *Log) Recordable(ctx context.Context, e Entry) error {
 	err := l.inTx(ctx, func(tx *sql.Tx) error {
-		var err error
-		if seq, err = l.AppendTx(ctx, tx, e); err != nil {
+		if _, err := l.AppendTx(ctx, tx, e); err != nil {
 			return err
 		}
-		if err := action(); err != nil {
-			return &ActionError{Err: err}
-		}
-		return nil
+		return errRecordable
 	})
-	if err == nil {
-		l.committed(seq, e)
+	if errors.Is(err, errRecordable) {
+		return nil
 	}
 	return err
 }

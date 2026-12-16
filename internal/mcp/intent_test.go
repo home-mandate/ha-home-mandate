@@ -100,11 +100,11 @@ func (f *flakyAuditor) Append(ctx context.Context, e audit.Entry) (int64, error)
 	return f.log.Append(ctx, e)
 }
 
-func (f *flakyAuditor) WithEntry(ctx context.Context, e audit.Entry, action func() error) error {
+func (f *flakyAuditor) Recordable(ctx context.Context, e audit.Entry) error {
 	if f.down.Load() {
 		return errors.New("audit: insert: disk full")
 	}
-	return f.log.WithEntry(ctx, e, action)
+	return f.log.Recordable(ctx, e)
 }
 
 // A denial the log could not record is kept and written before the next entry once the
