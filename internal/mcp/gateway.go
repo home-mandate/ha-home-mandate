@@ -279,7 +279,9 @@ func New(cfg Config) *Gateway {
 	addTool(g.server, &sdk.Tool{Name: "perform_action",
 		Description: "Performs an action on one device, e.g. turn_on or unlock. Some actions need a human to confirm; " +
 			"give a short reason for them. The call waits a while for the answer; if nobody has answered by then, the result " +
-			"has status \"pending\": the action is NOT executed yet, and approval_status with the approval_id tells the outcome."}, g.performAction)
+			"has status \"pending\": the action is NOT executed yet, and approval_status with the approval_id tells the outcome. " +
+			"The error outcome_unknown means the action may have been carried out: check with get_state before repeating it, " +
+			"or repeat it with the same idempotency_key."}, g.performAction)
 	addTool(g.server, &sdk.Tool{Name: "approval_status",
 		Description: "Returns the outcome of an action that waits for a human's approval, by the approval_id perform_action " +
 			"gave: executed, refused (an error with the reason) or still pending. Waits a while for the outcome itself."}, g.approvalStatus)
@@ -771,13 +773,13 @@ func (g *Gateway) execute(ctx context.Context, a agent.Agent, d pdp.Decision, ca
 	}
 	start := g.cfg.Now()
 	if err := g.callService(ctx, call, expires); err != nil {
-		code := "ha_error"
-		if errors.Is(err, ha.ErrDisconnected) || errors.Is(err, context.DeadlineExceeded) {
-			code = "ha_unavailable"
-		}
+		code := callFailure(err)
 		g.cfg.Logger.Warn("service call failed", "entity_id", call.EntityID, "service", call.Service, "error", err)
 		took := max(g.cfg.Now().Sub(start).Milliseconds(), 0)
 		_ = g.recordApproval(ctx, a, d, audit.Result{Status: audit.StatusFailed, Error: code, DurationMs: took}, appr)
+		if code == approval.ErrorOutcomeUnknown {
+			return nil, actionOut{}, errors.New(codeFailed + ": " + code)
+		}
 		return nil, actionOut{}, errors.New(codeFailed)
 	}
 	if err := g.recordApproval(ctx, a, d, executed, appr); err != nil {
@@ -786,6 +788,20 @@ func (g *Gateway) execute(ctx context.Context, a agent.Agent, d pdp.Decision, ca
 		g.cfg.Logger.Error("action executed but its audit entry was lost; recorded as outcome_unknown at the next start", "entity_id", call.EntityID, "error", err)
 	}
 	return nil, actionOut{Status: "executed"}, nil
+}
+
+// callFailure is the result error of a call to Home Assistant that failed: outcome_unknown
+// if it went out, or may have, and its answer was lost (Home Assistant may have carried
+// it out, as after a restart during the call); ha_unavailable if it was not sent;
+// ha_error if Home Assistant refused it.
+func callFailure(err error) string {
+	switch {
+	case errors.Is(err, ha.ErrOutcomeUnknown):
+		return approval.ErrorOutcomeUnknown
+	case errors.Is(err, ha.ErrDisconnected), errors.Is(err, context.DeadlineExceeded), errors.Is(err, context.Canceled):
+		return "ha_unavailable"
+	}
+	return "ha_error"
 }
 
 // callService calls Home Assistant for at most CallTimeout, and not beyond expires if set.
