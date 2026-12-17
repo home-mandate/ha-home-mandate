@@ -398,3 +398,28 @@ func TestAStopDuringTheTokenCheckIsTheStop(t *testing.T) {
 		t.Errorf("audit entry = %s", mustJSON(e))
 	}
 }
+
+// tokenCheckWithoutStop checks the token again without looking at the emergency stop,
+// which the interface does not promise.
+type tokenCheckWithoutStop struct {
+	Authenticator
+	agent agent.Agent
+}
+
+func (s tokenCheckWithoutStop) StillAuthorized(context.Context, string, string) (agent.Agent, error) {
+	return s.agent, nil
+}
+
+// The stop is read right before the call on its own, whatever the token check knows of it.
+func TestTheStopIsReadRightBeforeTheCall(t *testing.T) {
+	h := newHarness(t, nil)
+	h.intentsOverride = hookedIntents{h.intents, h.stop}
+	h.url = h.serve(h.log)
+	h.gw.cfg.Agents = tokenCheckWithoutStop{Authenticator: h.agents, agent: h.agent}
+	if errText := within(t, "perform_action", h.turnOn("light.kitchen")); errText != "denied: emergency_stop" {
+		t.Errorf("perform_action = %q", errText)
+	}
+	if n := len(h.ha.recorded()); n != 0 {
+		t.Errorf("%d calls reached Home Assistant", n)
+	}
+}
