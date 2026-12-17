@@ -156,7 +156,7 @@ func TestDeviceChangesWhileTheHumanDecides(t *testing.T) {
 		// needed now; executed.
 		"device becomes less critical": {edit: kitchenLightAsk, device: &criticalKitchenLight, entityID: "light.kitchen", action: "turn_on",
 			during: func(h *harness) { h.changeDevice("light.kitchen", func(d *catalog.Device) { d.Critical = false }) },
-			calls: 1, agent: "executed", journal: "executed", status: "executed", critical: true},
+			calls:  1, agent: "executed", journal: "executed", status: "executed", critical: true},
 		// A registry change is pending: the directory is not current, nothing is executed.
 		"catalog not ready": {entityID: "lock.front_door", action: "unlock",
 			during: func(h *harness) { h.catalog.setReady(false) },
