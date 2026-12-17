@@ -5,6 +5,7 @@ package ha
 import (
 	"context"
 	"errors"
+	"fmt"
 	"maps"
 )
 
@@ -113,7 +114,9 @@ func (c *Client) unsubscribeID(id int64) {
 	_, _ = c.request(ctx, command{Type: "unsubscribe_events", Fields: map[string]any{"subscription": id}})
 }
 
-func (c *Client) resubscribe(ctx context.Context) {
+// resubscribe activates the subscriptions registered before the current connection. It
+// stops at the first one HA does not confirm and returns its error.
+func (c *Client) resubscribe(ctx context.Context) error {
 	c.mu.Lock()
 	var subs []*Subscription
 	for s := range maps.Keys(c.subs) {
@@ -123,9 +126,12 @@ func (c *Client) resubscribe(ctx context.Context) {
 	}
 	c.mu.Unlock()
 	for _, s := range subs {
-		err := c.activate(ctx, s)
-		if err != nil && !errors.Is(err, ErrDisconnected) && ctx.Err() == nil {
-			c.log.Error("home assistant subscription failed", "event_type", s.eventType, "error", err)
+		if err := c.activate(ctx, s); err != nil {
+			if ctx.Err() == nil {
+				c.log.Error("home assistant subscription failed, reconnecting", "event_type", s.eventType, "error", err)
+			}
+			return fmt.Errorf("home assistant: subscribe %s: %w", s.eventType, err)
 		}
 	}
+	return nil
 }

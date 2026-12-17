@@ -117,7 +117,8 @@ type Config struct {
 	// OnConnect, if set, runs in its own goroutine after every successful
 	// authentication, once HA confirmed the event subscriptions again, e.g. to reload
 	// state that may have changed while disconnected. Its context ends with the
-	// connection; it does not run if the connection is lost before.
+	// connection; it does not run if the connection is lost before. If HA does not
+	// confirm a subscription, the connection is closed and Run reconnects.
 	OnConnect func(ctx context.Context)
 	// OnDisconnect, if set, runs after a connection was lost, before reconnecting. It
 	// must return quickly.
@@ -355,18 +356,31 @@ func (c *Client) session(ctx context.Context) (connectedFor time.Duration, err e
 
 	var wg sync.WaitGroup
 	readErr := make(chan error, 1)
+	subErr := make(chan error, 1)
 	wg.Go(func() { readErr <- c.readLoop(sctx, conn) })
 	wg.Go(func() { c.pingLoop(sctx, conn) })
 	wg.Go(func() {
 		// Events flow before OnConnect reloads anything: a change after its read is then
 		// delivered as an event, none falls between the read and the subscriptions.
-		c.resubscribe(sctx)
+		if err := c.resubscribe(sctx); err != nil {
+			// Without the events the client would silently stop following HA: end the
+			// connection, Run reconnects with backoff.
+			if sctx.Err() == nil {
+				subErr <- err
+				_ = conn.CloseNow()
+			}
+			return
+		}
 		if c.cfg.OnConnect != nil && sctx.Err() == nil {
 			c.cfg.OnConnect(sctx)
 		}
 	})
 
 	err = <-readErr
+	select {
+	case err = <-subErr: // the cause, not the closed connection it led to
+	default:
+	}
 	cancel()
 	_ = conn.CloseNow()
 	c.disconnected()
