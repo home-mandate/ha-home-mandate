@@ -465,17 +465,14 @@ func (c *Catalog) HandleEvent(e ha.Event) {
 		// NewState is null for a removed entity and never missing.
 		NewState json.RawMessage `json:"new_state"`
 	}
-	err := json.Unmarshal(e.Data, &data)
-	if err == nil && data.NewState == nil {
-		// Without new_state the change is unknown: the snapshot may be stale until a refresh.
-		c.log.Warn("ignored state_changed event without new_state, refreshing")
+	var newState *ha.State
+	if json.Unmarshal(e.Data, &data) != nil || data.NewState == nil ||
+		json.Unmarshal(data.NewState, &newState) != nil || newState != nil && newState.EntityID != data.EntityID {
+		// A malformed event, one without new_state included, may stand for a change: it is
+		// unknown, so the snapshot may be stale until a refresh.
+		c.log.Warn("ignored malformed state_changed event, refreshing")
 		c.Invalidate()
 		c.RequestRefresh()
-		return
-	}
-	var newState *ha.State
-	if err != nil || json.Unmarshal(data.NewState, &newState) != nil || newState != nil && newState.EntityID != data.EntityID {
-		c.log.Warn("ignored malformed state_changed event")
 		return
 	}
 	ch := stateChange{entityID: data.EntityID, state: newState}

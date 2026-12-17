@@ -420,6 +420,53 @@ func TestAStateEventWithoutNewStateInvalidatesTheCatalog(t *testing.T) {
 	}
 }
 
+// A state_changed event that does not decode, even if its new_state does, or whose
+// new_state is for another entity, is
+// as malformed as one without new_state and may stand for a change the catalog missed: it
+// is dropped, and the catalog is not ready until a refresh it requests has read Home
+// Assistant again.
+func TestAMalformedStateEventInvalidatesTheCatalog(t *testing.T) {
+	for name, data := range map[string]string{
+		"unparseable":         `{`,
+		"not an object":       `[]`,
+		"entity_id no string": `{"entity_id":7,"new_state":null}`,
+		"decodable new_state": `{"entity_id":7,"new_state":{"entity_id":"","state":"on"}}`,
+		"new_state no object": `{"entity_id":"light.kitchen","new_state":"on"}`,
+		"state no string":     `{"entity_id":"light.kitchen","new_state":{"entity_id":"light.kitchen","state":5}}`,
+		"other entity":        `{"entity_id":"light.kitchen","new_state":{"entity_id":"light.hallway","state":"on"}}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			src := house()
+			c := loaded(t, src)
+			if !c.Ready() {
+				t.Fatal("not ready after loading")
+			}
+			c.HandleEvent(ha.Event{EventType: ha.EventStateChanged, Data: json.RawMessage(data)})
+			if d, ok := c.Lookup("light.kitchen"); !ok || d.State != "off" {
+				t.Errorf("light.kitchen = %+v, %v; want it unchanged", d, ok)
+			}
+			if _, ok := c.Lookup("light.hallway"); ok {
+				t.Error("the event for another entity was applied")
+			}
+			if _, ok := c.Lookup(""); ok {
+				t.Error("the new_state of an event that does not decode was applied")
+			}
+			if c.Ready() {
+				t.Error("ready after a malformed state event")
+			}
+			if len(c.refresh) != 1 {
+				t.Error("no refresh requested")
+			}
+			if err := c.Refresh(context.Background()); err != nil || !c.Ready() {
+				t.Fatalf("after the refresh: err %v, ready %v", err, c.Ready())
+			}
+			if diff, err := freshSyncDiff(c, src); err != nil || diff != "" {
+				t.Errorf("catalog differs from a fresh sync: diff %q, err %v", diff, err)
+			}
+		})
+	}
+}
+
 // new_state null removes the entity; the catalog stays ready.
 func TestAStateEventWithNullNewStateRemovesTheEntity(t *testing.T) {
 	src := house()
@@ -431,26 +478,6 @@ func TestAStateEventWithNullNewStateRemovesTheEntity(t *testing.T) {
 	src.states = withoutState(src.states, "light.kitchen")
 	if diff, err := freshSyncDiff(c, src); err != nil || diff != "" {
 		t.Errorf("catalog differs from a fresh sync: diff %q, err %v", diff, err)
-	}
-}
-
-// An event that does not decode is dropped even if its new_state does: the catalog
-// stays ready and unchanged.
-func TestAStateEventThatDoesNotDecodeChangesNothing(t *testing.T) {
-	src := house()
-	c := loaded(t, src)
-	for _, data := range []string{
-		`{"entity_id":7,"new_state":{"entity_id":"","state":"on"}}`,
-		`{"entity_id":"light.kitchen","new_state":{"entity_id":"light.kitchen","state":5}}`,
-		`[]`,
-	} {
-		c.HandleEvent(ha.Event{EventType: ha.EventStateChanged, Data: json.RawMessage(data)})
-		if d, ok := c.Lookup(""); ok || !c.Ready() || len(c.refresh) != 0 {
-			t.Errorf("%s: device %+v, %v, ready %v, refresh requested %v", data, d, ok, c.Ready(), len(c.refresh) != 0)
-		}
-		if diff, err := freshSyncDiff(c, src); err != nil || diff != "" {
-			t.Errorf("%s: catalog differs from a fresh sync: diff %q, err %v", data, diff, err)
-		}
 	}
 }
 

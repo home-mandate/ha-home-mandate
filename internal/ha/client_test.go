@@ -902,3 +902,64 @@ func TestOnDisconnectRunsAfterALostConnection(t *testing.T) {
 		t.Fatal("OnDisconnect not called")
 	}
 }
+
+// A subscription HA refuses after a reconnect would leave the client without its events
+// while OnConnect reports a fresh state, so the catalog would stop following HA. The
+// connection therefore ends without OnConnect and is retried; once HA confirms every
+// subscription, OnConnect runs once.
+func TestOnConnectSkipsAConnectionWithARefusedSubscription(t *testing.T) {
+	f := newFakeHA(t)
+	f.set(func(f *fakeHA) { f.refuseEvent = "label_registry_updated" })
+	connected := make(chan []string, 4)
+	var buf lockedBuffer
+	cfg := testConfig(f.url())
+	cfg.Logger = slog.New(slog.NewTextHandler(&buf, nil))
+	cfg.OnConnect = func(context.Context) { connected <- f.subscribedOnLatest() }
+	c, err := New(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, et := range []string{EventStateChanged, "label_registry_updated"} {
+		if _, err := c.SubscribeEvents(context.Background(), et, func(Event) {}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() {
+		_ = c.Run(ctx)
+		close(done)
+	}()
+	defer func() {
+		cancel()
+		<-done
+	}()
+
+	// Refused on every connection: each ends and is retried, OnConnect never runs.
+	f.waitAuthenticated(3)
+	select {
+	case got := <-connected:
+		t.Fatalf("OnConnect ran with a refused subscription (subscribed: %v)", got)
+	default:
+	}
+	log := buf.String()
+	if !strings.Contains(log, "level=ERROR") || !strings.Contains(log, "event_type=label_registry_updated") {
+		t.Errorf("expected an error naming the refused subscription, got %q", log)
+	}
+
+	f.set(func(f *fakeHA) { f.refuseEvent = "" })
+	select {
+	case got := <-connected:
+		want := []string{"label_registry_updated", EventStateChanged}
+		if !slices.Equal(got, want) {
+			t.Errorf("OnConnect ran with subscriptions %v, want %v", got, want)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("OnConnect not called once every subscription was confirmed")
+	}
+	select {
+	case <-connected:
+		t.Fatal("OnConnect ran twice")
+	case <-time.After(100 * time.Millisecond):
+	}
+}
