@@ -17,6 +17,7 @@ import (
 
 	"github.com/home-mandate/ha-home-mandate/internal/agent"
 	"github.com/home-mandate/ha-home-mandate/internal/audit"
+	"github.com/home-mandate/ha-home-mandate/internal/intent"
 	"github.com/home-mandate/ha-home-mandate/internal/mandate"
 	"github.com/home-mandate/ha-home-mandate/internal/removal"
 	"github.com/home-mandate/ha-home-mandate/internal/store"
@@ -160,6 +161,47 @@ func TestRevokeAndRemoveInOneStep(t *testing.T) {
 		t.Errorf("events = %v, want %v", got, want)
 	}
 	e.verify(t)
+}
+
+// Removing an agent deletes the idempotency keys of its direct actions (intent.Store), and
+// only its own; also when the retention removes it.
+func TestRemovingAnAgentDeletesItsKeys(t *testing.T) {
+	for name, remove := range map[string]func(t *testing.T, e env, clientID string) error{
+		"by a human": func(_ *testing.T, e env, clientID string) error {
+			_, err := e.svc.RemoveAgent(context.Background(), clientID, removal.AgentOptions{Revoke: true}, admin)
+			return err
+		},
+		"by the retention": func(t *testing.T, e env, clientID string) error {
+			if err := e.agents.Revoke(context.Background(), clientID, admin); err != nil {
+				return err
+			}
+			e.truncateAll(t)
+			_, err := e.svc.Expire(context.Background())
+			return err
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := newEnv(t)
+			ctx := context.Background()
+			gone, _ := e.agentWithMandate(t, "Kitchen", "kitchen")
+			kept, _ := e.agentWithMandate(t, "Garden", "garden")
+			keys := intent.New(e.st.DB(), nil)
+			for _, clientID := range []string{gone.ClientID, kept.ClientID} {
+				if err := keys.Claim(ctx, clientID, "lights-0001", "light.kitchen", "sha256:1", time.Now()); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := remove(t, e, gone.ClientID); err != nil {
+				t.Fatal(err)
+			}
+			if _, ok, err := keys.Key(ctx, gone.ClientID, "lights-0001", time.Now()); ok || err != nil {
+				t.Errorf("key of the removed agent: %v, %v", ok, err)
+			}
+			if _, ok, err := keys.Key(ctx, kept.ClientID, "lights-0001", time.Now()); !ok || err != nil {
+				t.Errorf("key of the other agent: %v, %v", ok, err)
+			}
+		})
+	}
 }
 
 // Removing an agent does not remove its mandates unless asked.

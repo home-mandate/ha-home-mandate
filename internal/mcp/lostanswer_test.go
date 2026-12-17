@@ -127,8 +127,9 @@ func TestALostAnswerToAConfirmedActionIsRecordedAsFailed(t *testing.T) {
 	}
 }
 
-// An agent that hears "failed" after a lost answer may call again. A direct action is
-// sent again, with or without an idempotency key.
+// An agent that hears "failed" after a lost answer may call again. Without a key a direct
+// action is sent again; with the same key the repeat gets the earlier outcome and is not
+// sent again.
 func TestRepeatingADirectActionAfterALostAnswer(t *testing.T) {
 	for name, key := range map[string]string{"without a key": "", "with the same key": "lights-0001"} {
 		t.Run(name, func(t *testing.T) {
@@ -138,18 +139,24 @@ func TestRepeatingADirectActionAfterALostAnswer(t *testing.T) {
 			if key != "" {
 				args["idempotency_key"] = key
 			}
-			for i := range 2 {
-				if _, errText := h.call(h.session(), "perform_action", args); errText != codeFailed {
-					t.Errorf("call %d = %q", i+1, errText)
-				}
+			if _, errText := h.call(h.session(), "perform_action", args); errText != codeFailed {
+				t.Errorf("call 1 = %q", errText)
 			}
-			// Known gap (0c): today the repeat reaches Home Assistant again, because the
-			// first call was reported as failed. Gap (found in 0b, not planned yet): today
-			// the idempotency key is ignored for a direct action (performAction passes it
-			// only to askHuman); with the key, the repeat should get the earlier outcome
-			// and not be sent again.
-			if calls := h.ha.recorded(); len(calls) != 2 {
-				t.Errorf("Home Assistant calls = %d, want 2 (today's behaviour)", len(calls))
+			_, errText := h.call(h.session(), "perform_action", args)
+			sent := 2
+			if key != "" {
+				// The earlier outcome, as the first call answered it.
+				sent = 1
+				if !strings.HasPrefix(errText, codeFailed+" (earlier result of ") || !strings.Contains(errText, "nothing was sent again") {
+					t.Errorf("call 2 = %q", errText)
+				}
+			} else if errText != codeFailed {
+				t.Errorf("call 2 = %q", errText)
+			}
+			// Known gap (0c): without a key the repeat reaches Home Assistant again, because
+			// the first call was reported as failed.
+			if calls := h.ha.recorded(); len(calls) != sent {
+				t.Errorf("Home Assistant calls = %d, want %d", len(calls), sent)
 			}
 		})
 	}

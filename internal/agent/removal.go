@@ -26,7 +26,9 @@ var (
 // RemoveTx removes a revoked agent from the lists inside tx and records agent.removed
 // with by as actor (a human, or the system for the retention). It reports whether the
 // agent was removed now; removing a removed agent is a no-op. The agent stays revoked,
-// its rows stay until PurgeTx, and its mandates are not touched.
+// its rows stay until PurgeTx, and its mandates are not touched; the idempotency keys of
+// its direct actions (intent.Store), which tie only calls it can no longer make, are
+// deleted.
 func (s *Store) RemoveTx(ctx context.Context, tx *sql.Tx, clientID string, by audit.Actor) (bool, error) {
 	var status, name string
 	var removed bool
@@ -45,6 +47,9 @@ func (s *Store) RemoveTx(ctx context.Context, tx *sql.Tx, clientID string, by au
 	if _, err := tx.ExecContext(ctx, `UPDATE agents SET removed_at = ?, removed_by = ? WHERE client_id = ?`,
 		s.clock().Format(timeFormat), by.ID, clientID); err != nil {
 		return false, fmt.Errorf("agent: remove: %w", err)
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM direct_keys WHERE client_id = ?`, clientID); err != nil {
+		return false, fmt.Errorf("agent: remove idempotency keys: %w", err)
 	}
 	if _, err := s.log.AppendTx(ctx, tx, audit.Entry{Event: audit.EventAgentRemoved, Actor: &by,
 		Agent: &audit.Agent{ClientID: clientID, DisplayName: name}}); err != nil {

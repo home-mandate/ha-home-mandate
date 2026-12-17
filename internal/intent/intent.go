@@ -121,8 +121,14 @@ type row struct {
 // Recover leaves no duplicate (SPEC-v0 sections 9 and 11.1 item 9). It returns how many
 // it recorded, also when it stops at an error. A row whose stored decision cannot be read or is refused by the schema is
 // recorded with a minimal entry from what the row still tells; if even that is refused,
-// the row is deleted and the loss logged, so that it cannot block the start.
+// the row is deleted and the loss logged, so that it cannot block the start. An
+// idempotency key still running (keys.go) is set to failed/outcome_unknown first.
 func (s *Store) Recover(ctx context.Context, log Appender) (int, error) {
+	if n, err := s.recoverKeys(ctx); err != nil {
+		return 0, err
+	} else if n > 0 {
+		s.logger.Warn("idempotency keys of executions ended by the restart set to outcome_unknown", "keys", n)
+	}
 	rows, err := s.unended(ctx)
 	if err != nil {
 		return 0, err
