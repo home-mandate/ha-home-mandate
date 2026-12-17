@@ -329,11 +329,10 @@ func (c *Catalog) Disconnected() {
 }
 
 // Reconnected is called once the subscriptions of a new connection, also the first, are
-// confirmed: a
-// refresh that started before (a retry, or the periodic one) may lack the changes made
-// until then, so it does not make the catalog ready, and a new refresh is requested. It
-// ends Disconnected together with the invalidation, so that no refresh that started
-// before makes the catalog ready in between.
+// confirmed: a refresh that started before (a retry, or the periodic one) may lack the
+// changes made until then, so it does not make the catalog ready, and a new refresh is
+// requested. It ends Disconnected together with the invalidation, so that no refresh that
+// started before makes the catalog ready in between.
 func (c *Catalog) Reconnected() {
 	c.mu.Lock()
 	c.disconnected = false

@@ -893,8 +893,8 @@ type guard struct {
 // if it went out, or may have, and its answer was lost (Home Assistant may have carried
 // it out, as after a restart during the call); ha_unavailable if it was not sent;
 // ha_error if Home Assistant refused it, or the ha client itself before sending it (not
-// on its allowlist, or not encodable: sentBy). A call its agent gave up before it was sent is
-// no failure of Home Assistant: dispatch records it as abandoned (gaveUp).
+// on its allowlist, or not encodable: sentBy). A call its agent gave up before it was
+// sent is no failure of Home Assistant: dispatch records it as abandoned (gaveUp).
 func callFailure(err error) string {
 	switch {
 	case errors.Is(err, ha.ErrOutcomeUnknown):
