@@ -552,11 +552,31 @@ type (
 	}
 )
 
-// readable reports whether the agent may learn that entityID exists: its read is not
-// denied. Neither list names a device it may not read, and every refusal on one is
-// not_found, the answer for a device that does not exist.
-func readable(snap *pdp.Snapshot, entityID string) bool {
-	return effective(snap.Decide(entityID, "read", nil).Result) != evaluator.Deny
+// target is the entity of a request as the catalog had it when the request came in. It
+// is looked up once (lookUp), and the decision and the checks of the request all use that
+// state, so that they cannot mix two states of a device that changes meanwhile (B3).
+type target struct {
+	entityID string
+	dev      catalog.Device
+	known    bool // the catalog has the entity
+}
+
+// lookUp looks entityID up in the catalog, once per request.
+func (g *Gateway) lookUp(entityID string) target {
+	dev, known := g.cfg.Catalog.Lookup(entityID)
+	return target{entityID: entityID, dev: dev, known: known}
+}
+
+// decide evaluates action on t with the agent's mandates in snap.
+func (t target) decide(snap *pdp.Snapshot, action string, parameters map[string]evaluator.Value) pdp.Decision {
+	return snap.DecideDevice(t.entityID, t.dev, t.known, action, parameters)
+}
+
+// readable reports whether the agent may learn that t exists: its read is not denied.
+// Neither list names a device it may not read, and every refusal on one is not_found,
+// the answer for a device that does not exist.
+func readable(snap *pdp.Snapshot, t target) bool {
+	return effective(t.decide(snap, "read", nil).Result) != evaluator.Deny
 }
 
 // effective is the decision the PEP enforces: allow for a deny that a mandate in audit
@@ -611,7 +631,7 @@ func (g *Gateway) getState(ctx context.Context, req *sdk.CallToolRequest, in ent
 	if !entityIDPattern.MatchString(in.EntityID) || utf8.RuneCountInString(in.Reason) > maxReasonRunes {
 		return nil, stateOut{}, errors.New(codeInvalidParams)
 	}
-	d, err := g.enforce(ctx, a, in.EntityID, "read", nil, nil)
+	d, err := g.enforce(ctx, a, g.lookUp(in.EntityID), "read", nil, nil)
 	if errors.Is(err, errAsk) {
 		res, out, err := g.askHuman(ctx, a, tokenOf(req), d, readCall(in.EntityID), in.Reason, "")
 		return res, stateOf(out), err
@@ -663,13 +683,14 @@ func (g *Gateway) performAction(ctx context.Context, req *sdk.CallToolRequest, i
 	in.Params = params
 	var parameters map[string]evaluator.Value
 	var paramErr error
-	// Looked up once: the category of the parameters and the features that are checked
-	// belong to the same state of the directory.
-	dev, known := g.cfg.Catalog.Lookup(in.EntityID)
+	// Looked up once: the category of the parameters, the decision and the features that
+	// are checked belong to the same state of the directory.
+	t := g.lookUp(in.EntityID)
+	dev, known := t.dev, t.known
 	if known {
 		parameters, paramErr = requestParameters(dev.Category, in.Action, in.Params, unit)
 	}
-	d, err := g.enforce(ctx, a, in.EntityID, in.Action, parameters, paramErr)
+	d, err := g.enforce(ctx, a, t, in.Action, parameters, paramErr)
 	ask := errors.Is(err, errAsk)
 	if err != nil && !ask {
 		return nil, actionOut{}, err
@@ -820,7 +841,8 @@ func (g *Gateway) callService(ctx context.Context, call ha.ServiceCall, expires 
 // every refusal. It returns the decision only if the action is allowed. paramErr, the
 // result of checking the parameters, refuses the request before the decision. An agent
 // that may not read the entity gets not_found for every refusal, as for a missing entity.
-func (g *Gateway) enforce(ctx context.Context, a agent.Agent, entityID, action string, parameters map[string]evaluator.Value, paramErr error) (pdp.Decision, error) {
+func (g *Gateway) enforce(ctx context.Context, a agent.Agent, t target, action string, parameters map[string]evaluator.Value, paramErr error) (pdp.Decision, error) {
+	entityID := t.entityID
 	if g.stopped(ctx) {
 		d := pdp.Decision{Time: g.cfg.Now(), Resource: evaluator.Resource{EntityID: entityID}, Action: action}
 		_ = g.record(ctx, a, d, false, audit.Result{Status: audit.StatusDenied, DeniedBy: audit.DeniedByEmergencyStop})
@@ -840,7 +862,7 @@ func (g *Gateway) enforce(ctx context.Context, a agent.Agent, entityID, action s
 	if err != nil {
 		g.cfg.Logger.Error("loading the mandate failed", "error", err)
 	}
-	d := snap.Decide(entityID, action, parameters)
+	d := t.decide(snap, action, parameters)
 	if d.TimeZone == "" && err == nil {
 		_ = g.record(ctx, a, d, false, audit.Result{Status: audit.StatusFailed, Error: "timezone_unknown"})
 		return pdp.Decision{}, errors.New(codeUnavailable)
@@ -856,7 +878,7 @@ func (g *Gateway) enforce(ctx context.Context, a agent.Agent, entityID, action s
 		return pdp.Decision{}, errors.New(codeDenied + ": revoked: a human has to store a new mandate")
 	}
 	if paramErr != nil {
-		return pdp.Decision{}, g.refuseParameters(ctx, a, snap, d, paramErr)
+		return pdp.Decision{}, g.refuseParameters(ctx, a, snap, t, d, paramErr)
 	}
 	decision := effective(d.Result)
 	if decision == evaluator.Allow {
@@ -864,7 +886,7 @@ func (g *Gateway) enforce(ctx context.Context, a agent.Agent, entityID, action s
 	}
 	known := decision != evaluator.Deny
 	if action != "read" {
-		known = readable(snap, entityID)
+		known = readable(snap, t)
 	}
 	if decision == evaluator.Ask { // also a deny that requires a confirmation
 		if known && g.cfg.Approvals != nil {
@@ -894,7 +916,7 @@ func (g *Gateway) enforce(ctx context.Context, a agent.Agent, entityID, action s
 // while a temperature cannot be checked because the household's unit is not known yet.
 // The entry has no evaluation, as none took place. An agent that may not read the
 // entity gets not_found, as for a missing entity.
-func (g *Gateway) refuseParameters(ctx context.Context, a agent.Agent, snap *pdp.Snapshot, d pdp.Decision, paramErr error) error {
+func (g *Gateway) refuseParameters(ctx context.Context, a agent.Agent, snap *pdp.Snapshot, t target, d pdp.Decision, paramErr error) error {
 	code, cause := codeInvalidParams, codeInvalidParams
 	switch {
 	case errors.Is(paramErr, errTemperatureUnitUnknown):
@@ -907,7 +929,7 @@ func (g *Gateway) refuseParameters(ctx context.Context, a agent.Agent, snap *pdp
 	d.Parameters = nil
 	_ = g.record(ctx, a, d, false, audit.Result{Status: audit.StatusFailed, Error: cause})
 	switch {
-	case !readable(snap, d.Resource.EntityID):
+	case !readable(snap, t):
 		return errors.New(codeNotFound)
 	case code == codeInvalidParams:
 		return paramErr // names the parameter, nothing internal
