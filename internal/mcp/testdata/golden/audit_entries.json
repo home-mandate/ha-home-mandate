@@ -1,0 +1,2365 @@
+{
+  "cancelled/emergency_stop": {
+    "agent_got": {
+      "error": "denied: emergency_stop"
+    },
+    "entries": [
+      {
+        "agent": {
+          "client_id": "<client_id of Voice assistant>",
+          "display_name": "Voice assistant"
+        },
+        "approval": {
+          "at": "0000-00-00T00:00:00.000Z",
+          "cause": "emergency_stop",
+          "outcome": "cancelled"
+        },
+        "evaluation": {
+          "approval_timeout": "PT2M",
+          "decision": "ask",
+          "reason": "rule",
+          "rule_id": "r-locks"
+        },
+        "event": "decision",
+        "id": "<id>",
+        "mandate": {
+          "digest": "<digest>",
+          "id": "m-voice-assistant"
+        },
+        "prev": "<digest>",
+        "principal": "household:hm-0123456789ab",
+        "recorded_at": "0000-00-00T00:00:00.000Z",
+        "request": {
+          "action": "unlock",
+          "resource": {
+            "areas": [
+              "hallway",
+              "floor:ground"
+            ],
+            "category": "lock",
+            "entity_id": "lock.front_door"
+          },
+          "time": "0000-00-00T00:00:00.000Z",
+          "timezone": "Europe/Berlin"
+        },
+        "result": {
+          "denied_by": "emergency_stop",
+          "status": "denied"
+        },
+        "seq": "<seq>",
+        "type": "https://home-mandate.org/audit/v1"
+      }
+    ]
+  },
+  "cancelled/revoked_agent": {
+    "agent_got": {
+      "error": "denied: unauthorized"
+    },
+    "entries": [
+      {
+        "agent": {
+          "client_id": "<client_id of Voice assistant>",
+          "display_name": "Voice assistant"
+        },
+        "approval": {
+          "at": "0000-00-00T00:00:00.000Z",
+          "cause": "revoked",
+          "outcome": "cancelled"
+        },
+        "evaluation": {
+          "approval_timeout": "PT2M",
+          "decision": "ask",
+          "reason": "rule",
+          "rule_id": "r-locks"
+        },
+        "event": "decision",
+        "id": "<id>",
+        "mandate": {
+          "digest": "<digest>",
+          "id": "m-voice-assistant"
+        },
+        "prev": "<digest>",
+        "principal": "household:hm-0123456789ab",
+        "recorded_at": "0000-00-00T00:00:00.000Z",
+        "request": {
+          "action": "unlock",
+          "resource": {
+            "areas": [
+              "hallway",
+              "floor:ground"
+            ],
+            "category": "lock",
+            "entity_id": "lock.front_door"
+          },
+          "time": "0000-00-00T00:00:00.000Z",
+          "timezone": "Europe/Berlin"
+        },
+        "result": {
+          "denied_by": "authentication",
+          "status": "denied"
+        },
+        "seq": "<seq>",
+        "type": "https://home-mandate.org/audit/v1"
+      }
+    ]
+  },
+  "cancelled/revoked_mandate": {
+    "agent_got": {
+      "error": "denied: revoked"
+    },
+    "entries": [
+      {
+        "actor": {
+          "id": "user-1",
+          "kind": "user"
+        },
+        "event": "mandate.revoked",
+        "id": "<id>",
+        "mandate": {
+          "digest": "<digest>",
+          "id": "m-voice-assistant"
+        },
+        "prev": "<digest>",
+        "principal": "household:hm-0123456789ab",
+        "recorded_at": "0000-00-00T00:00:00.000Z",
+        "seq": "<seq>",
+        "type": "https://home-mandate.org/audit/v1"
+      },
+      {
+        "agent": {
+          "client_id": "<client_id of Voice assistant>",
+          "display_name": "Voice assistant"
+        },
+        "approval": {
+          "at": "0000-00-00T00:00:00.000Z",
+          "cause": "revoked",
+          "outcome": "cancelled"
+        },
+        "evaluation": {
+          "approval_timeout": "PT2M",
+          "decision": "ask",
+          "reason": "rule",
+          "rule_id": "r-locks"
+        },
+        "event": "decision",
+        "id": "<id>",
+        "mandate": {
+          "digest": "<digest>",
+          "id": "m-voice-assistant"
+        },
+        "prev": "<digest>",
+        "principal": "household:hm-0123456789ab",
+        "recorded_at": "0000-00-00T00:00:00.000Z",
+        "request": {
+          "action": "unlock",
+          "resource": {
+            "areas": [
+              "hallway",
+              "floor:ground"
+            ],
+            "category": "lock",
+            "entity_id": "lock.front_door"
+          },
+          "time": "0000-00-00T00:00:00.000Z",
+          "timezone": "Europe/Berlin"
+        },
+        "result": {
+          "denied_by": "mandate",
+          "status": "denied"
+        },
+        "seq": "<seq>",
+        "type": "https://home-mandate.org/audit/v1"
+      }
+    ]
+  },
+  "cancelled/withdrawn": {
+    "agent_got": [
+      {
+        "result": {
+          "approval_id": "apr_<ref>",
+          "next": "approval_status",
+          "open_until": "0000-00-00T00:00:00Z",
+          "phase": "waiting",
+          "poll_again": true,
+          "status": "pending"
+        }
+      },
+      {
+        "result": {
+          "approval_id": "apr_<ref>",
+          "status": "withdrawn"
+        }
+      }
+    ],
+    "entries": [
+      {
+        "agent": {
+          "client_id": "<client_id of Voice assistant>",
+          "display_name": "Voice assistant"
+        },
+        "approval": {
+          "at": "0000-00-00T00:00:00.000Z",
+          "cause": "withdrawn",
+          "outcome": "cancelled"
+        },
+        "evaluation": {
+          "approval_timeout": "PT2M",
+          "decision": "ask",
+          "reason": "rule",
+          "rule_id": "r-locks"
+        },
+        "event": "decision",
+        "id": "<id>",
+        "mandate": {
+          "digest": "<digest>",
+          "id": "m-voice-assistant"
+        },
+        "prev": "<digest>",
+        "principal": "household:hm-0123456789ab",
+        "recorded_at": "0000-00-00T00:00:00.000Z",
+        "request": {
+          "action": "unlock",
+          "resource": {
+            "areas": [
+              "hallway",
+              "floor:ground"
+            ],
+            "category": "lock",
+            "entity_id": "lock.front_door"
+          },
+          "time": "0000-00-00T00:00:00.000Z",
+          "timezone": "Europe/Berlin"
+        },
+        "result": {
+          "denied_by": "approval",
+          "status": "denied"
+        },
+        "seq": "<seq>",
+        "type": "https://home-mandate.org/audit/v1"
+      }
+    ]
+  },
+  "denied/approval/cooldown_after_rejection": {
+    "agent_got": [
+      {
+        "error": "denied: approval_rejected"
+      },
+      {
+        "error": "denied: approval_cooldown: you may ask again for this device at 0000-00-00T00:00:00Z (in 60 s); asking earlier is refused without notifying anyone"
+      }
+    ],
+    "entries": [
+      {
+        "agent": {
+          "client_id": "<client_id of Voice assistant>",
+          "display_name": "Voice assistant"
+        },
+        "approval": {
+          "at": "0000-00-00T00:00:00.000Z",
+          "by": "user-1",
+          "outcome": "rejected",
+          "via": "ui"
+        },
+        "evaluation": {
+          "approval_timeout": "PT2M",
+          "decision": "ask",
+          "reason": "rule",
+          "rule_id": "r-locks"
+        },
+        "event": "decision",
+        "id": "<id>",
+        "mandate": {
+          "digest": "<digest>",
+          "id": "m-voice-assistant"
+        },
+        "prev": "<digest>",
+        "principal": "household:hm-0123456789ab",
+        "recorded_at": "0000-00-00T00:00:00.000Z",
+        "request": {
+          "action": "unlock",
+          "resource": {
+            "areas": [
+              "hallway",
+              "floor:ground"
+            ],
+            "category": "lock",
+            "entity_id": "lock.front_door"
+          },
+          "time": "0000-00-00T00:00:00.000Z",
+          "timezone": "Europe/Berlin"
+        },
+        "result": {
+          "denied_by": "approval",
+          "status": "denied"
+        },
+        "seq": "<seq>",
+        "type": "https://home-mandate.org/audit/v1"
+      },
+      {
+        "agent": {
+          "client_id": "<client_id of Voice assistant>",
+          "display_name": "Voice assistant"
+        },
+        "evaluation": {
+          "approval_timeout": "PT2M",
+          "decision": "ask",
+          "reason": "rule",
+          "rule_id": "r-locks"
+        },
+        "event": "decision",
+        "id": "<id>",
+        "mandate": {
+          "digest": "<digest>",
+          "id": "m-voice-assistant"
+        },
+        "prev": "<digest>",
+        "principal": "household:hm-0123456789ab",
+        "recorded_at": "0000-00-00T00:00:00.000Z",
+        "request": {
+          "action": "unlock",
+          "resource": {
+            "areas": [
+              "hallway",
+              "floor:ground"
+            ],
+            "category": "lock",
+            "entity_id": "lock.front_door"
+          },
+          "time": "0000-00-00T00:00:00.000Z",
+          "timezone": "Europe/Berlin"
+        },
+        "result": {
+          "denied_by": "approval",
+          "error": "approval_cooldown",
+          "status": "denied"
+        },
+        "seq": "<seq>",
+        "type": "https://home-mandate.org/audit/v1"
+      }
+    ]
+  },
+  "denied/approval/critical_demotion_no_approval_service": {
+    "agent_got": {
+      "error": "approval_required: this needs a confirmation, and nobody can be asked"
+    },
+    "entries": [
+      {
+        "agent": {
+          "client_id": "<client_id of Voice assistant>",
+          "display_name": "Voice assistant"
+        },
+        "evaluation": {
+          "approval_timeout": "PT2M",
+          "decision": "ask",
+          "reason": "critical_demotion",
+          "rule_id": "r-lights"
+        },
+        "event": "decision",
+        "id": "<id>",
+        "mandate": {
+          "digest": "<digest>",
+          "id": "m-voice-assistant"
+        },
+        "prev": "<digest>",
+        "principal": "household:hm-0123456789ab",
+        "recorded_at": "0000-00-00T00:00:00.000Z",
+        "request": {
+          "action": "turn_on",
+          "resource": {
+            "areas": [
+              "kitchen",
+              "floor:ground"
+            ],
+            "category": "light",
+            "critical": true,
+            "entity_id": "light.kitchen"
+          },
+          "time": "0000-00-00T00:00:00.000Z",
+          "timezone": "Europe/Berlin"
+        },
+        "result": {
+          "denied_by": "approval",
+          "status": "denied"
+        },
+        "seq": "<seq>",
+        "type": "https://home-mandate.org/audit/v1"
+      }
+    ]
+  },
+  "denied/approval/critical_demotion_rejected": {
+    "agent_got": {
+      "error": "denied: approval_rejected"
+    },
+    "entries": [
+      {
+        "agent": {
+          "client_id": "<client_id of Voice assistant>",
+          "display_name": "Voice assistant"
+        },
+        "approval": {
+          "at": "0000-00-00T00:00:00.000Z",
+          "by": "user-1",
+          "outcome": "rejected",
+          "via": "push"
+        },
+        "evaluation": {
+          "approval_timeout": "PT2M",
+          "decision": "ask",
+          "reason": "critical_demotion",
+          "rule_id": "r-lights"
+        },
+        "event": "decision",
+        "id": "<id>",
+        "mandate": {
+          "digest": "<digest>",
+          "id": "m-voice-assistant"
+        },
+        "prev": "<digest>",
+        "principal": "household:hm-0123456789ab",
+        "recorded_at": "0000-00-00T00:00:00.000Z",
+        "request": {
+          "action": "turn_on",
+          "resource": {
+            "areas": [
+              "kitchen",
+              "floor:ground"
+            ],
+            "category": "light",
+            "critical": true,
+            "entity_id": "light.kitchen"
+          },
+          "time": "0000-00-00T00:00:00.000Z",
+          "timezone": "Europe/Berlin"
+        },
+        "result": {
+          "denied_by": "approval",
+          "status": "denied"
+        },
+        "seq": "<seq>",
+        "type": "https://home-mandate.org/audit/v1"
+      }
+    ]
+  },
+  "denied/approval/expired_confirmation": {
+    "agent_got": {
+      "error": "denied: approval_expired"
+    },
+    "entries": [
+      {
+        "agent": {
+          "client_id": "<client_id of Voice assistant>",
+          "display_name": "Voice assistant"
+        },
+        "approval": {
+          "at": "0000-00-00T00:00:00.000Z",
+          "by": "user-1",
+          "outcome": "approved",
+          "via": "push"
+        },
+        "evaluation": {
+          "approval_timeout": "PT2M",
+          "decision": "ask",
+          "reason": "rule",
+          "rule_id": "r-locks"
+        },
+        "event": "decision",
+        "id": "<id>",
+        "mandate": {
+          "digest": "<digest>",
+          "id": "m-voice-assistant"
+        },
+        "prev": "<digest>",
+        "principal": "household:hm-0123456789ab",
+        "recorded_at": "0000-00-00T00:00:00.000Z",
+        "request": {
+          "action": "unlock",
+          "resource": {
+            "areas": [
+              "hallway",
+              "floor:ground"
+            ],
+            "category": "lock",
+            "entity_id": "lock.front_door"
+          },
+          "time": "0000-00-00T00:00:00.000Z",
+          "timezone": "Europe/Berlin"
+        },
+        "result": {
+          "denied_by": "approval",
+          "status": "denied"
+        },
+        "seq": "<seq>",
+        "type": "https://home-mandate.org/audit/v1"
+      }
+    ]
+  },
+  "denied/approval/invalid_response": {
+    "agent_got": {
+      "error": "denied: approval_invalid"
+    },
+    "entries": [
+      {
+        "agent": {
+          "client_id": "<client_id of Voice assistant>",
+          "display_name": "Voice assistant"
+        },
+        "approval": {
+          "at": "0000-00-00T00:00:00.000Z",
+          "by": "user-2",
+          "outcome": "invalid_response",
+          "via": "push"
+        },
+        "evaluation": {
+          "approval_timeout": "PT2M",
+          "decision": "ask",
+          "reason": "rule",
+          "rule_id": "r-locks"
+        },
+        "event": "decision",
+        "id": "<id>",
+        "mandate": {
+          "digest": "<digest>",
+          "id": "m-voice-assistant"
+        },
+        "prev": "<digest>",
+        "principal": "household:hm-0123456789ab",
+        "recorded_at": "0000-00-00T00:00:00.000Z",
+        "request": {
+          "action": "unlock",
+          "resource": {
+            "areas": [
+              "hallway",
+              "floor:ground"
+            ],
+            "category": "lock",
+            "entity_id": "lock.front_door"
+          },
+          "time": "0000-00-00T00:00:00.000Z",
+          "timezone": "Europe/Berlin"
+        },
+        "result": {
+          "denied_by": "approval",
+          "status": "denied"
+        },
+        "seq": "<seq>",
+        "type": "https://home-mandate.org/audit/v1"
+      }
+    ]
+  },
+  "denied/approval/no_approval_service": {
+    "agent_got": {
+      "error": "approval_required: this needs a confirmation, and nobody can be asked"
+    },
+    "entries": [
+      {
+        "agent": {
+          "client_id": "<client_id of Voice assistant>",
+          "display_name": "Voice assistant"
+        },
+        "evaluation": {
+          "approval_timeout": "PT2M",
+          "decision": "ask",
+          "reason": "rule",
+          "rule_id": "r-locks"
+        },
+        "event": "decision",
+        "id": "<id>",
+        "mandate": {
+          "digest": "<digest>",
+          "id": "m-voice-assistant"
+        },
+        "prev": "<digest>",
+        "principal": "household:hm-0123456789ab",
+        "recorded_at": "0000-00-00T00:00:00.000Z",
+        "request": {
+          "action": "unlock",
+          "resource": {
+            "areas": [
+              "hallway",
+              "floor:ground"
+            ],
+            "category": "lock",
+            "entity_id": "lock.front_door"
+          },
+          "time": "0000-00-00T00:00:00.000Z",
+          "timezone": "Europe/Berlin"
+        },
+        "result": {
+          "denied_by": "approval",
+          "status": "denied"
+        },
+        "seq": "<seq>",
+        "type": "https://home-mandate.org/audit/v1"
+      }
+    ]
+  },
+  "denied/approval/no_approver": {
+    "agent_got": {
+      "error": "denied: no_approver"
+    },
+    "entries": [
+      {
+        "agent": {
+          "client_id": "<client_id of Voice assistant>",
+          "display_name": "Voice assistant"
+        },
+        "evaluation": {
+          "approval_timeout": "PT2M",
+          "decision": "ask",
+          "reason": "rule",
+          "rule_id": "r-locks"
+        },
+        "event": "decision",
+        "id": "<id>",
+        "mandate": {
+          "digest": "<digest>",
+          "id": "m-voice-assistant"
+        },
+        "prev": "<digest>",
+        "principal": "household:hm-0123456789ab",
+        "recorded_at": "0000-00-00T00:00:00.000Z",
+        "request": {
+          "action": "unlock",
+          "resource": {
+            "areas": [
+              "hallway",
+              "floor:ground"
+            ],
+            "category": "lock",
+            "entity_id": "lock.front_door"
+          },
+          "time": "0000-00-00T00:00:00.000Z",
+          "timezone": "Europe/Berlin"
+        },
+        "result": {
+          "denied_by": "approval",
+          "status": "denied"
+        },
+        "seq": "<seq>",
+        "type": "https://home-mandate.org/audit/v1"
+      }
+    ]
+  },
+  "denied/approval/rejected": {
+    "agent_got": {
+      "error": "denied: approval_rejected"
+    },
+    "entries": [
+      {
+        "agent": {
+          "client_id": "<client_id of Voice assistant>",
+          "display_name": "Voice assistant"
+        },
+        "approval": {
+          "at": "0000-00-00T00:00:00.000Z",
+          "by": "user-1",
+          "outcome": "rejected",
+          "via": "push"
+        },
+        "evaluation": {
+          "approval_timeout": "PT2M",
+          "decision": "ask",
+          "reason": "rule",
+          "rule_id": "r-locks"
+        },
+        "event": "decision",
+        "id": "<id>",
+        "mandate": {
+          "digest": "<digest>",
+          "id": "m-voice-assistant"
+        },
+        "prev": "<digest>",
+        "principal": "household:hm-0123456789ab",
+        "recorded_at": "0000-00-00T00:00:00.000Z",
+        "request": {
+          "action": "unlock",
+          "resource": {
+            "areas": [
+              "hallway",
+              "floor:ground"
+            ],
+            "category": "lock",
+            "entity_id": "lock.front_door"
+          },
+          "time": "0000-00-00T00:00:00.000Z",
+          "timezone": "Europe/Berlin"
+        },
+        "result": {
+          "denied_by": "approval",
+          "status": "denied"
+        },
+        "seq": "<seq>",
+        "type": "https://home-mandate.org/audit/v1"
+      }
+    ]
+  },
+  "denied/approval/timeout": {
+    "agent_got": {
+      "error": "denied: approval_timeout"
+    },
+    "entries": [
+      {
+        "agent": {
+          "client_id": "<client_id of Voice assistant>",
+          "display_name": "Voice assistant"
+        },
+        "approval": {
+          "at": "0000-00-00T00:00:00.000Z",
+          "outcome": "timeout"
+        },
+        "evaluation": {
+          "approval_timeout": "PT2M",
+          "decision": "ask",
+          "reason": "rule",
+          "rule_id": "r-locks"
+        },
+        "event": "decision",
+        "id": "<id>",
+        "mandate": {
+          "digest": "<digest>",
+          "id": "m-voice-assistant"
+        },
+        "prev": "<digest>",
+        "principal": "household:hm-0123456789ab",
+        "recorded_at": "0000-00-00T00:00:00.000Z",
+        "request": {
+          "action": "unlock",
+          "resource": {
+            "areas": [
+              "hallway",
+              "floor:ground"
+            ],
+            "category": "lock",
+            "entity_id": "lock.front_door"
+          },
+          "time": "0000-00-00T00:00:00.000Z",
+          "timezone": "Europe/Berlin"
+        },
+        "result": {
+          "denied_by": "approval",
+          "status": "denied"
+        },
+        "seq": "<seq>",
+        "type": "https://home-mandate.org/audit/v1"
+      }
+    ]
+  },
+  "denied/audit/intent_unwritable": {
+    "agent_got": {
+      "error": "unavailable"
+    },
+    "entries": [
+      {
+        "agent": {
+          "client_id": "<client_id of Voice assistant>",
+          "display_name": "Voice assistant"
+        },
+        "evaluation": {
+          "decision": "allow",
+          "reason": "rule",
+          "rule_id": "r-lights"
+        },
+        "event": "decision",
+        "id": "<id>",
+        "mandate": {
+          "digest": "<digest>",
+          "id": "m-voice-assistant"
+        },
+        "prev": "<digest>",
+        "principal": "household:hm-0123456789ab",
+        "recorded_at": "0000-00-00T00:00:00.000Z",
+        "request": {
+          "action": "turn_on",
+          "resource": {
+            "areas": [
+              "kitchen",
+              "floor:ground"
+            ],
+            "category": "light",
+            "entity_id": "light.kitchen"
+          },
+          "time": "0000-00-00T00:00:00.000Z",
+          "timezone": "Europe/Berlin"
+        },
+        "result": {
+          "denied_by": "audit",
+          "error": "log_unwritable",
+          "status": "denied"
+        },
+        "seq": "<seq>",
+        "type": "https://home-mandate.org/audit/v1"
+      }
+    ]
+  },
+  "denied/authentication/agent_revoked_after_approval": {
+    "agent_got": {
+      "error": "denied: unauthorized"
+    },
+    "entries": [
+      {
+        "agent": {
+          "client_id": "<client_id of Voice assistant>",
+          "display_name": "Voice assistant"
+        },
+        "approval": {
+          "at": "0000-00-00T00:00:00.000Z",
+          "by": "user-1",
+          "outcome": "approved",
+          "via": "push"
+        },
+        "evaluation": {
+          "approval_timeout": "PT2M",
+          "decision": "ask",
+          "reason": "rule",
+          "rule_id": "r-locks"
+        },
+        "event": "decision",
+        "id": "<id>",
+        "mandate": {
+          "digest": "<digest>",
+          "id": "m-voice-assistant"
+        },
+        "prev": "<digest>",
+        "principal": "household:hm-0123456789ab",
+        "recorded_at": "0000-00-00T00:00:00.000Z",
+        "request": {
+          "action": "unlock",
+          "resource": {
+            "areas": [
+              "hallway",
+              "floor:ground"
+            ],
+            "category": "lock",
+            "entity_id": "lock.front_door"
+          },
+          "time": "0000-00-00T00:00:00.000Z",
+          "timezone": "Europe/Berlin"
+        },
+        "result": {
+          "denied_by": "authentication",
+          "status": "denied"
+        },
+        "seq": "<seq>",
+        "type": "https://home-mandate.org/audit/v1"
+      }
+    ]
+  },
+  "denied/authentication/invalid_token": {
+    "agent_got": {
+      "http_status": 401
+    },
+    "entries": [
+      {
+        "auth": {
+          "reason": "unknown"
+        },
+        "event": "auth.rejected",
+        "id": "<id>",
+        "prev": "<digest>",
+        "principal": "household:hm-0123456789ab",
+        "recorded_at": "0000-00-00T00:00:00.000Z",
+        "result": {
+          "denied_by": "authentication",
+          "error": "invalid_token",
+          "status": "denied"
+        },
+        "seq": "<seq>",
+        "type": "https://home-mandate.org/audit/v1"
+      }
+    ]
+  },
+  "denied/emergency_stop": {
+    "agent_got": {
+      "error": "denied: emergency_stop"
+    },
+    "entries": [
+      {
+        "agent": {
+          "client_id": "<client_id of Voice assistant>",
+          "display_name": "Voice assistant"
+        },
+        "event": "decision",
+        "id": "<id>",
+        "prev": "<digest>",
+        "principal": "household:hm-0123456789ab",
+        "recorded_at": "0000-00-00T00:00:00.000Z",
+        "request": {
+          "action": "turn_on",
+          "resource": {
+            "entity_id": "light.kitchen"
+          },
+          "time": "0000-00-00T00:00:00.000Z"
+        },
+        "result": {
+          "denied_by": "emergency_stop",
+          "status": "denied"
+        },
+        "seq": "<seq>",
+        "type": "https://home-mandate.org/audit/v1"
+      }
+    ]
+  },
+  "denied/emergency_stop_after_approval": {
+    "agent_got": {
+      "error": "denied: emergency_stop"
+    },
+    "entries": [
+      {
+        "agent": {
+          "client_id": "<client_id of Voice assistant>",
+          "display_name": "Voice assistant"
+        },
+        "approval": {
+          "at": "0000-00-00T00:00:00.000Z",
+          "by": "user-1",
+          "outcome": "approved",
+          "via": "push"
+        },
+        "evaluation": {
+          "approval_timeout": "PT2M",
+          "decision": "ask",
+          "reason": "rule",
+          "rule_id": "r-locks"
+        },
+        "event": "decision",
+        "id": "<id>",
+        "mandate": {
+          "digest": "<digest>",
+          "id": "m-voice-assistant"
+        },
+        "prev": "<digest>",
+        "principal": "household:hm-0123456789ab",
+        "recorded_at": "0000-00-00T00:00:00.000Z",
+        "request": {
+          "action": "unlock",
+          "resource": {
+            "areas": [
+              "hallway",
+              "floor:ground"
+            ],
+            "category": "lock",
+            "entity_id": "lock.front_door"
+          },
+          "time": "0000-00-00T00:00:00.000Z",
+          "timezone": "Europe/Berlin"
+        },
+        "result": {
+          "denied_by": "emergency_stop",
+          "status": "denied"
+        },
+        "seq": "<seq>",
+        "type": "https://home-mandate.org/audit/v1"
+      }
+    ]
+  },
+  "denied/mandate/expired": {
+    "agent_got": {
+      "error": "not_found"
+    },
+    "entries": [
+      {
+        "agent": {
+          "client_id": "<client_id of Voice assistant>",
+          "display_name": "Voice assistant"
+        },
+        "evaluation": {
+          "decision": "deny",
+          "reason": "expired",
+          "rule_id": null
+        },
+        "event": "decision",
+        "id": "<id>",
+        "mandate": {
+          "digest": "<digest>",
+          "id": "m-voice-assistant"
+        },
+        "prev": "<digest>",
+        "principal": "household:hm-0123456789ab",
+        "recorded_at": "0000-00-00T00:00:00.000Z",
+        "request": {
+          "action": "turn_on",
+          "resource": {
+            "areas": [
+              "kitchen",
+              "floor:ground"
+            ],
+            "category": "light",
+            "entity_id": "light.kitchen"
+          },
+          "time": "0000-00-00T00:00:00.000Z",
+          "timezone": "Europe/Berlin"
+        },
+        "result": {
+          "denied_by": "mandate",
+          "status": "denied"
+        },
+        "seq": "<seq>",
+        "type": "https://home-mandate.org/audit/v1"
+      }
+    ]
+  },
+  "denied/mandate/no_mandate": {
+    "agent_got": {
+      "error": "not_found"
+    },
+    "entries": [
+      {
+        "agent": {
+          "client_id": "<client_id of No mandate>",
+          "display_name": "No mandate"
+        },
+        "evaluation": {
+          "decision": "deny",
+          "reason": "no_mandate",
+          "rule_id": null
+        },
+        "event": "decision",
+        "id": "<id>",
+        "prev": "<digest>",
+        "principal": "household:hm-0123456789ab",
+        "recorded_at": "0000-00-00T00:00:00.000Z",
+        "request": {
+          "action": "turn_on",
+          "resource": {
+            "areas": [
+              "kitchen",
+              "floor:ground"
+            ],
+            "category": "light",
+            "entity_id": "light.kitchen"
+          },
+          "time": "0000-00-00T00:00:00.000Z",
+          "timezone": "Europe/Berlin"
+        },
+        "result": {
+          "denied_by": "mandate",
+          "status": "denied"
+        },
+        "seq": "<seq>",
+        "type": "https://home-mandate.org/audit/v1"
+      }
+    ]
+  },
+  "denied/mandate/no_match": {
+    "agent_got": {
+      "error": "denied: no_match"
+    },
+    "entries": [
+      {
+        "agent": {
+          "client_id": "<client_id of Voice assistant>",
+          "display_name": "Voice assistant"
+        },
+        "evaluation": {
+          "decision": "deny",
+          "reason": "no_match",
+          "rule_id": null
+        },
+        "event": "decision",
+        "id": "<id>",
+        "mandate": {
+          "digest": "<digest>",
+          "id": "m-voice-assistant"
+        },
+        "prev": "<digest>",
+        "principal": "household:hm-0123456789ab",
+        "recorded_at": "0000-00-00T00:00:00.000Z",
+        "request": {
+          "action": "set_mode",
+          "parameters": {
+            "mode": "heat"
+          },
+          "resource": {
+            "category": "climate",
+            "entity_id": "climate.living_room"
+          },
+          "time": "0000-00-00T00:00:00.000Z",
+          "timezone": "Europe/Berlin"
+        },
+        "result": {
+          "denied_by": "mandate",
+          "status": "denied"
+        },
+        "seq": "<seq>",
+        "type": "https://home-mandate.org/audit/v1"
+      }
+    ]
+  },
+  "denied/mandate/no_match_outside_limits": {
+    "agent_got": {
+      "error": "denied: no_match: allowed only with temperature 16 to 23 °C"
+    },
+    "entries": [
+      {
+        "agent": {
+          "client_id": "<client_id of Voice assistant>",
+          "display_name": "Voice assistant"
+        },
+        "evaluation": {
+          "decision": "deny",
+          "reason": "no_match",
+          "rule_id": null
+        },
+        "event": "decision",
+        "id": "<id>",
+        "mandate": {
+          "digest": "<digest>",
+          "id": "m-voice-assistant"
+        },
+        "prev": "<digest>",
+        "principal": "household:hm-0123456789ab",
+        "recorded_at": "0000-00-00T00:00:00.000Z",
+        "request": {
+          "action": "set_temperature",
+          "parameters": {
+            "temperature": 2500
+          },
+          "resource": {
+            "category": "climate",
+            "entity_id": "climate.living_room"
+          },
+          "time": "0000-00-00T00:00:00.000Z",
+          "timezone": "Europe/Berlin"
+        },
+        "result": {
+          "denied_by": "mandate",
+          "status": "denied"
+        },
+        "seq": "<seq>",
+        "type": "https://home-mandate.org/audit/v1"
+      }
+    ]
+  },
+  "denied/mandate/not_yet_valid": {
+    "agent_got": {
+      "error": "not_found"
+    },
+    "entries": [
+      {
+        "agent": {
+          "client_id": "<client_id of Voice assistant>",
+          "display_name": "Voice assistant"
+        },
+        "evaluation": {
+          "decision": "deny",
+          "reason": "not_yet_valid",
+          "rule_id": null
+        },
+        "event": "decision",
+        "id": "<id>",
+        "mandate": {
+          "digest": "<digest>",
+          "id": "m-voice-assistant"
+        },
+        "prev": "<digest>",
+        "principal": "household:hm-0123456789ab",
+        "recorded_at": "0000-00-00T00:00:00.000Z",
+        "request": {
+          "action": "turn_on",
+          "resource": {
+            "areas": [
+              "kitchen",
+              "floor:ground"
+            ],
+            "category": "light",
+            "entity_id": "light.kitchen"
+          },
+          "time": "0000-00-00T00:00:00.000Z",
+          "timezone": "Europe/Berlin"
+        },
+        "result": {
+          "denied_by": "mandate",
+          "status": "denied"
+        },
+        "seq": "<seq>",
+        "type": "https://home-mandate.org/audit/v1"
+      }
+    ]
+  },
+  "denied/mandate/revoked": {
+    "agent_got": {
+      "error": "denied: revoked: a human has to store a new mandate"
+    },
+    "entries": [
+      {
+        "agent": {
+          "client_id": "<client_id of Voice assistant>",
+          "display_name": "Voice assistant"
+        },
+        "evaluation": {
+          "decision": "deny",
+          "reason": "revoked",
+          "rule_id": null
+        },
+        "event": "decision",
+        "id": "<id>",
+        "mandate": {
+          "digest": "<digest>",
+          "id": "m-voice-assistant"
+        },
+        "prev": "<digest>",
+        "principal": "household:hm-0123456789ab",
+        "recorded_at": "0000-00-00T00:00:00.000Z",
+        "request": {
+          "action": "turn_on",
+          "resource": {
+            "areas": [
+              "kitchen",
+              "floor:ground"
+            ],
+            "category": "light",
+            "entity_id": "light.kitchen"
+          },
+          "revoked": true,
+          "time": "0000-00-00T00:00:00.000Z",
+          "timezone": "Europe/Berlin"
+        },
+        "result": {
+          "denied_by": "mandate",
+          "status": "denied"
+        },
+        "seq": "<seq>",
+        "type": "https://home-mandate.org/audit/v1"
+      }
+    ]
+  },
+  "denied/mandate/revoked_after_approval": {
+    "agent_got": {
+      "error": "denied: mandate_changed"
+    },
+    "entries": [
+      {
+        "actor": {
+          "id": "user-1",
+          "kind": "user"
+        },
+        "event": "mandate.revoked",
+        "id": "<id>",
+        "mandate": {
+          "digest": "<digest>",
+          "id": "m-voice-assistant"
+        },
+        "prev": "<digest>",
+        "principal": "household:hm-0123456789ab",
+        "recorded_at": "0000-00-00T00:00:00.000Z",
+        "seq": "<seq>",
+        "type": "https://home-mandate.org/audit/v1"
+      },
+      {
+        "agent": {
+          "client_id": "<client_id of Voice assistant>",
+          "display_name": "Voice assistant"
+        },
+        "approval": {
+          "at": "0000-00-00T00:00:00.000Z",
+          "by": "user-1",
+          "outcome": "approved",
+          "via": "push"
+        },
+        "evaluation": {
+          "approval_timeout": "PT2M",
+          "decision": "ask",
+          "reason": "rule",
+          "rule_id": "r-locks"
+        },
+        "event": "decision",
+        "id": "<id>",
+        "mandate": {
+          "digest": "<digest>",
+          "id": "m-voice-assistant"
+        },
+        "prev": "<digest>",
+        "principal": "household:hm-0123456789ab",
+        "recorded_at": "0000-00-00T00:00:00.000Z",
+        "request": {
+          "action": "unlock",
+          "resource": {
+            "areas": [
+              "hallway",
+              "floor:ground"
+            ],
+            "category": "lock",
+            "entity_id": "lock.front_door"
+          },
+          "time": "0000-00-00T00:00:00.000Z",
+          "timezone": "Europe/Berlin"
+        },
+        "result": {
+          "denied_by": "mandate",
+          "status": "denied"
+        },
+        "seq": "<seq>",
+        "type": "https://home-mandate.org/audit/v1"
+      }
+    ]
+  },
+  "denied/mandate/rule": {
+    "agent_got": {
+      "error": "denied: rule"
+    },
+    "entries": [
+      {
+        "agent": {
+          "client_id": "<client_id of Voice assistant>",
+          "display_name": "Voice assistant"
+        },
+        "evaluation": {
+          "decision": "deny",
+          "reason": "rule",
+          "rule_id": "r-no-alarm"
+        },
+        "event": "decision",
+        "id": "<id>",
+        "mandate": {
+          "digest": "<digest>",
+          "id": "m-voice-assistant"
+        },
+        "prev": "<digest>",
+        "principal": "household:hm-0123456789ab",
+        "recorded_at": "0000-00-00T00:00:00.000Z",
+        "request": {
+          "action": "disarm",
+          "resource": {
+            "category": "alarm",
+            "entity_id": "alarm_control_panel.home"
+          },
+          "time": "0000-00-00T00:00:00.000Z",
+          "timezone": "Europe/Berlin"
+        },
+        "result": {
+          "denied_by": "mandate",
+          "status": "denied"
+        },
+        "seq": "<seq>",
+        "type": "https://home-mandate.org/audit/v1"
+      }
+    ]
+  },
+  "denied/mandate/rule_on_unreadable_device": {
+    "agent_got": {
+      "error": "not_found"
+    },
+    "entries": [
+      {
+        "agent": {
+          "client_id": "<client_id of Voice assistant>",
+          "display_name": "Voice assistant"
+        },
+        "evaluation": {
+          "decision": "deny",
+          "reason": "rule",
+          "rule_id": "r-no-cameras"
+        },
+        "event": "decision",
+        "id": "<id>",
+        "mandate": {
+          "digest": "<digest>",
+          "id": "m-voice-assistant"
+        },
+        "prev": "<digest>",
+        "principal": "household:hm-0123456789ab",
+        "recorded_at": "0000-00-00T00:00:00.000Z",
+        "request": {
+          "action": "snapshot",
+          "resource": {
+            "areas": [
+              "porch"
+            ],
+            "category": "camera",
+            "entity_id": "camera.porch"
+          },
+          "time": "0000-00-00T00:00:00.000Z",
+          "timezone": "Europe/Berlin"
+        },
+        "result": {
+          "denied_by": "mandate",
+          "status": "denied"
+        },
+        "seq": "<seq>",
+        "type": "https://home-mandate.org/audit/v1"
+      }
+    ]
+  },
+  "denied/mandate/unknown_resource": {
+    "agent_got": {
+      "error": "not_found"
+    },
+    "entries": [
+      {
+        "agent": {
+          "client_id": "<client_id of Voice assistant>",
+          "display_name": "Voice assistant"
+        },
+        "evaluation": {
+          "decision": "deny",
+          "reason": "unknown_resource",
+          "rule_id": null
+        },
+        "event": "decision",
+        "id": "<id>",
+        "mandate": {
+          "digest": "<digest>",
+          "id": "m-voice-assistant"
+        },
+        "prev": "<digest>",
+        "principal": "household:hm-0123456789ab",
+        "recorded_at": "0000-00-00T00:00:00.000Z",
+        "request": {
+          "action": "turn_on",
+          "resource": {
+            "entity_id": "light.nowhere"
+          },
+          "time": "0000-00-00T00:00:00.000Z",
+          "timezone": "Europe/Berlin"
+        },
+        "result": {
+          "denied_by": "mandate",
+          "status": "denied"
+        },
+        "seq": "<seq>",
+        "type": "https://home-mandate.org/audit/v1"
+      }
+    ]
+  },
+  "denied/rate_limit": {
+    "agent_got": [
+      {
+        "result": {
+          "status": "executed"
+        }
+      },
+      {
+        "error": "rate_limited"
+      },
+      {
+        "error": "rate_limited"
+      }
+    ],
+    "entries": [
+      {
+        "agent": {
+          "client_id": "<client_id of Voice assistant>",
+          "display_name": "Voice assistant"
+        },
+        "evaluation": {
+          "decision": "allow",
+          "reason": "rule",
+          "rule_id": "r-lights"
+        },
+        "event": "decision",
+        "id": "<id>",
+        "mandate": {
+          "digest": "<digest>",
+          "id": "m-voice-assistant"
+        },
+        "prev": "<digest>",
+        "principal": "household:hm-0123456789ab",
+        "recorded_at": "0000-00-00T00:00:00.000Z",
+        "request": {
+          "action": "turn_on",
+          "resource": {
+            "areas": [
+              "kitchen",
+              "floor:ground"
+            ],
+            "category": "light",
+            "entity_id": "light.kitchen"
+          },
+          "time": "0000-00-00T00:00:00.000Z",
+          "timezone": "Europe/Berlin"
+        },
+        "result": {
+          "status": "executed"
+        },
+        "seq": "<seq>",
+        "type": "https://home-mandate.org/audit/v1"
+      },
+      {
+        "agent": {
+          "client_id": "<client_id of Voice assistant>",
+          "display_name": "Voice assistant"
+        },
+        "event": "decision",
+        "id": "<id>",
+        "prev": "<digest>",
+        "principal": "household:hm-0123456789ab",
+        "recorded_at": "0000-00-00T00:00:00.000Z",
+        "request": {
+          "action": "turn_on",
+          "resource": {
+            "areas": [
+              "kitchen",
+              "floor:ground"
+            ],
+            "category": "light",
+            "entity_id": "light.kitchen"
+          },
+          "time": "0000-00-00T00:00:00.000Z",
+          "timezone": "Europe/Berlin"
+        },
+        "result": {
+          "denied_by": "rate_limit",
+          "status": "denied"
+        },
+        "seq": "<seq>",
+        "type": "https://home-mandate.org/audit/v1"
+      }
+    ]
+  },
+  "executed/after_approval": {
+    "agent_got": {
+      "result": {
+        "status": "executed"
+      }
+    },
+    "entries": [
+      {
+        "agent": {
+          "client_id": "<client_id of Voice assistant>",
+          "display_name": "Voice assistant"
+        },
+        "approval": {
+          "at": "0000-00-00T00:00:00.000Z",
+          "by": "user-1",
+          "outcome": "approved",
+          "via": "push"
+        },
+        "evaluation": {
+          "approval_timeout": "PT2M",
+          "decision": "ask",
+          "reason": "rule",
+          "rule_id": "r-locks"
+        },
+        "event": "decision",
+        "id": "<id>",
+        "mandate": {
+          "digest": "<digest>",
+          "id": "m-voice-assistant"
+        },
+        "prev": "<digest>",
+        "principal": "household:hm-0123456789ab",
+        "recorded_at": "0000-00-00T00:00:00.000Z",
+        "request": {
+          "action": "unlock",
+          "resource": {
+            "areas": [
+              "hallway",
+              "floor:ground"
+            ],
+            "category": "lock",
+            "entity_id": "lock.front_door"
+          },
+          "time": "0000-00-00T00:00:00.000Z",
+          "timezone": "Europe/Berlin"
+        },
+        "result": {
+          "status": "executed"
+        },
+        "seq": "<seq>",
+        "type": "https://home-mandate.org/audit/v1"
+      }
+    ]
+  },
+  "executed/audit_mode_deny_not_enforced": {
+    "agent_got": {
+      "result": {
+        "status": "executed"
+      }
+    },
+    "entries": [
+      {
+        "agent": {
+          "client_id": "<client_id of Voice assistant>",
+          "display_name": "Voice assistant"
+        },
+        "evaluation": {
+          "decision": "deny",
+          "enforced": false,
+          "reason": "no_match",
+          "rule_id": null
+        },
+        "event": "decision",
+        "id": "<id>",
+        "mandate": {
+          "digest": "<digest>",
+          "id": "m-voice-assistant"
+        },
+        "prev": "<digest>",
+        "principal": "household:hm-0123456789ab",
+        "recorded_at": "0000-00-00T00:00:00.000Z",
+        "request": {
+          "action": "turn_off",
+          "resource": {
+            "areas": [
+              "kitchen",
+              "floor:ground"
+            ],
+            "category": "light",
+            "critical": false,
+            "entity_id": "light.kitchen"
+          },
+          "time": "0000-00-00T00:00:00.000Z",
+          "timezone": "Europe/Berlin"
+        },
+        "result": {
+          "status": "executed"
+        },
+        "seq": "<seq>",
+        "type": "https://home-mandate.org/audit/v1"
+      }
+    ]
+  },
+  "executed/direct": {
+    "agent_got": {
+      "result": {
+        "status": "executed"
+      }
+    },
+    "entries": [
+      {
+        "agent": {
+          "client_id": "<client_id of Voice assistant>",
+          "display_name": "Voice assistant"
+        },
+        "evaluation": {
+          "decision": "allow",
+          "reason": "rule",
+          "rule_id": "r-lights"
+        },
+        "event": "decision",
+        "id": "<id>",
+        "mandate": {
+          "digest": "<digest>",
+          "id": "m-voice-assistant"
+        },
+        "prev": "<digest>",
+        "principal": "household:hm-0123456789ab",
+        "recorded_at": "0000-00-00T00:00:00.000Z",
+        "request": {
+          "action": "turn_on",
+          "resource": {
+            "areas": [
+              "kitchen",
+              "floor:ground"
+            ],
+            "category": "light",
+            "entity_id": "light.kitchen"
+          },
+          "time": "0000-00-00T00:00:00.000Z",
+          "timezone": "Europe/Berlin"
+        },
+        "result": {
+          "status": "executed"
+        },
+        "seq": "<seq>",
+        "type": "https://home-mandate.org/audit/v1"
+      }
+    ]
+  },
+  "executed/direct_with_parameters": {
+    "agent_got": {
+      "result": {
+        "status": "executed"
+      }
+    },
+    "entries": [
+      {
+        "agent": {
+          "client_id": "<client_id of Voice assistant>",
+          "display_name": "Voice assistant"
+        },
+        "evaluation": {
+          "decision": "allow",
+          "reason": "rule",
+          "rule_id": "r-lights"
+        },
+        "event": "decision",
+        "id": "<id>",
+        "mandate": {
+          "digest": "<digest>",
+          "id": "m-voice-assistant"
+        },
+        "prev": "<digest>",
+        "principal": "household:hm-0123456789ab",
+        "recorded_at": "0000-00-00T00:00:00.000Z",
+        "request": {
+          "action": "set",
+          "parameters": {
+            "brightness": 40
+          },
+          "resource": {
+            "areas": [
+              "kitchen",
+              "floor:ground"
+            ],
+            "category": "light",
+            "entity_id": "light.kitchen"
+          },
+          "time": "0000-00-00T00:00:00.000Z",
+          "timezone": "Europe/Berlin"
+        },
+        "result": {
+          "status": "executed"
+        },
+        "seq": "<seq>",
+        "type": "https://home-mandate.org/audit/v1"
+      }
+    ]
+  },
+  "executed/read": {
+    "agent_got": {
+      "result": {
+        "entity_id": "light.kitchen",
+        "state": "off"
+      }
+    },
+    "entries": [
+      {
+        "agent": {
+          "client_id": "<client_id of Voice assistant>",
+          "display_name": "Voice assistant"
+        },
+        "evaluation": {
+          "decision": "allow",
+          "reason": "rule",
+          "rule_id": "r-read-all"
+        },
+        "event": "decision",
+        "id": "<id>",
+        "mandate": {
+          "digest": "<digest>",
+          "id": "m-voice-assistant"
+        },
+        "prev": "<digest>",
+        "principal": "household:hm-0123456789ab",
+        "recorded_at": "0000-00-00T00:00:00.000Z",
+        "request": {
+          "action": "read",
+          "resource": {
+            "areas": [
+              "kitchen",
+              "floor:ground"
+            ],
+            "category": "light",
+            "entity_id": "light.kitchen"
+          },
+          "time": "0000-00-00T00:00:00.000Z",
+          "timezone": "Europe/Berlin"
+        },
+        "result": {
+          "status": "executed"
+        },
+        "seq": "<seq>",
+        "type": "https://home-mandate.org/audit/v1"
+      }
+    ]
+  },
+  "executed/read_after_approval": {
+    "agent_got": {
+      "result": {
+        "entity_id": "lock.front_door",
+        "state": "locked"
+      }
+    },
+    "entries": [
+      {
+        "agent": {
+          "client_id": "<client_id of Voice assistant>",
+          "display_name": "Voice assistant"
+        },
+        "approval": {
+          "at": "0000-00-00T00:00:00.000Z",
+          "by": "user-1",
+          "outcome": "approved",
+          "via": "ui"
+        },
+        "evaluation": {
+          "approval_timeout": "PT2M",
+          "decision": "ask",
+          "reason": "rule",
+          "rule_id": "r-lock-read"
+        },
+        "event": "decision",
+        "id": "<id>",
+        "mandate": {
+          "digest": "<digest>",
+          "id": "m-voice-assistant"
+        },
+        "prev": "<digest>",
+        "principal": "household:hm-0123456789ab",
+        "recorded_at": "0000-00-00T00:00:00.000Z",
+        "request": {
+          "action": "read",
+          "resource": {
+            "areas": [
+              "hallway",
+              "floor:ground"
+            ],
+            "category": "lock",
+            "entity_id": "lock.front_door"
+          },
+          "time": "0000-00-00T00:00:00.000Z",
+          "timezone": "Europe/Berlin"
+        },
+        "result": {
+          "status": "executed"
+        },
+        "seq": "<seq>",
+        "type": "https://home-mandate.org/audit/v1"
+      }
+    ]
+  },
+  "failed/already_in_state_after_approval": {
+    "agent_got": {
+      "error": "failed: already_in_state"
+    },
+    "entries": [
+      {
+        "agent": {
+          "client_id": "<client_id of Voice assistant>",
+          "display_name": "Voice assistant"
+        },
+        "approval": {
+          "at": "0000-00-00T00:00:00.000Z",
+          "by": "user-1",
+          "outcome": "approved",
+          "via": "push"
+        },
+        "evaluation": {
+          "approval_timeout": "PT2M",
+          "decision": "ask",
+          "reason": "rule",
+          "rule_id": "r-locks"
+        },
+        "event": "decision",
+        "id": "<id>",
+        "mandate": {
+          "digest": "<digest>",
+          "id": "m-voice-assistant"
+        },
+        "prev": "<digest>",
+        "principal": "household:hm-0123456789ab",
+        "recorded_at": "0000-00-00T00:00:00.000Z",
+        "request": {
+          "action": "unlock",
+          "resource": {
+            "areas": [
+              "hallway",
+              "floor:ground"
+            ],
+            "category": "lock",
+            "entity_id": "lock.front_door"
+          },
+          "time": "0000-00-00T00:00:00.000Z",
+          "timezone": "Europe/Berlin"
+        },
+        "result": {
+          "error": "already_in_state",
+          "status": "failed"
+        },
+        "seq": "<seq>",
+        "type": "https://home-mandate.org/audit/v1"
+      }
+    ]
+  },
+  "failed/already_in_state_before_asking": {
+    "agent_got": {
+      "error": "failed: already_in_state"
+    },
+    "entries": [
+      {
+        "agent": {
+          "client_id": "<client_id of Voice assistant>",
+          "display_name": "Voice assistant"
+        },
+        "evaluation": {
+          "approval_timeout": "PT2M",
+          "decision": "ask",
+          "reason": "rule",
+          "rule_id": "r-locks"
+        },
+        "event": "decision",
+        "id": "<id>",
+        "mandate": {
+          "digest": "<digest>",
+          "id": "m-voice-assistant"
+        },
+        "prev": "<digest>",
+        "principal": "household:hm-0123456789ab",
+        "recorded_at": "0000-00-00T00:00:00.000Z",
+        "request": {
+          "action": "unlock",
+          "resource": {
+            "areas": [
+              "hallway",
+              "floor:ground"
+            ],
+            "category": "lock",
+            "entity_id": "lock.front_door"
+          },
+          "time": "0000-00-00T00:00:00.000Z",
+          "timezone": "Europe/Berlin"
+        },
+        "result": {
+          "error": "already_in_state",
+          "status": "failed"
+        },
+        "seq": "<seq>",
+        "type": "https://home-mandate.org/audit/v1"
+      }
+    ]
+  },
+  "failed/clock_behind": {
+    "agent_got": {
+      "error": "unavailable"
+    },
+    "entries": [
+      {
+        "agent": {
+          "client_id": "<client_id of Voice assistant>",
+          "display_name": "Voice assistant"
+        },
+        "event": "decision",
+        "id": "<id>",
+        "prev": "<digest>",
+        "principal": "household:hm-0123456789ab",
+        "recorded_at": "0000-00-00T00:00:00.000Z",
+        "request": {
+          "action": "turn_on",
+          "resource": {
+            "entity_id": "light.kitchen"
+          },
+          "time": "0000-00-00T00:00:00.000Z"
+        },
+        "result": {
+          "error": "clock_behind",
+          "status": "failed"
+        },
+        "seq": "<seq>",
+        "type": "https://home-mandate.org/audit/v1"
+      }
+    ]
+  },
+  "failed/ha_error": {
+    "agent_got": {
+      "error": "failed"
+    },
+    "entries": [
+      {
+        "agent": {
+          "client_id": "<client_id of Voice assistant>",
+          "display_name": "Voice assistant"
+        },
+        "evaluation": {
+          "decision": "allow",
+          "reason": "rule",
+          "rule_id": "r-lights"
+        },
+        "event": "decision",
+        "id": "<id>",
+        "mandate": {
+          "digest": "<digest>",
+          "id": "m-voice-assistant"
+        },
+        "prev": "<digest>",
+        "principal": "household:hm-0123456789ab",
+        "recorded_at": "0000-00-00T00:00:00.000Z",
+        "request": {
+          "action": "turn_on",
+          "resource": {
+            "areas": [
+              "kitchen",
+              "floor:ground"
+            ],
+            "category": "light",
+            "entity_id": "light.kitchen"
+          },
+          "time": "0000-00-00T00:00:00.000Z",
+          "timezone": "Europe/Berlin"
+        },
+        "result": {
+          "error": "ha_error",
+          "status": "failed"
+        },
+        "seq": "<seq>",
+        "type": "https://home-mandate.org/audit/v1"
+      }
+    ]
+  },
+  "failed/ha_error_after_approval": {
+    "agent_got": {
+      "error": "failed"
+    },
+    "entries": [
+      {
+        "agent": {
+          "client_id": "<client_id of Voice assistant>",
+          "display_name": "Voice assistant"
+        },
+        "approval": {
+          "at": "0000-00-00T00:00:00.000Z",
+          "by": "user-1",
+          "outcome": "approved",
+          "via": "push"
+        },
+        "evaluation": {
+          "approval_timeout": "PT2M",
+          "decision": "ask",
+          "reason": "rule",
+          "rule_id": "r-locks"
+        },
+        "event": "decision",
+        "id": "<id>",
+        "mandate": {
+          "digest": "<digest>",
+          "id": "m-voice-assistant"
+        },
+        "prev": "<digest>",
+        "principal": "household:hm-0123456789ab",
+        "recorded_at": "0000-00-00T00:00:00.000Z",
+        "request": {
+          "action": "unlock",
+          "resource": {
+            "areas": [
+              "hallway",
+              "floor:ground"
+            ],
+            "category": "lock",
+            "entity_id": "lock.front_door"
+          },
+          "time": "0000-00-00T00:00:00.000Z",
+          "timezone": "Europe/Berlin"
+        },
+        "result": {
+          "error": "ha_error",
+          "status": "failed"
+        },
+        "seq": "<seq>",
+        "type": "https://home-mandate.org/audit/v1"
+      }
+    ]
+  },
+  "failed/ha_unavailable_before_the_decision": {
+    "agent_got": {
+      "error": "unavailable"
+    },
+    "entries": [
+      {
+        "agent": {
+          "client_id": "<client_id of Voice assistant>",
+          "display_name": "Voice assistant"
+        },
+        "event": "decision",
+        "id": "<id>",
+        "prev": "<digest>",
+        "principal": "household:hm-0123456789ab",
+        "recorded_at": "0000-00-00T00:00:00.000Z",
+        "request": {
+          "action": "turn_on",
+          "resource": {
+            "entity_id": "light.kitchen"
+          },
+          "time": "0000-00-00T00:00:00.000Z"
+        },
+        "result": {
+          "error": "ha_unavailable",
+          "status": "failed"
+        },
+        "seq": "<seq>",
+        "type": "https://home-mandate.org/audit/v1"
+      }
+    ]
+  },
+  "failed/ha_unavailable_during_the_call": {
+    "agent_got": {
+      "error": "failed"
+    },
+    "entries": [
+      {
+        "agent": {
+          "client_id": "<client_id of Voice assistant>",
+          "display_name": "Voice assistant"
+        },
+        "evaluation": {
+          "decision": "allow",
+          "reason": "rule",
+          "rule_id": "r-lights"
+        },
+        "event": "decision",
+        "id": "<id>",
+        "mandate": {
+          "digest": "<digest>",
+          "id": "m-voice-assistant"
+        },
+        "prev": "<digest>",
+        "principal": "household:hm-0123456789ab",
+        "recorded_at": "0000-00-00T00:00:00.000Z",
+        "request": {
+          "action": "turn_on",
+          "resource": {
+            "areas": [
+              "kitchen",
+              "floor:ground"
+            ],
+            "category": "light",
+            "entity_id": "light.kitchen"
+          },
+          "time": "0000-00-00T00:00:00.000Z",
+          "timezone": "Europe/Berlin"
+        },
+        "result": {
+          "error": "ha_unavailable",
+          "status": "failed"
+        },
+        "seq": "<seq>",
+        "type": "https://home-mandate.org/audit/v1"
+      }
+    ]
+  },
+  "failed/invalid_params": {
+    "agent_got": {
+      "error": "invalid_params: brightness_pct must be an integer between 0 and 100"
+    },
+    "entries": [
+      {
+        "agent": {
+          "client_id": "<client_id of Voice assistant>",
+          "display_name": "Voice assistant"
+        },
+        "event": "decision",
+        "id": "<id>",
+        "prev": "<digest>",
+        "principal": "household:hm-0123456789ab",
+        "recorded_at": "0000-00-00T00:00:00.000Z",
+        "request": {
+          "action": "set",
+          "resource": {
+            "areas": [
+              "kitchen",
+              "floor:ground"
+            ],
+            "category": "light",
+            "entity_id": "light.kitchen"
+          },
+          "time": "0000-00-00T00:00:00.000Z",
+          "timezone": "Europe/Berlin"
+        },
+        "result": {
+          "error": "invalid_params",
+          "status": "failed"
+        },
+        "seq": "<seq>",
+        "type": "https://home-mandate.org/audit/v1"
+      }
+    ]
+  },
+  "failed/not_supported_by_the_device": {
+    "agent_got": {
+      "error": "not_supported: light.kitchen cannot set; it can: turn_off, turn_on"
+    },
+    "entries": [
+      {
+        "agent": {
+          "client_id": "<client_id of Voice assistant>",
+          "display_name": "Voice assistant"
+        },
+        "evaluation": {
+          "decision": "allow",
+          "reason": "rule",
+          "rule_id": "r-lights"
+        },
+        "event": "decision",
+        "id": "<id>",
+        "mandate": {
+          "digest": "<digest>",
+          "id": "m-voice-assistant"
+        },
+        "prev": "<digest>",
+        "principal": "household:hm-0123456789ab",
+        "recorded_at": "0000-00-00T00:00:00.000Z",
+        "request": {
+          "action": "set",
+          "parameters": {
+            "brightness": 40
+          },
+          "resource": {
+            "areas": [
+              "kitchen",
+              "floor:ground"
+            ],
+            "category": "light",
+            "entity_id": "light.kitchen"
+          },
+          "time": "0000-00-00T00:00:00.000Z",
+          "timezone": "Europe/Berlin"
+        },
+        "result": {
+          "error": "not_supported",
+          "status": "failed"
+        },
+        "seq": "<seq>",
+        "type": "https://home-mandate.org/audit/v1"
+      }
+    ]
+  },
+  "failed/not_supported_by_the_vocabulary": {
+    "agent_got": {
+      "error": "not_supported"
+    },
+    "entries": [
+      {
+        "agent": {
+          "client_id": "<client_id of Voice assistant>",
+          "display_name": "Voice assistant"
+        },
+        "evaluation": {
+          "decision": "allow",
+          "reason": "rule",
+          "rule_id": "r-all"
+        },
+        "event": "decision",
+        "id": "<id>",
+        "mandate": {
+          "digest": "<digest>",
+          "id": "m-voice-assistant"
+        },
+        "prev": "<digest>",
+        "principal": "household:hm-0123456789ab",
+        "recorded_at": "0000-00-00T00:00:00.000Z",
+        "request": {
+          "action": "snapshot",
+          "resource": {
+            "areas": [
+              "porch"
+            ],
+            "category": "camera",
+            "entity_id": "camera.porch"
+          },
+          "time": "0000-00-00T00:00:00.000Z",
+          "timezone": "Europe/Berlin"
+        },
+        "result": {
+          "error": "not_supported",
+          "status": "failed"
+        },
+        "seq": "<seq>",
+        "type": "https://home-mandate.org/audit/v1"
+      }
+    ]
+  },
+  "failed/service_user_unknown": {
+    "agent_got": {
+      "error": "unavailable"
+    },
+    "entries": [
+      {
+        "agent": {
+          "client_id": "<client_id of Voice assistant>",
+          "display_name": "Voice assistant"
+        },
+        "event": "decision",
+        "id": "<id>",
+        "prev": "<digest>",
+        "principal": "household:hm-0123456789ab",
+        "recorded_at": "0000-00-00T00:00:00.000Z",
+        "request": {
+          "action": "turn_on",
+          "resource": {
+            "entity_id": "light.kitchen"
+          },
+          "time": "0000-00-00T00:00:00.000Z"
+        },
+        "result": {
+          "error": "service_user_unknown",
+          "status": "failed"
+        },
+        "seq": "<seq>",
+        "type": "https://home-mandate.org/audit/v1"
+      }
+    ]
+  },
+  "failed/state_changed_after_approval": {
+    "agent_got": {
+      "error": "failed: state_changed"
+    },
+    "entries": [
+      {
+        "agent": {
+          "client_id": "<client_id of Voice assistant>",
+          "display_name": "Voice assistant"
+        },
+        "approval": {
+          "at": "0000-00-00T00:00:00.000Z",
+          "by": "user-1",
+          "outcome": "approved",
+          "via": "push"
+        },
+        "evaluation": {
+          "approval_timeout": "PT2M",
+          "decision": "ask",
+          "reason": "rule",
+          "rule_id": "r-locks"
+        },
+        "event": "decision",
+        "id": "<id>",
+        "mandate": {
+          "digest": "<digest>",
+          "id": "m-voice-assistant"
+        },
+        "prev": "<digest>",
+        "principal": "household:hm-0123456789ab",
+        "recorded_at": "0000-00-00T00:00:00.000Z",
+        "request": {
+          "action": "unlock",
+          "resource": {
+            "areas": [
+              "hallway",
+              "floor:ground"
+            ],
+            "category": "lock",
+            "entity_id": "lock.front_door"
+          },
+          "time": "0000-00-00T00:00:00.000Z",
+          "timezone": "Europe/Berlin"
+        },
+        "result": {
+          "error": "state_changed",
+          "status": "failed"
+        },
+        "seq": "<seq>",
+        "type": "https://home-mandate.org/audit/v1"
+      }
+    ]
+  },
+  "failed/timezone_unknown": {
+    "agent_got": {
+      "error": "unavailable"
+    },
+    "entries": [
+      {
+        "agent": {
+          "client_id": "<client_id of Voice assistant>",
+          "display_name": "Voice assistant"
+        },
+        "event": "decision",
+        "id": "<id>",
+        "prev": "<digest>",
+        "principal": "household:hm-0123456789ab",
+        "recorded_at": "0000-00-00T00:00:00.000Z",
+        "request": {
+          "action": "turn_on",
+          "resource": {
+            "entity_id": "light.kitchen"
+          },
+          "time": "0000-00-00T00:00:00.000Z"
+        },
+        "result": {
+          "error": "timezone_unknown",
+          "status": "failed"
+        },
+        "seq": "<seq>",
+        "type": "https://home-mandate.org/audit/v1"
+      }
+    ]
+  }
+}

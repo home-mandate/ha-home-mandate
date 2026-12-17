@@ -152,3 +152,35 @@ func TestVersionIndex(t *testing.T) {
 		t.Errorf("no mandate = %d", n)
 	}
 }
+
+// The query limits are inclusive: before=1, limit 1 and 100, and an agent or device of
+// maxFilterID bytes are valid queries.
+func TestAuditQueryAcceptsItsLimits(t *testing.T) {
+	h := newHarness(t)
+	long := strings.Repeat("a", maxFilterID)
+	for _, query := range []string{"?before=1", "?limit=1", "?limit=100", "?agent=" + long, "?device=" + long} {
+		if _, r := h.audit(query); r.code != http.StatusOK {
+			t.Errorf("%s = %d %s", query[:min(len(query), 20)], r.code, r.body)
+		}
+	}
+}
+
+// An entry about a mandate version the store does not know shows no version number
+// rather than a version 0.
+func TestAuditShowsNoNumberForAnUnknownVersion(t *testing.T) {
+	h := newHarness(t)
+	e := decisionAt("hm-client:voice-1", "Voice", true)
+	e.Mandate = &audit.Mandate{ID: "m-unknown", Digest: "sha256:" + strings.Repeat("a", 64)}
+	if _, err := h.log.Append(context.Background(), e); err != nil {
+		t.Fatal(err)
+	}
+	page, _ := h.audit("")
+	if len(page.Entries) != 1 {
+		t.Fatalf("entries = %v", page.Entries)
+	}
+	if m, _ := page.Entries[0]["mandate"].(map[string]any); m == nil || m["id"] != "m-unknown" {
+		t.Errorf("mandate = %v", page.Entries[0]["mandate"])
+	} else if v, has := m["version"]; has {
+		t.Errorf("version = %v", v)
+	}
+}

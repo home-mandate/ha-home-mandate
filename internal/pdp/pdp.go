@@ -412,6 +412,18 @@ func (p *PDP) Handler() http.Handler {
 	return mux
 }
 
+// Slow clients must not hold the endpoint: a request gets 5 s for its header, 10 s in all,
+// and 10 s for the answer.
+const (
+	readHeaderTimeout = 5 * time.Second
+	readTimeout       = 10 * time.Second
+	writeTimeout      = 10 * time.Second
+)
+
+func server(h http.Handler) *http.Server {
+	return &http.Server{Handler: h, ReadHeaderTimeout: readHeaderTimeout, ReadTimeout: readTimeout, WriteTimeout: writeTimeout}
+}
+
 // ListenAndServe serves the endpoint on a loopback address until ctx ends and returns
 // the address it listens on.
 func (p *PDP) ListenAndServe(ctx context.Context, addr string) (string, error) {
@@ -426,7 +438,7 @@ func (p *PDP) ListenAndServe(ctx context.Context, addr string) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("pdp: %w", err)
 	}
-	srv := &http.Server{Handler: p.Handler(), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second, WriteTimeout: 10 * time.Second}
+	srv := server(p.Handler())
 	go func() { _ = srv.Serve(ln) }()
 	go func() {
 		<-ctx.Done()

@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io/fs"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -328,5 +329,83 @@ func TestIssuedTokensOutliveTheCode(t *testing.T) {
 	h.device("n8n-kitchen") // sweeps expired grants
 	if status, out := h.poll(a, "n8n-kitchen"); status != http.StatusOK {
 		t.Errorf("poll after the code expired = %d %v", status, out)
+	}
+}
+
+// A wrong code counts towards the lock of its session for exactly pairWindow: one that
+// old is forgotten, so four old and one new wrong code do not lock the session.
+func TestSessionFailuresAgeOutAfterTheWindow(t *testing.T) {
+	h := newHarness(t)
+	ctx := context.Background()
+	for range pairSessionMax - 1 {
+		_, _ = h.server.Check(ctx, uiSession, "BBBB-BBBB")
+	}
+	h.clock.Add(pairWindow)
+	if _, err := h.server.Check(ctx, uiSession, "BBBB-BBBB"); !errors.Is(err, ErrPairingInvalid) {
+		t.Errorf("wrong code after the window = %v, want ErrPairingInvalid (not locked)", err)
+	}
+}
+
+// The global lock counts wrong codes of all sessions for exactly pairWindow: failures
+// that old no longer count, so one more does not lock pairing for everyone.
+func TestGlobalFailuresAgeOutAfterTheWindow(t *testing.T) {
+	h := newHarness(t)
+	ctx := context.Background()
+	for i := range pairGlobalMax - 1 {
+		_, _ = h.server.Check(ctx, fmt.Sprint("user-", i), "BBBB-BBBB")
+	}
+	h.clock.Add(pairWindow)
+	_, _ = h.server.Check(ctx, "late-user", "BBBB-BBBB")
+	a := h.device("n8n-kitchen")
+	if _, err := h.server.Check(ctx, "fresh-user", a.UserCode); err != nil {
+		t.Errorf("right code after old failures = %v, want no global lock", err)
+	}
+}
+
+// The lock of a UI session is dropped once nobody holds it, so that the map of locks
+// does not grow with every Home Assistant user who ever entered a code.
+func TestSessionLocksAreReleased(t *testing.T) {
+	h := newHarness(t)
+	ctx := context.Background()
+	a := h.device("n8n-kitchen")
+	_, _ = h.server.Check(ctx, uiSession, "BBBB-BBBB")
+	_, _ = h.server.Check(ctx, uiSession, a.UserCode)
+	_, _ = h.server.Check(ctx, "other-user", "BBBB-BBBB")
+	h.server.mu.Lock()
+	n := len(h.server.uiLocks)
+	h.server.mu.Unlock()
+	if n != 0 {
+		t.Errorf("%d session locks left after the attempts", n)
+	}
+}
+
+// When the store of UI sessions is full, a new session evicts exactly the stale ones: not
+// locked and no wrong code within pairWindow (one exactly that old is stale). A session
+// with a recent wrong code or a running lock keeps counting.
+func TestFullUIFailuresEvictOnlyStaleSessions(t *testing.T) {
+	h := newHarness(t)
+	ctx := context.Background()
+	now := h.clock.Now()
+	h.server.mu.Lock()
+	for i := range maxUISessions - 4 {
+		h.server.uiFailures[fmt.Sprint("old-", i)] = &uiFailures{at: []time.Time{now.Add(-2 * pairWindow)}}
+	}
+	h.server.uiFailures["lock-over"] = &uiFailures{lockedUntil: now.Add(-time.Second)}
+	h.server.uiFailures["edge"] = &uiFailures{at: []time.Time{now.Add(-pairWindow)}}
+	h.server.uiFailures["recent"] = &uiFailures{at: []time.Time{now.Add(-time.Minute)}}
+	h.server.uiFailures["locked"] = &uiFailures{lockedUntil: now.Add(time.Minute)}
+	h.server.mu.Unlock()
+
+	_, _ = h.server.Check(ctx, "newcomer", "BBBB-BBBB")
+
+	h.server.mu.Lock()
+	var kept []string
+	for k := range h.server.uiFailures {
+		kept = append(kept, k)
+	}
+	h.server.mu.Unlock()
+	slices.Sort(kept)
+	if want := []string{"locked", "newcomer", "recent"}; !slices.Equal(kept, want) {
+		t.Errorf("kept %v, want %v", kept, want)
 	}
 }

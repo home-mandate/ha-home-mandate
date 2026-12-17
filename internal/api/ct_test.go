@@ -212,3 +212,19 @@ func TestUserName(t *testing.T) {
 		t.Fatal("names")
 	}
 }
+
+// A certificate's names are shown as logged; one without names gets an empty list,
+// never null.
+func TestCTCertificateNames(t *testing.T) {
+	h := newHarness(t)
+	named := activeCT().status.Certs[0]
+	named.Names = []string{"hm.example.org", "www.hm.example.org"}
+	if got := h.srv.ctCert(context.Background(), named, nil).Names; !slices.Equal(got, []string{"hm.example.org", "www.hm.example.org"}) {
+		t.Errorf("names = %v", got)
+	}
+	nameless := named
+	nameless.Names = nil
+	if got := h.srv.ctCert(context.Background(), nameless, nil).Names; got == nil || len(got) != 0 {
+		t.Errorf("names without any = %#v", got)
+	}
+}

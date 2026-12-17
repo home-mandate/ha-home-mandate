@@ -308,3 +308,95 @@ func TestRedirectAllowed(t *testing.T) {
 		}
 	}
 }
+
+// A cached document is used for less than cimdCacheTTL: exactly an hour after the fetch
+// it is fetched again.
+func TestResolveCacheExpiresAtTheTTL(t *testing.T) {
+	c, r := newCIMDServer(t)
+	now := time.Now()
+	r.now = func() time.Time { return now }
+	id := c.json("/client.json", goodDoc)
+	if _, err := r.Resolve(context.Background(), id); err != nil {
+		t.Fatal(err)
+	}
+	now = now.Add(cimdCacheTTL - time.Nanosecond)
+	if _, err := r.Resolve(context.Background(), id); err != nil || c.fetches.Load() != 1 {
+		t.Errorf("just before the TTL: fetches = %d, %v", c.fetches.Load(), err)
+	}
+	now = now.Add(time.Nanosecond)
+	if _, err := r.Resolve(context.Background(), id); err != nil || c.fetches.Load() != 2 {
+		t.Errorf("at the TTL: fetches = %d, %v", c.fetches.Load(), err)
+	}
+}
+
+// Every failed client is remembered, not only the last one: a second broken document
+// does not make the resolver fetch the first one again.
+func TestResolveRemembersEachFailedClient(t *testing.T) {
+	c, r := newCIMDServer(t)
+	first, second := c.srv.URL+"/missing-1", c.srv.URL+"/missing-2"
+	for _, id := range []string{first, second, first, second} {
+		if _, err := r.Resolve(context.Background(), id); !errors.Is(err, ErrInvalidClient) {
+			t.Fatalf("%s: %v", id, err)
+		}
+	}
+	if n := c.fetches.Load(); n != 2 {
+		t.Errorf("fetches = %d, want 2 (each broken document once)", n)
+	}
+}
+
+// The limits on a metadata document are inclusive: a document of exactly cimdMaxBytes,
+// with exactly maxRedirectURIs redirect URIs and a name of exactly maxClientName
+// characters (counted in characters, not bytes) is used as it is; one more is too much.
+func TestResolveAcceptsDocumentsAtTheLimits(t *testing.T) {
+	c, r := newCIMDServer(t)
+	uris := make([]string, maxRedirectURIs+1)
+	for i := range uris {
+		uris[i] = fmt.Sprintf(`"https://app.example.org/cb%d"`, i)
+	}
+	name := strings.Repeat("ä", maxClientName)
+	doc := func(uris []string) string {
+		return `{"client_id":"$ID","client_name":"` + name + `","redirect_uris":[` + strings.Join(uris, ",") + `]}`
+	}
+	id := c.json("/ten.json", doc(uris[:maxRedirectURIs]))
+	got, err := r.Resolve(context.Background(), id)
+	if err != nil || len(got.RedirectURIs) != maxRedirectURIs || got.Name != name {
+		t.Errorf("at the limits: %+v, %v", got, err)
+	}
+	if _, err := r.Resolve(context.Background(), c.json("/eleven.json", doc(uris))); !errors.Is(err, ErrInvalidClient) {
+		t.Errorf("one redirect URI too many: %v", err)
+	}
+
+	sized := func(path string, size int) string {
+		id := c.srv.URL + path
+		head := strings.ReplaceAll(`{"client_id":"$ID","redirect_uris":[],"pad":"`, "$ID", id)
+		return c.json(path, head+strings.Repeat("x", size-len(head)-2)+`"}`)
+	}
+	if _, err := r.Resolve(context.Background(), sized("/max.json", cimdMaxBytes)); err != nil {
+		t.Errorf("document of exactly %d bytes: %v", cimdMaxBytes, err)
+	}
+	if _, err := r.Resolve(context.Background(), sized("/over.json", cimdMaxBytes+1)); !errors.Is(err, ErrInvalidClient) {
+		t.Errorf("document of %d bytes: %v", cimdMaxBytes+1, err)
+	}
+}
+
+// A metadata URL uses port 443, written or not, and is at most maxClientIDLen bytes
+// long; every other port is refused.
+func TestMetadataURLPortAndLength(t *testing.T) {
+	r := NewCIMDResolver(nil)
+	long := func(n int) string {
+		base := "https://example.org/"
+		return base + strings.Repeat("c", n-len(base))
+	}
+	for id, ok := range map[string]bool{
+		"https://example.org/c":      true,
+		"https://example.org:443/c":  true,
+		"https://example.org:8443/c": false,
+		"https://example.org:80/c":   false,
+		long(maxClientIDLen):         true,
+		long(maxClientIDLen + 1):     false,
+	} {
+		if _, got := r.metadataURL(id); got != ok {
+			t.Errorf("metadataURL(%q) = %v, want %v", id, got, ok)
+		}
+	}
+}

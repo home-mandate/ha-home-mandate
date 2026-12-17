@@ -170,3 +170,33 @@ func TestSignInKeepsItsTarget(t *testing.T) {
 		t.Errorf("again = %q, %v", target, ok)
 	}
 }
+
+// A session is over at exactly uiMaxAge however busy it is, and a sign-in at exactly
+// signInTTL; just before, both still count.
+func TestUISessionAndSignInEndExactlyAtTheirLimits(t *testing.T) {
+	c := &clock{t: testStart}
+	s := newUISessions(c.Now)
+	token, _ := s.create(adminID)
+	const step = 20 * time.Minute
+	for range uiMaxAge/step - 1 {
+		c.Add(step)
+		if _, ok := s.lookup(token); !ok {
+			t.Fatalf("session ended at %v", c.Now().Sub(testStart))
+		}
+	}
+	c.Add(step)
+	if _, ok := s.lookup(token); ok {
+		t.Error("session lives at exactly uiMaxAge")
+	}
+
+	state := s.startSignIn("192.0.2.1", "/")
+	c.Add(signInTTL - time.Nanosecond)
+	if _, ok := s.finishSignIn(state, state); !ok {
+		t.Error("sign-in refused just before signInTTL")
+	}
+	state = s.startSignIn("192.0.2.1", "/")
+	c.Add(signInTTL)
+	if _, ok := s.finishSignIn(state, state); ok {
+		t.Error("sign-in accepted at exactly signInTTL")
+	}
+}

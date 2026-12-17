@@ -294,3 +294,14 @@ func TestSystemReportsRenamesThatCannotBeStored(t *testing.T) {
 		t.Errorf("directory = %+v", sys.Directory)
 	}
 }
+
+// Storing renames that has failed for exactly directoryGrace is reported.
+func TestSystemReportsRenamesFailingForExactlyTheGrace(t *testing.T) {
+	h := newHarness(t)
+	h.srv.cfg.Renames = failingRenames{Renames: h.renames, since: testStart.Add(-directoryGrace)}
+	var sys wireSystem
+	h.ok(http.MethodGet, "/api/system", nil, &sys)
+	if sys.Directory.StoreFailingSince == nil {
+		t.Errorf("not reported after exactly %v: %+v", directoryGrace, sys.Directory)
+	}
+}

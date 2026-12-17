@@ -1,0 +1,1079 @@
+{
+  "alarm/arm_away": {
+    "ha_calls": [
+      {
+        "Data": null,
+        "Domain": "alarm_control_panel",
+        "EntityID": "alarm_control_panel.home",
+        "Service": "alarm_arm_away"
+      }
+    ],
+    "result": {
+      "_meta": {
+        "io.modelcontextprotocol/serverInfo": {
+          "name": "home-mandate",
+          "version": "test"
+        }
+      },
+      "content": [
+        {
+          "text": "{\"status\":\"executed\"}",
+          "type": "text"
+        }
+      ],
+      "resultType": "complete",
+      "structuredContent": {
+        "status": "executed"
+      }
+    }
+  },
+  "alarm/arm_night_unsupported": {
+    "result": {
+      "_meta": {
+        "io.modelcontextprotocol/serverInfo": {
+          "name": "home-mandate",
+          "version": "test"
+        }
+      },
+      "content": [
+        {
+          "text": "not_supported: alarm_control_panel.home cannot arm; it can: arm",
+          "type": "text"
+        }
+      ],
+      "isError": true,
+      "resultType": "complete"
+    }
+  },
+  "alarm/arm_without_mode": {
+    "result": {
+      "_meta": {
+        "io.modelcontextprotocol/serverInfo": {
+          "name": "home-mandate",
+          "version": "test"
+        }
+      },
+      "content": [
+        {
+          "text": "invalid_params: mode is required",
+          "type": "text"
+        }
+      ],
+      "isError": true,
+      "resultType": "complete"
+    }
+  },
+  "alarm/disarm_denied": {
+    "result": {
+      "_meta": {
+        "io.modelcontextprotocol/serverInfo": {
+          "name": "home-mandate",
+          "version": "test"
+        }
+      },
+      "content": [
+        {
+          "text": "denied: rule",
+          "type": "text"
+        }
+      ],
+      "isError": true,
+      "resultType": "complete"
+    }
+  },
+  "camera/snapshot": {
+    "result": {
+      "_meta": {
+        "io.modelcontextprotocol/serverInfo": {
+          "name": "home-mandate",
+          "version": "test"
+        }
+      },
+      "content": [
+        {
+          "text": "not_supported",
+          "type": "text"
+        }
+      ],
+      "isError": true,
+      "resultType": "complete"
+    }
+  },
+  "climate/set_mode": {
+    "ha_calls": [
+      {
+        "Data": {
+          "hvac_mode": "heat"
+        },
+        "Domain": "climate",
+        "EntityID": "climate.living_room",
+        "Service": "set_hvac_mode"
+      }
+    ],
+    "result": {
+      "_meta": {
+        "io.modelcontextprotocol/serverInfo": {
+          "name": "home-mandate",
+          "version": "test"
+        }
+      },
+      "content": [
+        {
+          "text": "{\"status\":\"executed\"}",
+          "type": "text"
+        }
+      ],
+      "resultType": "complete",
+      "structuredContent": {
+        "status": "executed"
+      }
+    }
+  },
+  "climate/set_mode_unknown": {
+    "result": {
+      "_meta": {
+        "io.modelcontextprotocol/serverInfo": {
+          "name": "home-mandate",
+          "version": "test"
+        }
+      },
+      "content": [
+        {
+          "text": "invalid_params: hvac_mode must be one of off, heat, cool, heat_cool, auto, dry, fan_only",
+          "type": "text"
+        }
+      ],
+      "isError": true,
+      "resultType": "complete"
+    }
+  },
+  "climate/set_mode_unsupported": {
+    "result": {
+      "_meta": {
+        "io.modelcontextprotocol/serverInfo": {
+          "name": "home-mandate",
+          "version": "test"
+        }
+      },
+      "content": [
+        {
+          "text": "not_supported: climate.living_room cannot set_mode; it can: set_mode, set_temperature with temperature",
+          "type": "text"
+        }
+      ],
+      "isError": true,
+      "resultType": "complete"
+    }
+  },
+  "climate/set_temperature": {
+    "ha_calls": [
+      {
+        "Data": {
+          "temperature": 21.5
+        },
+        "Domain": "climate",
+        "EntityID": "climate.living_room",
+        "Service": "set_temperature"
+      }
+    ],
+    "result": {
+      "_meta": {
+        "io.modelcontextprotocol/serverInfo": {
+          "name": "home-mandate",
+          "version": "test"
+        }
+      },
+      "content": [
+        {
+          "text": "{\"status\":\"executed\"}",
+          "type": "text"
+        }
+      ],
+      "resultType": "complete",
+      "structuredContent": {
+        "status": "executed"
+      }
+    }
+  },
+  "climate/set_temperature_out_of_range": {
+    "result": {
+      "_meta": {
+        "io.modelcontextprotocol/serverInfo": {
+          "name": "home-mandate",
+          "version": "test"
+        }
+      },
+      "content": [
+        {
+          "text": "invalid_params: temperature must be a number between -50 and 100 in steps of 0.01 degrees",
+          "type": "text"
+        }
+      ],
+      "isError": true,
+      "resultType": "complete"
+    }
+  },
+  "climate/set_temperature_range_unsupported": {
+    "result": {
+      "_meta": {
+        "io.modelcontextprotocol/serverInfo": {
+          "name": "home-mandate",
+          "version": "test"
+        }
+      },
+      "content": [
+        {
+          "text": "not_supported: climate.living_room cannot set_temperature with target_temp_low and target_temp_high; it can: set_mode, set_temperature with temperature",
+          "type": "text"
+        }
+      ],
+      "isError": true,
+      "resultType": "complete"
+    }
+  },
+  "cover/close": {
+    "ha_calls": [
+      {
+        "Data": {},
+        "Domain": "cover",
+        "EntityID": "cover.blinds",
+        "Service": "close_cover"
+      }
+    ],
+    "result": {
+      "_meta": {
+        "io.modelcontextprotocol/serverInfo": {
+          "name": "home-mandate",
+          "version": "test"
+        }
+      },
+      "content": [
+        {
+          "text": "{\"status\":\"executed\"}",
+          "type": "text"
+        }
+      ],
+      "resultType": "complete",
+      "structuredContent": {
+        "status": "executed"
+      }
+    }
+  },
+  "cover/open": {
+    "ha_calls": [
+      {
+        "Data": {},
+        "Domain": "cover",
+        "EntityID": "cover.blinds",
+        "Service": "open_cover"
+      }
+    ],
+    "result": {
+      "_meta": {
+        "io.modelcontextprotocol/serverInfo": {
+          "name": "home-mandate",
+          "version": "test"
+        }
+      },
+      "content": [
+        {
+          "text": "{\"status\":\"executed\"}",
+          "type": "text"
+        }
+      ],
+      "resultType": "complete",
+      "structuredContent": {
+        "status": "executed"
+      }
+    }
+  },
+  "cover/set_position": {
+    "ha_calls": [
+      {
+        "Data": {
+          "position": 30
+        },
+        "Domain": "cover",
+        "EntityID": "cover.blinds",
+        "Service": "set_cover_position"
+      }
+    ],
+    "result": {
+      "_meta": {
+        "io.modelcontextprotocol/serverInfo": {
+          "name": "home-mandate",
+          "version": "test"
+        }
+      },
+      "content": [
+        {
+          "text": "{\"status\":\"executed\"}",
+          "type": "text"
+        }
+      ],
+      "resultType": "complete",
+      "structuredContent": {
+        "status": "executed"
+      }
+    }
+  },
+  "cover/set_position_out_of_range": {
+    "result": {
+      "_meta": {
+        "io.modelcontextprotocol/serverInfo": {
+          "name": "home-mandate",
+          "version": "test"
+        }
+      },
+      "content": [
+        {
+          "text": "invalid_params: position must be an integer between 0 and 100",
+          "type": "text"
+        }
+      ],
+      "isError": true,
+      "resultType": "complete"
+    }
+  },
+  "cover/stop": {
+    "ha_calls": [
+      {
+        "Data": {},
+        "Domain": "cover",
+        "EntityID": "cover.blinds",
+        "Service": "stop_cover"
+      }
+    ],
+    "result": {
+      "_meta": {
+        "io.modelcontextprotocol/serverInfo": {
+          "name": "home-mandate",
+          "version": "test"
+        }
+      },
+      "content": [
+        {
+          "text": "{\"status\":\"executed\"}",
+          "type": "text"
+        }
+      ],
+      "resultType": "complete",
+      "structuredContent": {
+        "status": "executed"
+      }
+    }
+  },
+  "gate/close": {
+    "ha_calls": [
+      {
+        "Data": {},
+        "Domain": "cover",
+        "EntityID": "cover.garage",
+        "Service": "close_cover"
+      }
+    ],
+    "result": {
+      "_meta": {
+        "io.modelcontextprotocol/serverInfo": {
+          "name": "home-mandate",
+          "version": "test"
+        }
+      },
+      "content": [
+        {
+          "text": "{\"status\":\"executed\"}",
+          "type": "text"
+        }
+      ],
+      "resultType": "complete",
+      "structuredContent": {
+        "status": "executed"
+      }
+    }
+  },
+  "gate/open": {
+    "ha_calls": [
+      {
+        "Data": {},
+        "Domain": "cover",
+        "EntityID": "cover.garage",
+        "Service": "open_cover"
+      }
+    ],
+    "result": {
+      "_meta": {
+        "io.modelcontextprotocol/serverInfo": {
+          "name": "home-mandate",
+          "version": "test"
+        }
+      },
+      "content": [
+        {
+          "text": "{\"status\":\"executed\"}",
+          "type": "text"
+        }
+      ],
+      "resultType": "complete",
+      "structuredContent": {
+        "status": "executed"
+      }
+    }
+  },
+  "gate/stop_not_in_the_vocabulary": {
+    "result": {
+      "_meta": {
+        "io.modelcontextprotocol/serverInfo": {
+          "name": "home-mandate",
+          "version": "test"
+        }
+      },
+      "content": [
+        {
+          "text": "denied: unknown_action",
+          "type": "text"
+        }
+      ],
+      "isError": true,
+      "resultType": "complete"
+    }
+  },
+  "light/action_of_another_category": {
+    "result": {
+      "_meta": {
+        "io.modelcontextprotocol/serverInfo": {
+          "name": "home-mandate",
+          "version": "test"
+        }
+      },
+      "content": [
+        {
+          "text": "denied: unknown_action",
+          "type": "text"
+        }
+      ],
+      "isError": true,
+      "resultType": "complete"
+    }
+  },
+  "light/set_brightness": {
+    "ha_calls": [
+      {
+        "Data": {
+          "brightness_pct": 40
+        },
+        "Domain": "light",
+        "EntityID": "light.kitchen",
+        "Service": "turn_on"
+      }
+    ],
+    "result": {
+      "_meta": {
+        "io.modelcontextprotocol/serverInfo": {
+          "name": "home-mandate",
+          "version": "test"
+        }
+      },
+      "content": [
+        {
+          "text": "{\"status\":\"executed\"}",
+          "type": "text"
+        }
+      ],
+      "resultType": "complete",
+      "structuredContent": {
+        "status": "executed"
+      }
+    }
+  },
+  "light/set_brightness_out_of_range": {
+    "result": {
+      "_meta": {
+        "io.modelcontextprotocol/serverInfo": {
+          "name": "home-mandate",
+          "version": "test"
+        }
+      },
+      "content": [
+        {
+          "text": "invalid_params: brightness_pct must be an integer between 0 and 100",
+          "type": "text"
+        }
+      ],
+      "isError": true,
+      "resultType": "complete"
+    }
+  },
+  "light/set_colour_temperature_unsupported": {
+    "result": {
+      "_meta": {
+        "io.modelcontextprotocol/serverInfo": {
+          "name": "home-mandate",
+          "version": "test"
+        }
+      },
+      "content": [
+        {
+          "text": "not_supported: light.kitchen cannot set; it can: set, turn_off, turn_on",
+          "type": "text"
+        }
+      ],
+      "isError": true,
+      "resultType": "complete"
+    }
+  },
+  "light/set_without_params": {
+    "result": {
+      "_meta": {
+        "io.modelcontextprotocol/serverInfo": {
+          "name": "home-mandate",
+          "version": "test"
+        }
+      },
+      "content": [
+        {
+          "text": "invalid_params: set needs brightness_pct or color_temp_kelvin",
+          "type": "text"
+        }
+      ],
+      "isError": true,
+      "resultType": "complete"
+    }
+  },
+  "light/turn_off": {
+    "ha_calls": [
+      {
+        "Data": {},
+        "Domain": "light",
+        "EntityID": "light.kitchen",
+        "Service": "turn_off"
+      }
+    ],
+    "result": {
+      "_meta": {
+        "io.modelcontextprotocol/serverInfo": {
+          "name": "home-mandate",
+          "version": "test"
+        }
+      },
+      "content": [
+        {
+          "text": "{\"status\":\"executed\"}",
+          "type": "text"
+        }
+      ],
+      "resultType": "complete",
+      "structuredContent": {
+        "status": "executed"
+      }
+    }
+  },
+  "light/turn_on": {
+    "ha_calls": [
+      {
+        "Data": {},
+        "Domain": "light",
+        "EntityID": "light.kitchen",
+        "Service": "turn_on"
+      }
+    ],
+    "result": {
+      "_meta": {
+        "io.modelcontextprotocol/serverInfo": {
+          "name": "home-mandate",
+          "version": "test"
+        }
+      },
+      "content": [
+        {
+          "text": "{\"status\":\"executed\"}",
+          "type": "text"
+        }
+      ],
+      "resultType": "complete",
+      "structuredContent": {
+        "status": "executed"
+      }
+    }
+  },
+  "light/unknown_parameter": {
+    "result": {
+      "_meta": {
+        "io.modelcontextprotocol/serverInfo": {
+          "name": "home-mandate",
+          "version": "test"
+        }
+      },
+      "content": [
+        {
+          "text": "invalid_params: unknown parameter \"flash\"",
+          "type": "text"
+        }
+      ],
+      "isError": true,
+      "resultType": "complete"
+    }
+  },
+  "lock/lock": {
+    "ha_calls": [
+      {
+        "Data": {},
+        "Domain": "lock",
+        "EntityID": "lock.front_door",
+        "Service": "lock"
+      }
+    ],
+    "result": {
+      "_meta": {
+        "io.modelcontextprotocol/serverInfo": {
+          "name": "home-mandate",
+          "version": "test"
+        }
+      },
+      "content": [
+        {
+          "text": "{\"status\":\"executed\"}",
+          "type": "text"
+        }
+      ],
+      "resultType": "complete",
+      "structuredContent": {
+        "status": "executed"
+      }
+    }
+  },
+  "lock/open_unsupported": {
+    "result": {
+      "_meta": {
+        "io.modelcontextprotocol/serverInfo": {
+          "name": "home-mandate",
+          "version": "test"
+        }
+      },
+      "content": [
+        {
+          "text": "not_supported: lock.front_door cannot open; it can: lock, unlock",
+          "type": "text"
+        }
+      ],
+      "isError": true,
+      "resultType": "complete"
+    }
+  },
+  "lock/unlock_nobody_can_confirm": {
+    "result": {
+      "_meta": {
+        "io.modelcontextprotocol/serverInfo": {
+          "name": "home-mandate",
+          "version": "test"
+        }
+      },
+      "content": [
+        {
+          "text": "approval_required: this needs a confirmation, and nobody can be asked",
+          "type": "text"
+        }
+      ],
+      "isError": true,
+      "resultType": "complete"
+    }
+  },
+  "media/pause": {
+    "ha_calls": [
+      {
+        "Data": {},
+        "Domain": "media_player",
+        "EntityID": "media_player.tv",
+        "Service": "media_pause"
+      }
+    ],
+    "result": {
+      "_meta": {
+        "io.modelcontextprotocol/serverInfo": {
+          "name": "home-mandate",
+          "version": "test"
+        }
+      },
+      "content": [
+        {
+          "text": "{\"status\":\"executed\"}",
+          "type": "text"
+        }
+      ],
+      "resultType": "complete",
+      "structuredContent": {
+        "status": "executed"
+      }
+    }
+  },
+  "media/play": {
+    "ha_calls": [
+      {
+        "Data": {},
+        "Domain": "media_player",
+        "EntityID": "media_player.tv",
+        "Service": "media_play"
+      }
+    ],
+    "result": {
+      "_meta": {
+        "io.modelcontextprotocol/serverInfo": {
+          "name": "home-mandate",
+          "version": "test"
+        }
+      },
+      "content": [
+        {
+          "text": "{\"status\":\"executed\"}",
+          "type": "text"
+        }
+      ],
+      "resultType": "complete",
+      "structuredContent": {
+        "status": "executed"
+      }
+    }
+  },
+  "media/set_volume": {
+    "ha_calls": [
+      {
+        "Data": {
+          "volume_level": 0.33
+        },
+        "Domain": "media_player",
+        "EntityID": "media_player.tv",
+        "Service": "volume_set"
+      }
+    ],
+    "result": {
+      "_meta": {
+        "io.modelcontextprotocol/serverInfo": {
+          "name": "home-mandate",
+          "version": "test"
+        }
+      },
+      "content": [
+        {
+          "text": "{\"status\":\"executed\"}",
+          "type": "text"
+        }
+      ],
+      "resultType": "complete",
+      "structuredContent": {
+        "status": "executed"
+      }
+    }
+  },
+  "media/set_volume_out_of_range": {
+    "result": {
+      "_meta": {
+        "io.modelcontextprotocol/serverInfo": {
+          "name": "home-mandate",
+          "version": "test"
+        }
+      },
+      "content": [
+        {
+          "text": "invalid_params: volume_level must be a whole percent, 0 to 1 in steps of 0.01 (e.g. 0.33)",
+          "type": "text"
+        }
+      ],
+      "isError": true,
+      "resultType": "complete"
+    }
+  },
+  "media/turn_off_unsupported": {
+    "result": {
+      "_meta": {
+        "io.modelcontextprotocol/serverInfo": {
+          "name": "home-mandate",
+          "version": "test"
+        }
+      },
+      "content": [
+        {
+          "text": "not_supported: media_player.tv cannot turn_off; it can: pause, play, set_volume",
+          "type": "text"
+        }
+      ],
+      "isError": true,
+      "resultType": "complete"
+    }
+  },
+  "other/set": {
+    "result": {
+      "_meta": {
+        "io.modelcontextprotocol/serverInfo": {
+          "name": "home-mandate",
+          "version": "test"
+        }
+      },
+      "content": [
+        {
+          "text": "not_supported",
+          "type": "text"
+        }
+      ],
+      "isError": true,
+      "resultType": "complete"
+    }
+  },
+  "other/set_with_a_parameter": {
+    "result": {
+      "_meta": {
+        "io.modelcontextprotocol/serverInfo": {
+          "name": "home-mandate",
+          "version": "test"
+        }
+      },
+      "content": [
+        {
+          "text": "invalid_params: unknown parameter \"value\"",
+          "type": "text"
+        }
+      ],
+      "isError": true,
+      "resultType": "complete"
+    }
+  },
+  "refused/bad_idempotency_key": {
+    "result": {
+      "_meta": {
+        "io.modelcontextprotocol/serverInfo": {
+          "name": "home-mandate",
+          "version": "test"
+        }
+      },
+      "content": [
+        {
+          "text": "invalid_params",
+          "type": "text"
+        }
+      ],
+      "isError": true,
+      "resultType": "complete"
+    }
+  },
+  "refused/malformed_action": {
+    "result": {
+      "_meta": {
+        "io.modelcontextprotocol/serverInfo": {
+          "name": "home-mandate",
+          "version": "test"
+        }
+      },
+      "content": [
+        {
+          "text": "invalid_params",
+          "type": "text"
+        }
+      ],
+      "isError": true,
+      "resultType": "complete"
+    }
+  },
+  "refused/missing_device": {
+    "result": {
+      "_meta": {
+        "io.modelcontextprotocol/serverInfo": {
+          "name": "home-mandate",
+          "version": "test"
+        }
+      },
+      "content": [
+        {
+          "text": "not_found",
+          "type": "text"
+        }
+      ],
+      "isError": true,
+      "resultType": "complete"
+    }
+  },
+  "refused/params_not_an_object": {
+    "result": {
+      "_meta": {
+        "io.modelcontextprotocol/serverInfo": {
+          "name": "home-mandate",
+          "version": "test"
+        }
+      },
+      "content": [
+        {
+          "text": "validating \"arguments\": validating root: validating /properties/params: type: x has type \"string\", want \"object\"",
+          "type": "text"
+        }
+      ],
+      "isError": true,
+      "resultType": "complete"
+    }
+  },
+  "refused/read_is_get_state": {
+    "result": {
+      "_meta": {
+        "io.modelcontextprotocol/serverInfo": {
+          "name": "home-mandate",
+          "version": "test"
+        }
+      },
+      "content": [
+        {
+          "text": "invalid_params",
+          "type": "text"
+        }
+      ],
+      "isError": true,
+      "resultType": "complete"
+    }
+  },
+  "refused/unknown_tool": {
+    "protocol_error": "calling \"tools/call\": sending \"tools/call\": unknown tool \"unlock_everything\": rejected by transport: Bad Request"
+  },
+  "scene/activate": {
+    "ha_calls": [
+      {
+        "Data": {},
+        "Domain": "scene",
+        "EntityID": "scene.evening",
+        "Service": "turn_on"
+      }
+    ],
+    "result": {
+      "_meta": {
+        "io.modelcontextprotocol/serverInfo": {
+          "name": "home-mandate",
+          "version": "test"
+        }
+      },
+      "content": [
+        {
+          "text": "{\"status\":\"executed\"}",
+          "type": "text"
+        }
+      ],
+      "resultType": "complete",
+      "structuredContent": {
+        "status": "executed"
+      }
+    }
+  },
+  "script/run": {
+    "ha_calls": [
+      {
+        "Data": {},
+        "Domain": "script",
+        "EntityID": "script.goodnight",
+        "Service": "turn_on"
+      }
+    ],
+    "result": {
+      "_meta": {
+        "io.modelcontextprotocol/serverInfo": {
+          "name": "home-mandate",
+          "version": "test"
+        }
+      },
+      "content": [
+        {
+          "text": "{\"status\":\"executed\"}",
+          "type": "text"
+        }
+      ],
+      "resultType": "complete",
+      "structuredContent": {
+        "status": "executed"
+      }
+    }
+  },
+  "sensor/turn_on": {
+    "result": {
+      "_meta": {
+        "io.modelcontextprotocol/serverInfo": {
+          "name": "home-mandate",
+          "version": "test"
+        }
+      },
+      "content": [
+        {
+          "text": "denied: unknown_action",
+          "type": "text"
+        }
+      ],
+      "isError": true,
+      "resultType": "complete"
+    }
+  },
+  "switch/turn_off": {
+    "ha_calls": [
+      {
+        "Data": {},
+        "Domain": "switch",
+        "EntityID": "switch.pump",
+        "Service": "turn_off"
+      }
+    ],
+    "result": {
+      "_meta": {
+        "io.modelcontextprotocol/serverInfo": {
+          "name": "home-mandate",
+          "version": "test"
+        }
+      },
+      "content": [
+        {
+          "text": "{\"status\":\"executed\"}",
+          "type": "text"
+        }
+      ],
+      "resultType": "complete",
+      "structuredContent": {
+        "status": "executed"
+      }
+    }
+  },
+  "switch/turn_on": {
+    "ha_calls": [
+      {
+        "Data": {},
+        "Domain": "switch",
+        "EntityID": "switch.pump",
+        "Service": "turn_on"
+      }
+    ],
+    "result": {
+      "_meta": {
+        "io.modelcontextprotocol/serverInfo": {
+          "name": "home-mandate",
+          "version": "test"
+        }
+      },
+      "content": [
+        {
+          "text": "{\"status\":\"executed\"}",
+          "type": "text"
+        }
+      ],
+      "resultType": "complete",
+      "structuredContent": {
+        "status": "executed"
+      }
+    }
+  },
+  "switch/unreadable": {
+    "result": {
+      "_meta": {
+        "io.modelcontextprotocol/serverInfo": {
+          "name": "home-mandate",
+          "version": "test"
+        }
+      },
+      "content": [
+        {
+          "text": "not_found",
+          "type": "text"
+        }
+      ],
+      "isError": true,
+      "resultType": "complete"
+    }
+  }
+}

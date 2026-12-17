@@ -395,3 +395,27 @@ func TestApprovalPageShowsOnlyKnownOutcomes(t *testing.T) {
 		t.Errorf("journal unreadable = %d %s", r.code, r.body)
 	}
 }
+
+// A page that stops waiting for an approval request is forgotten alone: another page
+// waiting for the same request still gets the outcome, and once nobody waits, the
+// request is forgotten.
+func TestWaitersForgetOnlyTheOneRemoved(t *testing.T) {
+	w := newWaiters()
+	gone, staying := w.add("r-1"), w.add("r-1")
+	w.remove("r-1", gone)
+	w.done("r-1", wireHistoryEntry{})
+	select {
+	case <-staying:
+	default:
+		t.Error("the remaining waiter got no outcome")
+	}
+	select {
+	case <-gone:
+		t.Error("the removed waiter got the outcome")
+	default:
+	}
+	w.remove("r-1", staying)
+	if n := len(w.byID); n != 0 {
+		t.Errorf("%d requests remembered with nobody waiting", n)
+	}
+}

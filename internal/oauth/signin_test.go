@@ -219,3 +219,53 @@ func TestNewHASignInValidates(t *testing.T) {
 		t.Errorf("redirect_uri = %s, client_id = %s", got, u.Query().Get("client_id"))
 	}
 }
+
+// The limits on Home Assistant's sign-in are inclusive: a code of exactly maxHACodeLen
+// printable characters, the tilde included, is exchanged, and an answer of exactly
+// maxHAAnswerBytes is read.
+func TestSignInAtTheLimits(t *testing.T) {
+	lookupOK := func(context.Context, string, *x509.CertPool, ha.Secret) (ha.User, error) {
+		return ha.User{ID: "u-1"}, nil
+	}
+	f := newFakeHAAuth(t)
+	head := `{"access_token":"ha-access","refresh_token":"ha-refresh","pad":"`
+	f.set(http.StatusOK, head+strings.Repeat("x", maxHAAnswerBytes-len(head)-2)+`"}`)
+	s := newSignIn(t, f, lookupOK)
+	code := "~" + strings.Repeat("c", maxHACodeLen-1)
+	if _, err := s.SignIn(context.Background(), code); err != nil {
+		t.Errorf("code of %d characters, answer of %d bytes: %v", len(code), maxHAAnswerBytes, err)
+	}
+	if n := f.exchanges(); n != 1 {
+		t.Errorf("exchanges = %d", n)
+	}
+}
+
+// Revoking Home Assistant's tokens is best effort: a revocation that fails on the way
+// does not undo a successful sign-in.
+func TestSignInSurvivesAFailedRevocation(t *testing.T) {
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/auth/revoke" {
+			conn, _, err := http.NewResponseController(w).Hijack()
+			if err == nil {
+				_ = conn.Close() // the connection breaks before an answer
+			}
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"access_token":"ha-access","refresh_token":"ha-refresh"}`))
+	}))
+	t.Cleanup(srv.Close)
+	roots := x509.NewCertPool()
+	roots.AddCert(srv.Certificate())
+	s, err := NewHASignIn(HASignInConfig{PublicURL: "https://hm.example.org", BrowserURL: "https://ha.example.org",
+		HTTPURL: srv.URL, WebSocketURL: "wss://ha.example.org/api/websocket", Roots: roots})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.currentUser = func(context.Context, string, *x509.CertPool, ha.Secret) (ha.User, error) {
+		return ha.User{ID: "u-1"}, nil
+	}
+	if u, err := s.SignIn(context.Background(), "ha-code"); err != nil || u.ID != "u-1" {
+		t.Errorf("SignIn = %+v, %v", u, err)
+	}
+}

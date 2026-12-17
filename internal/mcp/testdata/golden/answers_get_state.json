@@ -1,0 +1,461 @@
+{
+  "alarm/alarm_control_panel.home": {
+    "result": {
+      "_meta": {
+        "io.modelcontextprotocol/serverInfo": {
+          "name": "home-mandate",
+          "version": "test"
+        }
+      },
+      "content": [
+        {
+          "text": "{\"entity_id\":\"alarm_control_panel.home\",\"state\":\"disarmed\"}",
+          "type": "text"
+        }
+      ],
+      "resultType": "complete",
+      "structuredContent": {
+        "entity_id": "alarm_control_panel.home",
+        "state": "disarmed"
+      }
+    }
+  },
+  "camera/camera.porch": {
+    "result": {
+      "_meta": {
+        "io.modelcontextprotocol/serverInfo": {
+          "name": "home-mandate",
+          "version": "test"
+        }
+      },
+      "content": [
+        {
+          "text": "{\"entity_id\":\"camera.porch\",\"state\":\"idle\"}",
+          "type": "text"
+        }
+      ],
+      "resultType": "complete",
+      "structuredContent": {
+        "entity_id": "camera.porch",
+        "state": "idle"
+      }
+    }
+  },
+  "climate/climate.living_room": {
+    "result": {
+      "_meta": {
+        "io.modelcontextprotocol/serverInfo": {
+          "name": "home-mandate",
+          "version": "test"
+        }
+      },
+      "content": [
+        {
+          "text": "{\"attributes\":{\"current_temperature\":20.5,\"hvac_action\":\"heating\",\"hvac_modes\":[\"off\",\"heat\"],\"max_temp\":35,\"min_temp\":7,\"temperature\":21},\"entity_id\":\"climate.living_room\",\"state\":\"heat\",\"temperature_unit\":\"°C\"}",
+          "type": "text"
+        }
+      ],
+      "resultType": "complete",
+      "structuredContent": {
+        "attributes": {
+          "current_temperature": 20.5,
+          "hvac_action": "heating",
+          "hvac_modes": [
+            "off",
+            "heat"
+          ],
+          "max_temp": 35,
+          "min_temp": 7,
+          "temperature": 21
+        },
+        "entity_id": "climate.living_room",
+        "state": "heat",
+        "temperature_unit": "°C"
+      }
+    }
+  },
+  "cover/cover.blinds": {
+    "result": {
+      "_meta": {
+        "io.modelcontextprotocol/serverInfo": {
+          "name": "home-mandate",
+          "version": "test"
+        }
+      },
+      "content": [
+        {
+          "text": "{\"attributes\":{\"current_position\":60},\"entity_id\":\"cover.blinds\",\"state\":\"open\"}",
+          "type": "text"
+        }
+      ],
+      "resultType": "complete",
+      "structuredContent": {
+        "attributes": {
+          "current_position": 60
+        },
+        "entity_id": "cover.blinds",
+        "state": "open"
+      }
+    }
+  },
+  "gate/cover.garage": {
+    "result": {
+      "_meta": {
+        "io.modelcontextprotocol/serverInfo": {
+          "name": "home-mandate",
+          "version": "test"
+        }
+      },
+      "content": [
+        {
+          "text": "{\"attributes\":{\"current_position\":0},\"entity_id\":\"cover.garage\",\"state\":\"closed\"}",
+          "type": "text"
+        }
+      ],
+      "resultType": "complete",
+      "structuredContent": {
+        "attributes": {
+          "current_position": 0
+        },
+        "entity_id": "cover.garage",
+        "state": "closed"
+      }
+    }
+  },
+  "light/light.kitchen": {
+    "result": {
+      "_meta": {
+        "io.modelcontextprotocol/serverInfo": {
+          "name": "home-mandate",
+          "version": "test"
+        }
+      },
+      "content": [
+        {
+          "text": "{\"attributes\":{\"brightness\":180,\"color_mode\":\"brightness\",\"supported_color_modes\":[\"brightness\"]},\"entity_id\":\"light.kitchen\",\"state\":\"on\"}",
+          "type": "text"
+        }
+      ],
+      "resultType": "complete",
+      "structuredContent": {
+        "attributes": {
+          "brightness": 180,
+          "color_mode": "brightness",
+          "supported_color_modes": [
+            "brightness"
+          ]
+        },
+        "entity_id": "light.kitchen",
+        "state": "on"
+      }
+    }
+  },
+  "lock/lock.back_door": {
+    "result": {
+      "_meta": {
+        "io.modelcontextprotocol/serverInfo": {
+          "name": "home-mandate",
+          "version": "test"
+        }
+      },
+      "content": [
+        {
+          "text": "{\"entity_id\":\"lock.back_door\",\"state\":\"locked\"}",
+          "type": "text"
+        }
+      ],
+      "resultType": "complete",
+      "structuredContent": {
+        "entity_id": "lock.back_door",
+        "state": "locked"
+      }
+    }
+  },
+  "lock/lock.cellar": {
+    "result": {
+      "_meta": {
+        "io.modelcontextprotocol/serverInfo": {
+          "name": "home-mandate",
+          "version": "test"
+        }
+      },
+      "content": [
+        {
+          "text": "{\"entity_id\":\"lock.cellar\",\"state\":\"locked\"}",
+          "type": "text"
+        }
+      ],
+      "resultType": "complete",
+      "structuredContent": {
+        "entity_id": "lock.cellar",
+        "state": "locked"
+      }
+    }
+  },
+  "lock/lock.front_door": {
+    "result": {
+      "_meta": {
+        "io.modelcontextprotocol/serverInfo": {
+          "name": "home-mandate",
+          "version": "test"
+        }
+      },
+      "content": [
+        {
+          "text": "{\"entity_id\":\"lock.front_door\",\"state\":\"locked\"}",
+          "type": "text"
+        }
+      ],
+      "resultType": "complete",
+      "structuredContent": {
+        "entity_id": "lock.front_door",
+        "state": "locked"
+      }
+    }
+  },
+  "lock/lock.garden_gate": {
+    "result": {
+      "_meta": {
+        "io.modelcontextprotocol/serverInfo": {
+          "name": "home-mandate",
+          "version": "test"
+        }
+      },
+      "content": [
+        {
+          "text": "{\"entity_id\":\"lock.garden_gate\",\"state\":\"locked\"}",
+          "type": "text"
+        }
+      ],
+      "resultType": "complete",
+      "structuredContent": {
+        "entity_id": "lock.garden_gate",
+        "state": "locked"
+      }
+    }
+  },
+  "media/media_player.tv": {
+    "result": {
+      "_meta": {
+        "io.modelcontextprotocol/serverInfo": {
+          "name": "home-mandate",
+          "version": "test"
+        }
+      },
+      "content": [
+        {
+          "text": "{\"attributes\":{\"is_volume_muted\":false,\"volume_level\":0.4},\"entity_id\":\"media_player.tv\",\"state\":\"playing\"}",
+          "type": "text"
+        }
+      ],
+      "resultType": "complete",
+      "structuredContent": {
+        "attributes": {
+          "is_volume_muted": false,
+          "volume_level": 0.4
+        },
+        "entity_id": "media_player.tv",
+        "state": "playing"
+      }
+    }
+  },
+  "other/number.wallbox": {
+    "result": {
+      "_meta": {
+        "io.modelcontextprotocol/serverInfo": {
+          "name": "home-mandate",
+          "version": "test"
+        }
+      },
+      "content": [
+        {
+          "text": "{\"entity_id\":\"number.wallbox\",\"state\":\"16\"}",
+          "type": "text"
+        }
+      ],
+      "resultType": "complete",
+      "structuredContent": {
+        "entity_id": "number.wallbox",
+        "state": "16"
+      }
+    }
+  },
+  "refused/malformed": {
+    "result": {
+      "_meta": {
+        "io.modelcontextprotocol/serverInfo": {
+          "name": "home-mandate",
+          "version": "test"
+        }
+      },
+      "content": [
+        {
+          "text": "invalid_params",
+          "type": "text"
+        }
+      ],
+      "isError": true,
+      "resultType": "complete"
+    }
+  },
+  "refused/missing": {
+    "result": {
+      "_meta": {
+        "io.modelcontextprotocol/serverInfo": {
+          "name": "home-mandate",
+          "version": "test"
+        }
+      },
+      "content": [
+        {
+          "text": "not_found",
+          "type": "text"
+        }
+      ],
+      "isError": true,
+      "resultType": "complete"
+    }
+  },
+  "refused/no_entity_id": {
+    "result": {
+      "_meta": {
+        "io.modelcontextprotocol/serverInfo": {
+          "name": "home-mandate",
+          "version": "test"
+        }
+      },
+      "content": [
+        {
+          "text": "validating \"arguments\": validating root: required: missing properties: [\"entity_id\"]",
+          "type": "text"
+        }
+      ],
+      "isError": true,
+      "resultType": "complete"
+    }
+  },
+  "refused/unknown_member": {
+    "result": {
+      "_meta": {
+        "io.modelcontextprotocol/serverInfo": {
+          "name": "home-mandate",
+          "version": "test"
+        }
+      },
+      "content": [
+        {
+          "text": "validating \"arguments\": validating root: unexpected additional properties [\"extra\"]",
+          "type": "text"
+        }
+      ],
+      "isError": true,
+      "resultType": "complete"
+    }
+  },
+  "scene/scene.evening": {
+    "result": {
+      "_meta": {
+        "io.modelcontextprotocol/serverInfo": {
+          "name": "home-mandate",
+          "version": "test"
+        }
+      },
+      "content": [
+        {
+          "text": "{\"entity_id\":\"scene.evening\",\"state\":\"unknown\"}",
+          "type": "text"
+        }
+      ],
+      "resultType": "complete",
+      "structuredContent": {
+        "entity_id": "scene.evening",
+        "state": "unknown"
+      }
+    }
+  },
+  "script/script.goodnight": {
+    "result": {
+      "_meta": {
+        "io.modelcontextprotocol/serverInfo": {
+          "name": "home-mandate",
+          "version": "test"
+        }
+      },
+      "content": [
+        {
+          "text": "{\"entity_id\":\"script.goodnight\",\"state\":\"off\"}",
+          "type": "text"
+        }
+      ],
+      "resultType": "complete",
+      "structuredContent": {
+        "entity_id": "script.goodnight",
+        "state": "off"
+      }
+    }
+  },
+  "sensor/sensor.temperature": {
+    "result": {
+      "_meta": {
+        "io.modelcontextprotocol/serverInfo": {
+          "name": "home-mandate",
+          "version": "test"
+        }
+      },
+      "content": [
+        {
+          "text": "{\"attributes\":{\"device_class\":\"temperature\",\"unit_of_measurement\":\"°C\"},\"entity_id\":\"sensor.temperature\",\"state\":\"21.5\"}",
+          "type": "text"
+        }
+      ],
+      "resultType": "complete",
+      "structuredContent": {
+        "attributes": {
+          "device_class": "temperature",
+          "unit_of_measurement": "°C"
+        },
+        "entity_id": "sensor.temperature",
+        "state": "21.5"
+      }
+    }
+  },
+  "switch/switch.pump": {
+    "result": {
+      "_meta": {
+        "io.modelcontextprotocol/serverInfo": {
+          "name": "home-mandate",
+          "version": "test"
+        }
+      },
+      "content": [
+        {
+          "text": "{\"entity_id\":\"switch.pump\",\"state\":\"off\"}",
+          "type": "text"
+        }
+      ],
+      "resultType": "complete",
+      "structuredContent": {
+        "entity_id": "switch.pump",
+        "state": "off"
+      }
+    }
+  },
+  "switch/switch.secret": {
+    "result": {
+      "_meta": {
+        "io.modelcontextprotocol/serverInfo": {
+          "name": "home-mandate",
+          "version": "test"
+        }
+      },
+      "content": [
+        {
+          "text": "not_found",
+          "type": "text"
+        }
+      ],
+      "isError": true,
+      "resultType": "complete"
+    }
+  }
+}

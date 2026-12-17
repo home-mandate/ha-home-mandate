@@ -6,12 +6,15 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
 
+	"github.com/home-mandate/ha-home-mandate/internal/admission"
 	reach "github.com/home-mandate/ha-home-mandate/internal/approval"
 	"github.com/home-mandate/ha-home-mandate/internal/audit"
+	"github.com/home-mandate/ha-home-mandate/internal/i18n"
 )
 
 // fakePreview answers who may approve, per template.
@@ -170,5 +173,54 @@ func TestConsentWithoutPreviewShowsNoApprovers(t *testing.T) {
 	page := h.browser().consentAs(challenge, "admin-code")
 	if strings.Contains(page.body, "Who may approve") || strings.Contains(page.body, "Could not check") {
 		t.Errorf("approvers shown without a preview:\n%s", page.body)
+	}
+}
+
+// Each person on the consent page carries the notes that match how they are reached, and
+// the page warns about unknown reach only when one of the two coverages is unknown.
+func TestApproversShownMatchTheReach(t *testing.T) {
+	notes := map[string]struct {
+		person reach.PersonReach
+		want   []i18n.Key
+	}{
+		"push for both":       {reach.PersonReach{Normal: reach.ReachPush, Critical: reach.ReachPush}, nil},
+		"UI for both":         {reach.PersonReach{Normal: reach.ReachUI, Critical: reach.ReachUI}, []i18n.Key{i18n.PageConsentApproverUI}},
+		"push, no critical":   {reach.PersonReach{Normal: reach.ReachPush, Critical: reach.ReachNone}, []i18n.Key{i18n.PageConsentApproverNoCritical}},
+		"UI, no critical":     {reach.PersonReach{Normal: reach.ReachUI, Critical: reach.ReachNone}, []i18n.Key{i18n.PageConsentApproverUI, i18n.PageConsentApproverNoCritical}},
+		"no channel":          {reach.PersonReach{Normal: reach.ReachNone, Critical: reach.ReachNone}, []i18n.Key{i18n.PageConsentApproverNone}},
+		"unknown":             {reach.PersonReach{Normal: reach.ReachUnknown, Critical: reach.ReachPush}, []i18n.Key{i18n.PageConsentApproverUnknown}},
+		"Home-Mandate itself": {reach.PersonReach{Service: true}, []i18n.Key{i18n.PageConsentApproverService}},
+	}
+	for name, tc := range notes {
+		if got := notesOf(tc.person); !slices.Equal(got, tc.want) {
+			t.Errorf("%s: notes %v, want %v", name, got, tc.want)
+		}
+	}
+
+	for name, tc := range map[string]struct {
+		normal, critical string
+		unknown          bool
+	}{
+		"both known":       {reach.CoverageNotNeeded, reach.CoverageReachable, false},
+		"ordinary unknown": {reach.CoverageUnknown, reach.CoverageNotNeeded, true},
+		"critical unknown": {reach.CoverageNotNeeded, reach.CoverageUnknown, true},
+	} {
+		got := approversShown(reach.ReachPreview{Normal: tc.normal, Critical: tc.critical}, adminUser.ID)
+		if got.Unknown != tc.unknown {
+			t.Errorf("%s: unknown = %v, want %v", name, got.Unknown, tc.unknown)
+		}
+	}
+}
+
+// A rule without conditions or critical actions is put in words without an empty note in
+// brackets; with them, the notes follow in brackets.
+func TestSummaryTextAddsNotesOnlyWhenThereAreSome(t *testing.T) {
+	plain := admission.SummaryLine{Category: "light", All: true}
+	if got := summaryText(i18n.EN, plain); strings.Contains(got, "(") {
+		t.Errorf("plain rule = %q", got)
+	}
+	plain.Conditions = true
+	if got := summaryText(i18n.EN, plain); !strings.HasSuffix(got, ")") || !strings.Contains(got, " (") {
+		t.Errorf("rule with conditions = %q", got)
 	}
 }

@@ -423,3 +423,89 @@ func TestMarkDeviceCritical(t *testing.T) {
 		t.Errorf("store error: status %d", r.code)
 	}
 }
+
+// The input limits of the pairing are inclusive: a code of maxCode characters, a pairing
+// ID of 64, a display name of 80 characters (counted in characters, not bytes), a
+// template name of 64 and a client ID of 256 reach the pairing service unchanged.
+func TestPairingAcceptsInputsAtTheLimits(t *testing.T) {
+	h := newHarness(t)
+	f := &fakePairing{agent: h.admit("Tablet")}
+	h.pairing = f
+	h.build()
+	code, id := strings.Repeat("B", maxCode), strings.Repeat("p", 64)
+	name, template := strings.Repeat("ä", 80), strings.Repeat("t", 64)
+	h.ok(http.MethodPost, "/api/pairing/check", map[string]any{"code": code}, nil)
+	h.ok(http.MethodPost, "/api/pairing/approve", map[string]any{"code": code, "pairing_id": id, "display_name": name,
+		"template": template, "mandate_name": name}, nil)
+	if f.approved.Code != code || f.approved.PairingID != id || f.approved.DisplayName != name || f.approved.Template != template ||
+		f.approved.MandateName != name {
+		t.Errorf("approved = %+v", f.approved)
+	}
+	client := "hm-client:" + strings.Repeat("c", 256-len("hm-client:"))
+	h.ok(http.MethodPost, "/api/pairing/reconnect", map[string]any{"code": code, "pairing_id": id, "client_id": client}, nil)
+	if last := f.calls[len(f.calls)-1]; last != "reconnect:"+adminID+":"+client {
+		t.Errorf("calls = %v", f.calls)
+	}
+	if r := h.do(http.MethodPost, "/api/pairing/reconnect", map[string]any{"code": code, "pairing_id": id, "client_id": client + "c"}); r.errCode() != codeInvalidInput || r.field() != "/client_id" {
+		t.Errorf("client ID of 257 = %d %s", r.code, r.body)
+	}
+}
+
+// A client ID of 256 bytes is still looked up (and not found); one more is invalid input.
+func TestRevokeAndRemoveTakeClientIDsUpTo256Bytes(t *testing.T) {
+	h := newHarness(t)
+	id := "hm-client:" + strings.Repeat("c", 256-len("hm-client:"))
+	for _, path := range []string{"/api/agents/revoke", "/api/agents/remove"} {
+		if r := h.do(http.MethodPost, path, map[string]any{"client_id": id}); r.errCode() != codeNotFound {
+			t.Errorf("%s with 256 bytes = %d %s", path, r.code, r.body)
+		}
+		if r := h.do(http.MethodPost, path, map[string]any{"client_id": id + "c"}); r.errCode() != codeInvalidInput || r.field() != "/client_id" {
+			t.Errorf("%s with 257 bytes = %d %s", path, r.code, r.body)
+		}
+	}
+}
+
+// An agent's redirect URIs are listed as stored; an agent without any gets an empty list,
+// never null.
+func TestAgentsListRedirectURIs(t *testing.T) {
+	h := newHarness(t)
+	plain := h.admit("Plain")
+	web, _, err := h.adm.Admit(context.Background(), admission.Request{DisplayName: "Web", Template: "voice-assistant",
+		OAuthClient: "https://claude.example.org/client.json", ClientVerified: true, RedirectURIs: []string{"https://app.example.org/cb"},
+		Resource: "https://hm.example.org/mcp", By: audit.Actor{Kind: audit.ActorUser, ID: adminID}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := h.do(http.MethodGet, "/api/agents", nil)
+	var list []wireAgent
+	r.json(t, &list)
+	uris := map[string][]string{}
+	for _, a := range list {
+		uris[a.ClientID] = a.RedirectURIs
+	}
+	if got := uris[web.ClientID]; len(got) != 1 || got[0] != "https://app.example.org/cb" {
+		t.Errorf("redirect URIs of %s = %v", web.ClientID, got)
+	}
+	if got, ok := uris[plain.ClientID]; !ok || got == nil || len(got) != 0 || strings.Contains(string(r.body), `"redirect_uris":null`) {
+		t.Errorf("redirect URIs of %s = %#v\n%s", plain.ClientID, got, r.body)
+	}
+}
+
+// A device's areas are listed as the catalog has them; a device without areas gets an
+// empty list, never null.
+func TestDevicesListTheirAreas(t *testing.T) {
+	h := newHarness(t)
+	r := h.do(http.MethodGet, "/api/devices", nil)
+	var c wireDeviceCatalog
+	r.json(t, &c)
+	areas := map[string][]string{}
+	for _, d := range c.Devices {
+		areas[d.EntityID] = d.Areas
+	}
+	if got := areas["light.kitchen"]; len(got) != 1 || got[0] != "kitchen" {
+		t.Errorf("areas of the kitchen light = %v", got)
+	}
+	if got := areas["sensor.outside"]; got == nil || len(got) != 0 || strings.Contains(string(r.body), `"areas":null`) {
+		t.Errorf("areas of a device without area = %#v", got)
+	}
+}

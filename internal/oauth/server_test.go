@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"log/slog"
 	"net/http"
 	"net/http/cookiejar"
 	"net/http/httptest"
@@ -29,7 +30,9 @@ import (
 	"github.com/home-mandate/ha-home-mandate/internal/admission"
 	"github.com/home-mandate/ha-home-mandate/internal/agent"
 	"github.com/home-mandate/ha-home-mandate/internal/audit"
+	"github.com/home-mandate/ha-home-mandate/internal/dpop"
 	"github.com/home-mandate/ha-home-mandate/internal/ha"
+	"github.com/home-mandate/ha-home-mandate/internal/i18n"
 	"github.com/home-mandate/ha-home-mandate/internal/mandate"
 	"github.com/home-mandate/ha-home-mandate/internal/store"
 )
@@ -937,5 +940,114 @@ func TestConsentEscapesAndLeavesOutCriticalTemplates(t *testing.T) {
 	}
 	if strings.Contains(page.body, `value="doors@`) {
 		t.Error("a template granting critical actions without approval is offered")
+	}
+}
+
+// RFC 6749 section 4.1.1: state is opaque to the server. Every printable ASCII
+// character, the space and the tilde included, and up to maxStateLen of them, reach the
+// agent unchanged.
+func TestAuthorizeReturnsAStateAtTheLimits(t *testing.T) {
+	h := newHarness(t)
+	_, challenge := pkce()
+	state := " ~" + strings.Repeat("s", maxStateLen-2)
+	res := h.browser().get(authorizeQuery(challenge, func(q url.Values) {
+		q.Set("state", state)
+		q.Set("response_type", "token") // answered at the redirect URI, with the state
+	}))
+	u, _ := url.Parse(res.location)
+	if res.status != http.StatusFound || u.Query().Get("state") != state {
+		t.Errorf("state of %d characters: %d %q", len(state), res.status, res.location)
+	}
+}
+
+// New keeps a DPoP mode the configuration sets; only an empty one becomes off.
+func TestNewKeepsTheConfiguredDPoPMode(t *testing.T) {
+	for set, want := range map[dpop.Mode]dpop.Mode{"": dpop.ModeOff, dpop.ModeOptional: dpop.ModeOptional, dpop.ModeRequired: dpop.ModeRequired} {
+		if got := New(Config{DPoPMode: set}).dpopMode(); got != want {
+			t.Errorf("DPoPMode %q => %q, want %q", set, got, want)
+		}
+	}
+}
+
+// A template that passes a name without a value still renders: the dangling name is
+// ignored instead of crashing the page.
+func TestTranslationIgnoresANameWithoutValue(t *testing.T) {
+	p := page{Lang: i18n.EN}
+	if got, want := p.T(i18n.SummaryLine, "subject", "Lights", "actions"), p.T(i18n.SummaryLine, "subject", "Lights"); got != want {
+		t.Errorf("T with a dangling name = %q, want %q", got, want)
+	}
+}
+
+// The decision ends the browser session: the cookie is deleted at once (Max-Age=0), not
+// kept for another second.
+func TestConsentDeletesTheSessionCookie(t *testing.T) {
+	h := newHarness(t)
+	b := h.browser()
+	_, challenge := pkce()
+	page := b.consentAs(challenge, "admin-code")
+	res := b.post(ConsentPath, url.Values{"csrf": {csrfOf(t, page.body)}, "action": {"approve"},
+		"name": {"Claude"}, "template": {voiceChoice}})
+	var deleted bool
+	for _, c := range (&http.Response{Header: res.header}).Cookies() {
+		if c.Name == h.server.cookie && c.Value == "" && c.MaxAge < 0 {
+			deleted = true
+		}
+	}
+	if res.status != http.StatusSeeOther || !deleted {
+		t.Errorf("consent = %d, Set-Cookie %q", res.status, res.header.Values("Set-Cookie"))
+	}
+}
+
+// Admissions are logged for the operator, and an audit entry that was written is not
+// reported as a failed write.
+func TestAdmissionIsLoggedAndAuditWritesAreQuiet(t *testing.T) {
+	h := newHarness(t)
+	var log syncBuffer
+	h.server.cfg.Logger = slog.New(slog.NewTextHandler(&log, nil))
+	ctx := context.Background()
+	_, _ = h.server.Check(ctx, uiSession, "BBBB-BBBB") // a refusal, written to the audit log
+	a := h.device("n8n-kitchen")
+	c, err := h.server.Check(ctx, uiSession, a.UserCode)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.server.Approve(ctx, uiSession, approval(a.UserCode, c.PairingID)); err != nil {
+		t.Fatal(err)
+	}
+	if out := log.String(); strings.Count(out, `msg="agent admitted"`) != 1 || strings.Contains(out, "audit log write failed") {
+		t.Errorf("log:\n%s", out)
+	}
+
+	h.server.cfg.Audit = brokenAudit{}
+	_, _ = h.server.Check(ctx, "other-user", "BBBB-BBBB")
+	if !strings.Contains(log.String(), "audit log write failed") {
+		t.Errorf("failed audit write not logged:\n%s", log.String())
+	}
+}
+
+// A reconnection is logged for the operator like an admission.
+func TestReconnectIsLogged(t *testing.T) {
+	h := newHarness(t)
+	ctx := context.Background()
+	first := h.device("n8n-kitchen")
+	c, _ := h.server.Check(ctx, uiSession, first.UserCode)
+	admitted, err := h.server.Approve(ctx, uiSession, approval(first.UserCode, c.PairingID))
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.clock.Add(deviceInterval)
+	h.poll(first, "n8n-kitchen")
+	h.stopAndRelease()
+
+	var log syncBuffer
+	h.server.cfg.Logger = slog.New(slog.NewTextHandler(&log, nil))
+	again := h.device("n8n-kitchen")
+	c, _ = h.server.Check(ctx, uiSession, again.UserCode)
+	r := PairingReconnect{Code: again.UserCode, PairingID: c.PairingID, ClientID: admitted.ClientID, By: adminUser.ID}
+	if _, err := h.server.Reconnect(ctx, uiSession, r); err != nil {
+		t.Fatal(err)
+	}
+	if out := log.String(); strings.Count(out, `msg="agent reconnected"`) != 1 || strings.Contains(out, "agent admitted") {
+		t.Errorf("log:\n%s", out)
 	}
 }

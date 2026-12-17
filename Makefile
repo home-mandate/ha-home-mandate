@@ -31,6 +31,7 @@ FUZZ_TARGETS := \
 	internal/agent:FuzzTokens \
 	internal/mandate:FuzzPut \
 	internal/config:FuzzAppOptions \
+	internal/catalog:FuzzEvents \
 	internal/untrusted:FuzzClean
 
 # Coverage thresholds per package (docs/TESTING.md section 2). The strict packages are
@@ -93,12 +94,11 @@ conformance:
 
 # Mutation tests (make mutation): gremlins changes one operator at a time and runs the package's
 # tests; a mutant no test notices "lived". Each package must kill at least its minimum share of
-# the covered mutants: 90 %, and for a package still below that its score today, so that a test
-# that gets weaker shows, until the gaps are closed (MUTATION_PKGS=pkg:min picks some). They run
+# the covered mutants: at least 90 % per package (MUTATION_PKGS=pkg:min picks some). They run
 # every Sunday (scheduled.yml) and for a release candidate (release.yml), one job per package,
 # not in pull requests.
-MUTATION_PKGS ?= intent:90 audit:90 mandate:90 dpop:90 pdp:90 untrusted:86 approval:90 \
-	agent:90 admission:90 catalog:90 oauth:87 api:89 mcp:90
+MUTATION_PKGS ?= intent:90 audit:90 mandate:90 dpop:90 pdp:90 untrusted:90 approval:90 \
+	agent:90 admission:90 catalog:90 oauth:90 api:90 mcp:90
 
 ## mutation: the mutation tests of MUTATION_PKGS. Gremlins does not reliably enforce a threshold
 ## with its exit code, so awk checks the score; without a higher timeout coefficient, mutants

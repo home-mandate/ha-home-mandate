@@ -107,8 +107,8 @@ func TestForNotification(t *testing.T) {
 	for in, want := range map[string]string{
 		"plain text":                     "plain text",
 		"  spaced \t\n out  ":            "spaced out",
-		"bidi\u202eoverride":                  "bidi override",
-		"zero\u200bwidth":                     "zero width",
+		"bidi\u202eoverride":             "bidi override",
+		"zero\u200bwidth":                "zero width",
 		"line sep":                       "line sep",
 		"**bold** _it_ `code` [x](y)":    "bold _it_ code x y",
 		"see https://evil.example.org/a": "see https evil.example.org/a",
@@ -120,5 +120,34 @@ func TestForNotification(t *testing.T) {
 		if got := ForNotification(in, limit); got != want {
 			t.Errorf("ForNotification(%q) = %q, want %q", in, got, want)
 		}
+	}
+}
+
+// Boundaries: text of exactly the limit stays whole, one more is cut; input of exactly
+// searchMaxBytes is still read.
+func TestLimitsAreInclusive(t *testing.T) {
+	exact := strings.Repeat("a", 5)
+	if got := Clean(exact, 5); got != exact {
+		t.Errorf("Clean at the limit = %q, want %q", got, exact)
+	}
+	if got := Clean(exact+"b", 5); got != "aaaa…" {
+		t.Errorf("Clean one over the limit = %q", got)
+	}
+	if got := ForNotification(exact, 5); got != exact {
+		t.Errorf("ForNotification at the limit = %q, want %q", got, exact)
+	}
+	if got := ForNotification(exact+"b", 5); got != "aaaa…" {
+		t.Errorf("ForNotification one over the limit = %q", got)
+	}
+	padded := "a" + strings.Repeat(" ", searchMaxBytes-2) + "b"
+	if got, ok := CleanSearch(padded); !ok || got != "a b" {
+		t.Errorf("CleanSearch of exactly %d bytes = %q, %t", searchMaxBytes, got, ok)
+	}
+	atMax := strings.Repeat("x", SearchMax)
+	if got, ok := CleanSearch(atMax); !ok || got != atMax {
+		t.Errorf("CleanSearch of SearchMax characters refused")
+	}
+	if _, ok := CleanSearch(atMax + "x"); ok {
+		t.Errorf("CleanSearch of SearchMax+1 characters accepted")
 	}
 }

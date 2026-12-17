@@ -7,6 +7,7 @@ import (
 	"io"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/home-mandate/ha-home-mandate/internal/audit"
 )
@@ -161,5 +162,32 @@ func TestRecordingSettingsFails(t *testing.T) {
 		if err := call(); err == nil {
 			t.Errorf("%s without a database: no error", name)
 		}
+	}
+}
+
+// An unchanged value takes no write lock: it is recorded on every start and must not wait
+// for a writer that holds the database.
+func TestUnchangedSettingTakesNoWriteLock(t *testing.T) {
+	l, db := newLog(t)
+	ctx := context.Background()
+	if err := l.RecordSetting(ctx, "approval_timeout", "120"); err != nil {
+		t.Fatal(err)
+	}
+	if err := l.RecordCTStatus(ctx, "ok"); err != nil {
+		t.Fatal(err)
+	}
+	writer, err := db.BeginTx(ctx, nil) // IMMEDIATE: holds the write lock
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = writer.Rollback() }()
+	// A write transaction would wait for the writer until the context ends and fail.
+	short, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	if err := l.RecordSetting(short, "approval_timeout", "120"); err != nil {
+		t.Errorf("unchanged setting waited for the writer: %v", err)
+	}
+	if err := l.RecordCTStatus(short, "ok"); err != nil {
+		t.Errorf("unchanged ct status waited for the writer: %v", err)
 	}
 }

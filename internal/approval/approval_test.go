@@ -237,6 +237,8 @@ func TestMandateTimeoutShortensTheWait(t *testing.T) {
 // approve ends the request as invalid_response and warns the approvers.
 func TestAnswerFromANonApprover(t *testing.T) {
 	e := newEnv(t, time.Minute)
+	var buf safeBuffer
+	e.svc.cfg.Logger = slog.New(slog.NewTextHandler(&buf, nil))
 	ch := e.ask(request())
 	nonce := nonceOf(t, e.notifier.next(t))
 	e.notifier.next(t)
@@ -258,8 +260,24 @@ func TestAnswerFromANonApprover(t *testing.T) {
 	if _, ok := warnings["mobile_app_guest"]; ok {
 		t.Error("the non-approver was warned")
 	}
-	// A valid answer afterwards changes nothing.
+	// A valid answer afterwards changes nothing: no second result, nothing open, no
+	// further notification, and it is logged as discarded.
 	e.svc.HandleEvent(event("HM_APPROVE_"+nonce, u1))
+	select {
+	case late := <-ch:
+		t.Errorf("a second result: %+v", late)
+	case <-time.After(50 * time.Millisecond):
+	}
+	if open := e.svc.Open(); len(open) != 0 {
+		t.Errorf("open = %+v", open)
+	}
+	if n := e.notifier.count(); n != 4 { // two requests, two warnings
+		t.Errorf("%d notifications, want 4", n)
+	}
+	if out := buf.String(); strings.Count(out, "approval answer discarded: unknown, expired or already answered") != 1 ||
+		strings.Count(out, "may not approve") != 1 || strings.Contains(out, nonce) {
+		t.Errorf("log:\n%s", out)
+	}
 }
 
 func TestAnswerWithoutUserIsInvalid(t *testing.T) {

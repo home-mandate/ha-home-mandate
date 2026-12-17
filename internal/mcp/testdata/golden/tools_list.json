@@ -1,0 +1,586 @@
+{
+  "tools/list": {
+    "_meta": {
+      "io.modelcontextprotocol/serverInfo": {
+        "name": "home-mandate",
+        "version": "test"
+      }
+    },
+    "cacheScope": "public",
+    "resultType": "complete",
+    "tools": [
+      {
+        "description": "Withdraws your own request that still waits for a human's approval, by its approval_id; it is then never executed. A request already answered cannot be withdrawn.",
+        "inputSchema": {
+          "additionalProperties": false,
+          "properties": {
+            "approval_id": {
+              "description": "the approval_id perform_action returned with status pending",
+              "type": "string"
+            }
+          },
+          "required": [
+            "approval_id"
+          ],
+          "type": "object"
+        },
+        "name": "approval_cancel",
+        "outputSchema": {
+          "properties": {
+            "approval_id": {
+              "type": "string"
+            },
+            "confirmed_at": {
+              "type": "string"
+            },
+            "next": {
+              "type": "string"
+            },
+            "open_until": {
+              "type": "string"
+            },
+            "phase": {
+              "type": "string"
+            },
+            "poll_again": {
+              "type": "boolean"
+            },
+            "read": {
+              "properties": {
+                "attributes": {
+                  "additionalProperties": true,
+                  "type": "object"
+                },
+                "entity_id": {
+                  "type": "string"
+                },
+                "state": {
+                  "type": "string"
+                },
+                "temperature_unit": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "entity_id",
+                "state"
+              ],
+              "type": [
+                "null",
+                "object"
+              ]
+            },
+            "retry_after": {
+              "type": "integer"
+            },
+            "retry_at": {
+              "type": "string"
+            },
+            "status": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "status"
+          ],
+          "type": "object"
+        }
+      },
+      {
+        "description": "Returns the outcome of an action that waits for a human's approval, by the approval_id perform_action gave: executed, refused (an error with the reason) or still pending. Waits a while for the outcome itself.",
+        "inputSchema": {
+          "additionalProperties": false,
+          "properties": {
+            "approval_id": {
+              "description": "the approval_id perform_action returned with status pending",
+              "type": "string"
+            }
+          },
+          "required": [
+            "approval_id"
+          ],
+          "type": "object"
+        },
+        "name": "approval_status",
+        "outputSchema": {
+          "properties": {
+            "approval_id": {
+              "type": "string"
+            },
+            "confirmed_at": {
+              "type": "string"
+            },
+            "next": {
+              "type": "string"
+            },
+            "open_until": {
+              "type": "string"
+            },
+            "phase": {
+              "type": "string"
+            },
+            "poll_again": {
+              "type": "boolean"
+            },
+            "read": {
+              "properties": {
+                "attributes": {
+                  "additionalProperties": true,
+                  "type": "object"
+                },
+                "entity_id": {
+                  "type": "string"
+                },
+                "state": {
+                  "type": "string"
+                },
+                "temperature_unit": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "entity_id",
+                "state"
+              ],
+              "type": [
+                "null",
+                "object"
+              ]
+            },
+            "retry_after": {
+              "type": "integer"
+            },
+            "retry_at": {
+              "type": "string"
+            },
+            "status": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "status"
+          ],
+          "type": "object"
+        }
+      },
+      {
+        "description": "Returns the state of one device. Reading some devices needs a human to confirm; give a short reason for them. If nobody has answered after a while, the result has status \"pending\" and no state yet: approval_status with the approval_id gives the state once a human confirmed. For climate devices, state is the operating mode (heat, cool, off, ...), not whether the device is heating or cooling right now; the attribute hvac_action tells that (heating, cooling, idle, ...).",
+        "inputSchema": {
+          "additionalProperties": false,
+          "properties": {
+            "entity_id": {
+              "description": "entity ID, e.g. light.kitchen",
+              "type": "string"
+            },
+            "reason": {
+              "description": "why you want to read it; shown to the human if reading needs a confirmation, marked as your claim",
+              "type": "string"
+            }
+          },
+          "required": [
+            "entity_id"
+          ],
+          "type": "object"
+        },
+        "name": "get_state",
+        "outputSchema": {
+          "properties": {
+            "approval_id": {
+              "type": "string"
+            },
+            "attributes": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "entity_id": {
+              "type": "string"
+            },
+            "next": {
+              "type": "string"
+            },
+            "open_until": {
+              "type": "string"
+            },
+            "phase": {
+              "type": "string"
+            },
+            "poll_again": {
+              "type": "boolean"
+            },
+            "retry_after": {
+              "type": "integer"
+            },
+            "retry_at": {
+              "type": "string"
+            },
+            "state": {
+              "type": "string"
+            },
+            "status": {
+              "type": "string"
+            },
+            "temperature_unit": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "entity_id",
+            "state"
+          ],
+          "type": "object"
+        }
+      },
+      {
+        "description": "Lists the devices you may read, with category, area and state, one page at a time (next_cursor). The first page without filters also lists the areas and categories with their number of devices; filter by area, category or search to get what you need without reading every page. For climate devices, state is the operating mode (heat, cool, off, ...), not whether the device is heating or cooling right now; the attribute hvac_action tells that (heating, cooling, idle, ...).",
+        "inputSchema": {
+          "additionalProperties": false,
+          "properties": {
+            "area": {
+              "description": "only devices in this area or on this floor, by its id from the areas of list_devices",
+              "type": "string"
+            },
+            "category": {
+              "description": "only devices of this category, e.g. light or lock",
+              "type": "string"
+            },
+            "cursor": {
+              "description": "next_cursor of the previous page; omit it for the first page",
+              "type": "string"
+            },
+            "limit": {
+              "description": "devices per page, 1 to 500; default 100",
+              "type": "integer"
+            },
+            "search": {
+              "description": "only devices whose entity ID or name contains this text, ignoring case",
+              "type": "string"
+            }
+          },
+          "type": "object"
+        },
+        "name": "list_devices",
+        "outputSchema": {
+          "properties": {
+            "areas": {
+              "items": {
+                "properties": {
+                  "count": {
+                    "type": "integer"
+                  },
+                  "floor": {
+                    "type": "boolean"
+                  },
+                  "id": {
+                    "type": "string"
+                  },
+                  "name": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "id",
+                  "count"
+                ],
+                "type": "object"
+              },
+              "type": [
+                "null",
+                "array"
+              ]
+            },
+            "categories": {
+              "items": {
+                "properties": {
+                  "count": {
+                    "type": "integer"
+                  },
+                  "name": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "name",
+                  "count"
+                ],
+                "type": "object"
+              },
+              "type": [
+                "null",
+                "array"
+              ]
+            },
+            "devices": {
+              "items": {
+                "properties": {
+                  "areas": {
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": [
+                      "null",
+                      "array"
+                    ]
+                  },
+                  "category": {
+                    "type": "string"
+                  },
+                  "entity_id": {
+                    "type": "string"
+                  },
+                  "name": {
+                    "type": "string"
+                  },
+                  "state": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "entity_id",
+                  "category",
+                  "state"
+                ],
+                "type": "object"
+              },
+              "type": [
+                "null",
+                "array"
+              ]
+            },
+            "next_cursor": {
+              "type": "string"
+            },
+            "total": {
+              "type": "integer"
+            }
+          },
+          "required": [
+            "devices",
+            "total"
+          ],
+          "type": "object"
+        }
+      },
+      {
+        "description": "Lists what you may do on the devices you may read: allow (immediately) or ask (a human confirms). Devices with the same category and permissions form one group; paged and filtered like list_devices.",
+        "inputSchema": {
+          "additionalProperties": false,
+          "properties": {
+            "area": {
+              "description": "only devices in this area or on this floor, by its id from the areas of list_devices",
+              "type": "string"
+            },
+            "category": {
+              "description": "only devices of this category, e.g. light or lock",
+              "type": "string"
+            },
+            "cursor": {
+              "description": "next_cursor of the previous page; omit it for the first page",
+              "type": "string"
+            },
+            "limit": {
+              "description": "devices per page, 1 to 500; default 100",
+              "type": "integer"
+            },
+            "search": {
+              "description": "only devices whose entity ID or name contains this text, ignoring case",
+              "type": "string"
+            }
+          },
+          "type": "object"
+        },
+        "name": "list_my_permissions",
+        "outputSchema": {
+          "properties": {
+            "groups": {
+              "items": {
+                "properties": {
+                  "actions": {
+                    "additionalProperties": {
+                      "type": "string"
+                    },
+                    "type": "object"
+                  },
+                  "category": {
+                    "type": "string"
+                  },
+                  "entity_ids": {
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": [
+                      "null",
+                      "array"
+                    ]
+                  },
+                  "limits": {
+                    "additionalProperties": {
+                      "items": {
+                        "additionalProperties": {
+                          "properties": {
+                            "max": {
+                              "type": [
+                                "null",
+                                "number"
+                              ]
+                            },
+                            "min": {
+                              "type": [
+                                "null",
+                                "number"
+                              ]
+                            },
+                            "none_of": {
+                              "items": true,
+                              "type": [
+                                "null",
+                                "array"
+                              ]
+                            },
+                            "one_of": {
+                              "items": true,
+                              "type": [
+                                "null",
+                                "array"
+                              ]
+                            },
+                            "unit": {
+                              "type": "string"
+                            }
+                          },
+                          "type": "object"
+                        },
+                        "type": "object"
+                      },
+                      "type": [
+                        "null",
+                        "array"
+                      ]
+                    },
+                    "type": "object"
+                  }
+                },
+                "required": [
+                  "category",
+                  "actions",
+                  "entity_ids"
+                ],
+                "type": "object"
+              },
+              "type": [
+                "null",
+                "array"
+              ]
+            },
+            "next_cursor": {
+              "type": "string"
+            },
+            "total": {
+              "type": "integer"
+            }
+          },
+          "required": [
+            "groups",
+            "total"
+          ],
+          "type": "object"
+        }
+      },
+      {
+        "description": "Performs an action on one device, e.g. turn_on or unlock. Some actions need a human to confirm; give a short reason for them. The call waits a while for the answer; if nobody has answered by then, the result has status \"pending\": the action is NOT executed yet, and approval_status with the approval_id tells the outcome.",
+        "inputSchema": {
+          "additionalProperties": false,
+          "properties": {
+            "action": {
+              "description": "action from the device category, e.g. turn_on",
+              "type": "string"
+            },
+            "entity_id": {
+              "description": "entity ID, e.g. lock.front_door",
+              "type": "string"
+            },
+            "idempotency_key": {
+              "description": "optional key of 8 to 64 letters, digits, _ or -: the same key within 24 hours returns the outcome of the first call instead of asking again",
+              "type": "string"
+            },
+            "params": {
+              "additionalProperties": true,
+              "description": "parameters of the action, e.g. brightness_pct",
+              "type": "object"
+            },
+            "reason": {
+              "description": "why you want this; shown to the human who confirms, marked as your claim",
+              "type": "string"
+            }
+          },
+          "required": [
+            "entity_id",
+            "action"
+          ],
+          "type": "object"
+        },
+        "name": "perform_action",
+        "outputSchema": {
+          "properties": {
+            "approval_id": {
+              "type": "string"
+            },
+            "confirmed_at": {
+              "type": "string"
+            },
+            "next": {
+              "type": "string"
+            },
+            "open_until": {
+              "type": "string"
+            },
+            "phase": {
+              "type": "string"
+            },
+            "poll_again": {
+              "type": "boolean"
+            },
+            "read": {
+              "properties": {
+                "attributes": {
+                  "additionalProperties": true,
+                  "type": "object"
+                },
+                "entity_id": {
+                  "type": "string"
+                },
+                "state": {
+                  "type": "string"
+                },
+                "temperature_unit": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "entity_id",
+                "state"
+              ],
+              "type": [
+                "null",
+                "object"
+              ]
+            },
+            "retry_after": {
+              "type": "integer"
+            },
+            "retry_at": {
+              "type": "string"
+            },
+            "status": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "status"
+          ],
+          "type": "object"
+        }
+      }
+    ],
+    "ttlMs": 0
+  }
+}
