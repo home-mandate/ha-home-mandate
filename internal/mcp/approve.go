@@ -355,7 +355,7 @@ func (g *Gateway) afterApproval(ctx context.Context, a agent.Agent, token string
 	if d.Action == "read" {
 		return g.readConfirmed(ctx, a, d, appr)
 	}
-	return g.execute(ctx, a, d, call, appr, expires)
+	return g.execute(ctx, a, d, call, appr, guard{token: token, expires: expires, state: state, canRead: canRead})
 }
 
 // executableAfterConfirmation tells whether a confirmed request may be executed after the

@@ -232,6 +232,9 @@ type Gateway struct {
 	deferMu  sync.Mutex
 	deferred []deferredDenial
 	flushing bool
+	// gates give the turn on a device to one command at a time (recheck.go).
+	gatesMu sync.Mutex
+	gates   map[string]*deviceGate
 }
 
 // deferredDenial is a denial by the audit log waiting to be written, with what ends its
@@ -713,7 +716,7 @@ func (g *Gateway) performAction(ctx context.Context, req *sdk.CallToolRequest, i
 	if ask {
 		return g.askHuman(ctx, a, tokenOf(req), d, call, in.Reason, in.IdempotencyKey)
 	}
-	return g.execute(ctx, a, d, call, approvalRef{}, time.Time{})
+	return g.execute(ctx, a, d, call, approvalRef{}, guard{token: tokenOf(req)})
 }
 
 // refuseUnsupported answers an action the entity cannot carry out without asking anyone
@@ -766,10 +769,12 @@ func exactParams(req *sdk.CallToolRequest) (map[string]any, error) {
 // the execution leaves an entry, whatever happens (SPEC-v0 section 9): its intent is
 // committed, and the entry is one the log would take. The call itself runs outside any
 // transaction: Home Assistant answers when the device is done, which may take seconds, and
-// a write lock held that long would delay every other request and the emergency stop. The
-// stop is therefore read once more right before the call. A confirmed action ends at
-// expires at the latest (zero: no confirmation).
-func (g *Gateway) execute(ctx context.Context, a agent.Agent, d pdp.Decision, call ha.ServiceCall, appr approvalRef, expires time.Time) (*sdk.CallToolResult, actionOut, error) {
+// a write lock held that long would delay every other request and the emergency stop.
+// Right before the call the command waits for its turn on the device, and with it what
+// may have changed since the decision is checked again (recheck.go, gd). A confirmed
+// action ends at gd.expires at the latest.
+func (g *Gateway) execute(ctx context.Context, a agent.Agent, d pdp.Decision, call ha.ServiceCall, appr approvalRef, gd guard) (*sdk.CallToolResult, actionOut, error) {
+	expires := gd.expires
 	// A confirmed action is marked executing in the journal, a direct one enters the intent
 	// store. Without that, nothing is dispatched and the request is denied by the audit log.
 	if err := g.intend(ctx, a, d, &appr); err != nil {
@@ -787,13 +792,23 @@ func (g *Gateway) execute(ctx context.Context, a agent.Agent, d pdp.Decision, ca
 		g.denyUnrecorded(ctx, a, d, appr, causeOf(err))
 		return nil, actionOut{}, errors.New(codeUnavailable)
 	}
+	release, err := g.deviceTurn(ctx, call.EntityID)
+	if err != nil {
+		// Not sent: the agent gave up, or another command on the device took too long.
+		g.cfg.Logger.Warn("no turn on the device, action not executed", "entity_id", call.EntityID, "error", err)
+		_ = g.recordApproval(ctx, a, d, audit.Result{Status: audit.StatusFailed, Error: callFailure(err)}, appr)
+		return nil, actionOut{}, errors.New(codeFailed)
+	}
 	// A request the agent gave up is no emergency stop: only the call below ends with it.
-	if g.stopped(context.WithoutCancel(ctx)) {
-		g.denyOrKeep(ctx, a, d, appr, audit.Result{Status: audit.StatusDenied, DeniedBy: audit.DeniedByEmergencyStop})
-		return nil, actionOut{}, errors.New(codeDenied + ": emergency_stop")
+	if result, refusal := g.recheck(ctx, a, d, call, gd); refusal != nil {
+		release()
+		g.denyOrKeep(ctx, a, d, appr, result)
+		return nil, actionOut{}, refusal
 	}
 	start := g.cfg.Now()
-	if err := g.callService(ctx, call, expires); err != nil {
+	err = g.callService(ctx, call, expires)
+	release()
+	if err != nil {
 		code := callFailure(err)
 		g.cfg.Logger.Warn("service call failed", "entity_id", call.EntityID, "service", call.Service, "error", err)
 		took := max(g.cfg.Now().Sub(start).Milliseconds(), 0)
@@ -809,6 +824,19 @@ func (g *Gateway) execute(ctx context.Context, a agent.Agent, d pdp.Decision, ca
 		g.cfg.Logger.Error("action executed but its audit entry was lost; recorded as outcome_unknown at the next start", "entity_id", call.EntityID, "error", err)
 	}
 	return nil, actionOut{Status: "executed"}, nil
+}
+
+// guard is what execute checks again right before the call (recheck): the token of the
+// request, and for a confirmed request the end of the confirmation's validity and the
+// state that was shown with it.
+type guard struct {
+	token string
+	// expires is when the confirmation ends; zero for a direct action.
+	expires time.Time
+	// state is the device's state shown with a confirmed request (state.go); empty: no
+	// state check. canRead: the agent may learn the state from a refusal (agentCode).
+	state   string
+	canRead bool
 }
 
 // callFailure is the result error of a call to Home Assistant that failed: outcome_unknown
