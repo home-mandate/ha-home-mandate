@@ -13,6 +13,17 @@ import (
 // exists only while someone holds or waits for it, so the map is bounded by the requests
 // under way, whatever names agents choose; two names never share a lock. A wait ends with
 // its context. The zero value is ready to use.
+//
+// The lock is not fair, and not FIFO: when it is let go, a newcomer whose lock finds it
+// free (the non-blocking send) may take it before a waiter that has waited longer, and
+// waiters are woken in no promised order. That is acceptable because no wait is
+// unbounded and no order is promised: the device's turn is waited for at most
+// CallTimeout and while the agent's request lasts (deviceTurn), one waiting command per
+// agent and device (errAlreadyWaiting), so a waiter that keeps losing gets device_busy
+// within that bound and may try again; a key's lock is the agent's own, waited for while
+// its request lasts, and whichever call with the key gets it first decides for all of
+// them. Each command checks the device again once it has its turn (recheck), so the order
+// of commands on a device changes what is checked against, never what is sent unchecked.
 type lockMap struct {
 	mu    sync.Mutex
 	locks map[string]*namedLock
