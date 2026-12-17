@@ -138,6 +138,9 @@ func TestRecoverRecordsEveryIntentOnce(t *testing.T) {
 	if len(e.entries()) != 2 {
 		t.Error("the second Recover wrote entries")
 	}
+	if strings.Contains(e.logs.String(), "idempotency keys") {
+		t.Errorf("no key was running, but the log says so: %s", e.logs.String())
+	}
 }
 
 // A row whose stored decision is unusable is recorded with a minimal entry from what the
