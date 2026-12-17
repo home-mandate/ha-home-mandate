@@ -625,7 +625,7 @@ func (c *Client) write(ctx context.Context, gen uint64, cmd command, onID func(i
 	data, err := encodeCommand(id, cmd)
 	if err != nil {
 		c.forget(id)
-		return 0, nil, fmt.Errorf("home assistant: encode %s: %w", cmd.Type, err)
+		return 0, nil, fmt.Errorf("%w: %s: %w", ErrNotEncodable, cmd.Type, err)
 	}
 	// Not the caller's ctx: cancelling a write closes the connection.
 	wctx, cancel := context.WithTimeout(context.Background(), writeTimeout)

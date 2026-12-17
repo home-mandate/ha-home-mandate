@@ -13,6 +13,9 @@ var (
 	// ErrCommandNotAllowed means a command or event type is not on the allowlist and was
 	// not sent.
 	ErrCommandNotAllowed = errors.New("home assistant: command not allowed")
+	// ErrNotEncodable means a command could not be encoded as JSON (a value such as NaN)
+	// and was not sent.
+	ErrNotEncodable = errors.New("home assistant: command not encodable")
 	// ErrProtocol means Home Assistant sent a message that violates the protocol.
 	ErrProtocol = errors.New("home assistant: protocol error")
 )

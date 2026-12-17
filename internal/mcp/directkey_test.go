@@ -116,30 +116,38 @@ func TestAKeyOfACallThatWasNotSentIsReleased(t *testing.T) {
 	}
 }
 
-// A call the ha client refuses itself (ha.ErrCommandNotAllowed, its allowlist) never left
-// the process: nothing was sent, so its key is released and the same key executes once
-// the call is allowed. The entry keeps the code callFailure gives it.
+// A call the ha client refuses itself (ha.ErrCommandNotAllowed, its allowlist) or cannot
+// encode (ha.ErrNotEncodable) never left the process: nothing was sent, so its key is
+// released and the same key executes once the call goes through. The entry keeps the code
+// callFailure gives it (ha_error: refused, if by the client and not by Home Assistant).
 func TestAKeyOfACallTheClientRefusedIsReleased(t *testing.T) {
-	h := newHarness(t, nil)
-	h.ha.set(func(f *fakeHA) { f.err = fmt.Errorf("%w: service light.turn_on", ha.ErrCommandNotAllowed) })
-	if _, errText := keyedTurnOn(h, "light.kitchen", directKey); errText != codeFailed {
-		t.Errorf("first call = %q", errText)
-	}
-	if e := h.lastEntry(); path(e, "result", "status") != "failed" || path(e, "result", "error") != "ha_error" {
-		t.Errorf("audit entry = %s", mustJSON(e))
-	}
-	if _, kept, err := h.intents.Key(context.Background(), h.agent.ClientID, directKey, h.now.Now()); err != nil || kept {
-		t.Errorf("key kept = %v, %v", kept, err)
-	}
-	if h.intentCount() != 0 {
-		t.Errorf("%d intents left", h.intentCount())
-	}
-	h.ha.set(func(f *fakeHA) { f.err = nil })
-	if out, errText := keyedTurnOn(h, "light.kitchen", directKey); errText != "" || out["status"] != statusExecuted {
-		t.Errorf("same key once the call is allowed = %v, %q", out, errText)
-	}
-	if calls := h.ha.recorded(); len(calls) != 1 {
-		t.Errorf("Home Assistant calls = %+v, want 1", calls)
+	for name, refusal := range map[string]error{
+		"not allowed":   fmt.Errorf("%w: service light.turn_on", ha.ErrCommandNotAllowed),
+		"not encodable": fmt.Errorf("%w: call_service: json: unsupported value: NaN", ha.ErrNotEncodable),
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := newHarness(t, nil)
+			h.ha.set(func(f *fakeHA) { f.err = refusal })
+			if _, errText := keyedTurnOn(h, "light.kitchen", directKey); errText != codeFailed {
+				t.Errorf("first call = %q", errText)
+			}
+			if e := h.lastEntry(); path(e, "result", "status") != "failed" || path(e, "result", "error") != "ha_error" {
+				t.Errorf("audit entry = %s", mustJSON(e))
+			}
+			if _, kept, err := h.intents.Key(context.Background(), h.agent.ClientID, directKey, h.now.Now()); err != nil || kept {
+				t.Errorf("key kept = %v, %v", kept, err)
+			}
+			if h.intentCount() != 0 {
+				t.Errorf("%d intents left", h.intentCount())
+			}
+			h.ha.set(func(f *fakeHA) { f.err = nil })
+			if out, errText := keyedTurnOn(h, "light.kitchen", directKey); errText != "" || out["status"] != statusExecuted {
+				t.Errorf("same key once the call goes through = %v, %q", out, errText)
+			}
+			if calls := h.ha.recorded(); len(calls) != 1 {
+				t.Errorf("Home Assistant calls = %+v, want 1", calls)
+			}
+		})
 	}
 }
 

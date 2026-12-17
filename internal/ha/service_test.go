@@ -5,6 +5,7 @@ package ha
 import (
 	"context"
 	"errors"
+	"math"
 	"testing"
 )
 
@@ -57,6 +58,25 @@ func TestCallServiceRejectsBeforeSending(t *testing.T) {
 		if err := c.CallService(context.Background(), call); !errors.Is(err, ErrCommandNotAllowed) {
 			t.Errorf("%s: CallService = %v, want ErrCommandNotAllowed", name, err)
 		}
+	}
+	roundTrip(t, c)
+	if n := f.count("call_service"); n != 0 {
+		t.Errorf("call_service reached HA %d times", n)
+	}
+}
+
+// A call that cannot be encoded never leaves the process: ErrNotEncodable, never
+// ErrOutcomeUnknown, so that the caller knows nothing was sent.
+func TestCallServiceThatCannotBeEncodedIsNotSent(t *testing.T) {
+	f := newFakeHA(t)
+	c, _ := startClient(t, testConfig(f.url()))
+	waitReady(t, c)
+
+	err := c.CallService(context.Background(), ServiceCall{
+		Domain: "light", Service: "turn_on", EntityID: "light.kitchen", Data: map[string]any{"brightness_pct": math.NaN()},
+	})
+	if !errors.Is(err, ErrNotEncodable) || errors.Is(err, ErrOutcomeUnknown) || errors.Is(err, ErrDisconnected) {
+		t.Errorf("CallService = %v, want ErrNotEncodable alone", err)
 	}
 	roundTrip(t, c)
 	if n := f.count("call_service"); n != 0 {

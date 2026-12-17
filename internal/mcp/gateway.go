@@ -870,9 +870,10 @@ func (g *Gateway) callFailed(ctx context.Context, a agent.Agent, d pdp.Decision,
 
 // sentBy tells from a failed call's error and its result error (callFailure) whether it
 // went to Home Assistant, or may have: all but ha_unavailable and a call the ha client
-// refused itself (ha.ErrCommandNotAllowed, its allowlist), which never left the process.
+// refused itself (ha.ErrCommandNotAllowed, its allowlist; ha.ErrNotEncodable, a call it
+// could not encode), which never left the process.
 func sentBy(err error, code string) bool {
-	return code != errHAUnavailable && !errors.Is(err, ha.ErrCommandNotAllowed)
+	return code != errHAUnavailable && !errors.Is(err, ha.ErrCommandNotAllowed) && !errors.Is(err, ha.ErrNotEncodable)
 }
 
 // guard is what execute checks again right before the call (recheck): the token of the
@@ -891,7 +892,8 @@ type guard struct {
 // callFailure is the result error of a call to Home Assistant that failed: outcome_unknown
 // if it went out, or may have, and its answer was lost (Home Assistant may have carried
 // it out, as after a restart during the call); ha_unavailable if it was not sent;
-// ha_error if Home Assistant refused it. A call its agent gave up before it was sent is
+// ha_error if Home Assistant refused it, or the ha client itself before sending it (not
+// on its allowlist, or not encodable: sentBy). A call its agent gave up before it was sent is
 // no failure of Home Assistant: dispatch records it as abandoned (gaveUp).
 func callFailure(err error) string {
 	switch {
