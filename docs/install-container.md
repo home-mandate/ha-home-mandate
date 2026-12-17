@@ -62,7 +62,8 @@ Create its token, signed in **as that user** (for example in a private browser w
 
 If the user lacks administrator rights, Home-Mandate starts, but the log shows `home
 assistant subscription failed` for `mobile_app_notification_action`, and approvals cannot
-be answered on a phone.
+be answered on a phone. The same line with a deadline in `error` means Home Assistant did
+not confirm the subscription in time; see [troubleshooting](troubleshooting.md).
 
 ## 2. Files and permissions
 

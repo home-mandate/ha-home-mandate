@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/home-mandate/ha-home-mandate/internal/agent"
+	"github.com/home-mandate/ha-home-mandate/internal/approval"
 	"github.com/home-mandate/ha-home-mandate/internal/audit"
 	"github.com/home-mandate/ha-home-mandate/internal/catalog"
 	"github.com/home-mandate/ha-home-mandate/internal/ha"
@@ -1001,8 +1002,10 @@ func (k keyReadFails) Key(ctx context.Context, _, _ string, _ time.Time) (intent
 }
 
 // A request to a human whose idempotency key cannot be read tells the causes apart as a
-// direct action does (keyFailed): a fault of the key store is idempotency_store, an agent
-// that gave up meanwhile is abandoned; nobody is asked.
+// direct action does (keyFailed): a fault of the key store is idempotency_store, one of
+// the approval journal journal_unavailable, also when the store's own bound ended the
+// read while the agent still waited; only an agent that gave up meanwhile is abandoned;
+// nobody is asked.
 func TestARequestWhoseKeyCannotBeReadSaysWhy(t *testing.T) {
 	for name, tc := range map[string]struct {
 		err    error
@@ -1011,6 +1014,9 @@ func TestARequestWhoseKeyCannotBeReadSaysWhy(t *testing.T) {
 	}{
 		"key store fault": {errors.New("disk I/O error"), codeUnavailable, errIdempotencyStore},
 		"agent gave up":   {nil, codeFailed, errAbandoned},
+		// The store's own bound, while the agent still waits, is no request given up.
+		"key store timed out":        {fmt.Errorf("%w: %w", intent.ErrStore, context.DeadlineExceeded), codeUnavailable, errIdempotencyStore},
+		"approval journal timed out": {fmt.Errorf("%w: %w", approval.ErrJournal, context.DeadlineExceeded), codeUnavailable, errJournal},
 	} {
 		t.Run(name, func(t *testing.T) {
 			h, f := pendingHarness(t)

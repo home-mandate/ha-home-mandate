@@ -75,7 +75,7 @@ message names the fix in most cases.
 | Message | Fix |
 |---|---|
 | `Home Assistant rejected the access token` (Home-Mandate exits) | The token was deleted, belongs to a deleted user, or is wrong. Create a new long-lived token as the Home-Mandate user ([install-container.md](install-container.md#1-a-home-assistant-user-for-home-mandate)) and write it to the token file. |
-| `home assistant subscription failed` with `"event_type":"mobile_app_notification_action"` | Home-Mandate's Home Assistant user is not an administrator, so answers to approval requests cannot be received. Make it an administrator and restart. |
+| `home assistant subscription failed` with `"event_type":"mobile_app_notification_action"` | Home-Mandate's Home Assistant user is not an administrator, so answers to approval requests cannot be received. Make it an administrator and restart. If the user is an administrator and the `error` names a deadline, Home Assistant did not confirm the subscription within 10 seconds; it is tried again at the next connection. |
 | `home assistant subscription failed, reconnecting` with `event_type` | Home Assistant refused an event subscription Home-Mandate needs to follow it, or did not confirm it within 10 seconds. The connection is made again by itself; meanwhile every request is refused. If it repeats, check Home Assistant's log. |
 | `home assistant connection lost` with `retry_in` | Home Assistant restarts or is unreachable; Home-Mandate reconnects by itself. Meanwhile every request is refused. |
 | `the Supervisor is not at the address the UI trusts, the UI stays locked` (app) | The Supervisor's internal address changed. Home-Mandate does not follow such a change blindly; report it as an issue. |

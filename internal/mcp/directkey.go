@@ -96,9 +96,10 @@ func (g *Gateway) claimKey(ctx context.Context, clientID, key, entityID, digest 
 // or to a human (whose repeats are also looked up in the approval journal), and returns
 // the agent's answer: a request the agent gave up meanwhile as such (abandoned), a fault
 // of the approval journal (journal_unavailable) or of the key store (idempotency_store)
-// as unavailable.
+// as unavailable. A context error with the agent's context still open is the store's own
+// bound (claimKey's journalTimeout), a fault of the store, not a request given up.
 func (g *Gateway) keyFailed(ctx context.Context, a agent.Agent, d pdp.Decision, err error) error {
-	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+	if ctx.Err() != nil && (errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded)) {
 		_ = g.record(ctx, a, d, true, abandoned())
 		return errors.New(codeFailed)
 	}

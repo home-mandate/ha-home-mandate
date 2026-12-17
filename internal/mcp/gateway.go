@@ -914,7 +914,9 @@ const errHAUnavailable = "ha_unavailable"
 // the ha client answered with the context's error alone, without ha.ErrOutcomeUnknown, so
 // nothing was written while Home Assistant was connected. The gateway's own bounds of the
 // call (CallTimeout, the end of a confirmation's validity) end only the call's context:
-// with the agent's context still open, such an error is ha_unavailable (callFailure).
+// with the agent's context still open, such an error is ha_unavailable (callFailure). If
+// such a bound and the agent's end fall together, the call counts as given up: nothing
+// was sent either way and the key is released, only the audit's error differs.
 func gaveUp(ctx context.Context, err error) bool {
 	return ctx.Err() != nil && !errors.Is(err, ha.ErrOutcomeUnknown) &&
 		(errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded))
