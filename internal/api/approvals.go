@@ -262,7 +262,8 @@ func (s *Server) historyEntry(ctx context.Context, seq int64, recorded time.Time
 var (
 	historyCauses = []string{audit.CauseWithdrawn, audit.CauseRevoked, audit.CauseEmergencyStop, audit.CauseInterrupted}
 	historyErrors = []string{"outcome_unknown", "ha_unavailable", "ha_error", "mandate_unavailable", "clock_behind",
-		"journal_unavailable", "timezone_unknown", "service_user_unknown", "already_in_state", "state_changed"}
+		"journal_unavailable", "timezone_unknown", "service_user_unknown", "already_in_state", "state_changed",
+		"device_busy", "token_unchecked", "not_found"}
 )
 
 const otherError = "other"

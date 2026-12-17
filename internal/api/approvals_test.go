@@ -269,6 +269,9 @@ func TestHistoryShowsOnlyKnownCausesAndErrors(t *testing.T) {
 		{`{"request":{"time":"2026-10-03T09:58:30Z"},"approval":{"outcome":"approved"},"result":{"status":"failed","error":"\u202e"}}`, "", "other"},
 		{`{"request":{"time":"2026-10-03T09:58:30Z"},"approval":{"outcome":"approved"},"result":{"status":"failed","error":"already_in_state"}}`, "", "already_in_state"},
 		{`{"request":{"time":"2026-10-03T09:58:30Z"},"approval":{"outcome":"approved"},"result":{"status":"failed","error":"state_changed"}}`, "", "state_changed"},
+		{`{"request":{"time":"2026-10-03T09:58:30Z"},"approval":{"outcome":"approved"},"result":{"status":"failed","error":"device_busy"}}`, "", "device_busy"},
+		{`{"request":{"time":"2026-10-03T09:58:30Z"},"approval":{"outcome":"approved"},"result":{"status":"failed","error":"token_unchecked"}}`, "", "token_unchecked"},
+		{`{"request":{"time":"2026-10-03T09:58:30Z"},"approval":{"outcome":"approved"},"result":{"status":"failed","error":"not_found"}}`, "", "not_found"},
 	} {
 		got, err := h.srv.historyEntry(ctx, 1, testStart, json.RawMessage(tc.entry))
 		if err != nil || got.Cause != tc.cause || got.Error != tc.err {

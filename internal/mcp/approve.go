@@ -315,7 +315,10 @@ func (g *Gateway) afterApproval(ctx context.Context, a agent.Agent, token string
 	// is that nothing revoked it (agent.Store.StillAuthorized).
 	if _, err := g.cfg.Agents.StillAuthorized(ctx, token, g.cfg.Resource); err != nil {
 		if !errors.Is(err, agent.ErrUnauthorized) {
+			// A store that cannot be read is no revocation (as in recheck).
 			g.cfg.Logger.Error("token check after an approval failed", "error", err)
+			_ = g.recordApproval(ctx, a, d, audit.Result{Status: audit.StatusFailed, Error: errTokenUnchecked}, appr)
+			return nil, actionOut{}, errors.New(codeUnavailable)
 		}
 		_ = g.recordApproval(ctx, a, d, audit.Result{Status: audit.StatusDenied, DeniedBy: audit.DeniedByAuthentication}, appr)
 		return nil, actionOut{}, errors.New(codeDenied + ": unauthorized")

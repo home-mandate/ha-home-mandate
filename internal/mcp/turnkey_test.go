@@ -745,3 +745,24 @@ func TestARequestGivenUpWhileWaitingForItsKey(t *testing.T) {
 		t.Errorf("%d asked", n)
 	}
 }
+
+// The same after an approval: a token check that fails in the store ends the confirmed
+// request as failed/token_unchecked, not as a revocation, and nothing is sent.
+func TestATokenCheckAfterAnApprovalThatFailsIsNoRevocation(t *testing.T) {
+	h, f := heldHarness(t, nil)
+	ref, _ := pendingUnlock(t, h, f)
+	h.gw.mu.Lock()
+	h.gw.cfg.Agents = failingTokenCheck{h.agents}
+	h.gw.mu.Unlock()
+	id := f.heldIDs()[0]
+	f.end(id, approvedNow(h))
+	if out, errText := settledStatus(t, h, ref); statusText(out, errText) != codeUnavailable {
+		t.Errorf("approval_status = %v, %q", out, errText)
+	}
+	if r := h.journalResult(id); r["status"] != "failed" || r["error"] != errTokenUnchecked || r["denied_by"] != nil {
+		t.Errorf("journal result = %v", r)
+	}
+	if n := len(h.ha.recorded()); n != 0 {
+		t.Errorf("%d calls", n)
+	}
+}
