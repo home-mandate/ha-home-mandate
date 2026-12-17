@@ -467,6 +467,31 @@ func TestInvalidateUntilTheNextRefresh(t *testing.T) {
 	}
 }
 
+// An Invalidate and a registry change each keep the catalog not ready, in either order:
+// neither cancels the other.
+func TestInvalidateAndARegistryChangeAddUp(t *testing.T) {
+	registry := func(t *testing.T, c *Catalog) {
+		c.HandleEvent(event(t, "area_registry_updated", map[string]any{"action": "update", "area_id": "kitchen"}))
+	}
+	for name, steps := range map[string][]func(*testing.T, *Catalog){
+		"invalidate first": {func(_ *testing.T, c *Catalog) { c.Invalidate() }, registry},
+		"registry first":   {registry, func(_ *testing.T, c *Catalog) { c.Invalidate() }},
+	} {
+		t.Run(name, func(t *testing.T) {
+			c := loaded(t, house())
+			for _, step := range steps {
+				step(t, c)
+				if c.Ready() {
+					t.Fatal("ready with an Invalidate or a registry change pending")
+				}
+			}
+			if err := c.Refresh(context.Background()); err != nil || !c.Ready() {
+				t.Errorf("not ready after a refresh: %v", err)
+			}
+		})
+	}
+}
+
 func TestAreasAndNames(t *testing.T) {
 	src := house()
 	src.areas = []ha.Area{{AreaID: "living_room", Name: "Wohnzimmer"}, {AreaID: "kitchen", Name: "Küche"}, {AreaID: "", Name: "broken"}}

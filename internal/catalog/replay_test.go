@@ -4,6 +4,7 @@ package catalog
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"maps"
 	"reflect"
@@ -396,33 +397,67 @@ func TestEventsDuringARegistryRefreshMatchAFreshSync(t *testing.T) {
 }
 
 // Home Assistant always sends new_state, null for a removed entity; an event without it
-// is malformed.
-//
-// Known gap (0c): today a state_changed event without new_state removes the entity as if
-// new_state were null (catalog.go HandleEvent, the decoded NewState is nil either way); it
-// should be ignored as malformed. It fails closed: the entity is unknown until its next
-// event or refresh, but the catalog then differs from a fresh sync while ready.
-func TestAStateEventWithoutNewStateRemovesTheEntity(t *testing.T) {
+// is malformed. It is dropped, and since it may stand for a change the catalog missed, the
+// catalog is not ready until a refresh it requests has read Home Assistant again.
+func TestAStateEventWithoutNewStateInvalidatesTheCatalog(t *testing.T) {
 	src := house()
 	c := loaded(t, src)
 	c.HandleEvent(event(t, "state_changed", map[string]any{"entity_id": "light.kitchen"}))
-	if d, ok := c.Lookup("light.kitchen"); ok || !c.Ready() {
-		t.Errorf("light.kitchen = %+v, %v, ready %v; today the entity is gone and the catalog ready", d, ok, c.Ready())
+	if d, ok := c.Lookup("light.kitchen"); !ok || d.State != "off" {
+		t.Errorf("light.kitchen = %+v, %v; want it unchanged", d, ok)
 	}
-	if diff, err := freshSyncDiff(c, src); err != nil || diff == "" {
-		t.Errorf("today the catalog differs from a fresh sync: diff %q, err %v", diff, err)
+	if c.Ready() {
+		t.Error("ready after a state event without new_state")
+	}
+	if len(c.refresh) != 1 {
+		t.Error("no refresh requested")
+	}
+	if err := c.Refresh(context.Background()); err != nil || !c.Ready() {
+		t.Fatalf("after the refresh: err %v, ready %v", err, c.Ready())
+	}
+	if diff, err := freshSyncDiff(c, src); err != nil || diff != "" {
+		t.Errorf("catalog differs from a fresh sync: diff %q, err %v", diff, err)
+	}
+}
+
+// new_state null removes the entity; the catalog stays ready.
+func TestAStateEventWithNullNewStateRemovesTheEntity(t *testing.T) {
+	src := house()
+	c := loaded(t, src)
+	c.HandleEvent(stateRemoved(t, "light.kitchen"))
+	if d, ok := c.Lookup("light.kitchen"); ok || !c.Ready() || len(c.refresh) != 0 {
+		t.Errorf("light.kitchen = %+v, %v, ready %v, refresh requested %v; want removed and ready", d, ok, c.Ready(), len(c.refresh) != 0)
+	}
+	src.states = withoutState(src.states, "light.kitchen")
+	if diff, err := freshSyncDiff(c, src); err != nil || diff != "" {
+		t.Errorf("catalog differs from a fresh sync: diff %q, err %v", diff, err)
+	}
+}
+
+// An event that does not decode is dropped even if its new_state does: the catalog
+// stays ready and unchanged.
+func TestAStateEventThatDoesNotDecodeChangesNothing(t *testing.T) {
+	src := house()
+	c := loaded(t, src)
+	for _, data := range []string{
+		`{"entity_id":7,"new_state":{"entity_id":"","state":"on"}}`,
+		`{"entity_id":"light.kitchen","new_state":{"entity_id":"light.kitchen","state":5}}`,
+		`[]`,
+	} {
+		c.HandleEvent(ha.Event{EventType: ha.EventStateChanged, Data: json.RawMessage(data)})
+		if d, ok := c.Lookup(""); ok || !c.Ready() || len(c.refresh) != 0 {
+			t.Errorf("%s: device %+v, %v, ready %v, refresh requested %v", data, d, ok, c.Ready(), len(c.refresh) != 0)
+		}
+		if diff, err := freshSyncDiff(c, src); err != nil || diff != "" {
+			t.Errorf("%s: catalog differs from a fresh sync: diff %q, err %v", data, diff, err)
+		}
 	}
 }
 
 // After a lost connection, events may be missing: the catalog must not be ready until a
-// refresh has read Home Assistant after it.
-//
-// Known gap (0c): today an Invalidate while a refresh is fetching is overwritten when that
-// refresh ends (catalog.go Refresh sets ready unconditionally, Invalidate only clears it),
-// so the catalog is ready on states fetched before the connection was lost; it should stay
-// not ready until a refresh that started after the Invalidate, e.g. by counting Invalidate
-// like a registry change. The refresh requested on connect repairs it after the debounce.
-func TestAnInvalidateDuringARefreshIsOverwritten(t *testing.T) {
+// refresh has read Home Assistant after it. An Invalidate while a refresh fetches counts
+// like a registry change: that refresh no longer makes the catalog ready, the next one does.
+func TestAnInvalidateDuringARefreshKeepsTheCatalogNotReady(t *testing.T) {
 	src := blockingSource{fakeSource: house(), entered: make(chan struct{}), release: make(chan struct{})}
 	c := New(src, nil)
 	done := make(chan error, 1)
@@ -435,8 +470,16 @@ func TestAnInvalidateDuringARefreshIsOverwritten(t *testing.T) {
 	if err := <-done; err != nil {
 		t.Fatal(err)
 	}
-	d, _ := c.Lookup("light.kitchen")
-	if !c.Ready() || d.State != "off" {
-		t.Errorf("ready %v, light.kitchen %q; today ready on the state from before the Invalidate", c.Ready(), d.State)
+	if c.Ready() {
+		t.Error("ready on the states fetched before the Invalidate")
+	}
+	go func() { done <- c.Refresh(context.Background()) }()
+	<-src.entered
+	src.release <- struct{}{}
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	if d, _ := c.Lookup("light.kitchen"); !c.Ready() || d.State != "on" {
+		t.Errorf("after the next refresh: ready %v, light.kitchen %q; want ready, on", c.Ready(), d.State)
 	}
 }

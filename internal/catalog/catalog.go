@@ -153,8 +153,9 @@ type Catalog struct {
 	onRefresh func([]Rename)
 
 	refresh chan struct{}
-	// changes counts registry changes, synced is the count the snapshot covers: while they
-	// differ, a change is not in the snapshot yet and nothing is decided on it.
+	// changes counts registry changes and invalidations, synced is the count the snapshot
+	// covers: while they differ, a change is not in the snapshot yet, or events may be
+	// missing from it, and nothing is decided on it.
 	changes, synced uint64
 	// loaded is when the snapshot's refresh started.
 	loaded time.Time
@@ -204,7 +205,7 @@ func New(src Source, log *slog.Logger) *Catalog {
 }
 
 // Ready reports whether decisions can be made on the snapshot: it was loaded, covers
-// every registry change so far and is at most MaxAge old.
+// every registry change and Invalidate so far and is at most MaxAge old.
 func (c *Catalog) Ready() bool {
 	c.mu.RLock()
 	defer c.mu.RUnlock()
@@ -297,11 +298,13 @@ type stateChange struct {
 const maxPending = 10000
 
 // Invalidate marks the catalog as not ready, e.g. after the connection to Home
-// Assistant was lost and events may be missing; the next refresh makes it ready again.
+// Assistant was lost and events may be missing. It counts like a registry change: only a
+// refresh that starts after it makes the catalog ready again, not one already fetching.
+// It requests no refresh; the caller does once Home Assistant can answer.
 func (c *Catalog) Invalidate() {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	c.ready = false
+	c.changes++
 }
 
 // Refresh reloads states and registries. On failure the last snapshot stays, and so does
@@ -384,7 +387,8 @@ func (c *Catalog) Refresh(ctx context.Context) error {
 	for _, ch := range c.pending {
 		c.applyLocked(ch)
 	}
-	// A registry change after the start may be missing: it waits for the next refresh.
+	// A registry change or Invalidate after the start may be missing: it waits for the
+	// next refresh.
 	c.ready, c.synced, c.loaded = true, changes, started
 	return nil
 }
@@ -449,14 +453,24 @@ func (c *Catalog) HandleEvent(e ha.Event) {
 		return
 	}
 	var data struct {
-		EntityID string    `json:"entity_id"`
-		NewState *ha.State `json:"new_state"`
+		EntityID string `json:"entity_id"`
+		// NewState is null for a removed entity and never missing.
+		NewState json.RawMessage `json:"new_state"`
 	}
-	if err := json.Unmarshal(e.Data, &data); err != nil || data.NewState != nil && data.NewState.EntityID != data.EntityID {
+	err := json.Unmarshal(e.Data, &data)
+	if err == nil && data.NewState == nil {
+		// Without new_state the change is unknown: the snapshot may be stale until a refresh.
+		c.log.Warn("ignored state_changed event without new_state, refreshing")
+		c.Invalidate()
+		c.RequestRefresh()
+		return
+	}
+	var newState *ha.State
+	if err != nil || json.Unmarshal(data.NewState, &newState) != nil || newState != nil && newState.EntityID != data.EntityID {
 		c.log.Warn("ignored malformed state_changed event")
 		return
 	}
-	ch := stateChange{entityID: data.EntityID, state: data.NewState}
+	ch := stateChange{entityID: data.EntityID, state: newState}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.refreshing && len(c.pending) < maxPending {

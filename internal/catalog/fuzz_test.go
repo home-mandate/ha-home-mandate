@@ -411,7 +411,8 @@ func (h *fuzzHouse) reconnect() {
 	h.refresh()
 }
 
-// malformed delivers an event that must change nothing; a registry event with any data
+// malformed delivers an event that must change nothing; one without new_state makes the
+// catalog not ready until the refresh it requests, and a registry event with any data
 // still counts as a registry change.
 func (h *fuzzHouse) malformed() {
 	kind, id := h.next(), fuzzID(h.next())
@@ -423,7 +424,8 @@ func (h *fuzzHouse) malformed() {
 	}
 	valid := fmt.Sprintf(`{"entity_id":%q,"new_state":{"entity_id":%q,"state":"x"}}`, id, id)
 	var e ha.Event
-	switch kind % 10 {
+	missing := false // no new_state: the change is unknown
+	switch kind % 11 {
 	case 0:
 		e = ha.Event{EventType: ha.EventStateChanged, Data: json.RawMessage(`{`)}
 	case 1:
@@ -435,13 +437,15 @@ func (h *fuzzHouse) malformed() {
 	case 4:
 		e = ha.Event{EventType: ha.EventStateChanged, Data: json.RawMessage(`[]`)}
 	case 5:
-		e = ha.Event{EventType: ha.EventStateChanged, Data: json.RawMessage(`null`)}
+		e, missing = ha.Event{EventType: ha.EventStateChanged, Data: json.RawMessage(`null`)}, true
 	case 6:
 		e = ha.Event{EventType: "call_service", Data: json.RawMessage(valid)}
 	case 7:
 		e = ha.Event{EventType: "", Data: json.RawMessage(valid)}
 	case 8:
 		e = ha.Event{EventType: "automation_triggered", Data: raw()}
+	case 10:
+		e, missing = event(h.t, ha.EventStateChanged, map[string]any{"entity_id": id}), true
 	default:
 		typ := []string{"entity_registry_updated", "device_registry_updated", "area_registry_updated", "floor_registry_updated"}[int(h.next())%4]
 		data := raw()
@@ -449,6 +453,13 @@ func (h *fuzzHouse) malformed() {
 		return
 	}
 	h.handle(e)
+	if missing {
+		if h.c.Ready() {
+			h.t.Fatal("ready after a state event without new_state")
+		}
+		h.refresh() // Run performs the refresh the event requested
+		return
+	}
 	h.check()
 }
 
@@ -463,10 +474,12 @@ func (h *fuzzHouse) mismatch() {
 	h.check()
 }
 
-// duringRefresh changes states, and maybe a registry, while a refresh fetches. With flags
-// 0xFF, once per input, it delivers more than maxPending events in that time instead.
+// duringRefresh changes states, and maybe a registry, while a refresh fetches, and maybe
+// loses the connection then: a state changes without its event, and Invalidate. With flags 0xFF, once per input, it delivers
+// more than maxPending events in that time instead.
 func (h *fuzzHouse) duringRefresh() {
-	count, flags := h.next()%4, h.next()
+	b, flags := h.next(), h.next()
+	count, invalidate := b%4, b&4 != 0
 	burst := flags == 0xFF && !h.burst
 	registry := !burst && flags&1 != 0
 	h.hooked.during = func() {
@@ -484,6 +497,10 @@ func (h *fuzzHouse) duringRefresh() {
 				h.src.entities = withEntry(h.src.entities, id, func(e *ha.EntityEntry) { e.AreaID = fuzzAreas[int(flags>>1)%len(fuzzAreas)] })
 				h.handle(event(h.t, "entity_registry_updated", map[string]any{"action": "update", "entity_id": id}))
 			}
+		}
+		if invalidate { // the connection is lost: a change without its event
+			h.src.states = withState(h.src.states, state(fuzzID(h.next()), fuzzValues[int(h.next())%len(fuzzValues)], nil))
+			h.c.Invalidate()
 		}
 		if burst {
 			h.burst = true
@@ -503,10 +520,12 @@ func (h *fuzzHouse) duringRefresh() {
 		h.t.Fatalf("refresh: %v", err)
 	case registry && h.c.Ready():
 		h.t.Fatal("ready although a registry changed during the refresh")
+	case invalidate && h.c.Ready():
+		h.t.Fatal("ready although Invalidate ran during the refresh")
 	}
 	h.check()
 	if !h.c.Ready() || burst {
-		h.refresh() // Run retries, or performs the refresh the registry event requested
+		h.refresh() // Run retries, or performs the refresh the registry event or connect requested
 	}
 }
 
@@ -515,9 +534,7 @@ func (h *fuzzHouse) duringRefresh() {
 // a refresh Home Assistant sends, the catalog never panics, and whenever it is ready it
 // offers what a fresh full sync of the same Home Assistant offers; Lookup finds exactly
 // the devices it lists. The model drives it as the gateway does: a refresh after every
-// registry event and reconnect. A state event without new_state is left out: it is a
-// known gap (TestAStateEventWithoutNewStateRemovesTheEntity), as is an Invalidate during
-// a refresh (TestAnInvalidateDuringARefreshIsOverwritten).
+// registry event, reconnect and state event without new_state.
 func FuzzEvents(f *testing.F) {
 	for _, seed := range [][]byte{
 		{},
@@ -533,6 +550,7 @@ func FuzzEvents(f *testing.F) {
 		{opMismatch, 0, 1, 1, opMismatch, 2, 2, 0},
 		{opDuringRefresh, 3, 0, 0, 0, 1, 1, 1, 2, 1, 3, opDuringRefresh, 1, 3, 0, 1, 2, 0},
 		{opDuringRefresh, 1, 0xFF, 0, 6, 0, 0},
+		{opDuringRefresh, 6, 0, 0, 0, 1, 1, opDuringRefresh, 5, 1, 1, 1, 0, 0, 2, opMalformed, 10, 3, opMalformed, 5, 0},
 		{opRename, 3, 1, 0, opDuringRefresh, 2, 1, 1, 3, 0, 0, 0, 0, 0, opReconnect, 2, 2, 1, 2, 0, 3, 0},
 	} {
 		f.Add(seed)
