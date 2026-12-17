@@ -122,13 +122,20 @@ type row struct {
 // it recorded, also when it stops at an error. A row whose stored decision cannot be read or is refused by the schema is
 // recorded with a minimal entry from what the row still tells; if even that is refused,
 // the row is deleted and the loss logged, so that it cannot block the start. An
-// idempotency key still running (keys.go) is set to failed/outcome_unknown first.
+// idempotency key still running (keys.go) is set to failed/outcome_unknown first; a fault
+// of the keys keeps no intent from being recorded: both run, and their errors are joined.
 func (s *Store) Recover(ctx context.Context, log Appender) (int, error) {
-	if n, err := s.recoverKeys(ctx); err != nil {
-		return 0, err
-	} else if n > 0 {
+	n, err := s.recoverKeys(ctx)
+	if n > 0 {
 		s.logger.Warn("idempotency keys of executions ended by the restart set to outcome_unknown", "keys", n)
 	}
+	recorded, intentErr := s.recoverIntents(ctx, log)
+	return recorded, errors.Join(err, intentErr)
+}
+
+// recoverIntents records the intents of Recover and returns how many, also when it stops
+// at an error.
+func (s *Store) recoverIntents(ctx context.Context, log Appender) (int, error) {
 	rows, err := s.unended(ctx)
 	if err != nil {
 		return 0, err
