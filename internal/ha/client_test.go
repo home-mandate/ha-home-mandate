@@ -796,6 +796,98 @@ func TestOnConnectRunsAfterEveryConnectionAndCanUseTheClient(t *testing.T) {
 	}
 }
 
+// OnConnect reloads what changed while disconnected, e.g. the catalog's states. Were it
+// to read before the subscriptions are confirmed, a change between that read and the
+// subscription would be in neither. It therefore runs only once every subscription is
+// active again, on the first connection and after a reconnect.
+func TestOnConnectRunsAfterTheSubscriptionsAreConfirmed(t *testing.T) {
+	f := newFakeHA(t)
+	hold := make(chan struct{})
+	f.set(func(f *fakeHA) { f.holdSubscribe = hold })
+	connected := make(chan struct{}, 4)
+	cfg := testConfig(f.url())
+	cfg.OnConnect = func(context.Context) { connected <- struct{}{} }
+	c, err := New(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Registered before the first connection, as the gateway does: resubscribe activates it.
+	if _, err := c.SubscribeEvents(context.Background(), EventStateChanged, func(Event) {}); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() {
+		_ = c.Run(ctx)
+		close(done)
+	}()
+	defer func() {
+		cancel()
+		<-done
+	}()
+
+	for i := 1; i <= 2; i++ {
+		eventually(t, "subscription", func() bool { return f.count("subscribe_events") == i })
+		select {
+		case <-connected:
+			t.Fatalf("connection %d: OnConnect ran before the subscription was confirmed", i)
+		case <-time.After(100 * time.Millisecond):
+		}
+		hold <- struct{}{} // HA confirms the subscription
+		select {
+		case <-connected:
+		case <-time.After(5 * time.Second):
+			t.Fatalf("connection %d: OnConnect not called after the subscription was confirmed", i)
+		}
+		if i == 1 {
+			f.dropAll()
+		}
+	}
+}
+
+// A connection lost before HA confirmed the subscriptions never runs OnConnect; the next
+// one does.
+func TestOnConnectSkipsAConnectionLostBeforeTheSubscriptions(t *testing.T) {
+	f := newFakeHA(t)
+	hold := make(chan struct{})
+	f.set(func(f *fakeHA) { f.holdSubscribe = hold })
+	connected := make(chan struct{}, 4)
+	cfg := testConfig(f.url())
+	cfg.OnConnect = func(context.Context) { connected <- struct{}{} }
+	c, err := New(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.SubscribeEvents(context.Background(), EventStateChanged, func(Event) {}); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() {
+		_ = c.Run(ctx)
+		close(done)
+	}()
+	defer func() {
+		cancel()
+		<-done
+	}()
+
+	eventually(t, "subscription", func() bool { return f.count("subscribe_events") == 1 })
+	f.dropAll()
+	eventually(t, "subscription after reconnect", func() bool { return f.count("subscribe_events") == 2 })
+	close(hold) // HA confirms both; the first connection is gone
+	select {
+	case <-connected:
+	case <-time.After(5 * time.Second):
+		t.Fatal("OnConnect not called on the second connection")
+	}
+	select {
+	case <-connected:
+		t.Fatal("OnConnect ran for the connection lost before its subscriptions")
+	case <-time.After(100 * time.Millisecond):
+	}
+}
+
 func TestOnDisconnectRunsAfterALostConnection(t *testing.T) {
 	f := newFakeHA(t)
 	lost := make(chan struct{}, 4)
