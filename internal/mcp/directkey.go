@@ -92,10 +92,11 @@ func (g *Gateway) claimKey(ctx context.Context, clientID, key, entityID, digest 
 	return g.cfg.Keys.Claim(ctx, clientID, key, entityID, digest, g.cfg.Now())
 }
 
-// keyFailed records a direct action whose idempotency key could not be read or claimed
-// and returns the agent's answer: a request the agent gave up meanwhile as such
-// (abandoned), a fault of the approval journal (which the key also names) or of the key
-// store as unavailable.
+// keyFailed records a request whose idempotency key could not be read or claimed, direct
+// or to a human (whose repeats are also looked up in the approval journal), and returns
+// the agent's answer: a request the agent gave up meanwhile as such (abandoned), a fault
+// of the approval journal (journal_unavailable) or of the key store (idempotency_store)
+// as unavailable.
 func (g *Gateway) keyFailed(ctx context.Context, a agent.Agent, d pdp.Decision, err error) error {
 	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 		_ = g.record(ctx, a, d, true, abandoned())
@@ -105,7 +106,7 @@ func (g *Gateway) keyFailed(ctx context.Context, a agent.Agent, d pdp.Decision, 
 	if errors.Is(err, approval.ErrJournal) {
 		cause = errJournal
 	}
-	g.cfg.Logger.Error("idempotency key unreadable or not stored, action refused", "error", err)
+	g.cfg.Logger.Error("idempotency key or approval journal unreadable, or key not stored; request refused", "error", err)
 	_ = g.record(ctx, a, d, true, audit.Result{Status: audit.StatusFailed, Error: cause})
 	return errors.New(codeUnavailable)
 }

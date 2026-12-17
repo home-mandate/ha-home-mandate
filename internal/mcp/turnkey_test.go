@@ -984,6 +984,60 @@ func TestARequestGivenUpWhileWaitingForItsKey(t *testing.T) {
 	}
 }
 
+// keyReadFails is a key store whose read of a key fails: the store with err, or, with err
+// nil, the agent gives up meanwhile (giveUp) and the read ends with its context.
+type keyReadFails struct {
+	Keys
+	err    error
+	giveUp func()
+}
+
+func (k keyReadFails) Key(ctx context.Context, _, _ string, _ time.Time) (intent.Keyed, bool, error) {
+	if k.err != nil {
+		return intent.Keyed{}, false, k.err
+	}
+	k.giveUp()
+	return intent.Keyed{}, false, fmt.Errorf("%w: %w", intent.ErrStore, ctx.Err())
+}
+
+// A request to a human whose idempotency key cannot be read tells the causes apart as a
+// direct action does (keyFailed): a fault of the key store is idempotency_store, an agent
+// that gave up meanwhile is abandoned; nobody is asked.
+func TestARequestWhoseKeyCannotBeReadSaysWhy(t *testing.T) {
+	for name, tc := range map[string]struct {
+		err    error
+		answer string
+		code   string
+	}{
+		"key store fault": {errors.New("disk I/O error"), codeUnavailable, errIdempotencyStore},
+		"agent gave up":   {nil, codeFailed, errAbandoned},
+	} {
+		t.Run(name, func(t *testing.T) {
+			h, f := pendingHarness(t)
+			h.putMandate(kitchenLightAsk)
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			d, err := h.gw.enforce(ctx, h.agent, h.gw.lookUp("light.kitchen"), "turn_on", nil, nil)
+			if !errors.Is(err, errAsk) {
+				t.Fatal(err)
+			}
+			h.gw.mu.Lock()
+			h.gw.cfg.Keys = keyReadFails{Keys: h.intents, err: tc.err, giveUp: cancel}
+			h.gw.mu.Unlock()
+			_, _, err = h.gw.askHuman(ctx, h.agent, h.token, d, ha.ServiceCall{Domain: "light", Service: "turn_on", EntityID: "light.kitchen"}, "", directKey)
+			if err == nil || err.Error() != tc.answer {
+				t.Errorf("askHuman = %v", err)
+			}
+			if e := h.lastEntry(); path(e, "result", "status") != "failed" || path(e, "result", "error") != tc.code {
+				t.Errorf("audit entry = %s", mustJSON(e))
+			}
+			if n := len(f.requests()); n != 0 {
+				t.Errorf("%d asked", n)
+			}
+		})
+	}
+}
+
 // The same after an approval: a token check that fails in the store ends the confirmed
 // request as failed/token_unchecked, not as a revocation, and nothing is sent.
 func TestATokenCheckAfterAnApprovalThatFailsIsNoRevocation(t *testing.T) {

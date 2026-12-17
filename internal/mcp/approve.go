@@ -78,11 +78,12 @@ func (g *Gateway) askHuman(ctx context.Context, a agent.Agent, token string, d p
 	}()
 	// A repeated call asks nobody: it attaches to the open request, gets the result of
 	// one executed a short while ago, or is refused (dedup.go).
+	// The journal and the idempotency keys of direct actions are read: a request the agent
+	// gave up meanwhile, a fault of the journal and one of the key store are told apart as
+	// for a direct action (keyFailed).
 	r, err := g.findRepeat(ctx, a.ClientID, d.Resource.EntityID, d.Action, call, digest, key)
 	if err != nil {
-		g.cfg.Logger.Error("approval journal unreadable, request refused", "error", err)
-		_ = g.record(ctx, a, d, true, audit.Result{Status: audit.StatusFailed, Error: errJournal})
-		return nil, actionOut{}, errors.New(codeUnavailable)
+		return nil, actionOut{}, g.keyFailed(ctx, a, d, err)
 	}
 	if r != nil {
 		unlock()
