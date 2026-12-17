@@ -153,13 +153,19 @@ type Catalog struct {
 	onRefresh func([]Rename)
 
 	refresh chan struct{}
-	// changes counts registry changes, synced is the count the snapshot covers: while they
-	// differ, a change is not in the snapshot yet and nothing is decided on it.
+	// changes counts registry changes and invalidations, synced is the count the snapshot
+	// covers: while they differ, a change is not in the snapshot yet, or events may be
+	// missing from it, and nothing is decided on it.
 	changes, synced uint64
 	// loaded is when the snapshot's refresh started.
 	loaded time.Time
 	now    func() time.Time
 	resync time.Duration
+
+	// disconnected is set from a lost connection (Disconnected) until the next one's
+	// subscriptions are confirmed (Reconnected): no refresh makes the catalog ready then.
+	// A new catalog starts so, until its first connection is confirmed.
+	disconnected bool
 }
 
 const (
@@ -195,21 +201,26 @@ func (c *Catalog) OnRefresh(fn func(renames []Rename)) {
 	c.onRefresh = fn
 }
 
-// New returns an empty catalog; call Refresh or Run to load it.
+// New returns an empty catalog; call Refresh or Run to load it. It is not ready before
+// the subscriptions of its first connection are confirmed (Reconnected): a refresh that
+// starts earlier, e.g. on a registry event that arrives while other subscriptions are
+// still being made, may miss what follows.
 func New(src Source, log *slog.Logger) *Catalog {
 	if log == nil {
 		log = slog.New(slog.DiscardHandler)
 	}
-	return &Catalog{src: src, log: log, devices: map[string]Device{}, refresh: make(chan struct{}, 1), now: time.Now, resync: resyncEvery}
+	return &Catalog{src: src, log: log, devices: map[string]Device{}, refresh: make(chan struct{}, 1), now: time.Now, resync: resyncEvery,
+		disconnected: true}
 }
 
 // Ready reports whether decisions can be made on the snapshot: it was loaded, covers
-// every registry change so far and is at most MaxAge old.
+// every registry change and Invalidate so far, is at most MaxAge old, and the connection
+// to Home Assistant is confirmed (Reconnected, and not Disconnected since).
 func (c *Catalog) Ready() bool {
 	c.mu.RLock()
 	defer c.mu.RUnlock()
 	// Renames that can no longer be held would be forgotten: nothing is decided then.
-	return c.ready && c.synced == c.changes && c.now().Sub(c.loaded) <= MaxAge &&
+	return c.ready && !c.disconnected && c.synced == c.changes && c.now().Sub(c.loaded) <= MaxAge &&
 		(c.aliases == nil || !c.aliases.Overflowing())
 }
 
@@ -297,11 +308,37 @@ type stateChange struct {
 const maxPending = 10000
 
 // Invalidate marks the catalog as not ready, e.g. after the connection to Home
-// Assistant was lost and events may be missing; the next refresh makes it ready again.
+// Assistant was lost and events may be missing. It counts like a registry change: only a
+// refresh that starts after it makes the catalog ready again, not one already fetching.
+// It requests no refresh; the caller does once Home Assistant can answer.
 func (c *Catalog) Invalidate() {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	c.ready = false
+	c.changes++
+}
+
+// Disconnected is called when the connection to Home Assistant is lost: it invalidates
+// the catalog, and until Reconnected no refresh makes it ready, also one that starts in
+// between (a retry, or the periodic one) and reads Home Assistant while events are
+// missing.
+func (c *Catalog) Disconnected() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.disconnected = true
+	c.changes++
+}
+
+// Reconnected is called once the subscriptions of a new connection, also the first, are
+// confirmed: a refresh that started before (a retry, or the periodic one) may lack the
+// changes made until then, so it does not make the catalog ready, and a new refresh is
+// requested. It ends Disconnected together with the invalidation, so that no refresh that
+// started before makes the catalog ready in between.
+func (c *Catalog) Reconnected() {
+	c.mu.Lock()
+	c.disconnected = false
+	c.changes++ // as Invalidate
+	c.mu.Unlock()
+	c.RequestRefresh()
 }
 
 // Refresh reloads states and registries. On failure the last snapshot stays, and so does
@@ -384,7 +421,8 @@ func (c *Catalog) Refresh(ctx context.Context) error {
 	for _, ch := range c.pending {
 		c.applyLocked(ch)
 	}
-	// A registry change after the start may be missing: it waits for the next refresh.
+	// A registry change or Invalidate after the start may be missing: it waits for the
+	// next refresh.
 	c.ready, c.synced, c.loaded = true, changes, started
 	return nil
 }
@@ -449,14 +487,21 @@ func (c *Catalog) HandleEvent(e ha.Event) {
 		return
 	}
 	var data struct {
-		EntityID string    `json:"entity_id"`
-		NewState *ha.State `json:"new_state"`
+		EntityID string `json:"entity_id"`
+		// NewState is null for a removed entity and never missing.
+		NewState json.RawMessage `json:"new_state"`
 	}
-	if err := json.Unmarshal(e.Data, &data); err != nil || data.NewState != nil && data.NewState.EntityID != data.EntityID {
-		c.log.Warn("ignored malformed state_changed event")
+	var newState *ha.State
+	if json.Unmarshal(e.Data, &data) != nil || data.NewState == nil ||
+		json.Unmarshal(data.NewState, &newState) != nil || newState != nil && newState.EntityID != data.EntityID {
+		// A malformed event, one without new_state included, may stand for a change: it is
+		// unknown, so the snapshot may be stale until a refresh.
+		c.log.Warn("ignored malformed state_changed event, refreshing")
+		c.Invalidate()
+		c.RequestRefresh()
 		return
 	}
-	ch := stateChange{entityID: data.EntityID, state: data.NewState}
+	ch := stateChange{entityID: data.EntityID, state: newState}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.refreshing && len(c.pending) < maxPending {

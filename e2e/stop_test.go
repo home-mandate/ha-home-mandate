@@ -16,7 +16,9 @@ import (
 const slowLock = "lock.openable_lock"
 
 // The emergency stop takes effect at once while devices are still at work, however many
-// requests an agent has sent, and a slow device holds up no other request.
+// requests an agent has sent, and a slow device holds up no other request. One command
+// per device runs at a time and an agent may have one more waiting: the others are
+// refused at once with device_busy, and nothing is sent for them.
 func TestEmergencyStopWhileDevicesAreAtWork(t *testing.T) {
 	const requests = 10
 	token := newAgent(t, "Slow lock", func(d map[string]any) {
@@ -55,10 +57,18 @@ func TestEmergencyStopWhileDevicesAreAtWork(t *testing.T) {
 	if _, errText := call(t, s, "perform_action", map[string]any{"entity_id": slowLock, "action": "lock"}); errText != "denied: emergency_stop" {
 		t.Errorf("request after the stop: %q", errText)
 	}
+	busy := 0
 	for i, r := range results {
-		if res := awaitResult(t, r); res.errText != "" && res.errText != "denied: emergency_stop" {
+		switch res := awaitResult(t, r); res.errText {
+		case "", "denied: emergency_stop":
+		case "failed: device_busy":
+			busy++
+		default:
 			t.Errorf("request %d: %q", i, res.errText)
 		}
+	}
+	if busy > requests-2 {
+		t.Errorf("%d of %d requests device_busy; one runs and one may wait", busy, requests)
 	}
 	if out := cli(t, "", "emergency-stop", "status"); !strings.Contains(out, "on") {
 		t.Errorf("status = %q", out)

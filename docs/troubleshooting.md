@@ -75,7 +75,8 @@ message names the fix in most cases.
 | Message | Fix |
 |---|---|
 | `Home Assistant rejected the access token` (Home-Mandate exits) | The token was deleted, belongs to a deleted user, or is wrong. Create a new long-lived token as the Home-Mandate user ([install-container.md](install-container.md#1-a-home-assistant-user-for-home-mandate)) and write it to the token file. |
-| `home assistant subscription failed` with `"event_type":"mobile_app_notification_action"` | Home-Mandate's Home Assistant user is not an administrator, so answers to approval requests cannot be received. Make it an administrator and restart. |
+| `home assistant subscription failed` with `"event_type":"mobile_app_notification_action"` | Home-Mandate's Home Assistant user is not an administrator, so answers to approval requests cannot be received. Make it an administrator and restart. If the user is an administrator and the `error` names a deadline, Home Assistant did not confirm the subscription within 10 seconds; it is tried again at the next connection. |
+| `home assistant subscription failed, reconnecting` with `event_type` | Home Assistant refused an event subscription Home-Mandate needs to follow it, or did not confirm it within 10 seconds. The connection is made again by itself; meanwhile every request is refused. If it repeats, check Home Assistant's log. |
 | `home assistant connection lost` with `retry_in` | Home Assistant restarts or is unreachable; Home-Mandate reconnects by itself. Meanwhile every request is refused. |
 | `the Supervisor is not at the address the UI trusts, the UI stays locked` (app) | The Supervisor's internal address changed. Home-Mandate does not follow such a change blindly; report it as an issue. |
 
@@ -158,7 +159,11 @@ request is refused (agents get `unavailable`) until the clock is right.
    Desktop after about 60 seconds, so keep the wait below that. The proxy must allow the
    wait plus 40 seconds (85 s by default) ([reverse-proxy.md](deploy/reverse-proxy.md#what-every-proxy-must-do)). If
    the agent says the action is done although it was pending, its model ignored the
-   result's text; answering *Allow* still executes it once.
+   result's text; answering *Allow* still executes it once. A call the agent gave up while it waited
+   for its device's turn or for another call with its `idempotency_key`, or right before
+   the command was sent to Home Assistant, is in the audit log as `failed`/`abandoned`:
+   nothing was sent, Home Assistant was not involved. Given up once the command was sent,
+   it is `failed`/`outcome_unknown`.
 9. **After an emergency stop with revoked access, or a revocation**, the agent's tokens are
    gone. After such an emergency stop, let the agent sign in again and choose **Reconnect** for its existing
    entry on the sign-in or pairing page: it keeps its mandate. If no agent is offered there,
@@ -283,6 +288,8 @@ The audit entry names the cause:
 | `timezone_unknown` | Home Assistant's configuration (time zone) has not been read since the connection was made. Home-Mandate retries every 1, 2, 4 … seconds up to every minute. | Wait; check the log for `cannot read the Home Assistant configuration`. |
 | `service_user_unknown` | Home-Mandate's own Home Assistant user is not known yet. | As above, `cannot read Home-Mandate's own Home Assistant user`. |
 | `clock_behind` | The host clock is behind the audit log. | [The clock is behind](#the-clock-is-behind). |
+| `token_unchecked` | The agent's token could not be checked again right before the call: the database did not answer. Nothing was sent. | Check that the data directory is writable and the disk not full. |
+| `idempotency_store` | The `idempotency_key` of a direct action could not be read or stored, or, for a request to a human, read (one key names one call, direct or asked for). Nothing was sent, nobody was asked. | As above. |
 
 A banner "Too many renames from Home Assistant wait to be stored" also refuses every
 request until the renames can be stored; check that the data directory is writable and the

@@ -4,6 +4,7 @@ package mcp
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -13,7 +14,6 @@ import (
 	"maps"
 	"math"
 	"strings"
-	"sync"
 	"time"
 
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
@@ -55,18 +55,20 @@ func (g *Gateway) askHuman(ctx context.Context, a agent.Agent, token string, d p
 	}
 	// The key first, then the device: the same key for two devices at once is checked and
 	// registered by one call at a time (always in this order, so no deadlock).
-	var keyLock *sync.Mutex
+	unlockKey := func() {}
 	if key != "" {
-		keyLock = g.keyLock(a.ClientID + "\x00" + key)
-		keyLock.Lock()
+		var err error
+		if unlockKey, err = g.lockKey(ctx, a.ClientID, key); err != nil {
+			// The agent gave up while another call with its key was under way.
+			_ = g.record(ctx, a, d, true, abandoned())
+			return nil, actionOut{}, errors.New(codeFailed)
+		}
 	}
 	deviceLock := g.deviceLock(deviceKey(a.ClientID, d.Resource.EntityID))
 	deviceLock.Lock()
 	unlock := func() {
 		deviceLock.Unlock()
-		if keyLock != nil {
-			keyLock.Unlock()
-		}
+		unlockKey()
 	}
 	locked := true
 	defer func() {
@@ -75,12 +77,13 @@ func (g *Gateway) askHuman(ctx context.Context, a agent.Agent, token string, d p
 		}
 	}()
 	// A repeated call asks nobody: it attaches to the open request, gets the result of
-	// one executed a short while ago, or is refused (dedup.go).
+	// one executed a short while ago, or is refused (dedup.go). That reads the journal and
+	// the idempotency keys of direct actions: a request the agent gave up meanwhile, a
+	// fault of the journal and one of the key store are told apart as for a direct action
+	// (keyFailed).
 	r, err := g.findRepeat(ctx, a.ClientID, d.Resource.EntityID, d.Action, call, digest, key)
 	if err != nil {
-		g.cfg.Logger.Error("approval journal unreadable, request refused", "error", err)
-		_ = g.record(ctx, a, d, true, audit.Result{Status: audit.StatusFailed, Error: errJournal})
-		return nil, actionOut{}, errors.New(codeUnavailable)
+		return nil, actionOut{}, g.keyFailed(ctx, a, d, err)
 	}
 	if r != nil {
 		unlock()
@@ -297,8 +300,9 @@ func callDigest(category, action string, call ha.ServiceCall) string {
 }
 
 // afterApproval checks again what may have changed while the human decided: the
-// emergency stop, the agent's token (revoked, e.g. after refresh token reuse), the
-// mandate (a revoked agent's mandate denies) and the availability.
+// emergency stop, the agent's token (revoked, e.g. after refresh token reuse), the device
+// (removed or renamed), the mandate (a revoked agent's mandate denies), whether the request
+// still describes the device (stale) and the availability.
 //
 // A confirmation is valid until expires, its timeout after it was given (SPEC-v0 section
 // 11.1 item 5): it is checked right before the call, and the call to Home Assistant ends
@@ -312,10 +316,24 @@ func (g *Gateway) afterApproval(ctx context.Context, a agent.Agent, token string
 	// is that nothing revoked it (agent.Store.StillAuthorized).
 	if _, err := g.cfg.Agents.StillAuthorized(ctx, token, g.cfg.Resource); err != nil {
 		if !errors.Is(err, agent.ErrUnauthorized) {
+			// A store that cannot be read is no revocation (as in recheck).
 			g.cfg.Logger.Error("token check after an approval failed", "error", err)
+			_ = g.recordApproval(ctx, a, d, audit.Result{Status: audit.StatusFailed, Error: errTokenUnchecked}, appr)
+			return nil, actionOut{}, errors.New(codeUnavailable)
 		}
 		_ = g.recordApproval(ctx, a, d, audit.Result{Status: audit.StatusDenied, DeniedBy: audit.DeniedByAuthentication}, appr)
 		return nil, actionOut{}, errors.New(codeDenied + ": unauthorized")
+	}
+	// A device removed or renamed meanwhile is gone, not a changed mandate; while the
+	// directory is not current it may only seem gone.
+	dev, exists := g.cfg.Catalog.Lookup(d.Resource.EntityID)
+	if !exists {
+		code := cmp.Or(g.unavailable(), codeNotFound)
+		_ = g.recordApproval(ctx, a, d, audit.Result{Status: audit.StatusFailed, Error: code}, appr)
+		if code != codeNotFound {
+			return nil, actionOut{}, errors.New(codeUnavailable)
+		}
+		return nil, actionOut{}, errors.New(codeFailed + ": " + codeNotFound)
 	}
 	snap, err := g.cfg.PDP.Snapshot(ctx, a.ClientID)
 	if err != nil {
@@ -326,6 +344,10 @@ func (g *Gateway) afterApproval(ctx context.Context, a agent.Agent, token string
 	if now := snap.Decide(d.Resource.EntityID, d.Action, d.Parameters); !executableAfterConfirmation(d.Result, now.Result) {
 		_ = g.recordApproval(ctx, a, d, audit.Result{Status: audit.StatusDenied, DeniedBy: audit.DeniedByMandate}, appr)
 		return nil, actionOut{}, errors.New(codeDenied + ": mandate_changed")
+	}
+	if stale(d, dev) {
+		_ = g.recordApproval(ctx, a, d, audit.Result{Status: audit.StatusDenied, DeniedBy: audit.DeniedByApproval, Error: errApprovalStale}, appr)
+		return nil, actionOut{}, staleAnswer(canRead)
 	}
 	if code := g.unavailable(); code != "" {
 		_ = g.recordApproval(ctx, a, d, audit.Result{Status: audit.StatusFailed, Error: code}, appr)
@@ -339,15 +361,14 @@ func (g *Gateway) afterApproval(ctx context.Context, a agent.Agent, token string
 		_ = g.recordApproval(ctx, a, d, audit.Result{Status: audit.StatusDenied, DeniedBy: audit.DeniedByApproval}, appr)
 		return nil, actionOut{}, errors.New(codeDenied + ": approval_expired")
 	}
-	// A temperature confirmed in one unit is never executed in another: the household's
-	// unit may have changed while the human decided.
-	if unit := unitOf(d.Parameters); unit != "" && unit != g.temperatureUnit() {
-		_ = g.recordApproval(ctx, a, d, audit.Result{Status: audit.StatusFailed, Error: errTemperatureUnitChanged}, appr)
-		return nil, actionOut{}, errors.New(codeUnavailable)
+	// The household's unit may have changed while the human decided.
+	if result, refusal := g.unitChanged(d); refusal != nil {
+		_ = g.recordApproval(ctx, a, d, result, appr)
+		return nil, actionOut{}, refusal
 	}
 	// The state that was shown (SPEC-v0 section 11.1 item 10, state.go); Home Assistant
 	// is connected and the directory current here (checked above).
-	dev, exists := g.cfg.Catalog.Lookup(d.Resource.EntityID)
+	dev, exists = g.cfg.Catalog.Lookup(d.Resource.EntityID)
 	if code := stateCheck(d.Resource.Category, d.Action, call, state, dev, exists); code != "" {
 		_ = g.recordApproval(ctx, a, d, audit.Result{Status: audit.StatusFailed, Error: code}, appr)
 		return nil, actionOut{}, errors.New(codeFailed + ": " + agentCode(code, canRead))
@@ -355,7 +376,37 @@ func (g *Gateway) afterApproval(ctx context.Context, a agent.Agent, token string
 	if d.Action == "read" {
 		return g.readConfirmed(ctx, a, d, appr)
 	}
-	return g.execute(ctx, a, d, call, appr, expires)
+	return g.execute(ctx, a, d, call, appr, guard{token: token, expires: expires, state: state, canRead: canRead})
+}
+
+// unitChanged refuses a temperature confirmed in another unit than the household's now: it
+// is never executed in another unit (failed/temperature_unit_changed, unavailable to the
+// agent). Checked after the confirmation (afterApproval) and again right before the call
+// (recheck). A nil error: no temperature, or the same unit.
+func (g *Gateway) unitChanged(d pdp.Decision) (audit.Result, error) {
+	if unit := unitOf(d.Parameters); unit != "" && unit != g.temperatureUnit() {
+		return audit.Result{Status: audit.StatusFailed, Error: errTemperatureUnitChanged}, errors.New(codeUnavailable)
+	}
+	return audit.Result{}, nil
+}
+
+// errApprovalStale is the error of a confirmation of a request that no longer describes
+// the device: it went out as non-critical and the device is critical now, or the device's
+// category changed (a cover that became a gate). What the approvers confirmed, and who was
+// asked, is not what would be executed; asked again, the request goes out as the device is
+// now.
+const errApprovalStale = "approval_stale"
+
+// stale tells whether the confirmed request d no longer describes the device dev as it is
+// now: its category changed, or the request was not critical and would be now. A device
+// that became less critical (mark removed) is not stale: more was asked than needed.
+func stale(d pdp.Decision, dev catalog.Device) bool {
+	if dev.Category != d.Resource.Category {
+		return true
+	}
+	now := d
+	now.Resource.Critical = dev.Critical
+	return !criticalRequest(d) && criticalRequest(now)
 }
 
 // executableAfterConfirmation tells whether a confirmed request may be executed after the

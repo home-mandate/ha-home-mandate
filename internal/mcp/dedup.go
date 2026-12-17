@@ -17,6 +17,7 @@ import (
 	"github.com/home-mandate/ha-home-mandate/internal/agent"
 	"github.com/home-mandate/ha-home-mandate/internal/audit"
 	"github.com/home-mandate/ha-home-mandate/internal/ha"
+	"github.com/home-mandate/ha-home-mandate/internal/intent"
 	"github.com/home-mandate/ha-home-mandate/internal/pdp"
 )
 
@@ -34,7 +35,8 @@ import (
 //  3. The state that was shown (state.go): checked at the execution.
 //
 // An optional idempotency key ties an agent's calls to one request for as long as the
-// journal holds it, regardless of the window. The checks and the creation of a request
+// journal holds it, regardless of the window, and to one direct execution for 24 hours
+// (directkey.go). The checks and the creation of a request
 // run under a lock per agent and device, so concurrent identical calls create one
 // request.
 
@@ -61,9 +63,8 @@ func deviceKey(clientID, entityID string) string {
 	return clientID + "\x00" + entityID
 }
 
-// lockStripes is the number of locks for keys and for devices each: a fixed set, so
-// agent-chosen keys cannot make it grow. Two keys may share a lock; that only serializes
-// their checks.
+// lockStripes is the number of device locks: a fixed set, so agents cannot make it grow.
+// Two agents and devices may share a lock; that only serializes their checks.
 const lockStripes = 256
 
 func stripe(key string) uint32 {
@@ -72,10 +73,16 @@ func stripe(key string) uint32 {
 	return h.Sum32() % lockStripes
 }
 
-// keyLock and deviceLock serialize the checks and the creation of a request per
-// idempotency key and per agent and device; always taken in this order.
-func (g *Gateway) keyLock(key string) *sync.Mutex    { return &g.keyLocks[stripe(key)] }
+// deviceLock serializes the checks and the creation of a request per agent and device;
+// it is taken after the key's lock (lockKey).
 func (g *Gateway) deviceLock(key string) *sync.Mutex { return &g.deviceLocks[stripe(key)] }
+
+// lockKey takes the lock of an agent's idempotency key (one per exact key, lockMap) while
+// ctx lasts: the checks and the creation of a request, or a direct execution with the key,
+// run under it. It is always taken before the device lock and the device's turn.
+func (g *Gateway) lockKey(ctx context.Context, clientID, key string) (func(), error) {
+	return g.keyLocks.lock(ctx, clientID+"\x00"+key, "")
+}
 
 // repeated is what an earlier request answers for a repeated call; nil if there is none
 // and a new request is to be made. It runs with the device lock held.
@@ -88,32 +95,13 @@ type repeated struct {
 	err     error    // a refusal instead
 	pending *waiting // with approval_pending: the open request, whose end is the retry time
 	why     string
+	direct  *intent.Keyed // the direct execution the idempotency key names
 }
 
 // findRepeat applies the idempotency key and layers 1 and 2 for a call of agent a.
 func (g *Gateway) findRepeat(ctx context.Context, clientID, entityID, action string, call ha.ServiceCall, digest, key string) (*repeated, error) {
-	if key != "" {
-		g.mu.Lock()
-		w := g.byKey[clientID+"\x00"+key]
-		g.mu.Unlock()
-		if w != nil {
-			if w.entityID != entityID || w.digest != digest {
-				return &repeated{auditAs: errIdempotencyMismatch, err: errKeyConflict}, nil
-			}
-			return &repeated{w: w, auditAs: errDuplicate}, nil
-		}
-		if g.cfg.Journal != nil {
-			k, ok, err := g.cfg.Journal.ByKey(ctx, clientID, key)
-			if err != nil {
-				return nil, err
-			}
-			if ok {
-				if k.EntityID != entityID || k.ParamsDigest != digest {
-					return &repeated{auditAs: errIdempotencyMismatch, err: errKeyConflict}, nil
-				}
-				return &repeated{ref: k.Ref, auditAs: errDuplicate}, nil
-			}
-		}
+	if r, err := g.keyRepeat(ctx, clientID, entityID, digest, key); r != nil || err != nil {
+		return r, err
 	}
 	g.mu.Lock()
 	w := g.open[deviceKey(clientID, entityID)]
@@ -142,6 +130,54 @@ func (g *Gateway) findRepeat(ctx context.Context, clientID, entityID, action str
 	return &repeated{ref: r.Ref, replay: true, at: r.At, auditAs: errAlreadyExecuted}, nil
 }
 
+// keyRepeat applies the idempotency key of a call of agent clientID: the open request it
+// names, the request in the journal, or the direct execution (directkey.go); one key
+// names one call, however it was decided. Nil if the key names nothing (or is empty).
+func (g *Gateway) keyRepeat(ctx context.Context, clientID, entityID, digest, key string) (*repeated, error) {
+	if key == "" {
+		return nil, nil
+	}
+	conflict := func(otherEntity, otherDigest string) bool { return otherEntity != entityID || otherDigest != digest }
+	g.mu.Lock()
+	w := g.byKey[clientID+"\x00"+key]
+	g.mu.Unlock()
+	if w != nil {
+		if conflict(w.entityID, w.digest) {
+			return &repeated{auditAs: errIdempotencyMismatch, err: errKeyConflict}, nil
+		}
+		return &repeated{w: w, auditAs: errDuplicate}, nil
+	}
+	if g.cfg.Journal != nil {
+		k, ok, err := g.cfg.Journal.ByKey(ctx, clientID, key)
+		if err != nil {
+			return nil, err
+		}
+		if ok {
+			if conflict(k.EntityID, k.ParamsDigest) {
+				return &repeated{auditAs: errIdempotencyMismatch, err: errKeyConflict}, nil
+			}
+			return &repeated{ref: k.Ref, auditAs: errDuplicate}, nil
+		}
+	}
+	if g.cfg.Keys != nil {
+		k, ok, err := g.cfg.Keys.Key(ctx, clientID, key, g.cfg.Now())
+		if err != nil {
+			return nil, err
+		}
+		if ok {
+			if conflict(k.EntityID, k.ParamsDigest) {
+				return &repeated{auditAs: errIdempotencyMismatch, err: errKeyConflict}, nil
+			}
+			auditAs := errDuplicate
+			if k.Status == intent.KeyExecuted {
+				auditAs = errAlreadyExecuted
+			}
+			return &repeated{direct: &k, auditAs: auditAs}, nil
+		}
+	}
+	return nil, nil
+}
+
 // errKeyConflict is the answer for an idempotency key that names another call.
 var errKeyConflict = errors.New(codeInvalidParams + ": idempotency_conflict: the idempotency_key was used for another action")
 
@@ -160,6 +196,8 @@ func (g *Gateway) answerRepeat(ctx context.Context, a agent.Agent, d pdp.Decisio
 		return g.await(ctx, r.w)
 	case r.replay:
 		return alreadyExecuted(d, r.ref, r.at)
+	case r.direct != nil:
+		return directEarlier(d, *r.direct)
 	}
 	return g.earlier(ctx, a.ClientID, d, r.ref)
 }

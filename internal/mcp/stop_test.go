@@ -69,14 +69,17 @@ func (h *harness) stop() {
 }
 
 // The emergency stop takes effect while calls to Home Assistant are under way, however
-// long they take, and nothing is sent after it.
+// long they take, and nothing is sent after it. The calls are on three devices: on one
+// device, one command goes out at a time (recheck_test.go).
 func TestEmergencyStopDoesNotWaitForHomeAssistant(t *testing.T) {
 	h := newHarness(t, nil)
+	h.addLight("light.hallway")
+	h.addLight("light.porch")
 	started, release := h.hang()
 	defer release()
 	var calls []<-chan string
-	for range 3 {
-		calls = append(calls, h.turnOn("light.kitchen"))
+	for _, light := range []string{"light.kitchen", "light.hallway", "light.porch"} {
+		calls = append(calls, h.turnOn(light))
 		within(t, "call to Home Assistant", started)
 	}
 
@@ -102,9 +105,11 @@ func TestEmergencyStopDoesNotWaitForHomeAssistant(t *testing.T) {
 	}
 }
 
-// A slow device does not hold up the other requests of the agents.
+// A slow device does not hold up the other requests of the agents: reads of it, and
+// actions on other devices (one on the same device waits for its turn, recheck_test.go).
 func TestASlowCallHoldsUpNoOtherRequest(t *testing.T) {
 	h := newHarness(t, nil)
+	h.addLight("light.hallway")
 	started, release := h.hang()
 	defer release()
 	first := h.turnOn("light.kitchen")
@@ -118,7 +123,7 @@ func TestASlowCallHoldsUpNoOtherRequest(t *testing.T) {
 	if errText := within(t, "get_state", read); errText != "" {
 		t.Errorf("get_state: %q", errText)
 	}
-	second := h.turnOn("light.kitchen")
+	second := h.turnOn("light.hallway")
 	within(t, "second call to Home Assistant", started)
 	release()
 	for _, c := range []<-chan string{first, second} {
@@ -230,8 +235,9 @@ func TestAnExecutionTheLogCannotRecordKeepsItsIntent(t *testing.T) {
 	}
 }
 
-// Many agents' requests and the stop at once: every request is either executed and
-// recorded as such or denied, and once the stop has returned no new request is sent.
+// Many requests and the stop at once: every request is either executed and recorded as
+// such, denied, or busy (one waiting command per agent and device; nothing sent), and once
+// the stop has returned no new request is sent.
 func TestEmergencyStopAmongManyRequests(t *testing.T) {
 	h := newHarness(t, nil)
 	const requests = 24
@@ -253,7 +259,7 @@ func TestEmergencyStopAmongManyRequests(t *testing.T) {
 		switch errText := within(t, "request", results); errText {
 		case "":
 			executed++
-		case "denied: emergency_stop":
+		case "denied: emergency_stop", codeFailed + ": " + errDeviceBusy:
 		default:
 			t.Errorf("request: %q", errText)
 		}
@@ -282,7 +288,7 @@ func (s hookedIntents) Begin(ctx context.Context, e audit.Entry) (string, error)
 }
 
 // A request that its agent gives up right before the call is no emergency stop: the audit
-// log does not claim one.
+// log does not claim one, nor Home Assistant unavailable (failed/abandoned).
 func TestAnAbandonedRequestIsNoEmergencyStop(t *testing.T) {
 	h := newHarness(t, nil)
 	ctx, cancel := context.WithCancel(context.Background())
@@ -290,15 +296,15 @@ func TestAnAbandonedRequestIsNoEmergencyStop(t *testing.T) {
 	h.gw.cfg.Intents = hookedIntents{h.intents, cancel}
 	h.ha.set(func(f *fakeHA) { f.err = context.Canceled }) // as the client does with a cancelled request
 	dev, _ := h.catalog.Lookup("light.kitchen")
-	d, err := h.gw.enforce(ctx, h.agent, dev.EntityID, "turn_on", nil, nil)
+	d, err := h.gw.enforce(ctx, h.agent, h.gw.lookUp(dev.EntityID), "turn_on", nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, _, err = h.gw.execute(ctx, h.agent, d, ha.ServiceCall{Domain: "light", Service: "turn_on", EntityID: dev.EntityID}, approvalRef{}, time.Time{})
+	_, _, err = h.gw.execute(ctx, h.agent, d, ha.ServiceCall{Domain: "light", Service: "turn_on", EntityID: dev.EntityID}, approvalRef{}, guard{token: h.token})
 	if err == nil || strings.Contains(err.Error(), "emergency_stop") {
 		t.Errorf("execute = %v", err)
 	}
-	if e := h.lastEntry(); path(e, "result", "status") != "failed" || path(e, "result", "denied_by") != nil {
+	if e := h.lastEntry(); path(e, "result", "status") != "failed" || path(e, "result", "error") != errAbandoned || path(e, "result", "denied_by") != nil {
 		t.Errorf("audit entry = %v", e)
 	}
 	if h.intentCount() != 0 {

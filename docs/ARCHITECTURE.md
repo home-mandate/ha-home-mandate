@@ -70,7 +70,7 @@ Reason: only this way can every request be mapped unambiguously to a device and 
 |---|---|---|
 | `list_devices` | `read` | Lists only devices the agent has at least read access to; filters (`area`, `category`, `search`), pages of at most 500 devices, and on the first page without filters the areas and categories with their counts |
 | `get_state` | `read` | State of a device; with the decision *ask* after a human's confirmation (section 7) |
-| `perform_action` | depends on the category, e.g. `turn_on`, `unlock` | Performs an action, after the decision; optional `idempotency_key` ties repeated calls to one approval request (section 7) |
+| `perform_action` | depends on the category, e.g. `turn_on`, `unlock` | Performs an action, after the decision; optional `idempotency_key` ties repeated calls to one approval request or one execution (section 7) |
 | `list_my_permissions` | – | Shows the agent what it may do (helps models avoid pointless requests), grouped by category and identical permissions, filtered and paged like `list_devices`; an action allowed only within limits is listed with them (`evaluator.Mandate.Limits`, in the agent's units; a refusal outside them names them too; SPEC-v0 section 11.5). Never shows other agents' rules. |
 | `approval_status` | – (no action) | Outcome of the agent's own request that waits for a human, by its approval ID: executed, the refusal, or still pending (section 7) |
 | `approval_cancel` | – (no action) | Withdraws the agent's own open request (`cancelled`, `cause: withdrawn`); never an answer (section 7) |
@@ -527,6 +527,22 @@ the stop are checked on every request.
     `failed`/`outcome_unknown` and deleted, each with its entry in one transaction, so a
     crash during the start leaves no duplicate. A `read` has no intent: it changes nothing
     and its entry is written in the transaction that returns the state, as before.
+  - **One command per device, checked right before the call** (`mcp/recheck.go`): a
+    command waits for its device's turn (one command per device at a time, whichever
+    agent; at most the call timeout of 10 seconds, and one waiting command per agent and device), then
+    the emergency stop, the token, availability, the clock, the mandate, the device
+    (removed or renamed: `failed`/`not_found`, direct or confirmed; for a confirmed request
+    another category or newly critical: `approval_stale`), the household's temperature unit
+    (changed: `failed`/`temperature_unit_changed`, the agent gets `unavailable`, direct or
+    confirmed) and for a confirmed request the state that was shown are checked again, with
+    reads bounded by 5 seconds. A direct command whose device changed its category meanwhile
+    is refused (`mandate_changed`), never sent on the decision for what the device was. A
+    command that gets no turn sends nothing and is `failed`/`device_busy` (an agent that may
+    not read the device gets `failed: not_executed`); one whose agent gave up while it
+    waited for its turn or for its idempotency key, or after the checks but before the
+    command was written to Home Assistant, is `failed`/`abandoned` (once written:
+    `outcome_unknown`); a failure of the call itself is kept like a denial while the log
+    cannot be written.
   - **Denied by the audit log:** when the intent or the entry cannot be written (disk full,
     read-only storage), the action is not executed and the request is recorded as `denied`
     with `denied_by: audit` and the cause as `error`: `log_unwritable`, or
@@ -558,8 +574,10 @@ the stop are checked on every request.
   whole steps of the vocabulary's unit, as in the specification: 21.5 degrees is `2150`,
   a volume level of 0.4 is `40`, so the canonical form holds integers only. The checks
   and the creation of a request run under a lock per agent and device (and per idempotency key),
-  so concurrent identical calls make one request; the locks are a fixed set of 256 each,
-  chosen by hash, so agent-chosen keys cannot make them grow.
+  so concurrent identical calls make one request. The device locks are a fixed set of 256,
+  chosen by hash; a key lock is one per exact key of an agent (`mcp/locks.go`), kept only
+  while a call holds or waits for it, so agent-chosen keys neither share a lock nor make
+  the set grow beyond the requests under way, and a wait for it ends with the call.
   1. **One open request per agent and device:** while a request of the agent for the
      resolved device is open or executing, the same call asks nobody: it attaches to that
      request and behaves like `approval_status` of it (same approval ID, same pending
@@ -653,8 +671,19 @@ the stop are checked on every request.
      result of <time>; nothing new was asked)"; never a plain `executed`. A new intention
      needs a new key. The key is checked and registered under a lock of its
      own, so one key for two devices at once gives one request and one conflict. The same key with another device,
-     action or parameters: `invalid_params: idempotency_conflict`. It applies to actions
-     that need a confirmation; for carefully built agents, not relied on for chat clients.
+     action or parameters: `invalid_params: idempotency_conflict`. A direct action (an
+     allow) with a key is executed once as well (`mcp/directkey.go`, table `direct_keys`):
+     the key is stored as running before the call and with its outcome after it, under the
+     key's lock, so concurrent calls send once; a call refused before anything was sent
+     (emergency stop, changed mandate, busy device, an intent or entry that cannot be
+     written) releases the key, so the same key is a new call once the cause is gone; a repeat within 24 hours of the first call
+     gets `already_executed` or the earlier answer with "(earlier result of <time>;
+     nothing was sent again)". A key still running at start (the process ended during the
+     call) becomes `failed: outcome_unknown`, also one claimed just before a crash whose
+     intent was never stored, so nothing was sent: a deliberate choice that errs on the
+     safe side. One key names one call, asked for or
+     executed directly. Keys go after 24 hours and with their agent when it is removed.
+     For carefully built agents, not relied on for chat clients.
   - **Audit of repeated calls:** each is a request of an authenticated agent, so it is a
     `decision` entry (SPEC-v0 section 9.2) and counts towards the rate limit; it made no
     request of its own, so it has no `approval` object (section 9.1) and is `denied`,

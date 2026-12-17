@@ -31,6 +31,7 @@ import (
 	"github.com/home-mandate/ha-home-mandate/internal/config"
 	"github.com/home-mandate/ha-home-mandate/internal/dpop"
 	"github.com/home-mandate/ha-home-mandate/internal/ha"
+	"github.com/home-mandate/ha-home-mandate/internal/intent"
 	"github.com/home-mandate/ha-home-mandate/internal/pdp"
 	"github.com/home-mandate/ha-home-mandate/internal/store"
 	"github.com/home-mandate/ha-home-mandate/internal/tlscert"
@@ -618,6 +619,46 @@ func TestRetentionRemovesRevokedAgents(t *testing.T) {
 	_ = s.store.Close()
 	expireRemovals(context.Background(), s, logger)
 	if !strings.Contains(out.String(), `"level":"ERROR","msg":"removing revoked agents and mandates failed"`) {
+		t.Errorf("log = %s", out.String())
+	}
+}
+
+// The retention deletes the idempotency keys of direct actions a day old, and logs a
+// failure.
+func TestRetentionExpiresIdempotencyKeys(t *testing.T) {
+	c := newCLI(t)
+	s, err := openStore(context.Background(), c.envVars["HM_DATA_DIR"])
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.store.Close()
+	ctx, now := context.Background(), time.Now()
+	keys := intent.New(s.store.DB(), nil)
+	for key, at := range map[string]time.Time{"old-key-1": now.Add(-intent.KeyTTL), "new-key-1": now.Add(-time.Hour)} {
+		if err := keys.Claim(ctx, "hm-client:a", key, "light.kitchen", "sha256:1", at); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var out bytes.Buffer
+	logger := slog.New(slog.NewJSONHandler(&out, nil))
+	expireKeys(ctx, keys, now, logger)
+	var left []string
+	rows, err := s.store.DB().Query(`SELECT idempotency_key FROM direct_keys`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for rows.Next() {
+		var k string
+		_ = rows.Scan(&k)
+		left = append(left, k)
+	}
+	_ = rows.Close()
+	if len(left) != 1 || left[0] != "new-key-1" || out.Len() != 0 {
+		t.Errorf("keys left = %v, log = %s", left, out.String())
+	}
+	_ = s.store.Close()
+	expireKeys(ctx, keys, now, logger)
+	if !strings.Contains(out.String(), `"level":"ERROR","msg":"deleting expired idempotency keys failed"`) {
 		t.Errorf("log = %s", out.String())
 	}
 }

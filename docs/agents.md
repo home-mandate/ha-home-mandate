@@ -316,10 +316,14 @@ For agent builders:
   or ask the human to do it in Home Assistant.
 - **`idempotency_key`** (optional, 8–64 letters, digits, `_` or `-`): give the same key to
   calls that mean the same action, and every call with it gets the outcome of the first
-  request for 24 hours, also after the replay window; the same key for another action is
-  refused (`invalid_params: idempotency_conflict`). The key keeps the first outcome, marked
-  as earlier: `already_executed` with its time, or the refusal with "(earlier result of
-  …; nothing new was asked)". Use a new key for a new intention.
+  call for 24 hours, also after the replay window, whether it was confirmed or allowed
+  directly; the same key for another action is refused (`invalid_params:
+  idempotency_conflict`). The key keeps the first outcome, marked as earlier:
+  `already_executed` with its time, or the refusal with "(earlier result of …; nothing new
+  was asked)" or "(… nothing was sent again)". Use a new key for a new intention. A direct
+  action refused before anything was sent to Home Assistant (emergency stop, changed
+  mandate, busy device, …) keeps no outcome: the same key is a new call once the cause is
+  gone.
 - If the device is no longer in the state the human saw (shown in the request, e.g.
   "Garage door (closed): open"), a confirmed action is not executed: `failed:
   already_in_state` (it is there already, e.g. another agent's request opened it) or
@@ -357,13 +361,17 @@ Tool errors are short codes without internal details. Every refusal is in the au
 | `failed: already_in_state`, `failed: state_changed` | A confirmed action was not executed: the device was already in the state the action leads to, or its state changed after the request was shown. | Read the state; ask again if still needed. |
 | `failed: not_executed` | As above, for an agent that may not read the device. | – |
 | `invalid_params: idempotency_conflict` | The `idempotency_key` was used for another action within 24 hours. | Use a new key for a new action. |
-| `denied: approval_interrupted`, `failed: outcome_unknown` | Home-Mandate was restarted while the request waited (nothing executed), or while the confirmed action was being executed (whether it happened is unknown; it is not repeated). | Ask again, or check the device first. |
+| `denied: approval_interrupted`, `failed: outcome_unknown` | Home-Mandate was restarted while the request waited (nothing executed), or while the action was being executed, or Home Assistant's answer was lost (whether it happened is unknown; it is not repeated). | Check the device with `get_state` first; a repeat with the same `idempotency_key` sends nothing again, so use a new key if it is still wanted. |
 | `denied: revoked` | The agent's mandate was revoked while the request waited. | – |
 | `denied: revoked: a human has to store a new mandate` | The agent is admitted, but its mandate was revoked. The same answer for every device. | Ask a person of the household for a new mandate. |
 | `not_found` (from `approval_status`, `approval_cancel`) | No such request for this agent: unknown, another agent's, or ended more than 24 hours ago. | – |
 | `conflict` (from `approval_cancel`) | The request was answered or has ended; it cannot be withdrawn. | `approval_status` gives the outcome. |
 | `denied: no_approver` | Nobody can be asked: no approver with a device (for critical actions: with **Critical requests too**). | Set up approvers ([troubleshooting.md](troubleshooting.md#approvals-do-not-arrive)). |
-| `denied: approval_expired`, `denied: mandate_changed` | The approval came, but its validity had ended, or the mandate changed meanwhile. | Ask again. |
+| `denied: approval_expired` | The approval came, but its validity had ended. | Ask again. |
+| `denied: mandate_changed` | The mandate changed after the decision and no longer allows the action as decided: while a human decided, or while the action waited for the device's turn behind another command on the device, direct actions too. A direct action also gets it when the device's category changed while it waited. | Check with `list_my_permissions`; ask again if still allowed. |
+| `denied: approval_stale` | The approval came, but the device changed meanwhile (marked critical, or another kind of device): the humans confirmed something else. An agent that may not read the device gets `failed: not_executed` instead. | Ask again; the new request describes the device as it is now. |
+| `failed: device_busy` | Nothing was sent: another command on the device took too long, or the agent already has a command waiting for this device (one waiting command per agent and device). An agent that may not read the device gets `failed: not_executed` instead. | Try again in a few seconds; do not send several commands to one device at once. |
+| `failed: not_found` (after an approval, or after waiting for the device's turn) | The device was removed or renamed while the human decided, or while the command waited for another command on the device. | Look it up again with `list_devices`. |
 | `denied: emergency_stop` | The emergency stop is active. | – |
 | `denied: unauthorized` | The agent's access was revoked while it waited. | – |
 | `failed: result_gone` (from `approval_status`) | A read was confirmed, but its state was read more than 15 minutes ago or before a restart; Home-Mandate keeps it only in memory, never in its database. | Call `get_state` again; it asks again. |

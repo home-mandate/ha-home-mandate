@@ -131,7 +131,7 @@ func TestDenialsTheLogCouldNotRecordAreWrittenLater(t *testing.T) {
 	if h.intentCount() != 2 {
 		t.Errorf("intents = %d, want 2 until their denials are recorded", h.intentCount())
 	}
-	if !strings.Contains(logs.String(), "denial kept until it can be written") {
+	if !strings.Contains(logs.String(), "entry kept until it can be written") {
 		t.Errorf("log = %s", logs.String())
 	}
 
@@ -233,7 +233,7 @@ func TestKeptDenialsAreBounded(t *testing.T) {
 	if kept != maxDeferred {
 		t.Errorf("kept = %d, want %d", kept, maxDeferred)
 	}
-	if !strings.Contains(logs.String(), "the oldest denial kept for it is lost") {
+	if !strings.Contains(logs.String(), "the oldest entry kept for it is lost") {
 		t.Errorf("log = %s", logs.String())
 	}
 }

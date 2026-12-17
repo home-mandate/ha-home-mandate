@@ -5,13 +5,39 @@ package ha
 import (
 	"context"
 	"errors"
+	"fmt"
 	"maps"
+	"time"
+)
+
+// subscribeLimit bounds how long resubscribe waits for Home Assistant to confirm one
+// subscription: one it never answers, while it answers pings, would otherwise hold the
+// connection without the events (and OnConnect) for good.
+const subscribeLimit = 10 * time.Second
+
+// subscribeTimeout is subscribeLimit, a variable for tests.
+var subscribeTimeout = subscribeLimit
+
+// Need says whether the client can follow Home Assistant without a subscription.
+type Need int
+
+const (
+	// Required subscriptions keep the client current, e.g. the catalog's state_changed.
+	// If HA refuses one after a reconnect, or does not confirm it within subscribeTimeout,
+	// the connection ends without OnConnect and Run reconnects.
+	Required Need = iota
+	// Optional subscriptions serve a feature that may be missing, e.g. the mobile app
+	// events a Home Assistant user without administrator rights may not subscribe to. If
+	// HA refuses one after a reconnect, or does not confirm it within subscribeTimeout,
+	// that is logged and the connection carries on; the next connection tries again.
+	Optional
 )
 
 // Subscription is an event subscription. It survives reconnects.
 type Subscription struct {
 	c         *Client
 	eventType string
+	need      Need
 	handler   func(Event)
 
 	// guarded by c.mu: active on the connection with generation gen under id.
@@ -23,17 +49,19 @@ type Subscription struct {
 	regGen uint64
 }
 
-// SubscribeEvents subscribes to an allowlisted event type. handler runs on the read
-// loop and must return quickly; it must not call the client synchronously. While
-// disconnected, the subscription is registered and activated on the next connection.
-func (c *Client) SubscribeEvents(ctx context.Context, eventType string, handler func(Event)) (*Subscription, error) {
+// SubscribeEvents subscribes to an allowlisted event type. need decides what a refusal
+// after a reconnect does. handler runs on the read loop and must return quickly; it must
+// not call the client synchronously. While disconnected, the subscription is registered
+// and activated on the next connection. A refusal on the current connection is returned
+// whatever need says.
+func (c *Client) SubscribeEvents(ctx context.Context, eventType string, need Need, handler func(Event)) (*Subscription, error) {
 	if handler == nil {
 		return nil, errors.New("home assistant: nil event handler")
 	}
 	if err := checkAllowed(subscribeCommand(eventType)); err != nil {
 		return nil, err
 	}
-	s := &Subscription{c: c, eventType: eventType, handler: handler}
+	s := &Subscription{c: c, eventType: eventType, need: need, handler: handler}
 	c.mu.Lock()
 	s.regGen = c.gen
 	c.subs[s] = struct{}{}
@@ -113,7 +141,11 @@ func (c *Client) unsubscribeID(id int64) {
 	_, _ = c.request(ctx, command{Type: "unsubscribe_events", Fields: map[string]any{"subscription": id}})
 }
 
-func (c *Client) resubscribe(ctx context.Context) {
+// resubscribe activates the subscriptions registered before the current connection. It
+// stops at the first required one HA does not confirm, by a refusal or within
+// subscribeTimeout, and returns its error; an optional one HA does not confirm is logged
+// and skipped.
+func (c *Client) resubscribe(ctx context.Context) error {
 	c.mu.Lock()
 	var subs []*Subscription
 	for s := range maps.Keys(c.subs) {
@@ -123,9 +155,27 @@ func (c *Client) resubscribe(ctx context.Context) {
 	}
 	c.mu.Unlock()
 	for _, s := range subs {
-		err := c.activate(ctx, s)
-		if err != nil && !errors.Is(err, ErrDisconnected) && ctx.Err() == nil {
-			c.log.Error("home assistant subscription failed", "event_type", s.eventType, "error", err)
+		err := c.activateWithin(ctx, s)
+		switch {
+		case err == nil:
+		case s.need == Optional:
+			if !errors.Is(err, ErrDisconnected) && ctx.Err() == nil {
+				c.log.Error("home assistant subscription failed", "event_type", s.eventType, "error", err)
+			}
+		default:
+			if ctx.Err() == nil {
+				c.log.Error("home assistant subscription failed, reconnecting", "event_type", s.eventType, "error", err)
+			}
+			return fmt.Errorf("home assistant: subscribe %s: %w", s.eventType, err)
 		}
 	}
+	return nil
+}
+
+// activateWithin is activate, bounded by subscribeTimeout. A subscription that times out
+// after its command was written is ended on HA by activate.
+func (c *Client) activateWithin(ctx context.Context, s *Subscription) error {
+	ctx, cancel := context.WithTimeout(ctx, subscribeTimeout)
+	defer cancel()
+	return c.activate(ctx, s)
 }

@@ -181,6 +181,9 @@ type Config struct {
 	// Intents, if set, keeps the intent of every direct execution before Home Assistant is
 	// called (SPEC-v0 section 9); nil only in tests.
 	Intents Intents
+	// Keys, if set, ties the idempotency key of a direct action to its outcome (intent.Store,
+	// directkey.go); nil only in tests, and then a key is not checked for direct actions.
+	Keys    Keys
 	Logger  *slog.Logger
 	Version string
 	// TimeZone returns the household's time zone and ServiceUser Home-Mandate's own Home
@@ -218,10 +221,10 @@ type Gateway struct {
 	waits        map[string]*waiting     // approval requests followed, by the agent's approval ID
 	open         map[string]*waiting     // the open request per agent and device (deviceKey)
 	byKey        map[string]*waiting     // open requests by agent and idempotency key
-	keyLocks     [lockStripes]sync.Mutex // dedup.go
-	deviceLocks  [lockStripes]sync.Mutex
-	cooldowns    map[string]cooldown  // waits after requests not approved, per agent and device
-	rejectedLog  map[string]time.Time // last auth.rejected entry per error code (invalid token or proof)
+	keyLocks     lockMap                 // per idempotency key of an agent (dedup.go, directkey.go)
+	deviceLocks  [lockStripes]sync.Mutex // dedup.go
+	cooldowns    map[string]cooldown     // waits after requests not approved, per agent and device
+	rejectedLog  map[string]time.Time    // last auth.rejected entry per error code (invalid token or proof)
 	// statusLimiter bounds approval_status and approval_cancel per agent.
 	statusLimiter *ratelimit.Limiter
 	// closing: after Close, requests that end are left to the next start.
@@ -232,14 +235,18 @@ type Gateway struct {
 	deferMu  sync.Mutex
 	deferred []deferredDenial
 	flushing bool
+	// gates give the turn on a device to one command at a time (recheck.go).
+	gates lockMap
 }
 
-// deferredDenial is a denial by the audit log waiting to be written, with what ends its
-// journal row or intent if the entry's own attempt to do so fails.
+// deferredDenial is a denial (or the failure of a call) waiting to be written, with what
+// ends its journal row or intent if the entry's own attempt to do so fails. sent: the call
+// went to Home Assistant, or may have.
 type deferredDenial struct {
 	entry  audit.Entry
 	appr   approvalRef
 	result audit.Result
+	sent   bool
 }
 
 // New registers the tools.
@@ -279,7 +286,9 @@ func New(cfg Config) *Gateway {
 	addTool(g.server, &sdk.Tool{Name: "perform_action",
 		Description: "Performs an action on one device, e.g. turn_on or unlock. Some actions need a human to confirm; " +
 			"give a short reason for them. The call waits a while for the answer; if nobody has answered by then, the result " +
-			"has status \"pending\": the action is NOT executed yet, and approval_status with the approval_id tells the outcome."}, g.performAction)
+			"has status \"pending\": the action is NOT executed yet, and approval_status with the approval_id tells the outcome. " +
+			"The error outcome_unknown means the action may have been carried out: check with get_state. A repeat with the same " +
+			"idempotency_key is never sent again (it returns the earlier outcome); use a new key if the action is still wanted."}, g.performAction)
 	addTool(g.server, &sdk.Tool{Name: "approval_status",
 		Description: "Returns the outcome of an action that waits for a human's approval, by the approval_id perform_action " +
 			"gave: executed, refused (an error with the reason) or still pending. Waits a while for the outcome itself."}, g.approvalStatus)
@@ -492,8 +501,9 @@ type (
 		Action   string         `json:"action" jsonschema:"action from the device category, e.g. turn_on"`
 		Params   map[string]any `json:"params,omitempty" jsonschema:"parameters of the action, e.g. brightness_pct"`
 		Reason   string         `json:"reason,omitempty" jsonschema:"why you want this; shown to the human who confirms, marked as your claim"`
-		// IdempotencyKey ties repeated calls to one approval request (issue #27).
-		IdempotencyKey string `json:"idempotency_key,omitempty" jsonschema:"optional key of 8 to 64 letters, digits, _ or -: the same key within 24 hours returns the outcome of the first call instead of asking again"`
+		// IdempotencyKey ties repeated calls to one approval request or one direct execution
+		// (issue #27, directkey.go).
+		IdempotencyKey string `json:"idempotency_key,omitempty" jsonschema:"optional key of 8 to 64 letters, digits, _ or -: the same key within 24 hours returns the outcome of the first call instead of asking or executing again"`
 	}
 	stateOut struct {
 		EntityID   string         `json:"entity_id"`
@@ -550,11 +560,31 @@ type (
 	}
 )
 
-// readable reports whether the agent may learn that entityID exists: its read is not
-// denied. Neither list names a device it may not read, and every refusal on one is
-// not_found, the answer for a device that does not exist.
-func readable(snap *pdp.Snapshot, entityID string) bool {
-	return effective(snap.Decide(entityID, "read", nil).Result) != evaluator.Deny
+// target is the entity of a request as the catalog had it when the request came in. It
+// is looked up once (lookUp), and the decision and the checks of the request all use that
+// state, so that they cannot mix two states of a device that changes meanwhile (B3).
+type target struct {
+	entityID string
+	dev      catalog.Device
+	known    bool // the catalog has the entity
+}
+
+// lookUp looks entityID up in the catalog, once per request.
+func (g *Gateway) lookUp(entityID string) target {
+	dev, known := g.cfg.Catalog.Lookup(entityID)
+	return target{entityID: entityID, dev: dev, known: known}
+}
+
+// decide evaluates action on t with the agent's mandates in snap.
+func (t target) decide(snap *pdp.Snapshot, action string, parameters map[string]evaluator.Value) pdp.Decision {
+	return snap.DecideDevice(t.entityID, t.dev, t.known, action, parameters)
+}
+
+// readable reports whether the agent may learn that t exists: its read is not denied.
+// Neither list names a device it may not read, and every refusal on one is not_found,
+// the answer for a device that does not exist.
+func readable(snap *pdp.Snapshot, t target) bool {
+	return effective(t.decide(snap, "read", nil).Result) != evaluator.Deny
 }
 
 // effective is the decision the PEP enforces: allow for a deny that a mandate in audit
@@ -609,7 +639,7 @@ func (g *Gateway) getState(ctx context.Context, req *sdk.CallToolRequest, in ent
 	if !entityIDPattern.MatchString(in.EntityID) || utf8.RuneCountInString(in.Reason) > maxReasonRunes {
 		return nil, stateOut{}, errors.New(codeInvalidParams)
 	}
-	d, err := g.enforce(ctx, a, in.EntityID, "read", nil, nil)
+	d, err := g.enforce(ctx, a, g.lookUp(in.EntityID), "read", nil, nil)
 	if errors.Is(err, errAsk) {
 		res, out, err := g.askHuman(ctx, a, tokenOf(req), d, readCall(in.EntityID), in.Reason, "")
 		return res, stateOf(out), err
@@ -661,13 +691,14 @@ func (g *Gateway) performAction(ctx context.Context, req *sdk.CallToolRequest, i
 	in.Params = params
 	var parameters map[string]evaluator.Value
 	var paramErr error
-	// Looked up once: the category of the parameters and the features that are checked
-	// belong to the same state of the directory.
-	dev, known := g.cfg.Catalog.Lookup(in.EntityID)
+	// Looked up once: the category of the parameters, the decision and the features that
+	// are checked belong to the same state of the directory.
+	t := g.lookUp(in.EntityID)
+	dev, known := t.dev, t.known
 	if known {
 		parameters, paramErr = requestParameters(dev.Category, in.Action, in.Params, unit)
 	}
-	d, err := g.enforce(ctx, a, in.EntityID, in.Action, parameters, paramErr)
+	d, canRead, err := g.enforceAction(ctx, a, t, in.Action, parameters, paramErr)
 	ask := errors.Is(err, errAsk)
 	if err != nil && !ask {
 		return nil, actionOut{}, err
@@ -690,7 +721,11 @@ func (g *Gateway) performAction(ctx context.Context, req *sdk.CallToolRequest, i
 	if ask {
 		return g.askHuman(ctx, a, tokenOf(req), d, call, in.Reason, in.IdempotencyKey)
 	}
-	return g.execute(ctx, a, d, call, approvalRef{}, time.Time{})
+	gd := guard{token: tokenOf(req), canRead: canRead}
+	if in.IdempotencyKey != "" && g.cfg.Keys != nil {
+		return g.executeOnce(ctx, a, d, call, in.IdempotencyKey, gd)
+	}
+	return g.execute(ctx, a, d, call, approvalRef{}, gd)
 }
 
 // refuseUnsupported answers an action the entity cannot carry out without asking anyone
@@ -743,16 +778,36 @@ func exactParams(req *sdk.CallToolRequest) (map[string]any, error) {
 // the execution leaves an entry, whatever happens (SPEC-v0 section 9): its intent is
 // committed, and the entry is one the log would take. The call itself runs outside any
 // transaction: Home Assistant answers when the device is done, which may take seconds, and
-// a write lock held that long would delay every other request and the emergency stop. The
-// stop is therefore read once more right before the call. A confirmed action ends at
-// expires at the latest (zero: no confirmation).
-func (g *Gateway) execute(ctx context.Context, a agent.Agent, d pdp.Decision, call ha.ServiceCall, appr approvalRef, expires time.Time) (*sdk.CallToolResult, actionOut, error) {
+// a write lock held that long would delay every other request and the emergency stop.
+// Right before the call the command waits for its turn on the device, and with it what
+// may have changed since the decision is checked again (recheck.go, gd). A confirmed
+// action ends at gd.expires at the latest.
+func (g *Gateway) execute(ctx context.Context, a agent.Agent, d pdp.Decision, call ha.ServiceCall, appr approvalRef, gd guard) (*sdk.CallToolResult, actionOut, error) {
+	r := g.dispatch(ctx, a, d, call, appr, gd)
+	return r.res, r.out, r.err
+}
+
+// dispatched is what execute answers, and whether the call went to Home Assistant, or may
+// have: sent once CallService succeeded, lost its answer (outcome_unknown) or was refused
+// by Home Assistant (ha_error); not sent if it failed before it went out (ha_unavailable,
+// callFailure), its agent gave up before it was written (abandoned, gaveUp) or the ha
+// client refused it itself (sentBy), as the ha client's contract says.
+type dispatched struct {
+	res  *sdk.CallToolResult
+	out  actionOut
+	err  error
+	sent bool
+}
+
+// dispatch is execute, telling whether anything was sent (directkey.go keeps an
+// idempotency key only then).
+func (g *Gateway) dispatch(ctx context.Context, a agent.Agent, d pdp.Decision, call ha.ServiceCall, appr approvalRef, gd guard) dispatched {
 	// A confirmed action is marked executing in the journal, a direct one enters the intent
 	// store. Without that, nothing is dispatched and the request is denied by the audit log.
 	if err := g.intend(ctx, a, d, &appr); err != nil {
 		g.cfg.Logger.Error("intent not stored, action not executed", "error", err)
 		g.denyUnrecorded(ctx, a, d, appr, causeOf(err))
-		return nil, actionOut{}, errors.New(codeUnavailable)
+		return dispatched{err: errors.New(codeUnavailable)}
 	}
 	g.flushDeferred(ctx)
 	executed := audit.Result{Status: audit.StatusExecuted}
@@ -762,30 +817,109 @@ func (g *Gateway) execute(ctx context.Context, a agent.Agent, d pdp.Decision, ca
 		// cannot take yet is kept (denyUnrecorded).
 		g.cfg.Logger.Error("audit log unavailable, action not executed", "error", err)
 		g.denyUnrecorded(ctx, a, d, appr, causeOf(err))
-		return nil, actionOut{}, errors.New(codeUnavailable)
+		return dispatched{err: errors.New(codeUnavailable)}
 	}
+	release, err := g.deviceTurn(ctx, a.ClientID, call.EntityID)
+	if err != nil {
+		return dispatched{err: g.noTurn(ctx, a, d, appr, gd, err)}
+	}
+	// Given back however this ends, also by a panic; before the result is recorded when it
+	// ends normally, so that the next command on the device need not wait for the log.
+	defer release()
 	// A request the agent gave up is no emergency stop: only the call below ends with it.
-	if g.stopped(context.WithoutCancel(ctx)) {
-		g.denyOrKeep(ctx, a, d, appr, audit.Result{Status: audit.StatusDenied, DeniedBy: audit.DeniedByEmergencyStop})
-		return nil, actionOut{}, errors.New(codeDenied + ": emergency_stop")
+	if result, refusal := g.recheck(ctx, a, d, call, gd); refusal != nil {
+		release()
+		g.denyOrKeep(ctx, a, d, appr, result)
+		return dispatched{err: refusal}
 	}
 	start := g.cfg.Now()
-	if err := g.callService(ctx, call, expires); err != nil {
-		code := "ha_error"
-		if errors.Is(err, ha.ErrDisconnected) || errors.Is(err, context.DeadlineExceeded) {
-			code = "ha_unavailable"
-		}
-		g.cfg.Logger.Warn("service call failed", "entity_id", call.EntityID, "service", call.Service, "error", err)
-		took := max(g.cfg.Now().Sub(start).Milliseconds(), 0)
-		_ = g.recordApproval(ctx, a, d, audit.Result{Status: audit.StatusFailed, Error: code, DurationMs: took}, appr)
-		return nil, actionOut{}, errors.New(codeFailed)
+	err = g.callService(ctx, call, gd.expires)
+	release()
+	if gaveUp(ctx, err) {
+		g.cfg.Logger.Warn("the agent gave up before the call was sent, action not executed", "entity_id", call.EntityID, "error", err)
+		g.denyOrKeep(ctx, a, d, appr, abandoned())
+		return dispatched{err: errors.New(codeFailed)}
+	}
+	if err != nil {
+		return g.callFailed(ctx, a, d, call, appr, err, start)
 	}
 	if err := g.recordApproval(ctx, a, d, executed, appr); err != nil {
 		// Report the truth, log loudly. The intent or journal row stays and is recorded at the
 		// next start as outcome_unknown.
 		g.cfg.Logger.Error("action executed but its audit entry was lost; recorded as outcome_unknown at the next start", "entity_id", call.EntityID, "error", err)
 	}
-	return nil, actionOut{Status: "executed"}, nil
+	return dispatched{out: actionOut{Status: "executed"}, sent: true}
+}
+
+// callFailed records a call to Home Assistant that returned err and returns the agent's
+// answer, sent if the call went out, or may have (sentBy). The entry is kept if the log
+// cannot take it now (recordOrKeep): a definite refusal by Home Assistant stays one, and
+// does not become outcome_unknown at the next start unless the process ends first; a call
+// that was not sent never does.
+func (g *Gateway) callFailed(ctx context.Context, a agent.Agent, d pdp.Decision, call ha.ServiceCall, appr approvalRef, err error, start time.Time) dispatched {
+	code := callFailure(err)
+	sent := sentBy(err, code)
+	g.cfg.Logger.Warn("service call failed", "entity_id", call.EntityID, "service", call.Service, "result", code, "error", err)
+	took := max(g.cfg.Now().Sub(start).Milliseconds(), 0)
+	g.recordOrKeep(ctx, a, d, appr, audit.Result{Status: audit.StatusFailed, Error: code, DurationMs: took}, sent)
+	if code == approval.ErrorOutcomeUnknown {
+		return dispatched{err: errors.New(codeFailed + ": " + code), sent: sent}
+	}
+	return dispatched{err: errors.New(codeFailed), sent: sent}
+}
+
+// sentBy tells from a failed call's error and its result error (callFailure) whether it
+// went to Home Assistant, or may have: all but ha_unavailable and a call the ha client
+// refused itself (ha.ErrCommandNotAllowed, its allowlist; ha.ErrNotEncodable, a call it
+// could not encode), which never left the process.
+func sentBy(err error, code string) bool {
+	return code != errHAUnavailable && !errors.Is(err, ha.ErrCommandNotAllowed) && !errors.Is(err, ha.ErrNotEncodable)
+}
+
+// guard is what execute checks again right before the call (recheck): the token of the
+// request, and for a confirmed request the end of the confirmation's validity and the
+// state that was shown with it.
+type guard struct {
+	token string
+	// expires is when the confirmation ends; zero for a direct action.
+	expires time.Time
+	// state is the device's state shown with a confirmed request (state.go); empty: no
+	// state check. canRead: the agent may learn the state from a refusal (agentCode).
+	state   string
+	canRead bool
+}
+
+// callFailure is the result error of a call to Home Assistant that failed: outcome_unknown
+// if it went out, or may have, and its answer was lost (Home Assistant may have carried
+// it out, as after a restart during the call); ha_unavailable if it was not sent;
+// ha_error if Home Assistant refused it, or the ha client itself before sending it (not
+// on its allowlist, or not encodable: sentBy). A call its agent gave up before it was
+// sent is no failure of Home Assistant: dispatch records it as abandoned (gaveUp).
+func callFailure(err error) string {
+	switch {
+	case errors.Is(err, ha.ErrOutcomeUnknown):
+		return approval.ErrorOutcomeUnknown
+	case errors.Is(err, ha.ErrDisconnected), errors.Is(err, context.DeadlineExceeded), errors.Is(err, context.Canceled):
+		return errHAUnavailable
+	}
+	return "ha_error"
+}
+
+// errHAUnavailable is the result error of a call to Home Assistant that was not sent
+// (callFailure).
+const errHAUnavailable = "ha_unavailable"
+
+// gaveUp tells whether a call to Home Assistant that returned err was given up by its
+// agent before it was sent: the agent's context (ctx, the one dispatch got) has ended and
+// the ha client answered with the context's error alone, without ha.ErrOutcomeUnknown, so
+// nothing was written while Home Assistant was connected. The gateway's own bounds of the
+// call (CallTimeout, the end of a confirmation's validity) end only the call's context:
+// with the agent's context still open, such an error is ha_unavailable (callFailure). If
+// such a bound and the agent's end fall together, the call counts as given up: nothing
+// was sent either way and the key is released, only the audit's error differs.
+func gaveUp(ctx context.Context, err error) bool {
+	return ctx.Err() != nil && !errors.Is(err, ha.ErrOutcomeUnknown) &&
+		(errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded))
 }
 
 // callService calls Home Assistant for at most CallTimeout, and not beyond expires if set.
@@ -804,73 +938,83 @@ func (g *Gateway) callService(ctx context.Context, call ha.ServiceCall, expires 
 // every refusal. It returns the decision only if the action is allowed. paramErr, the
 // result of checking the parameters, refuses the request before the decision. An agent
 // that may not read the entity gets not_found for every refusal, as for a missing entity.
-func (g *Gateway) enforce(ctx context.Context, a agent.Agent, entityID, action string, parameters map[string]evaluator.Value, paramErr error) (pdp.Decision, error) {
+func (g *Gateway) enforce(ctx context.Context, a agent.Agent, t target, action string, parameters map[string]evaluator.Value, paramErr error) (pdp.Decision, error) {
+	d, _, err := g.enforceAction(ctx, a, t, action, parameters, paramErr)
+	return d, err
+}
+
+// enforceAction is enforce, also telling for an allowed action, or one to ask a human for
+// (errAsk), whether the agent may read the entity (readable), from the same snapshot:
+// a refusal after the decision answers such an agent generically (agentCode).
+func (g *Gateway) enforceAction(ctx context.Context, a agent.Agent, t target, action string, parameters map[string]evaluator.Value, paramErr error) (pdp.Decision, bool, error) {
+	entityID := t.entityID
 	if g.stopped(ctx) {
 		d := pdp.Decision{Time: g.cfg.Now(), Resource: evaluator.Resource{EntityID: entityID}, Action: action}
 		_ = g.record(ctx, a, d, false, audit.Result{Status: audit.StatusDenied, DeniedBy: audit.DeniedByEmergencyStop})
-		return pdp.Decision{}, errors.New(codeDenied + ": emergency_stop")
+		return pdp.Decision{}, false, errors.New(codeDenied + ": emergency_stop")
 	}
 	if code := g.unavailable(); code != "" {
 		d := pdp.Decision{Time: g.cfg.Now(), Resource: evaluator.Resource{EntityID: entityID}, Action: action}
 		_ = g.record(ctx, a, d, false, audit.Result{Status: audit.StatusFailed, Error: code})
-		return pdp.Decision{}, errors.New(codeUnavailable)
+		return pdp.Decision{}, false, errors.New(codeUnavailable)
 	}
 	if g.clockWrong(ctx) {
 		d := pdp.Decision{Time: g.cfg.Now(), Resource: evaluator.Resource{EntityID: entityID}, Action: action}
 		_ = g.record(ctx, a, d, false, audit.Result{Status: audit.StatusFailed, Error: errClockBehind})
-		return pdp.Decision{}, errors.New(codeUnavailable)
+		return pdp.Decision{}, false, errors.New(codeUnavailable)
 	}
 	snap, err := g.cfg.PDP.Snapshot(ctx, a.ClientID)
 	if err != nil {
 		g.cfg.Logger.Error("loading the mandate failed", "error", err)
 	}
-	d := snap.Decide(entityID, action, parameters)
+	d := t.decide(snap, action, parameters)
 	if d.TimeZone == "" && err == nil {
 		_ = g.record(ctx, a, d, false, audit.Result{Status: audit.StatusFailed, Error: "timezone_unknown"})
-		return pdp.Decision{}, errors.New(codeUnavailable)
+		return pdp.Decision{}, false, errors.New(codeUnavailable)
 	}
 	if !g.cfg.Limiter.Allow(snap.RateKey(), limitOf(snap)) {
 		g.recordRateLimited(ctx, a, d)
-		return pdp.Decision{}, errors.New(codeRateLimited)
+		return pdp.Decision{}, false, errors.New(codeRateLimited)
 	}
 	// The same answer for every entity and every parameter, so it says nothing about them
 	// (#123).
 	if d.Result.Reason == evaluator.ReasonRevoked {
 		_ = g.record(ctx, a, d, true, audit.Result{Status: audit.StatusDenied, DeniedBy: audit.DeniedByMandate})
-		return pdp.Decision{}, errors.New(codeDenied + ": revoked: a human has to store a new mandate")
+		return pdp.Decision{}, false, errors.New(codeDenied + ": revoked: a human has to store a new mandate")
 	}
 	if paramErr != nil {
-		return pdp.Decision{}, g.refuseParameters(ctx, a, snap, d, paramErr)
+		return pdp.Decision{}, false, g.refuseParameters(ctx, a, snap, t, d, paramErr)
 	}
 	decision := effective(d.Result)
 	if decision == evaluator.Allow {
-		return d, nil // executed as an allow, also when audit mode does not enforce a deny
+		// Executed as an allow, also when audit mode does not enforce a deny.
+		return d, readable(snap, t), nil
 	}
 	known := decision != evaluator.Deny
 	if action != "read" {
-		known = readable(snap, entityID)
+		known = readable(snap, t)
 	}
 	if decision == evaluator.Ask { // also a deny that requires a confirmation
 		if known && g.cfg.Approvals != nil {
-			return d, errAsk // the caller asks a human after checking the parameters
+			return d, true, errAsk // the caller asks a human after checking the parameters
 		}
 		_ = g.record(ctx, a, d, true, audit.Result{Status: audit.StatusDenied, DeniedBy: audit.DeniedByApproval})
 		if !known {
-			return pdp.Decision{}, errors.New(codeNotFound)
+			return pdp.Decision{}, false, errors.New(codeNotFound)
 		}
-		return pdp.Decision{}, errors.New(codeApprovalRequired + ": this needs a confirmation, and nobody can be asked")
+		return pdp.Decision{}, false, errors.New(codeApprovalRequired + ": this needs a confirmation, and nobody can be asked")
 	}
 	_ = g.record(ctx, a, d, true, audit.Result{Status: audit.StatusDenied, DeniedBy: audit.DeniedByMandate})
 	if !known {
-		return pdp.Decision{}, errors.New(codeNotFound) // same answer as for an entity that does not exist
+		return pdp.Decision{}, false, errors.New(codeNotFound) // same answer as for an entity that does not exist
 	}
 	// A value outside the agent's limits: it learns them, in its own units.
 	if d.Result.Reason == evaluator.ReasonNoMatch && parameters != nil && d.Former == "" {
 		if text := limitsText(agentLimits(snap.Limits(entityID, action), d.Resource.Category, action, g.temperatureUnit())); text != "" {
-			return pdp.Decision{}, errors.New(codeDenied + ": no_match: allowed only with " + text)
+			return pdp.Decision{}, false, errors.New(codeDenied + ": no_match: allowed only with " + text)
 		}
 	}
-	return pdp.Decision{}, errors.New(codeDenied + ": " + string(d.Result.Reason))
+	return pdp.Decision{}, false, errors.New(codeDenied + ": " + string(d.Result.Reason))
 }
 
 // refuseParameters logs and answers a request whose parameters were refused before the
@@ -878,7 +1022,7 @@ func (g *Gateway) enforce(ctx context.Context, a agent.Agent, entityID, action s
 // while a temperature cannot be checked because the household's unit is not known yet.
 // The entry has no evaluation, as none took place. An agent that may not read the
 // entity gets not_found, as for a missing entity.
-func (g *Gateway) refuseParameters(ctx context.Context, a agent.Agent, snap *pdp.Snapshot, d pdp.Decision, paramErr error) error {
+func (g *Gateway) refuseParameters(ctx context.Context, a agent.Agent, snap *pdp.Snapshot, t target, d pdp.Decision, paramErr error) error {
 	code, cause := codeInvalidParams, codeInvalidParams
 	switch {
 	case errors.Is(paramErr, errTemperatureUnitUnknown):
@@ -891,7 +1035,7 @@ func (g *Gateway) refuseParameters(ctx context.Context, a agent.Agent, snap *pdp
 	d.Parameters = nil
 	_ = g.record(ctx, a, d, false, audit.Result{Status: audit.StatusFailed, Error: cause})
 	switch {
-	case !readable(snap, d.Resource.EntityID):
+	case !readable(snap, t):
 		return errors.New(codeNotFound)
 	case code == codeInvalidParams:
 		return paramErr // names the parameter, nothing internal
@@ -1012,9 +1156,17 @@ func (g *Gateway) denyUnrecorded(ctx context.Context, a agent.Agent, d pdp.Decis
 	g.denyOrKeep(ctx, a, d, appr, audit.Result{Status: audit.StatusDenied, DeniedBy: audit.DeniedByAudit, Error: cause})
 }
 
-// denyOrKeep records result, the denial of a request whose intent may be stored already, or
-// keeps it until the log can be written (denyUnrecorded).
+// denyOrKeep records result, the refusal of a request whose intent may be stored already
+// and that sent nothing, or keeps it until the log can be written (recordOrKeep).
 func (g *Gateway) denyOrKeep(ctx context.Context, a agent.Agent, d pdp.Decision, appr approvalRef, result audit.Result) {
+	g.recordOrKeep(ctx, a, d, appr, result, false)
+}
+
+// recordOrKeep records result, the end of a request whose intent may be stored already, or
+// keeps it until the log can be written (denyUnrecorded). sent: the call went to Home
+// Assistant, or may have; such an entry, if dropped beyond the bound, leaves its intent
+// for the next start (outcome_unknown) rather than leaving no trace of the call.
+func (g *Gateway) recordOrKeep(ctx context.Context, a agent.Agent, d pdp.Decision, appr approvalRef, result audit.Result, sent bool) {
 	g.flushDeferred(ctx)
 	g.deferMu.Lock()
 	waiting := len(g.deferred) > 0
@@ -1024,7 +1176,7 @@ func (g *Gateway) denyOrKeep(ctx context.Context, a agent.Agent, d pdp.Decision,
 			return
 		}
 	}
-	den := deferredDenial{entry: g.approvalEntry(a, d, result, appr), appr: appr, result: result}
+	den := deferredDenial{entry: g.approvalEntry(a, d, result, appr), appr: appr, result: result, sent: sent}
 	var dropped *deferredDenial
 	g.deferMu.Lock()
 	if len(g.deferred) >= maxDeferred {
@@ -1034,11 +1186,14 @@ func (g *Gateway) denyOrKeep(ctx context.Context, a agent.Agent, d pdp.Decision,
 	kept := len(g.deferred)
 	g.deferMu.Unlock()
 	if dropped != nil {
-		g.cfg.Logger.Error("audit log unavailable; the oldest denial kept for it is lost (recorded as outcome_unknown at the next start unless its intent ends now)",
-			"entity_id", dropped.entry.Request.Resource.EntityID)
-		_ = g.endNow(context.WithoutCancel(ctx), dropped.appr, dropped.result)
+		g.cfg.Logger.Error("audit log unavailable; the oldest entry kept for it is lost (recorded as outcome_unknown at the next start unless its intent ends now)",
+			"entity_id", dropped.entry.Request.Resource.EntityID, "result", dropped.result.Status, "error", dropped.result.Error)
+		if !dropped.sent {
+			_ = g.endNow(context.WithoutCancel(ctx), dropped.appr, dropped.result)
+		}
 	}
-	g.cfg.Logger.Error("audit log unavailable; denial kept until it can be written", "kept", kept, "since", g.cfg.Now().UTC().Format(time.RFC3339))
+	g.cfg.Logger.Error("audit log unavailable; entry kept until it can be written", "entity_id", d.Resource.EntityID,
+		"result", result.Status, "error", result.Error, "kept", kept, "since", g.cfg.Now().UTC().Format(time.RFC3339))
 }
 
 // flushDeferred writes the denials kept by denyUnrecorded, oldest first, and stops at the
@@ -1090,7 +1245,10 @@ func (g *Gateway) writeDeferred(ctx context.Context, den deferredDenial) bool {
 		return true
 	case errors.Is(err, audit.ErrInvalidEntry):
 		g.cfg.Logger.Error("kept denial refused by the audit log, dropped", "error", err)
-		_ = g.endNow(ctx, den.appr, den.result)
+		if !den.sent {
+			// A call that went out keeps its intent for the next start (recordOrKeep).
+			_ = g.endNow(ctx, den.appr, den.result)
+		}
 		return true
 	case den.entry.Also != nil && (errors.Is(err, approval.ErrJournal) || errors.Is(err, intent.ErrStore)):
 		e := den.entry

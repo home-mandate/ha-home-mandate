@@ -242,6 +242,11 @@ func (h *harness) setHousehold(tz, self string) {
 
 // newHarness runs the gateway on real stores with the voice assistant mandate of
 // the specification, edited by edit.
+// testCallTimeout bounds calls and waits for a device's turn in the tests. A test holds a
+// device with hang() for as long as it needs, also on a loaded machine, so the bound is
+// generous; tests of the bound itself set their own short CallTimeout.
+const testCallTimeout = time.Minute
+
 func newHarness(t testing.TB, edit func(map[string]any)) *harness {
 	t.Helper()
 	ctx := context.Background()
@@ -291,7 +296,7 @@ func (h *harness) serve(auditor Auditor) string {
 	if h.decider != nil {
 		decider = h.decider
 	}
-	g := New(Config{Resource: testResource, ResourceMetadataURL: testMetadataURL, Agents: h.agents, PDP: decider, Approvals: h.approver, Journal: h.gatewayJournal(), Intents: h.gatewayIntents(), Catalog: h.catalog, HA: h.ha, Limiter: ratelimit.New(h.limiterNow), Audit: auditor, Version: "test",
+	g := New(Config{Resource: testResource, ResourceMetadataURL: testMetadataURL, Agents: h.agents, PDP: decider, Approvals: h.approver, Journal: h.gatewayJournal(), Intents: h.gatewayIntents(), Keys: h.keys(), Catalog: h.catalog, HA: h.ha, Limiter: ratelimit.New(h.limiterNow), Audit: auditor, Version: "test", CallTimeout: testCallTimeout,
 		TimeZone: h.timeZone, ServiceUser: h.serviceUser, TemperatureUnit: h.temperatureUnit, Now: h.now.Now, Logger: h.logger, ApprovalWait: h.approvalWait,
 		DPoPMode: h.dpopMode})
 	g.cfg.Clock = h.clock

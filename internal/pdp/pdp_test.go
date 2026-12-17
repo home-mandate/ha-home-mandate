@@ -10,8 +10,10 @@ import (
 	"io/fs"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -767,4 +769,91 @@ func voiceWithRules(rules ...map[string]any) []byte {
 	d["rules"] = list
 	out, _ := json.Marshal(d)
 	return out
+}
+
+// shiftingCatalog answers each Lookup with the next of its states (the last one again
+// when they run out) and counts the lookups: a device that changes while it is decided on.
+type shiftingCatalog struct {
+	mu      sync.Mutex
+	states  []catalog.Device
+	lookups int
+}
+
+func (s *shiftingCatalog) Lookup(id string) (catalog.Device, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	d := s.states[min(s.lookups, len(s.states)-1)]
+	s.lookups++
+	return d, d.EntityID == id
+}
+
+// A device that changes between lookups is decided on one of its states, never on a mix
+// of two (B3): Decide looks it up once, DecideDevice not at all.
+func TestADeviceChangingWhileDecidedIsDecidedOnOneState(t *testing.T) {
+	rules := []map[string]any{
+		{"id": "r-switches", "resource": map[string]any{"category": "switch"}, "actions": []any{"turn_on"}, "decision": "allow"},
+		{"id": "r-gate", "resource": map[string]any{"entity_id": "switch.gate_opener"}, "actions": []any{"turn_on"}, "decision": "deny"},
+	}
+	plain := catalog.Device{EntityID: "switch.garage_opener", Category: "switch"}
+	renamed := catalog.Device{EntityID: "switch.garage_opener", Category: "light", Formers: []string{"switch.gate_opener"}}
+	cfg, clientID := voice(t)
+	d := voiceWithRules(rules...)
+	c := stored(d, mandate.Info{ID: "m-voice-assistant"})
+	c.Entities = mandate.NamedEntities(d)
+	cfg.Mandates = fakeMandates{candidates: []mandate.Candidate{c}}
+	shifting := &shiftingCatalog{states: []catalog.Device{plain, renamed}}
+	cfg.Catalog = shifting
+	snap, err := New(cfg).Snapshot(context.Background(), clientID)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	got := snap.Decide("switch.garage_opener", "turn_on", nil)
+	if shifting.lookups != 1 {
+		t.Errorf("Decide looked the device up %d times, want 1", shifting.lookups)
+	}
+	if got.Resource.Category != "switch" || got.Result.Decision != evaluator.Allow || got.Former != "" {
+		t.Errorf("Decide = %s on %q by former %q, want allow on the first state alone", got.Result.Decision, got.Resource.Category, got.Former)
+	}
+
+	for _, dev := range []catalog.Device{plain, renamed} {
+		before := shifting.lookups
+		got := snap.DecideDevice("switch.garage_opener", dev, true, "turn_on", nil)
+		if shifting.lookups != before {
+			t.Errorf("DecideDevice looked the device up")
+		}
+		want := New(Config{Principal: cfg.Principal, Mandates: cfg.Mandates, TimeZone: cfg.TimeZone, Now: cfg.Now,
+			Catalog: fakeCatalog{dev.EntityID: dev}})
+		wantSnap, _ := want.Snapshot(context.Background(), clientID)
+		if w := wantSnap.Decide("switch.garage_opener", "turn_on", nil); !reflect.DeepEqual(got, w) {
+			t.Errorf("DecideDevice on %+v = %+v, want %+v", dev, got, w)
+		}
+	}
+}
+
+// DecideDevice decides an entity the catalog does not know as Decide does, and never takes
+// a device for another entity than the one asked about.
+func TestDecideDeviceOfAnUnknownEntity(t *testing.T) {
+	cfg, clientID := voice(t)
+	cfg.Catalog = fakeCatalog{}
+	snap, err := New(cfg).Snapshot(context.Background(), clientID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := snap.Decide("light.kitchen", "turn_on", nil)
+	if want.Known || want.Result.Reason != evaluator.ReasonUnknownResource {
+		t.Fatalf("Decide = %+v", want)
+	}
+	for name, tc := range map[string]struct {
+		dev   catalog.Device
+		known bool
+	}{
+		"not known":            {catalog.Device{}, false},
+		"not known, but given": {catalog.Device{EntityID: "light.kitchen", Category: "light"}, false},
+		"another entity":       {catalog.Device{EntityID: "light.hallway", Category: "light"}, true},
+	} {
+		if got := snap.DecideDevice("light.kitchen", tc.dev, tc.known, "turn_on", nil); !reflect.DeepEqual(got, want) {
+			t.Errorf("%s: DecideDevice = %+v, want %+v", name, got, want)
+		}
+	}
 }

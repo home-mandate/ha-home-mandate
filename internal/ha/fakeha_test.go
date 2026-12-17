@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -26,6 +27,8 @@ type fakeHA struct {
 	authMode      string // "ok" (default), "invalid", "silent"
 	ignorePing    bool
 	failSubscribe bool
+	refuseEvents  []string      // subscribe_events for these event types fails
+	silentEvents  []string      // subscribe_events for these event types is never answered
 	holdSubscribe chan struct{} // if set, subscribe results wait for it
 	handlers      map[string]func(fakeMsg) (any, *CommandError)
 	conns         []*websocket.Conn
@@ -137,7 +140,7 @@ func (f *fakeHA) authenticate(ctx context.Context, conn *websocket.Conn, mode st
 func (f *fakeHA) dispatch(ctx context.Context, conn *websocket.Conn, m fakeMsg) {
 	f.mu.Lock()
 	f.received = append(f.received, m)
-	ignorePing, failSubscribe, holdSubscribe := f.ignorePing, f.failSubscribe, f.holdSubscribe
+	ignorePing, failSubscribe, refuseEvents, silentEvents, holdSubscribe := f.ignorePing, f.failSubscribe, f.refuseEvents, f.silentEvents, f.holdSubscribe
 	h := f.handlers[m.typ()]
 	f.mu.Unlock()
 
@@ -147,15 +150,18 @@ func (f *fakeHA) dispatch(ctx context.Context, conn *websocket.Conn, m fakeMsg) 
 			f.write(ctx, conn, map[string]any{"id": m.id(), "type": "pong"})
 		}
 	case "subscribe_events":
-		if failSubscribe {
+		et, _ := m["event_type"].(string)
+		if failSubscribe || slices.Contains(refuseEvents, et) {
 			f.writeResult(ctx, conn, m.id(), nil, &CommandError{Code: "unauthorized", Message: "Unauthorized"})
+			return
+		}
+		if slices.Contains(silentEvents, et) {
 			return
 		}
 		f.mu.Lock()
 		if f.subs[conn] == nil {
 			f.subs[conn] = map[int64]string{}
 		}
-		et, _ := m["event_type"].(string)
 		f.subs[conn][m.id()] = et
 		f.mu.Unlock()
 		if holdSubscribe != nil {
@@ -238,6 +244,21 @@ func (f *fakeHA) dropAll() {
 	for _, c := range conns {
 		_ = c.CloseNow()
 	}
+}
+
+// subscribedOnLatest lists the event types subscribed on the most recent connection.
+func (f *fakeHA) subscribedOnLatest() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if len(f.conns) == 0 {
+		return nil
+	}
+	var types []string
+	for _, et := range f.subs[f.conns[len(f.conns)-1]] {
+		types = append(types, et)
+	}
+	slices.Sort(types)
+	return types
 }
 
 func (f *fakeHA) connections() int {

@@ -436,15 +436,18 @@ func journalResult(st approval.Status, canRead bool) (*sdk.CallToolResult, actio
 		return nil, actionOut{Status: statusExecuted}, nil
 	case audit.StatusFailed:
 		switch r.Error {
-		case approval.ErrorOutcomeUnknown, errAlreadyInState, errStateChanged:
+		case approval.ErrorOutcomeUnknown, errAlreadyInState, errStateChanged, codeNotFound, errDeviceBusy:
 			return nil, actionOut{}, errors.New(codeFailed + ": " + agentCode(r.Error, canRead))
-		case "mandate_unavailable", errJournal, errClockBehind, "ha_unavailable", "timezone_unknown", "service_user_unknown":
+		case errMandateUnavailable, errTokenUnchecked, errJournal, errClockBehind, "ha_unavailable", "timezone_unknown", "service_user_unknown":
 			// As the checks before the call answer; Home Assistant failing during the call
 			// (also ha_unavailable) answers failed synchronously, which the journal cannot
 			// tell apart.
 			return nil, actionOut{}, errors.New(codeUnavailable)
 		}
 		return nil, actionOut{}, errors.New(codeFailed)
+	}
+	if r.Error == errApprovalStale {
+		return nil, actionOut{}, staleAnswer(canRead)
 	}
 	return nil, actionOut{}, errors.New(codeDenied + ": " + deniedCode(st))
 }
