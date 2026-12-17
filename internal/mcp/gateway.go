@@ -235,6 +235,9 @@ type Gateway struct {
 	deferMu  sync.Mutex
 	deferred []deferredDenial
 	flushing bool
+	// gates give the turn on a device to one command at a time (recheck.go).
+	gatesMu sync.Mutex
+	gates   map[string]*deviceGate
 }
 
 // deferredDenial is a denial by the audit log waiting to be written, with what ends its
@@ -282,7 +285,9 @@ func New(cfg Config) *Gateway {
 	addTool(g.server, &sdk.Tool{Name: "perform_action",
 		Description: "Performs an action on one device, e.g. turn_on or unlock. Some actions need a human to confirm; " +
 			"give a short reason for them. The call waits a while for the answer; if nobody has answered by then, the result " +
-			"has status \"pending\": the action is NOT executed yet, and approval_status with the approval_id tells the outcome."}, g.performAction)
+			"has status \"pending\": the action is NOT executed yet, and approval_status with the approval_id tells the outcome. " +
+			"The error outcome_unknown means the action may have been carried out: check with get_state before repeating it, " +
+			"or repeat it with the same idempotency_key."}, g.performAction)
 	addTool(g.server, &sdk.Tool{Name: "approval_status",
 		Description: "Returns the outcome of an action that waits for a human's approval, by the approval_id perform_action " +
 			"gave: executed, refused (an error with the reason) or still pending. Waits a while for the outcome itself."}, g.approvalStatus)
@@ -554,11 +559,31 @@ type (
 	}
 )
 
-// readable reports whether the agent may learn that entityID exists: its read is not
-// denied. Neither list names a device it may not read, and every refusal on one is
-// not_found, the answer for a device that does not exist.
-func readable(snap *pdp.Snapshot, entityID string) bool {
-	return effective(snap.Decide(entityID, "read", nil).Result) != evaluator.Deny
+// target is the entity of a request as the catalog had it when the request came in. It
+// is looked up once (lookUp), and the decision and the checks of the request all use that
+// state, so that they cannot mix two states of a device that changes meanwhile (B3).
+type target struct {
+	entityID string
+	dev      catalog.Device
+	known    bool // the catalog has the entity
+}
+
+// lookUp looks entityID up in the catalog, once per request.
+func (g *Gateway) lookUp(entityID string) target {
+	dev, known := g.cfg.Catalog.Lookup(entityID)
+	return target{entityID: entityID, dev: dev, known: known}
+}
+
+// decide evaluates action on t with the agent's mandates in snap.
+func (t target) decide(snap *pdp.Snapshot, action string, parameters map[string]evaluator.Value) pdp.Decision {
+	return snap.DecideDevice(t.entityID, t.dev, t.known, action, parameters)
+}
+
+// readable reports whether the agent may learn that t exists: its read is not denied.
+// Neither list names a device it may not read, and every refusal on one is not_found,
+// the answer for a device that does not exist.
+func readable(snap *pdp.Snapshot, t target) bool {
+	return effective(t.decide(snap, "read", nil).Result) != evaluator.Deny
 }
 
 // effective is the decision the PEP enforces: allow for a deny that a mandate in audit
@@ -613,7 +638,7 @@ func (g *Gateway) getState(ctx context.Context, req *sdk.CallToolRequest, in ent
 	if !entityIDPattern.MatchString(in.EntityID) || utf8.RuneCountInString(in.Reason) > maxReasonRunes {
 		return nil, stateOut{}, errors.New(codeInvalidParams)
 	}
-	d, err := g.enforce(ctx, a, in.EntityID, "read", nil, nil)
+	d, err := g.enforce(ctx, a, g.lookUp(in.EntityID), "read", nil, nil)
 	if errors.Is(err, errAsk) {
 		res, out, err := g.askHuman(ctx, a, tokenOf(req), d, readCall(in.EntityID), in.Reason, "")
 		return res, stateOf(out), err
@@ -665,13 +690,14 @@ func (g *Gateway) performAction(ctx context.Context, req *sdk.CallToolRequest, i
 	in.Params = params
 	var parameters map[string]evaluator.Value
 	var paramErr error
-	// Looked up once: the category of the parameters and the features that are checked
-	// belong to the same state of the directory.
-	dev, known := g.cfg.Catalog.Lookup(in.EntityID)
+	// Looked up once: the category of the parameters, the decision and the features that
+	// are checked belong to the same state of the directory.
+	t := g.lookUp(in.EntityID)
+	dev, known := t.dev, t.known
 	if known {
 		parameters, paramErr = requestParameters(dev.Category, in.Action, in.Params, unit)
 	}
-	d, err := g.enforce(ctx, a, in.EntityID, in.Action, parameters, paramErr)
+	d, err := g.enforce(ctx, a, t, in.Action, parameters, paramErr)
 	ask := errors.Is(err, errAsk)
 	if err != nil && !ask {
 		return nil, actionOut{}, err
@@ -694,10 +720,11 @@ func (g *Gateway) performAction(ctx context.Context, req *sdk.CallToolRequest, i
 	if ask {
 		return g.askHuman(ctx, a, tokenOf(req), d, call, in.Reason, in.IdempotencyKey)
 	}
+	gd := guard{token: tokenOf(req)}
 	if in.IdempotencyKey != "" && g.cfg.Keys != nil {
-		return g.executeOnce(ctx, a, d, call, in.IdempotencyKey)
+		return g.executeOnce(ctx, a, d, call, in.IdempotencyKey, gd)
 	}
-	return g.execute(ctx, a, d, call, approvalRef{}, time.Time{})
+	return g.execute(ctx, a, d, call, approvalRef{}, gd)
 }
 
 // refuseUnsupported answers an action the entity cannot carry out without asking anyone
@@ -750,10 +777,12 @@ func exactParams(req *sdk.CallToolRequest) (map[string]any, error) {
 // the execution leaves an entry, whatever happens (SPEC-v0 section 9): its intent is
 // committed, and the entry is one the log would take. The call itself runs outside any
 // transaction: Home Assistant answers when the device is done, which may take seconds, and
-// a write lock held that long would delay every other request and the emergency stop. The
-// stop is therefore read once more right before the call. A confirmed action ends at
-// expires at the latest (zero: no confirmation).
-func (g *Gateway) execute(ctx context.Context, a agent.Agent, d pdp.Decision, call ha.ServiceCall, appr approvalRef, expires time.Time) (*sdk.CallToolResult, actionOut, error) {
+// a write lock held that long would delay every other request and the emergency stop.
+// Right before the call the command waits for its turn on the device, and with it what
+// may have changed since the decision is checked again (recheck.go, gd). A confirmed
+// action ends at gd.expires at the latest.
+func (g *Gateway) execute(ctx context.Context, a agent.Agent, d pdp.Decision, call ha.ServiceCall, appr approvalRef, gd guard) (*sdk.CallToolResult, actionOut, error) {
+	expires := gd.expires
 	// A confirmed action is marked executing in the journal, a direct one enters the intent
 	// store. Without that, nothing is dispatched and the request is denied by the audit log.
 	if err := g.intend(ctx, a, d, &appr); err != nil {
@@ -771,20 +800,30 @@ func (g *Gateway) execute(ctx context.Context, a agent.Agent, d pdp.Decision, ca
 		g.denyUnrecorded(ctx, a, d, appr, causeOf(err))
 		return nil, actionOut{}, errors.New(codeUnavailable)
 	}
+	release, err := g.deviceTurn(ctx, call.EntityID)
+	if err != nil {
+		// Not sent: the agent gave up, or another command on the device took too long.
+		g.cfg.Logger.Warn("no turn on the device, action not executed", "entity_id", call.EntityID, "error", err)
+		_ = g.recordApproval(ctx, a, d, audit.Result{Status: audit.StatusFailed, Error: callFailure(err)}, appr)
+		return nil, actionOut{}, errors.New(codeFailed)
+	}
 	// A request the agent gave up is no emergency stop: only the call below ends with it.
-	if g.stopped(context.WithoutCancel(ctx)) {
-		g.denyOrKeep(ctx, a, d, appr, audit.Result{Status: audit.StatusDenied, DeniedBy: audit.DeniedByEmergencyStop})
-		return nil, actionOut{}, errors.New(codeDenied + ": emergency_stop")
+	if result, refusal := g.recheck(ctx, a, d, call, gd); refusal != nil {
+		release()
+		g.denyOrKeep(ctx, a, d, appr, result)
+		return nil, actionOut{}, refusal
 	}
 	start := g.cfg.Now()
-	if err := g.callService(ctx, call, expires); err != nil {
-		code := "ha_error"
-		if errors.Is(err, ha.ErrDisconnected) || errors.Is(err, context.DeadlineExceeded) {
-			code = "ha_unavailable"
-		}
+	err = g.callService(ctx, call, expires)
+	release()
+	if err != nil {
+		code := callFailure(err)
 		g.cfg.Logger.Warn("service call failed", "entity_id", call.EntityID, "service", call.Service, "error", err)
 		took := max(g.cfg.Now().Sub(start).Milliseconds(), 0)
 		_ = g.recordApproval(ctx, a, d, audit.Result{Status: audit.StatusFailed, Error: code, DurationMs: took}, appr)
+		if code == approval.ErrorOutcomeUnknown {
+			return nil, actionOut{}, errors.New(codeFailed + ": " + code)
+		}
 		return nil, actionOut{}, errors.New(codeFailed)
 	}
 	if err := g.recordApproval(ctx, a, d, executed, appr); err != nil {
@@ -793,6 +832,33 @@ func (g *Gateway) execute(ctx context.Context, a agent.Agent, d pdp.Decision, ca
 		g.cfg.Logger.Error("action executed but its audit entry was lost; recorded as outcome_unknown at the next start", "entity_id", call.EntityID, "error", err)
 	}
 	return nil, actionOut{Status: "executed"}, nil
+}
+
+// guard is what execute checks again right before the call (recheck): the token of the
+// request, and for a confirmed request the end of the confirmation's validity and the
+// state that was shown with it.
+type guard struct {
+	token string
+	// expires is when the confirmation ends; zero for a direct action.
+	expires time.Time
+	// state is the device's state shown with a confirmed request (state.go); empty: no
+	// state check. canRead: the agent may learn the state from a refusal (agentCode).
+	state   string
+	canRead bool
+}
+
+// callFailure is the result error of a call to Home Assistant that failed: outcome_unknown
+// if it went out, or may have, and its answer was lost (Home Assistant may have carried
+// it out, as after a restart during the call); ha_unavailable if it was not sent;
+// ha_error if Home Assistant refused it.
+func callFailure(err error) string {
+	switch {
+	case errors.Is(err, ha.ErrOutcomeUnknown):
+		return approval.ErrorOutcomeUnknown
+	case errors.Is(err, ha.ErrDisconnected), errors.Is(err, context.DeadlineExceeded), errors.Is(err, context.Canceled):
+		return "ha_unavailable"
+	}
+	return "ha_error"
 }
 
 // callService calls Home Assistant for at most CallTimeout, and not beyond expires if set.
@@ -811,7 +877,8 @@ func (g *Gateway) callService(ctx context.Context, call ha.ServiceCall, expires 
 // every refusal. It returns the decision only if the action is allowed. paramErr, the
 // result of checking the parameters, refuses the request before the decision. An agent
 // that may not read the entity gets not_found for every refusal, as for a missing entity.
-func (g *Gateway) enforce(ctx context.Context, a agent.Agent, entityID, action string, parameters map[string]evaluator.Value, paramErr error) (pdp.Decision, error) {
+func (g *Gateway) enforce(ctx context.Context, a agent.Agent, t target, action string, parameters map[string]evaluator.Value, paramErr error) (pdp.Decision, error) {
+	entityID := t.entityID
 	if g.stopped(ctx) {
 		d := pdp.Decision{Time: g.cfg.Now(), Resource: evaluator.Resource{EntityID: entityID}, Action: action}
 		_ = g.record(ctx, a, d, false, audit.Result{Status: audit.StatusDenied, DeniedBy: audit.DeniedByEmergencyStop})
@@ -831,7 +898,7 @@ func (g *Gateway) enforce(ctx context.Context, a agent.Agent, entityID, action s
 	if err != nil {
 		g.cfg.Logger.Error("loading the mandate failed", "error", err)
 	}
-	d := snap.Decide(entityID, action, parameters)
+	d := t.decide(snap, action, parameters)
 	if d.TimeZone == "" && err == nil {
 		_ = g.record(ctx, a, d, false, audit.Result{Status: audit.StatusFailed, Error: "timezone_unknown"})
 		return pdp.Decision{}, errors.New(codeUnavailable)
@@ -847,7 +914,7 @@ func (g *Gateway) enforce(ctx context.Context, a agent.Agent, entityID, action s
 		return pdp.Decision{}, errors.New(codeDenied + ": revoked: a human has to store a new mandate")
 	}
 	if paramErr != nil {
-		return pdp.Decision{}, g.refuseParameters(ctx, a, snap, d, paramErr)
+		return pdp.Decision{}, g.refuseParameters(ctx, a, snap, t, d, paramErr)
 	}
 	decision := effective(d.Result)
 	if decision == evaluator.Allow {
@@ -855,7 +922,7 @@ func (g *Gateway) enforce(ctx context.Context, a agent.Agent, entityID, action s
 	}
 	known := decision != evaluator.Deny
 	if action != "read" {
-		known = readable(snap, entityID)
+		known = readable(snap, t)
 	}
 	if decision == evaluator.Ask { // also a deny that requires a confirmation
 		if known && g.cfg.Approvals != nil {
@@ -885,7 +952,7 @@ func (g *Gateway) enforce(ctx context.Context, a agent.Agent, entityID, action s
 // while a temperature cannot be checked because the household's unit is not known yet.
 // The entry has no evaluation, as none took place. An agent that may not read the
 // entity gets not_found, as for a missing entity.
-func (g *Gateway) refuseParameters(ctx context.Context, a agent.Agent, snap *pdp.Snapshot, d pdp.Decision, paramErr error) error {
+func (g *Gateway) refuseParameters(ctx context.Context, a agent.Agent, snap *pdp.Snapshot, t target, d pdp.Decision, paramErr error) error {
 	code, cause := codeInvalidParams, codeInvalidParams
 	switch {
 	case errors.Is(paramErr, errTemperatureUnitUnknown):
@@ -898,7 +965,7 @@ func (g *Gateway) refuseParameters(ctx context.Context, a agent.Agent, snap *pdp
 	d.Parameters = nil
 	_ = g.record(ctx, a, d, false, audit.Result{Status: audit.StatusFailed, Error: cause})
 	switch {
-	case !readable(snap, d.Resource.EntityID):
+	case !readable(snap, t):
 		return errors.New(codeNotFound)
 	case code == codeInvalidParams:
 		return paramErr // names the parameter, nothing internal

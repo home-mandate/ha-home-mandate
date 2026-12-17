@@ -39,8 +39,9 @@ type ServiceCall struct {
 	Data     map[string]any
 }
 
-// CallService calls an allowlisted service on exactly one entity. It is never retried:
-// if the connection is lost, the outcome is unknown and ErrDisconnected is returned.
+// CallService calls an allowlisted service on exactly one entity. It is never retried: an
+// error with ErrOutcomeUnknown means the call went out (or may have) and Home Assistant
+// may have carried it out; any other error means it was not sent or was refused.
 func (c *Client) CallService(ctx context.Context, call ServiceCall) error {
 	if err := checkServiceCall(call); err != nil {
 		return err

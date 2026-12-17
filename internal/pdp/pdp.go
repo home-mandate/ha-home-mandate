@@ -115,10 +115,21 @@ func (p *PDP) Snapshot(ctx context.Context, clientID string) (*Snapshot, error) 
 // the types and units of the vocabulary (SPEC-v0 section 4.5); nil if the action has none.
 // Category, areas and the critical marking come from the catalog; an entity the catalog
 // does not know has no category and is denied with unknown_resource. The mandate is
-// selected per SPEC-v0 section 4.3 among the agent's candidates for this household.
+// selected per SPEC-v0 section 4.3 among the agent's candidates for this household. The
+// entity is looked up once (DecideDevice).
 func (s *Snapshot) Decide(entityID, action string, parameters map[string]evaluator.Value) Decision {
+	dev, known := s.p.cfg.Catalog.Lookup(entityID)
+	return s.DecideDevice(entityID, dev, known, action, parameters)
+}
+
+// DecideDevice is Decide on dev, the device the caller looked up for entityID (known: the
+// catalog has it), so that one request is decided, checked and executed on one state of
+// the directory: category, areas, critical marking and former IDs all come from dev. A
+// dev of another entity counts as unknown.
+func (s *Snapshot) DecideDevice(entityID string, dev catalog.Device, known bool, action string, parameters map[string]evaluator.Value) Decision {
 	d := Decision{Time: s.now, TimeZone: s.timeZone, Resource: evaluator.Resource{EntityID: entityID}, Action: action, Parameters: parameters}
-	if dev, ok := s.p.cfg.Catalog.Lookup(entityID); ok {
+	known = known && dev.EntityID == entityID
+	if known {
 		d.Known, d.Resource.Category, d.Resource.Areas, d.Resource.Critical = true, dev.Category, dev.Areas, dev.Critical
 	}
 	_, d.Result = evaluator.SelectAndEvaluate(s.stored, s.clientID, s.p.cfg.Principal, evaluator.Request{
@@ -126,7 +137,7 @@ func (s *Snapshot) Decide(entityID, action string, parameters map[string]evaluat
 	})
 	// A renamed entity whose rename a human has not resolved: rules on its former IDs keep
 	// applying, and the stricter evaluation wins (fail closed).
-	if dev, ok := s.p.cfg.Catalog.Lookup(entityID); ok {
+	if known {
 		for _, former := range dev.Formers {
 			if !s.names(former) {
 				continue

@@ -4,8 +4,8 @@
 //
 // Only commands on a fixed allowlist (docs/ARCHITECTURE.md section 11.2) are ever sent.
 // Requests never wait for a connection: while disconnected they fail with
-// ErrDisconnected, and requests in flight fail when the connection is lost, so nothing
-// is executed later (E2E scenario 12). Run reconnects with exponential backoff and
+// ErrDisconnected, and requests in flight fail with ErrOutcomeUnknown when the connection
+// is lost, so nothing is executed later (E2E scenario 12). Run reconnects with exponential backoff and
 // restores event subscriptions; a rejected access token stops it for good.
 package ha
 
@@ -39,9 +39,15 @@ var (
 	ErrInsecureURL = errors.New("home assistant: plaintext connection outside localhost")
 	// ErrAuthInvalid means Home Assistant rejected the access token. Run does not retry.
 	ErrAuthInvalid = errors.New("home assistant: access token rejected")
-	// ErrDisconnected means there is no connection; the request was not executed or its
-	// outcome is unknown.
+	// ErrDisconnected means there is no connection. Alone, the request was not sent; with
+	// ErrOutcomeUnknown, it was lost after it went out.
 	ErrDisconnected = errors.New("home assistant: not connected")
+	// ErrOutcomeUnknown means the request was written, or may have been, and its answer
+	// never came: the connection was lost, the write failed half way, or the caller's
+	// context ended while waiting. Home Assistant may have carried it out. The error also
+	// satisfies what it did before: ErrDisconnected for a lost connection or a failed
+	// write, the context's error for an ended context. An error without it was not sent.
+	ErrOutcomeUnknown = errors.New("home assistant: outcome unknown")
 	// ErrAlreadyRun means Run was called more than once.
 	ErrAlreadyRun = errors.New("home assistant: Run called twice")
 	// ErrStopped means Run has returned; the client does not connect again.
@@ -556,7 +562,7 @@ func (c *Client) send(ctx context.Context, cmd command, onID func(id int64, gen 
 	select {
 	case m, ok := <-ch:
 		if !ok {
-			return nil, ErrDisconnected
+			return nil, fmt.Errorf("%w: %w", ErrOutcomeUnknown, ErrDisconnected)
 		}
 		if m.Type == typePong {
 			return nil, nil
@@ -570,7 +576,7 @@ func (c *Client) send(ctx context.Context, cmd command, onID func(id int64, gen 
 		return m.Result, nil
 	case <-ctx.Done():
 		c.forget(id)
-		return nil, ctx.Err()
+		return nil, fmt.Errorf("%w: %w", ErrOutcomeUnknown, ctx.Err())
 	}
 }
 
@@ -610,8 +616,9 @@ func (c *Client) write(ctx context.Context, gen uint64, cmd command, onID func(i
 	wctx, cancel := context.WithTimeout(context.Background(), writeTimeout)
 	defer cancel()
 	if err := conn.Write(wctx, websocket.MessageText, data); err != nil {
+		// Part of the frame may have gone out.
 		c.forget(id)
-		return 0, nil, fmt.Errorf("%w: %w", ErrDisconnected, err)
+		return 0, nil, fmt.Errorf("%w: %w: %w", ErrOutcomeUnknown, ErrDisconnected, err)
 	}
 	return id, ch, nil
 }

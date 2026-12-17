@@ -39,7 +39,7 @@ type Keys interface {
 }
 
 // executeOnce executes the allowed call d once for the idempotency key of agent a.
-func (g *Gateway) executeOnce(ctx context.Context, a agent.Agent, d pdp.Decision, call ha.ServiceCall, key string) (*sdk.CallToolResult, actionOut, error) {
+func (g *Gateway) executeOnce(ctx context.Context, a agent.Agent, d pdp.Decision, call ha.ServiceCall, key string, gd guard) (*sdk.CallToolResult, actionOut, error) {
 	digest := callDigest(d.Resource.Category, d.Action, call)
 	if digest == "" {
 		// Fail closed: without a fingerprint the key cannot tell calls apart.
@@ -65,7 +65,7 @@ func (g *Gateway) executeOnce(ctx context.Context, a agent.Agent, d pdp.Decision
 		return g.answerRepeat(ctx, a, d, r)
 	}
 	defer lock.Unlock()
-	res, out, err := g.execute(ctx, a, d, call, approvalRef{}, time.Time{})
+	res, out, err := g.execute(ctx, a, d, call, approvalRef{}, gd)
 	status, code := outcomeOf(err)
 	if serr := g.cfg.Keys.Settle(context.WithoutCancel(ctx), a.ClientID, key, status, code, g.cfg.Now()); serr != nil {
 		// The key stays running: a repeat is answered outcome_unknown, nothing is sent again.

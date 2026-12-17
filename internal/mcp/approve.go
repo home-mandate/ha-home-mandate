@@ -372,7 +372,7 @@ func (g *Gateway) afterApproval(ctx context.Context, a agent.Agent, token string
 	if d.Action == "read" {
 		return g.readConfirmed(ctx, a, d, appr)
 	}
-	return g.execute(ctx, a, d, call, appr, expires)
+	return g.execute(ctx, a, d, call, appr, guard{token: token, expires: expires, state: state, canRead: canRead})
 }
 
 // errApprovalStale is the error of a confirmation of a request that no longer describes

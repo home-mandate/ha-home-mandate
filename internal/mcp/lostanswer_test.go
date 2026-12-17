@@ -4,26 +4,24 @@ package mcp
 
 import (
 	"context"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/home-mandate/ha-home-mandate/internal/approval"
 	"github.com/home-mandate/ha-home-mandate/internal/ha"
 )
 
 // Tests of a call that Home Assistant executes while its answer is lost: the connection
-// drops or the call times out after the request went out. They pin what the gateway does
-// today, before its core moves out of this repository (step 0b).
-//
-// Known gap (0c): today every ha.ErrDisconnected and context.DeadlineExceeded of the call
-// is recorded as failed/ha_unavailable (execute, gateway.go), whether or not the call
-// reached Home Assistant, and the agent is told "failed"; a timeout or disconnect after
-// the call was sent should be recorded and reported as outcome_unknown, as the restart
-// recovery does.
+// drops or the call times out after the request went out. The outcome is unknown, and the
+// audit log, the journal and the agent say so (outcome_unknown), as the restart recovery
+// does; a call that never went out is ha_unavailable.
 
 // lostAnswerHA lets every call reach Home Assistant (it is recorded) and then loses the
-// answer: it returns err, or with err nil waits for the end of the call's context and
-// returns its error (the CallTimeout of the gateway).
+// answer as ha.Client does: it returns err, or with err nil waits for the end of the
+// call's context (the CallTimeout of the gateway) and returns ha.ErrOutcomeUnknown with
+// its error.
 type lostAnswerHA struct {
 	*fakeHA
 	err error
@@ -37,7 +35,7 @@ func (l *lostAnswerHA) CallService(ctx context.Context, call ha.ServiceCall) err
 		return l.err
 	}
 	<-ctx.Done()
-	return ctx.Err()
+	return fmt.Errorf("%w: %w", ha.ErrOutcomeUnknown, ctx.Err())
 }
 
 // loseAnswers makes the gateway's calls to Home Assistant lose their answers (lostAnswerHA)
@@ -60,28 +58,30 @@ var lostAnswers = map[string]struct {
 	err     error
 	timeout time.Duration
 }{
-	"disconnected after the call was sent":      {err: ha.ErrDisconnected},
-	"deadline exceeded after the call was sent": {err: context.DeadlineExceeded},
+	"disconnected after the call was sent":      {err: fmt.Errorf("%w: %w", ha.ErrOutcomeUnknown, ha.ErrDisconnected)},
+	"deadline exceeded after the call was sent": {err: fmt.Errorf("%w: %w", ha.ErrOutcomeUnknown, context.DeadlineExceeded)},
 	"no answer within the CallTimeout":          {timeout: shortCallTimeout},
 }
 
+// errLostAnswer is the agent's answer to a call whose answer was lost.
+const errLostAnswer = codeFailed + ": " + approval.ErrorOutcomeUnknown
+
 // A direct action whose answer is lost: Home Assistant got the call once, the agent hears
-// "failed", the audit log says failed/ha_unavailable and no intent is left behind.
-func TestALostAnswerToADirectActionIsRecordedAsFailed(t *testing.T) {
+// "failed: outcome_unknown", the audit log says failed/outcome_unknown and no intent is
+// left behind.
+func TestALostAnswerToADirectActionIsOutcomeUnknown(t *testing.T) {
 	for name, tc := range lostAnswers {
 		t.Run(name, func(t *testing.T) {
 			h := newHarness(t, nil)
 			h.loseAnswers(tc.err, tc.timeout)
 			_, errText := h.call(h.session(), "perform_action", map[string]any{"entity_id": "light.kitchen", "action": "turn_on"})
-			// Known gap (0c): today "failed" and failed/ha_unavailable; it should be
-			// outcome_unknown, since the call reached Home Assistant.
-			if errText != codeFailed {
+			if errText != errLostAnswer {
 				t.Errorf("perform_action = %q", errText)
 			}
 			if calls := h.ha.recorded(); len(calls) != 1 {
 				t.Errorf("Home Assistant calls = %+v, want 1", calls)
 			}
-			if e := h.lastEntry(); path(e, "result", "status") != "failed" || path(e, "result", "error") != "ha_unavailable" {
+			if e := h.lastEntry(); path(e, "result", "status") != "failed" || path(e, "result", "error") != "outcome_unknown" {
 				t.Errorf("audit entry = %s", mustJSON(e))
 			}
 			if n := h.intentCount(); n != 0 {
@@ -91,10 +91,10 @@ func TestALostAnswerToADirectActionIsRecordedAsFailed(t *testing.T) {
 	}
 }
 
-// A confirmed action whose answer is lost: executed once, the journal ends with
-// failed/ha_unavailable, approval_status says "failed" while the result is kept and
-// "unavailable" from the journal.
-func TestALostAnswerToAConfirmedActionIsRecordedAsFailed(t *testing.T) {
+// A confirmed action whose answer is lost: executed once, the journal and the audit log
+// end with failed/outcome_unknown, and approval_status says so while the result is kept
+// and from the journal.
+func TestALostAnswerToAConfirmedActionIsOutcomeUnknown(t *testing.T) {
 	for name, tc := range lostAnswers {
 		t.Run(name, func(t *testing.T) {
 			h, f := heldHarness(t, nil)
@@ -103,58 +103,85 @@ func TestALostAnswerToAConfirmedActionIsRecordedAsFailed(t *testing.T) {
 			id := f.heldIDs()[0]
 			f.end(id, approvedNow(h))
 			out, errText := settledStatus(t, h, ref)
-			// Known gap (0c): today "failed", the journal and the audit log say
-			// failed/ha_unavailable, and from the journal the agent hears "unavailable" as if
-			// nothing had been sent (journalResult); all three should say outcome_unknown.
-			if answer := statusText(out, errText); answer != codeFailed {
+			if answer := statusText(out, errText); answer != errLostAnswer {
 				t.Errorf("approval_status = %q", answer)
 			}
 			if calls := h.ha.recorded(); len(calls) != 1 {
 				t.Errorf("Home Assistant calls = %+v, want 1", calls)
 			}
 			if e := h.lastEntry(); path(e, "approval", "outcome") != "approved" || path(e, "result", "status") != "failed" ||
-				path(e, "result", "error") != "ha_unavailable" {
+				path(e, "result", "error") != "outcome_unknown" {
 				t.Errorf("audit entry = %s", mustJSON(e))
 			}
-			if r := h.journalResult(id); r["status"] != "failed" || r["error"] != "ha_unavailable" {
+			if r := h.journalResult(id); r["status"] != "failed" || r["error"] != "outcome_unknown" {
 				t.Errorf("journal result = %v", r)
 			}
 			h.now.advance(resultKeep + time.Minute) // from the journal now
-			if _, errText := h.call(h.session(), "approval_status", map[string]any{"approval_id": ref}); errText != codeUnavailable {
+			if _, errText := h.call(h.session(), "approval_status", map[string]any{"approval_id": ref}); errText != errLostAnswer {
 				t.Errorf("approval_status from the journal = %q", errText)
 			}
 		})
 	}
 }
 
-// An agent that hears "failed" after a lost answer may call again. Without a key a direct
-// action is sent again; with the same key the repeat gets the earlier outcome and is not
-// sent again.
+// A call that never went out (no connection, the context ended before the write) is
+// failed/ha_unavailable and the agent hears "failed", direct or confirmed.
+func TestACallNotSentIsHAUnavailable(t *testing.T) {
+	notSent := map[string]error{"no connection": ha.ErrDisconnected, "deadline before the write": context.DeadlineExceeded,
+		"cancelled before the write": context.Canceled}
+	for name, err := range notSent {
+		t.Run("direct: "+name, func(t *testing.T) {
+			h := newHarness(t, nil)
+			h.ha.set(func(f *fakeHA) { f.err = err })
+			_, errText := h.call(h.session(), "perform_action", map[string]any{"entity_id": "light.kitchen", "action": "turn_on"})
+			if errText != codeFailed {
+				t.Errorf("perform_action = %q", errText)
+			}
+			if e := h.lastEntry(); path(e, "result", "status") != "failed" || path(e, "result", "error") != "ha_unavailable" {
+				t.Errorf("audit entry = %s", mustJSON(e))
+			}
+		})
+		t.Run("confirmed: "+name, func(t *testing.T) {
+			h, f := heldHarness(t, nil)
+			h.ha.set(func(f *fakeHA) { f.err = err })
+			ref, _ := pendingUnlock(t, h, f)
+			id := f.heldIDs()[0]
+			f.end(id, approvedNow(h))
+			if out, errText := settledStatus(t, h, ref); statusText(out, errText) != codeFailed {
+				t.Errorf("approval_status = %v, %q", out, errText)
+			}
+			if r := h.journalResult(id); r["status"] != "failed" || r["error"] != "ha_unavailable" {
+				t.Errorf("journal result = %v", r)
+			}
+		})
+	}
+}
+
+// An agent that hears "failed: outcome_unknown" may call again. Without a key the repeat
+// is a new call and is sent (the tool description tells it to check the state first);
+// with the same key it gets the earlier outcome and nothing is sent again.
 func TestRepeatingADirectActionAfterALostAnswer(t *testing.T) {
 	for name, key := range map[string]string{"without a key": "", "with the same key": "lights-0001"} {
 		t.Run(name, func(t *testing.T) {
 			h := newHarness(t, nil)
-			h.loseAnswers(ha.ErrDisconnected, 0)
+			h.loseAnswers(lostAnswers["disconnected after the call was sent"].err, 0)
 			args := map[string]any{"entity_id": "light.kitchen", "action": "turn_on"}
 			if key != "" {
 				args["idempotency_key"] = key
 			}
-			if _, errText := h.call(h.session(), "perform_action", args); errText != codeFailed {
+			if _, errText := h.call(h.session(), "perform_action", args); errText != errLostAnswer {
 				t.Errorf("call 1 = %q", errText)
 			}
 			_, errText := h.call(h.session(), "perform_action", args)
 			sent := 2
 			if key != "" {
-				// The earlier outcome, as the first call answered it.
 				sent = 1
-				if !strings.HasPrefix(errText, codeFailed+" (earlier result of ") || !strings.Contains(errText, "nothing was sent again") {
+				if !strings.HasPrefix(errText, errLostAnswer+" (earlier result of ") || !strings.Contains(errText, "nothing was sent again") {
 					t.Errorf("call 2 = %q", errText)
 				}
-			} else if errText != codeFailed {
+			} else if errText != errLostAnswer {
 				t.Errorf("call 2 = %q", errText)
 			}
-			// Known gap (0c): without a key the repeat reaches Home Assistant again, because
-			// the first call was reported as failed.
 			if calls := h.ha.recorded(); len(calls) != sent {
 				t.Errorf("Home Assistant calls = %d, want %d", len(calls), sent)
 			}
@@ -162,15 +189,16 @@ func TestRepeatingADirectActionAfterALostAnswer(t *testing.T) {
 	}
 }
 
-// A confirmed action repeated after a lost answer: without a key the human is asked
-// again and a second confirmation sends it again; with the same key the earlier outcome
-// comes back, nobody is asked and nothing is sent.
+// A confirmed action repeated after a lost answer: with the same key the earlier outcome
+// (outcome_unknown) comes back, nobody is asked and nothing is sent; without a key the
+// repeat is a new request, and the human asked again sees the device's state as it is
+// now.
 func TestRepeatingAConfirmedActionAfterALostAnswer(t *testing.T) {
 	const key = "order-0001"
 	for name, withKey := range map[string]bool{"without a key": false, "with the same key": true} {
 		t.Run(name, func(t *testing.T) {
 			h, f := heldHarness(t, nil)
-			h.loseAnswers(ha.ErrDisconnected, 0)
+			h.loseAnswers(lostAnswers["disconnected after the call was sent"].err, 0)
 			args := map[string]any{"entity_id": "lock.front_door", "action": "unlock"}
 			if withKey {
 				args["idempotency_key"] = key
@@ -180,15 +208,14 @@ func TestRepeatingAConfirmedActionAfterALostAnswer(t *testing.T) {
 				t.Fatalf("perform_action = %v, %q", first, errText)
 			}
 			f.end(f.heldIDs()[0], approvedNow(h))
-			if out, errText := settledStatus(t, h, first["approval_id"]); statusText(out, errText) != codeFailed {
+			if out, errText := settledStatus(t, h, first["approval_id"]); statusText(out, errText) != errLostAnswer {
 				t.Fatalf("approval_status = %v, %q", out, errText)
 			}
 
 			again, errText := h.call(h.session(), "perform_action", args)
 			if withKey {
-				// The earlier outcome, as the journal has it. Known gap (0c): today it is
-				// "unavailable" (from failed/ha_unavailable); it should be outcome_unknown.
-				if !strings.HasPrefix(errText, codeUnavailable+" (earlier result of ") || !strings.Contains(errText, "nothing new was asked") {
+				// The earlier outcome, as the journal has it.
+				if !strings.HasPrefix(errText, errLostAnswer+" (earlier result of ") || !strings.Contains(errText, "nothing new was asked") {
 					t.Errorf("repeat with the key = %v, %q", again, errText)
 				}
 				if n := len(f.requests()); n != 1 {
@@ -199,9 +226,6 @@ func TestRepeatingAConfirmedActionAfterALostAnswer(t *testing.T) {
 				}
 				return
 			}
-			// Known gap (0c): today the repeat is a new request, and its confirmation sends the
-			// call a second time; the human is not told that the first may have been
-			// executed. After an unknown outcome the repeat should say so instead.
 			if errText != "" || again["status"] != statusPending || again["approval_id"] == first["approval_id"] {
 				t.Fatalf("repeat without a key = %v, %q", again, errText)
 			}
@@ -209,11 +233,11 @@ func TestRepeatingAConfirmedActionAfterALostAnswer(t *testing.T) {
 				t.Fatalf("%d humans asked, want 2", n)
 			}
 			f.end(f.heldIDs()[0], approvedNow(h))
-			if out, errText := settledStatus(t, h, again["approval_id"]); statusText(out, errText) != codeFailed {
+			if out, errText := settledStatus(t, h, again["approval_id"]); statusText(out, errText) != errLostAnswer {
 				t.Errorf("approval_status of the repeat = %v, %q", out, errText)
 			}
 			if calls := h.ha.recorded(); len(calls) != 2 {
-				t.Errorf("Home Assistant calls = %d, want 2 (today's behaviour)", len(calls))
+				t.Errorf("Home Assistant calls = %d, want 2", len(calls))
 			}
 		})
 	}

@@ -224,3 +224,55 @@ func TestScenario12UnreachableHomeAssistant(t *testing.T) {
 		t.Error("outage refusals not logged")
 	}
 }
+
+// 0c: Home Assistant dies while it carries out a direct action, after the call went out.
+// Whether it was executed is unknown: the agent and the audit log say outcome_unknown,
+// not ha_unavailable as for a call that was never sent.
+func TestAnswerLostWhileHomeAssistantExecutes(t *testing.T) {
+	s := session(t, newAgent(t, "Answer lost", func(d map[string]any) {
+		d["rules"] = append([]any{map[string]any{"id": "r-slow", "resource": map[string]any{"entity_id": slowSwitch},
+			"actions": []any{"turn_on", "turn_off"}, "decision": "allow"}}, d["rules"].([]any)...)
+	}))
+	ready(t, s)
+	action := toggle(haState(t, slowSwitch))
+	done := make(chan string, 1)
+	go func() {
+		res, err := s.CallTool(context.Background(), &sdk.CallToolParams{Name: "perform_action",
+			Arguments: map[string]any{"entity_id": slowSwitch, "action": action}})
+		switch {
+		case err != nil:
+			done <- "protocol: " + err.Error()
+		case !res.IsError:
+			done <- ""
+		case len(res.Content) == 0:
+			done <- "error without text"
+		default:
+			if text, ok := res.Content[0].(*sdk.TextContent); ok {
+				done <- text.Text
+				return
+			}
+			done <- "error without text"
+		}
+	}()
+	time.Sleep(slowDelay / 4) // the call is under way
+	if _, err := run("kill", "-s", "KILL", env.ha); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case errText := <-done:
+		if errText != "failed: outcome_unknown" {
+			t.Errorf("perform_action = %q", errText)
+		}
+	case <-time.After(slowDelay * 3):
+		t.Fatal("no answer after Home Assistant died")
+	}
+	log := auditLog(t)
+	if !hasLine(log, `"entity_id":"`+slowSwitch+`"`, `"status":"failed"`, `"error":"outcome_unknown"`) {
+		t.Error("no failed/outcome_unknown entry in the audit log")
+	}
+	if hasLine(log, `"entity_id":"`+slowSwitch+`"`, `"error":"ha_unavailable"`) {
+		t.Error("recorded as not sent")
+	}
+	startHAAgain(t)
+	ready(t, s)
+}
