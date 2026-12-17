@@ -712,3 +712,36 @@ func TestNoDeviceOracleFromAStaleConfirmation(t *testing.T) {
 		})
 	}
 }
+
+// A request to a human that waits for its key while the agent gives up returns without
+// asking anyone, recorded as a request given up.
+func TestARequestGivenUpWhileWaitingForItsKey(t *testing.T) {
+	h, f := pendingHarness(t)
+	h.putMandate(kitchenLightAsk)
+	ctx, cancel := context.WithCancel(context.Background())
+	d, err := h.gw.enforce(ctx, h.agent, h.gw.lookUp("light.kitchen"), "turn_on", nil, nil)
+	if !errors.Is(err, errAsk) {
+		t.Fatal(err)
+	}
+	unlock, err := h.gw.lockKey(context.Background(), h.agent.ClientID, directKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer unlock()
+	done := make(chan error, 1)
+	go func() {
+		_, _, err := h.gw.askHuman(ctx, h.agent, h.token, d, ha.ServiceCall{Domain: "light", Service: "turn_on", EntityID: "light.kitchen"}, "", directKey)
+		done <- err
+	}()
+	waitFor(t, func() bool { return h.gw.keyLocks.users(h.agent.ClientID+"\x00"+directKey) == 2 })
+	cancel()
+	if err := within(t, "the request given up", done); err == nil || err.Error() != codeFailed {
+		t.Errorf("askHuman = %v", err)
+	}
+	if e := h.lastEntry(); path(e, "result", "status") != "failed" || path(e, "result", "error") != "ha_unavailable" {
+		t.Errorf("audit entry = %s", mustJSON(e))
+	}
+	if n := len(f.requests()); n != 0 {
+		t.Errorf("%d asked", n)
+	}
+}
