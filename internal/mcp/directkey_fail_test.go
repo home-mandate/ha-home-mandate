@@ -67,3 +67,35 @@ func TestAKeyThatCannotBeStoredRefusesTheAction(t *testing.T) {
 		t.Errorf("Home Assistant calls = %+v", calls)
 	}
 }
+
+// unreleasedKeys cannot release a key.
+type unreleasedKeys struct{ Keys }
+
+func (unreleasedKeys) Release(context.Context, string, string) error {
+	return errors.New("database is locked")
+}
+
+// A key that cannot be released keeps the refusal it was told, logged; a repeat gets it as
+// earlier, never outcome_unknown, and sends nothing.
+func TestAKeyThatCannotBeReleasedKeepsTheRefusal(t *testing.T) {
+	h := newHarness(t, nil)
+	var logs bytes.Buffer
+	h.logger = slog.New(slog.NewTextHandler(&logs, nil))
+	h.intentsOverride = failingIntents{}
+	h.url = h.serve(h.log)
+	h.gw.mu.Lock()
+	h.gw.cfg.Keys = unreleasedKeys{h.intents}
+	h.gw.mu.Unlock()
+	if _, errText := keyedTurnOn(h, "light.kitchen", directKey); errText != codeUnavailable {
+		t.Fatalf("first call = %q", errText)
+	}
+	if !strings.Contains(logs.String(), "not released") {
+		t.Errorf("log = %s", logs.String())
+	}
+	if _, errText := keyedTurnOn(h, "light.kitchen", directKey); !strings.HasPrefix(errText, codeUnavailable+" (earlier result of ") {
+		t.Errorf("repeat = %q", errText)
+	}
+	if calls := h.ha.recorded(); len(calls) != 0 {
+		t.Errorf("Home Assistant calls = %+v", calls)
+	}
+}
