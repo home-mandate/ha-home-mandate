@@ -673,7 +673,9 @@ the stop are checked on every request.
      written) releases the key, so the same key is a new call once the cause is gone; a repeat within 24 hours of the first call
      gets `already_executed` or the earlier answer with "(earlier result of <time>;
      nothing was sent again)". A key still running at start (the process ended during the
-     call) becomes `failed: outcome_unknown`. One key names one call, asked for or
+     call) becomes `failed: outcome_unknown`, also one claimed just before a crash whose
+     intent was never stored, so nothing was sent: a deliberate choice that errs on the
+     safe side. One key names one call, asked for or
      executed directly. Keys go after 24 hours and with their agent when it is removed.
      For carefully built agents, not relied on for chat clients.
   - **Audit of repeated calls:** each is a request of an authenticated agent, so it is a

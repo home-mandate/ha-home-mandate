@@ -64,7 +64,7 @@ func (g *Gateway) executeOnce(ctx context.Context, a agent.Agent, d pdp.Decision
 	}
 	r, err := g.keyRepeat(ctx, a.ClientID, d.Resource.EntityID, digest, key)
 	if err == nil && r == nil {
-		err = g.cfg.Keys.Claim(ctx, a.ClientID, key, d.Resource.EntityID, digest, g.cfg.Now())
+		err = g.claimKey(ctx, a.ClientID, key, d.Resource.EntityID, digest)
 	}
 	if err != nil {
 		unlock()
@@ -79,6 +79,17 @@ func (g *Gateway) executeOnce(ctx context.Context, a agent.Agent, d pdp.Decision
 	done := g.dispatch(ctx, a, d, call, approvalRef{}, gd)
 	g.settleKey(ctx, a.ClientID, key, d.Resource.EntityID, done)
 	return done.res, done.out, done.err
+}
+
+// claimKey claims key for the call, bounded by journalTimeout and not ended with the
+// agent's request: a claim that commits as the agent gives up must not come back as the
+// context's error, which would leave the key running without its call, and repeats
+// answered outcome_unknown until the next start although nothing was sent. A request
+// given up goes on as such (dispatch), and the key is settled or released.
+func (g *Gateway) claimKey(ctx context.Context, clientID, key, entityID, digest string) error {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), journalTimeout)
+	defer cancel()
+	return g.cfg.Keys.Claim(ctx, clientID, key, entityID, digest, g.cfg.Now())
 }
 
 // keyFailed records a direct action whose idempotency key could not be read or claimed
@@ -102,9 +113,11 @@ func (g *Gateway) keyFailed(ctx context.Context, a agent.Agent, d pdp.Decision, 
 // settleKey stores the outcome of the execution done under key: settled if the call went
 // out, released if nothing was sent. A key that cannot be released is settled instead, as
 // what the agent was told; one whose outcome cannot be stored stays running, and a repeat
-// is answered outcome_unknown, nothing is sent again.
+// is answered outcome_unknown, nothing is sent again. The writes hold the key's lock, so
+// they are bounded by journalTimeout.
 func (g *Gateway) settleKey(ctx context.Context, clientID, key, entityID string, done dispatched) {
-	ctx = context.WithoutCancel(ctx)
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), journalTimeout)
+	defer cancel()
 	if !done.sent {
 		err := g.cfg.Keys.Release(ctx, clientID, key)
 		if err == nil {

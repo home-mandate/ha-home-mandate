@@ -57,13 +57,14 @@ var targetStates = map[string]map[string]stateRule{
 		"set_volume": {attr: "volume_level", param: "volume_level"}},
 }
 
-// Agent-facing code of a refusal by the state check for an agent that may not read the
-// device: it learns nothing about the state; the audit entry has the precise code.
+// Agent-facing code of a refusal by the state check, or of a busy device, for an agent
+// that may not read the device: it learns nothing about the state, or that another command
+// is under way on it; the audit entry has the precise code.
 const errNotExecuted = "not_executed"
 
-// agentCode is the code of a state refusal as the agent gets it.
+// agentCode is the code of a state refusal, or of device_busy, as the agent gets it.
 func agentCode(code string, canRead bool) string {
-	if !canRead && (code == errAlreadyInState || code == errStateChanged) {
+	if !canRead && (code == errAlreadyInState || code == errStateChanged || code == errDeviceBusy) {
 		return errNotExecuted
 	}
 	return code
