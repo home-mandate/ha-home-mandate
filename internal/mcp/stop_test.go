@@ -288,7 +288,7 @@ func (s hookedIntents) Begin(ctx context.Context, e audit.Entry) (string, error)
 }
 
 // A request that its agent gives up right before the call is no emergency stop: the audit
-// log does not claim one.
+// log does not claim one, nor Home Assistant unavailable (failed/abandoned).
 func TestAnAbandonedRequestIsNoEmergencyStop(t *testing.T) {
 	h := newHarness(t, nil)
 	ctx, cancel := context.WithCancel(context.Background())
@@ -304,7 +304,7 @@ func TestAnAbandonedRequestIsNoEmergencyStop(t *testing.T) {
 	if err == nil || strings.Contains(err.Error(), "emergency_stop") {
 		t.Errorf("execute = %v", err)
 	}
-	if e := h.lastEntry(); path(e, "result", "status") != "failed" || path(e, "result", "denied_by") != nil {
+	if e := h.lastEntry(); path(e, "result", "status") != "failed" || path(e, "result", "error") != errAbandoned || path(e, "result", "denied_by") != nil {
 		t.Errorf("audit entry = %v", e)
 	}
 	if h.intentCount() != 0 {

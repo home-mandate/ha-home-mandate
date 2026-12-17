@@ -157,6 +157,65 @@ func TestACallNotSentIsHAUnavailable(t *testing.T) {
 	}
 }
 
+// giveUpHA is Home Assistant with an agent that gives up during the call: the agent's
+// context ends (giveUp), and the call returns err as ha.Client does then, a bare context
+// error if it was not written yet, ha.ErrOutcomeUnknown with it if it was.
+type giveUpHA struct {
+	*fakeHA
+	giveUp func()
+	err    error
+}
+
+func (g giveUpHA) CallService(context.Context, ha.ServiceCall) error {
+	g.giveUp()
+	return g.err
+}
+
+// A direct call whose agent gave up after its turn and the checks, but before it was
+// written, sent nothing and Home Assistant was connected: failed/abandoned, not
+// ha_unavailable, and its idempotency key is free again. Given up once it was written it
+// is outcome_unknown and keeps its key; a call that found Home Assistant disconnected
+// stays ha_unavailable.
+func TestACallTheAgentGaveUpBeforeItWasWrittenIsAbandoned(t *testing.T) {
+	for name, tc := range map[string]struct {
+		err     error
+		code    string
+		keyKept bool
+	}{
+		"cancelled before the write": {context.Canceled, errAbandoned, false},
+		"deadline before the write":  {context.DeadlineExceeded, errAbandoned, false},
+		"cancelled after the write":  {fmt.Errorf("%w: %w", ha.ErrOutcomeUnknown, context.Canceled), approval.ErrorOutcomeUnknown, true},
+		"disconnected as it gave up": {ha.ErrDisconnected, "ha_unavailable", false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := newHarness(t, nil)
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			h.gw.mu.Lock()
+			h.gw.cfg.HA = giveUpHA{fakeHA: h.ha, giveUp: cancel, err: tc.err}
+			h.gw.mu.Unlock()
+			d, err := h.gw.enforce(context.Background(), h.agent, h.gw.lookUp("light.kitchen"), "turn_on", nil, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, _, err = h.gw.executeOnce(ctx, h.agent, d, ha.ServiceCall{Domain: "light", Service: "turn_on", EntityID: "light.kitchen"},
+				directKey, guard{token: h.token})
+			if err == nil || !strings.HasPrefix(err.Error(), codeFailed) {
+				t.Errorf("executeOnce = %v", err)
+			}
+			if e := h.lastEntry(); path(e, "result", "status") != "failed" || path(e, "result", "error") != tc.code || path(e, "result", "denied_by") != nil {
+				t.Errorf("audit entry = %s", mustJSON(e))
+			}
+			if h.intentCount() != 0 {
+				t.Errorf("%d intents left", h.intentCount())
+			}
+			if _, kept, err := h.intents.Key(context.Background(), h.agent.ClientID, directKey, h.now.Now()); err != nil || kept != tc.keyKept {
+				t.Errorf("key kept = %v, %v; want %v", kept, err, tc.keyKept)
+			}
+		})
+	}
+}
+
 // An agent that hears "failed: outcome_unknown" may call again. Without a key the repeat
 // is a new call and is sent (the tool description tells it to check the state first);
 // with the same key it gets the earlier outcome and nothing is sent again.

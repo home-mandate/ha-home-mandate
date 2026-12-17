@@ -539,8 +539,10 @@ the stop are checked on every request.
     is refused (`mandate_changed`), never sent on the decision for what the device was. A
     command that gets no turn sends nothing and is `failed`/`device_busy` (an agent that may
     not read the device gets `failed: not_executed`); one whose agent gave up while it
-    waited for its turn or for its idempotency key is `failed`/`abandoned`; a failure of the
-    call itself is kept like a denial while the log cannot be written.
+    waited for its turn or for its idempotency key, or after the checks but before the
+    command was written to Home Assistant, is `failed`/`abandoned` (once written:
+    `outcome_unknown`); a failure of the call itself is kept like a denial while the log
+    cannot be written.
   - **Denied by the audit log:** when the intent or the entry cannot be written (disk full,
     read-only storage), the action is not executed and the request is recorded as `denied`
     with `denied_by: audit` and the cause as `error`: `log_unwritable`, or

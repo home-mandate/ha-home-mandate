@@ -159,8 +159,10 @@ request is refused (agents get `unavailable`) until the clock is right.
    wait plus 40 seconds (85 s by default) ([reverse-proxy.md](deploy/reverse-proxy.md#what-every-proxy-must-do)). If
    the agent says the action is done although it was pending, its model ignored the
    result's text; answering *Allow* still executes it once. A call the agent gave up while it waited
-   for its device's turn or for another call with its `idempotency_key` is in the audit log
-   as `failed`/`abandoned`: nothing was sent, Home Assistant was not involved.
+   for its device's turn or for another call with its `idempotency_key`, or right before
+   the command was sent to Home Assistant, is in the audit log as `failed`/`abandoned`:
+   nothing was sent, Home Assistant was not involved. Given up once the command was sent,
+   it is `failed`/`outcome_unknown`.
 9. **After an emergency stop with revoked access, or a revocation**, the agent's tokens are
    gone. After such an emergency stop, let the agent sign in again and choose **Reconnect** for its existing
    entry on the sign-in or pairing page: it keeps its mandate. If no agent is offered there,

@@ -160,9 +160,10 @@ func (g *Gateway) noTurn(ctx context.Context, a agent.Agent, d pdp.Decision, app
 }
 
 // errAbandoned is the result error of a request its agent gave up while it waited for its
-// idempotency key's lock, the key's read or its device's turn: nothing was sent, and Home
-// Assistant was not involved. A call to Home Assistant the agent gave up is not abandoned:
-// callFailure decides it.
+// idempotency key's lock, the key's read or its device's turn, or after the checks right
+// before the call but before the call was written (gaveUp): nothing was sent, and Home
+// Assistant was not involved. A call the agent gave up once it was written is not
+// abandoned: callFailure decides it (outcome_unknown).
 const errAbandoned = "abandoned"
 
 // abandoned is the result of a request its agent gave up before anything was sent:

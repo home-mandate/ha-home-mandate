@@ -790,8 +790,8 @@ func (g *Gateway) execute(ctx context.Context, a agent.Agent, d pdp.Decision, ca
 // dispatched is what execute answers, and whether the call went to Home Assistant, or may
 // have: sent once CallService succeeded, lost its answer (outcome_unknown) or was refused
 // by Home Assistant (ha_error); not sent if it failed before it went out (ha_unavailable,
-// callFailure) or the ha client refused it itself (sentBy), as the ha client's contract
-// says.
+// callFailure), its agent gave up before it was written (abandoned, gaveUp) or the ha
+// client refused it itself (sentBy), as the ha client's contract says.
 type dispatched struct {
 	res  *sdk.CallToolResult
 	out  actionOut
@@ -835,6 +835,11 @@ func (g *Gateway) dispatch(ctx context.Context, a agent.Agent, d pdp.Decision, c
 	start := g.cfg.Now()
 	err = g.callService(ctx, call, gd.expires)
 	release()
+	if gaveUp(ctx, err) {
+		g.cfg.Logger.Warn("the agent gave up before the call was sent, action not executed", "entity_id", call.EntityID, "error", err)
+		g.denyOrKeep(ctx, a, d, appr, abandoned())
+		return dispatched{err: errors.New(codeFailed)}
+	}
 	if err != nil {
 		return g.callFailed(ctx, a, d, call, appr, err, start)
 	}
@@ -886,7 +891,8 @@ type guard struct {
 // callFailure is the result error of a call to Home Assistant that failed: outcome_unknown
 // if it went out, or may have, and its answer was lost (Home Assistant may have carried
 // it out, as after a restart during the call); ha_unavailable if it was not sent;
-// ha_error if Home Assistant refused it.
+// ha_error if Home Assistant refused it. A call its agent gave up before it was sent is
+// no failure of Home Assistant: dispatch records it as abandoned (gaveUp).
 func callFailure(err error) string {
 	switch {
 	case errors.Is(err, ha.ErrOutcomeUnknown):
@@ -900,6 +906,17 @@ func callFailure(err error) string {
 // errHAUnavailable is the result error of a call to Home Assistant that was not sent
 // (callFailure).
 const errHAUnavailable = "ha_unavailable"
+
+// gaveUp tells whether a call to Home Assistant that returned err was given up by its
+// agent before it was sent: the agent's context (ctx, the one dispatch got) has ended and
+// the ha client answered with the context's error alone, without ha.ErrOutcomeUnknown, so
+// nothing was written while Home Assistant was connected. The gateway's own bounds of the
+// call (CallTimeout, the end of a confirmation's validity) end only the call's context:
+// with the agent's context still open, such an error is ha_unavailable (callFailure).
+func gaveUp(ctx context.Context, err error) bool {
+	return ctx.Err() != nil && !errors.Is(err, ha.ErrOutcomeUnknown) &&
+		(errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded))
+}
 
 // callService calls Home Assistant for at most CallTimeout, and not beyond expires if set.
 func (g *Gateway) callService(ctx context.Context, call ha.ServiceCall, expires time.Time) error {
