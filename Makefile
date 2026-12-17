@@ -6,10 +6,12 @@
 # GOWORK in the shell does not). This also keeps a go.work in a parent directory out.
 export GOWORK := off
 
-STATICCHECK := honnef.co/go/tools/cmd/staticcheck@v0.8.1
+STATICCHECK := honnef.co/go/tools/cmd/staticcheck@v0.8.2
 GOVULNCHECK := golang.org/x/vuln/cmd/govulncheck@v1.8.0
 
 ACTIONLINT  := github.com/rhysd/actionlint/cmd/actionlint@v1.7.12
+GITLEAKS    := github.com/zricethezav/gitleaks/v8@v8.28.0
+GREMLINS    := github.com/go-gremlins/gremlins/cmd/gremlins@v0.6.0
 
 # Fuzz targets as package:target, one for every parser of input from outside (docs/TESTING.md
 # section 1); FUZZTIME each (15 s in pull requests, 10 min twice a week for the corpus, longer
@@ -41,10 +43,10 @@ VERSION ?= dev
 COMMIT  ?= $(shell git rev-parse --short=12 HEAD 2>/dev/null || echo unknown)
 GOARCHES := amd64 arm64
 
-.PHONY: check test cover vet staticcheck vulncheck actionlint conformance fuzz fuzz-targets build image webui web-install web-check web-conformance web-e2e e2e e2e-ui e2e-update
+.PHONY: check test cover vet staticcheck vulncheck actionlint secrets mutation mutation-targets conformance fuzz fuzz-targets build image webui web-install web-check web-conformance web-e2e e2e e2e-ui e2e-update
 
 ## check: everything that must be green before a commit
-check: vet staticcheck cover vulncheck actionlint conformance
+check: vet staticcheck cover vulncheck actionlint secrets conformance
 
 test:
 	go test -race ./...
@@ -56,25 +58,19 @@ cover:
 vet:
 	go vet ./...
 
-# Temporary (2026-10-09): staticcheck v0.8.1 cannot read Go 1.27's export data
-# (dominikh/go-tools#1832). A run whose only output is that error (and module downloads)
-# counts as a warning; any other output still fails. Remove once a compatible staticcheck release is pinned.
-STATICCHECK_EXPORT_DATA := export data version 5 is greater than maximum supported version 4
 staticcheck:
-	@out=$$(go run $(STATICCHECK) ./... 2>&1); status=$$?; \
-	if [ $$status -ne 0 ] && echo "$$out" | grep -qF "$(STATICCHECK_EXPORT_DATA)" && \
-	   ! echo "$$out" | grep -vF -e "$(STATICCHECK_EXPORT_DATA)" -e "exit status" -e "go: downloading " | grep -q .; then \
-		msg="staticcheck skipped: $(STATICCHECK) cannot read this Go version's export data (dominikh/go-tools#1832)"; \
-		if [ -n "$$GITHUB_ACTIONS" ]; then echo "::warning::$$msg"; else echo "WARNING: $$msg"; fi; \
-		exit 0; \
-	fi; \
-	[ -z "$$out" ] || echo "$$out"; exit $$status
+	go run $(STATICCHECK) ./...
 
 vulncheck:
 	go run $(GOVULNCHECK) ./...
 
 actionlint:
 	go run $(ACTIONLINT)
+
+## secrets: gitleaks over the whole history; .gitleaksignore names the test fixtures it
+## would report, each for one commit only
+secrets:
+	go run $(GITLEAKS) git --redact --no-banner .
 
 ## fuzz: each fuzz target for FUZZTIME, e.g. make fuzz FUZZTIME=30s
 fuzz:
@@ -94,6 +90,32 @@ fuzz-targets:
 ## test interface (SPEC-v0 section 10); the test tool is never part of the binary
 conformance:
 	tools/conformance/run.sh
+
+# Mutation tests (make mutation): gremlins changes one operator at a time and runs the package's
+# tests; a mutant no test notices "lived". Each package must kill at least its minimum share of
+# the covered mutants: 90 %, and for a package still below that its score today, so that a test
+# that gets weaker shows, until the gaps are closed (MUTATION_PKGS=pkg:min picks some). They run
+# every Sunday (scheduled.yml) and for a release candidate (release.yml), one job per package,
+# not in pull requests.
+MUTATION_PKGS ?= intent:90 audit:90 mandate:90 dpop:90 pdp:90 untrusted:86 approval:90 \
+	agent:90 admission:90 catalog:90 oauth:87 api:89 mcp:90
+
+## mutation: the mutation tests of MUTATION_PKGS. Gremlins does not reliably enforce a threshold
+## with its exit code, so awk checks the score; without a higher timeout coefficient, mutants
+## time out when the build cache is warm. Every package runs; it fails at the end if any was low.
+mutation:
+	@failed=; for spec in $(MUTATION_PKGS); do \
+		pkg=./internal/$${spec%%:*}; min=$${spec#*:}; \
+		GOFLAGS=-count=1 go run $(GREMLINS) unleash -S lt --timeout-coefficient 20 $$pkg | tee mutation.out; \
+		awk -v min=$$min -v pkg=$$pkg '/^Test efficacy:/ { sub("%", "", $$3); found = 1; \
+			if ($$3 + 0 < min) { print pkg ": mutation score " $$3 "% < " min "%"; exit 1 } else print pkg ": mutation score " $$3 "% (at least " min "%)" } \
+			END { if (!found) { print pkg ": mutation score not found"; exit 1 } }' mutation.out || failed="$$failed $$pkg"; \
+	done; rm -f mutation.out; \
+	[ -z "$$failed" ] || { echo "mutation score below the minimum in:$$failed"; exit 1; }
+
+## mutation-targets: MUTATION_PKGS as a JSON array, for the matrix of the scheduled and release runs
+mutation-targets:
+	@echo '[$(subst $(space),$(comma),$(patsubst %,"%",$(strip $(MUTATION_PKGS))))]'
 
 ## build: static binaries for all release architectures in bin/
 build:

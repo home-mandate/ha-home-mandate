@@ -47,6 +47,7 @@ that version exists already.
 - After a release candidate is published, `release.yml` runs the release gate on its commit:
   - every job of `ci.yml` and `integration.yml`, whatever the last pull request changed;
   - every fuzz target for 20 minutes, on top of the corpus the scheduled runs have collected;
+  - the mutation tests (`make mutation`), each package at least its minimum in the Makefile;
   - the E2E scenarios with the browser (`make e2e-ui`) against the signed image of the release
     candidate, not against a build of the sources;
   - an update: the release candidate starts on the data of the previous version

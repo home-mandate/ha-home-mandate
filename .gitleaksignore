@@ -1,0 +1,8 @@
+# Findings of gitleaks (make secrets) that are test fixtures, not secrets. Each line is a
+# fingerprint (commit:file:rule:line) and matches only that commit, so the same text anywhere
+# else is still found.
+# e2e/read_test.go: a made-up key the read filter must leave out (two commits of #183/#184)
+cd641300cdf0c5cb8d1323990165348f0ad672a3:e2e/read_test.go:generic-api-key:53
+e1e6f0602925decdfb8bae111f20edc0938dfc2a:e2e/read_test.go:generic-api-key:53
+# tools/conformance/main_test.go: the bearer token of a test server
+028995eb5338088abdf94a27708ec39ba01342f5:tools/conformance/main_test.go:generic-api-key:192

@@ -26,12 +26,13 @@ For people who work on Home-Mandate itself. Users start with the [README](../REA
 ## Checks
 
 ```bash
-make check                  # vet, staticcheck, race tests, coverage per package, govulncheck, actionlint, conformance
+make check                  # vet, staticcheck, race tests, coverage per package, govulncheck, actionlint, secret scan, conformance
 make web-install web-check  # UI: lint, svelte-check, Vitest, i18n checks, build, pnpm audit
 make web-e2e                # Playwright in German, English and pseudo-locale under a random Ingress path
 make e2e                    # E2E scenarios against Home Assistant and the release image
 make e2e-ui                 # E2E plus Playwright against the release image (needs web-install and Chromium)
 make fuzz FUZZTIME=30s      # every fuzz target (TESTING.md section 1); one: FUZZ_TARGETS=internal/pdp:FuzzEvaluationEndpoint
+make mutation               # mutation tests, minimum per package in the Makefile (long); one: MUTATION_PKGS=pdp:90
 ```
 
 Coverage thresholds and the test catalogue are in [TESTING.md](TESTING.md).

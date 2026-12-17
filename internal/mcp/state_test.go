@@ -101,7 +101,9 @@ func TestStateAtExecution(t *testing.T) {
 // the same key always gets the same lock.
 func TestStripedLocks(t *testing.T) {
 	g := New(Config{})
-	if g.keyLock("a") != g.keyLock("a") || g.deviceLock("a") != g.deviceLock("a") {
+	key1, key2 := g.keyLock("a"), g.keyLock("a")
+	device1, device2 := g.deviceLock("a"), g.deviceLock("a")
+	if key1 != key2 || device1 != device2 {
 		t.Error("the same key, another lock")
 	}
 	for i := range 10000 {

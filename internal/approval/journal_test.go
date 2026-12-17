@@ -521,7 +521,7 @@ func TestAnnounceKeepsANoticeThatReachedNobody(t *testing.T) {
 }
 
 func TestNoticeTexts(t *testing.T) {
-	d := decision{Agent: &audit.Agent{DisplayName: "Voice‮ [x](y)"}, Request: &audit.Request{Resource: audit.Resource{EntityID: "lock.front_door"}, Action: "unlock"}}
+	d := decision{Agent: &audit.Agent{DisplayName: "Voice\u202e [x](y)"}, Request: &audit.Request{Resource: audit.Resource{EntityID: "lock.front_door"}, Action: "unlock"}}
 	n := buildNotice(i18n.EN, noticeInterrupted, d, "hm_request_x")
 	if n.Title != "Approval request ended" || !strings.Contains(n.Message, "Voice x y") || !strings.Contains(n.Message, "“lock.front_door”") ||
 		!strings.Contains(n.Message, "Nothing was executed") || n.Tag != "hm_request_x" {
