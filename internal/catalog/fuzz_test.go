@@ -411,9 +411,10 @@ func (h *fuzzHouse) reconnect() {
 	h.refresh()
 }
 
-// malformed delivers an event that must change nothing; one without new_state makes the
-// catalog not ready until the refresh it requests, and a registry event with any data
-// still counts as a registry change.
+// malformed delivers an event of another type that must change nothing; a malformed
+// state event, one without new_state included, makes the catalog not ready until the
+// refresh it requests, and a registry event with any data still counts as a registry
+// change.
 func (h *fuzzHouse) malformed() {
 	kind, id := h.next(), fuzzID(h.next())
 	raw := func() json.RawMessage {
@@ -424,7 +425,7 @@ func (h *fuzzHouse) malformed() {
 	}
 	valid := fmt.Sprintf(`{"entity_id":%q,"new_state":{"entity_id":%q,"state":"x"}}`, id, id)
 	var e ha.Event
-	missing := false // no new_state: the change is unknown
+	unknown := true // a malformed state event: the change is unknown
 	switch kind % 11 {
 	case 0:
 		e = ha.Event{EventType: ha.EventStateChanged, Data: json.RawMessage(`{`)}
@@ -437,15 +438,15 @@ func (h *fuzzHouse) malformed() {
 	case 4:
 		e = ha.Event{EventType: ha.EventStateChanged, Data: json.RawMessage(`[]`)}
 	case 5:
-		e, missing = ha.Event{EventType: ha.EventStateChanged, Data: json.RawMessage(`null`)}, true
+		e = ha.Event{EventType: ha.EventStateChanged, Data: json.RawMessage(`null`)}
 	case 6:
-		e = ha.Event{EventType: "call_service", Data: json.RawMessage(valid)}
+		e, unknown = ha.Event{EventType: "call_service", Data: json.RawMessage(valid)}, false
 	case 7:
-		e = ha.Event{EventType: "", Data: json.RawMessage(valid)}
+		e, unknown = ha.Event{EventType: "", Data: json.RawMessage(valid)}, false
 	case 8:
-		e = ha.Event{EventType: "automation_triggered", Data: raw()}
+		e, unknown = ha.Event{EventType: "automation_triggered", Data: raw()}, false
 	case 10:
-		e, missing = event(h.t, ha.EventStateChanged, map[string]any{"entity_id": id}), true
+		e = event(h.t, ha.EventStateChanged, map[string]any{"entity_id": id})
 	default:
 		typ := []string{"entity_registry_updated", "device_registry_updated", "area_registry_updated", "floor_registry_updated"}[int(h.next())%4]
 		data := raw()
@@ -453,17 +454,23 @@ func (h *fuzzHouse) malformed() {
 		return
 	}
 	h.handle(e)
-	if missing {
-		if h.c.Ready() {
-			h.t.Fatal("ready after a state event without new_state")
-		}
-		h.refresh() // Run performs the refresh the event requested
+	if unknown {
+		h.refreshAfterUnknownChange()
 		return
 	}
 	h.check()
 }
 
-// mismatch delivers a state event whose entity_id is not that of its new_state: ignored.
+// refreshAfterUnknownChange follows a malformed state event: the catalog is not ready
+// until Run performs the refresh the event requested.
+func (h *fuzzHouse) refreshAfterUnknownChange() {
+	if h.c.Ready() {
+		h.t.Fatal("ready after a malformed state event")
+	}
+	h.refresh()
+}
+
+// mismatch delivers a state event whose entity_id is not that of its new_state: malformed.
 func (h *fuzzHouse) mismatch() {
 	id, other := fuzzID(h.next()), fuzzID(h.next())
 	if id == other {
@@ -471,7 +478,7 @@ func (h *fuzzHouse) mismatch() {
 	}
 	h.handle(event(h.t, ha.EventStateChanged, map[string]any{"entity_id": id,
 		"new_state": state(other, fuzzValues[int(h.next())%len(fuzzValues)], nil)}))
-	h.check()
+	h.refreshAfterUnknownChange()
 }
 
 // duringRefresh changes states, and maybe a registry, while a refresh fetches, and maybe
@@ -534,7 +541,7 @@ func (h *fuzzHouse) duringRefresh() {
 // a refresh Home Assistant sends, the catalog never panics, and whenever it is ready it
 // offers what a fresh full sync of the same Home Assistant offers; Lookup finds exactly
 // the devices it lists. The model drives it as the gateway does: a refresh after every
-// registry event, reconnect and state event without new_state.
+// registry event, reconnect and malformed state event.
 func FuzzEvents(f *testing.F) {
 	for _, seed := range [][]byte{
 		{},
