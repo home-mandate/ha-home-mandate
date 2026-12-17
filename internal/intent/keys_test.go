@@ -241,8 +241,10 @@ func TestAClaimThatCannotCountItsRowsIsAStoreError(t *testing.T) {
 // they changed.
 type uncountedConnector struct{}
 
-func (c uncountedConnector) Connect(context.Context) (driver.Conn, error) { return uncountedConn{}, nil }
-func (c uncountedConnector) Driver() driver.Driver                        { return nil }
+func (c uncountedConnector) Connect(context.Context) (driver.Conn, error) {
+	return uncountedConn{}, nil
+}
+func (c uncountedConnector) Driver() driver.Driver { return nil }
 
 type uncountedConn struct{}
 
