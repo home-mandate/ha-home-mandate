@@ -59,7 +59,7 @@ func (g *Gateway) executeOnce(ctx context.Context, a agent.Agent, d pdp.Decision
 	unlock, err := g.lockKey(ctx, a.ClientID, key)
 	if err != nil {
 		// The agent gave up while another call with its key was under way.
-		_ = g.record(ctx, a, d, true, abandoned(err))
+		_ = g.record(ctx, a, d, true, abandoned())
 		return nil, actionOut{}, errors.New(codeFailed)
 	}
 	r, err := g.keyRepeat(ctx, a.ClientID, d.Resource.EntityID, digest, key)
@@ -98,7 +98,7 @@ func (g *Gateway) claimKey(ctx context.Context, clientID, key, entityID, digest 
 // store as unavailable.
 func (g *Gateway) keyFailed(ctx context.Context, a agent.Agent, d pdp.Decision, err error) error {
 	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
-		_ = g.record(ctx, a, d, true, abandoned(err))
+		_ = g.record(ctx, a, d, true, abandoned())
 		return errors.New(codeFailed)
 	}
 	cause := errIdempotencyStore

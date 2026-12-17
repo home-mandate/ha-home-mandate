@@ -118,7 +118,8 @@ type Config struct {
 	// authentication, once HA confirmed the event subscriptions again, e.g. to reload
 	// state that may have changed while disconnected. Its context ends with the
 	// connection; it does not run if the connection is lost before. If HA does not
-	// confirm a subscription, the connection is closed and Run reconnects.
+	// confirm a Required subscription, the connection is closed and Run reconnects; a
+	// refused Optional one is logged and does not hold OnConnect back.
 	OnConnect func(ctx context.Context)
 	// OnDisconnect, if set, runs after a connection was lost, before reconnecting. It
 	// must return quickly.
@@ -363,8 +364,8 @@ func (c *Client) session(ctx context.Context) (connectedFor time.Duration, err e
 		// Events flow before OnConnect reloads anything: a change after its read is then
 		// delivered as an event, none falls between the read and the subscriptions.
 		if err := c.resubscribe(sctx); err != nil {
-			// Without the events the client would silently stop following HA: end the
-			// connection, Run reconnects with backoff.
+			// Without a required subscription the client would silently stop following
+			// HA: end the connection, Run reconnects with backoff.
 			if sctx.Err() == nil {
 				subErr <- err
 				_ = conn.CloseNow()

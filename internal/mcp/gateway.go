@@ -698,7 +698,7 @@ func (g *Gateway) performAction(ctx context.Context, req *sdk.CallToolRequest, i
 	if known {
 		parameters, paramErr = requestParameters(dev.Category, in.Action, in.Params, unit)
 	}
-	d, err := g.enforce(ctx, a, t, in.Action, parameters, paramErr)
+	d, canRead, err := g.enforceAction(ctx, a, t, in.Action, parameters, paramErr)
 	ask := errors.Is(err, errAsk)
 	if err != nil && !ask {
 		return nil, actionOut{}, err
@@ -721,7 +721,7 @@ func (g *Gateway) performAction(ctx context.Context, req *sdk.CallToolRequest, i
 	if ask {
 		return g.askHuman(ctx, a, tokenOf(req), d, call, in.Reason, in.IdempotencyKey)
 	}
-	gd := guard{token: tokenOf(req)}
+	gd := guard{token: tokenOf(req), canRead: canRead}
 	if in.IdempotencyKey != "" && g.cfg.Keys != nil {
 		return g.executeOnce(ctx, a, d, call, in.IdempotencyKey, gd)
 	}
@@ -790,7 +790,8 @@ func (g *Gateway) execute(ctx context.Context, a agent.Agent, d pdp.Decision, ca
 // dispatched is what execute answers, and whether the call went to Home Assistant, or may
 // have: sent once CallService succeeded, lost its answer (outcome_unknown) or was refused
 // by Home Assistant (ha_error); not sent if it failed before it went out (ha_unavailable,
-// callFailure), as the ha client's contract says.
+// callFailure) or the ha client refused it itself (sentBy), as the ha client's contract
+// says.
 type dispatched struct {
 	res  *sdk.CallToolResult
 	out  actionOut
@@ -852,7 +853,7 @@ func (g *Gateway) dispatch(ctx context.Context, a agent.Agent, d pdp.Decision, c
 // that was not sent never does.
 func (g *Gateway) callFailed(ctx context.Context, a agent.Agent, d pdp.Decision, call ha.ServiceCall, appr approvalRef, err error, start time.Time) dispatched {
 	code := callFailure(err)
-	sent := sentBy(code)
+	sent := sentBy(err, code)
 	g.cfg.Logger.Warn("service call failed", "entity_id", call.EntityID, "service", call.Service, "result", code, "error", err)
 	took := max(g.cfg.Now().Sub(start).Milliseconds(), 0)
 	g.recordOrKeep(ctx, a, d, appr, audit.Result{Status: audit.StatusFailed, Error: code, DurationMs: took}, sent)
@@ -862,10 +863,11 @@ func (g *Gateway) callFailed(ctx context.Context, a agent.Agent, d pdp.Decision,
 	return dispatched{err: errors.New(codeFailed), sent: sent}
 }
 
-// sentBy tells from the result error of a failed call (callFailure) whether it went to
-// Home Assistant, or may have: all but ha_unavailable, which was not sent.
-func sentBy(code string) bool {
-	return code != errHAUnavailable
+// sentBy tells from a failed call's error and its result error (callFailure) whether it
+// went to Home Assistant, or may have: all but ha_unavailable and a call the ha client
+// refused itself (ha.ErrCommandNotAllowed, its allowlist), which never left the process.
+func sentBy(err error, code string) bool {
+	return code != errHAUnavailable && !errors.Is(err, ha.ErrCommandNotAllowed)
 }
 
 // guard is what execute checks again right before the call (recheck): the token of the
@@ -916,21 +918,29 @@ func (g *Gateway) callService(ctx context.Context, call ha.ServiceCall, expires 
 // result of checking the parameters, refuses the request before the decision. An agent
 // that may not read the entity gets not_found for every refusal, as for a missing entity.
 func (g *Gateway) enforce(ctx context.Context, a agent.Agent, t target, action string, parameters map[string]evaluator.Value, paramErr error) (pdp.Decision, error) {
+	d, _, err := g.enforceAction(ctx, a, t, action, parameters, paramErr)
+	return d, err
+}
+
+// enforceAction is enforce, also telling for an allowed action, or one to ask a human for
+// (errAsk), whether the agent may read the entity (readable), from the same snapshot:
+// a refusal after the decision answers such an agent generically (agentCode).
+func (g *Gateway) enforceAction(ctx context.Context, a agent.Agent, t target, action string, parameters map[string]evaluator.Value, paramErr error) (pdp.Decision, bool, error) {
 	entityID := t.entityID
 	if g.stopped(ctx) {
 		d := pdp.Decision{Time: g.cfg.Now(), Resource: evaluator.Resource{EntityID: entityID}, Action: action}
 		_ = g.record(ctx, a, d, false, audit.Result{Status: audit.StatusDenied, DeniedBy: audit.DeniedByEmergencyStop})
-		return pdp.Decision{}, errors.New(codeDenied + ": emergency_stop")
+		return pdp.Decision{}, false, errors.New(codeDenied + ": emergency_stop")
 	}
 	if code := g.unavailable(); code != "" {
 		d := pdp.Decision{Time: g.cfg.Now(), Resource: evaluator.Resource{EntityID: entityID}, Action: action}
 		_ = g.record(ctx, a, d, false, audit.Result{Status: audit.StatusFailed, Error: code})
-		return pdp.Decision{}, errors.New(codeUnavailable)
+		return pdp.Decision{}, false, errors.New(codeUnavailable)
 	}
 	if g.clockWrong(ctx) {
 		d := pdp.Decision{Time: g.cfg.Now(), Resource: evaluator.Resource{EntityID: entityID}, Action: action}
 		_ = g.record(ctx, a, d, false, audit.Result{Status: audit.StatusFailed, Error: errClockBehind})
-		return pdp.Decision{}, errors.New(codeUnavailable)
+		return pdp.Decision{}, false, errors.New(codeUnavailable)
 	}
 	snap, err := g.cfg.PDP.Snapshot(ctx, a.ClientID)
 	if err != nil {
@@ -939,24 +949,25 @@ func (g *Gateway) enforce(ctx context.Context, a agent.Agent, t target, action s
 	d := t.decide(snap, action, parameters)
 	if d.TimeZone == "" && err == nil {
 		_ = g.record(ctx, a, d, false, audit.Result{Status: audit.StatusFailed, Error: "timezone_unknown"})
-		return pdp.Decision{}, errors.New(codeUnavailable)
+		return pdp.Decision{}, false, errors.New(codeUnavailable)
 	}
 	if !g.cfg.Limiter.Allow(snap.RateKey(), limitOf(snap)) {
 		g.recordRateLimited(ctx, a, d)
-		return pdp.Decision{}, errors.New(codeRateLimited)
+		return pdp.Decision{}, false, errors.New(codeRateLimited)
 	}
 	// The same answer for every entity and every parameter, so it says nothing about them
 	// (#123).
 	if d.Result.Reason == evaluator.ReasonRevoked {
 		_ = g.record(ctx, a, d, true, audit.Result{Status: audit.StatusDenied, DeniedBy: audit.DeniedByMandate})
-		return pdp.Decision{}, errors.New(codeDenied + ": revoked: a human has to store a new mandate")
+		return pdp.Decision{}, false, errors.New(codeDenied + ": revoked: a human has to store a new mandate")
 	}
 	if paramErr != nil {
-		return pdp.Decision{}, g.refuseParameters(ctx, a, snap, t, d, paramErr)
+		return pdp.Decision{}, false, g.refuseParameters(ctx, a, snap, t, d, paramErr)
 	}
 	decision := effective(d.Result)
 	if decision == evaluator.Allow {
-		return d, nil // executed as an allow, also when audit mode does not enforce a deny
+		// Executed as an allow, also when audit mode does not enforce a deny.
+		return d, readable(snap, t), nil
 	}
 	known := decision != evaluator.Deny
 	if action != "read" {
@@ -964,25 +975,25 @@ func (g *Gateway) enforce(ctx context.Context, a agent.Agent, t target, action s
 	}
 	if decision == evaluator.Ask { // also a deny that requires a confirmation
 		if known && g.cfg.Approvals != nil {
-			return d, errAsk // the caller asks a human after checking the parameters
+			return d, true, errAsk // the caller asks a human after checking the parameters
 		}
 		_ = g.record(ctx, a, d, true, audit.Result{Status: audit.StatusDenied, DeniedBy: audit.DeniedByApproval})
 		if !known {
-			return pdp.Decision{}, errors.New(codeNotFound)
+			return pdp.Decision{}, false, errors.New(codeNotFound)
 		}
-		return pdp.Decision{}, errors.New(codeApprovalRequired + ": this needs a confirmation, and nobody can be asked")
+		return pdp.Decision{}, false, errors.New(codeApprovalRequired + ": this needs a confirmation, and nobody can be asked")
 	}
 	_ = g.record(ctx, a, d, true, audit.Result{Status: audit.StatusDenied, DeniedBy: audit.DeniedByMandate})
 	if !known {
-		return pdp.Decision{}, errors.New(codeNotFound) // same answer as for an entity that does not exist
+		return pdp.Decision{}, false, errors.New(codeNotFound) // same answer as for an entity that does not exist
 	}
 	// A value outside the agent's limits: it learns them, in its own units.
 	if d.Result.Reason == evaluator.ReasonNoMatch && parameters != nil && d.Former == "" {
 		if text := limitsText(agentLimits(snap.Limits(entityID, action), d.Resource.Category, action, g.temperatureUnit())); text != "" {
-			return pdp.Decision{}, errors.New(codeDenied + ": no_match: allowed only with " + text)
+			return pdp.Decision{}, false, errors.New(codeDenied + ": no_match: allowed only with " + text)
 		}
 	}
-	return pdp.Decision{}, errors.New(codeDenied + ": " + string(d.Result.Reason))
+	return pdp.Decision{}, false, errors.New(codeDenied + ": " + string(d.Result.Reason))
 }
 
 // refuseParameters logs and answers a request whose parameters were refused before the

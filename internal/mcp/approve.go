@@ -60,7 +60,7 @@ func (g *Gateway) askHuman(ctx context.Context, a agent.Agent, token string, d p
 		var err error
 		if unlockKey, err = g.lockKey(ctx, a.ClientID, key); err != nil {
 			// The agent gave up while another call with its key was under way.
-			_ = g.record(ctx, a, d, true, abandoned(err))
+			_ = g.record(ctx, a, d, true, abandoned())
 			return nil, actionOut{}, errors.New(codeFailed)
 		}
 	}

@@ -174,7 +174,7 @@ func TestACallGivenUpWhileWaitingForItsKey(t *testing.T) {
 	if err := within(t, "the call given up", done); err == nil || err.Error() != codeFailed {
 		t.Errorf("executeOnce = %v", err)
 	}
-	if e := h.lastEntry(); path(e, "result", "status") != "failed" || path(e, "result", "error") != "ha_unavailable" ||
+	if e := h.lastEntry(); path(e, "result", "status") != "failed" || path(e, "result", "error") != "abandoned" ||
 		path(e, "result", "denied_by") != nil {
 		t.Errorf("audit entry = %s", mustJSON(e))
 	}
@@ -282,8 +282,7 @@ func TestABusyConfirmationFromTheJournal(t *testing.T) {
 
 // An agent that may not read the device learns nothing of it from a busy device: a
 // confirmation that gets no turn is the generic not_executed, also from the journal; the
-// audit entry keeps device_busy. A direct command keeps device_busy (TestTheWaitForATurnIsBounded):
-// the mandate allowed its agent the action itself.
+// audit entry keeps device_busy. A direct command answers alike (TestNoDeviceOracleFromABusyDeviceDirect).
 func TestNoDeviceOracleFromABusyDevice(t *testing.T) {
 	h, f := heldHarness(t, func(d map[string]any) {
 		kitchenLightAsk(d)
@@ -320,6 +319,34 @@ func TestNoDeviceOracleFromABusyDevice(t *testing.T) {
 	}
 	release()
 	within(t, "the slow command", off)
+}
+
+// A direct command of an agent that may act on the device but not read it learns nothing
+// of the device from a busy turn either: the generic not_executed; the audit entry keeps
+// device_busy.
+func TestNoDeviceOracleFromABusyDeviceDirect(t *testing.T) {
+	h := newHarness(t, func(d map[string]any) {
+		d["rules"] = []any{map[string]any{"id": "r-kitchen", "resource": map[string]any{"entity_id": "light.kitchen"},
+			"actions": []any{"turn_on"}, "decision": "allow"}}
+	})
+	started, release := h.hang()
+	defer release()
+	first := h.turnOn("light.kitchen")
+	within(t, "first call to Home Assistant", started)
+	second := h.turnOn("light.kitchen")
+	waitFor(t, func() bool { return h.intentCount() == 2 })
+	if _, errText := h.call(h.session(), "perform_action", map[string]any{"entity_id": "light.kitchen", "action": "turn_on"}); errText != codeFailed+": "+errNotExecuted {
+		t.Errorf("third call = %q, want %q", errText, codeFailed+": "+errNotExecuted)
+	}
+	if e := h.lastEntry(); path(e, "result", "status") != "failed" || path(e, "result", "error") != errDeviceBusy {
+		t.Errorf("audit entry = %s", mustJSON(e))
+	}
+	release()
+	for _, c := range []<-chan string{first, second} {
+		if errText := within(t, "call", c); errText != "" {
+			t.Errorf("call = %q", errText)
+		}
+	}
 }
 
 // One agent waits for one device's turn with one command at a time: a second command while
@@ -642,7 +669,7 @@ func TestAKeyReadAfterTheAgentGaveUpIsNoStoreFault(t *testing.T) {
 	if err == nil || err.Error() != codeFailed {
 		t.Errorf("executeOnce = %v", err)
 	}
-	if e := h.lastEntry(); path(e, "result", "status") != "failed" || path(e, "result", "error") != "ha_unavailable" {
+	if e := h.lastEntry(); path(e, "result", "status") != "failed" || path(e, "result", "error") != "abandoned" {
 		t.Errorf("audit entry = %s", mustJSON(e))
 	}
 	if n := len(h.ha.recorded()); n != 0 {
@@ -711,6 +738,46 @@ func TestAConfirmationWaitingForItsTurnSeesTheDeviceChange(t *testing.T) {
 	}
 }
 
+// A confirmation whose device became critical while the human decided is refused right
+// after the confirmation (afterApproval), before it is marked executing and takes the
+// device's turn: a command holding the turn does not delay the refusal. The check right
+// before the call (recheck) would refuse it too, but only once the turn is free.
+func TestAStaleConfirmationIsRefusedBeforeTheDevicesTurn(t *testing.T) {
+	h, f := heldHarness(t, kitchenLightAsk)
+	started, release := h.hang()
+	defer release()
+	off := make(chan string, 1)
+	s := h.session()
+	go func() {
+		_, errText := h.call(s, "perform_action", map[string]any{"entity_id": "light.kitchen", "action": "turn_off"})
+		off <- errText
+	}()
+	within(t, "the slow command", started)
+	out, errText := h.call(h.session(), "perform_action", map[string]any{"entity_id": "light.kitchen", "action": "turn_on"})
+	if errText != "" || out["status"] != statusPending {
+		t.Fatalf("perform_action = %v, %q", out, errText)
+	}
+	h.changeDevice("light.kitchen", func(d *catalog.Device) { d.Critical = true }) // while the human decides
+	f.end(f.heldIDs()[0], approvedNow(h))
+	got, errText := settledStatus(t, h, out["approval_id"])
+	if answer := statusText(got, errText); answer != "denied: "+errApprovalStale {
+		t.Errorf("approval_status = %q, want %q", answer, "denied: "+errApprovalStale)
+	}
+	select {
+	case errText := <-off:
+		t.Fatalf("the slow command ended before the refusal (%q): the test proves nothing", errText)
+	default:
+	}
+	if h.intentCount() != 1 {
+		t.Errorf("%d intents, want the slow command's only", h.intentCount())
+	}
+	release()
+	within(t, "the slow command", off)
+	if calls := h.ha.recorded(); len(calls) != 1 || calls[0].Service != "turn_off" {
+		t.Errorf("Home Assistant calls = %+v, want the slow turn_off only", calls)
+	}
+}
+
 // lastEntryOf is the last entry of the audit log for action; nil if there is none.
 func (h *harness) lastEntryOf(action string) map[string]any {
 	h.t.Helper()
@@ -756,6 +823,89 @@ func TestADirectCommandWaitingForItsTurnSeesTheCategoryChange(t *testing.T) {
 	if calls := h.ha.recorded(); len(calls) != 1 || calls[0].Service != "stop_cover" {
 		t.Errorf("Home Assistant calls = %+v, want the slow stop only", calls)
 	}
+}
+
+// A direct set_temperature waiting for its turn while the household's unit changes is not
+// sent: its number was decided in the old unit (21 °C is no 21 °F). Nothing is sent, the
+// agent hears unavailable, the entry is failed/temperature_unit_changed.
+func TestADirectCommandWaitingForItsTurnSeesTheUnitChange(t *testing.T) {
+	h := newHarness(t, func(d map[string]any) {
+		d["rules"] = []any{map[string]any{"id": "r-heating", "resource": map[string]any{"category": "climate"},
+			"actions": []any{"set_temperature"}, "decision": "allow"}}
+	})
+	started, release := h.hang()
+	defer release()
+	setTemperature := func(degrees float64) <-chan string {
+		s, done := h.session(), make(chan string, 1)
+		go func() {
+			_, errText := h.call(s, "perform_action", map[string]any{"entity_id": "climate.living_room", "action": "set_temperature",
+				"params": map[string]any{"temperature": degrees}})
+			done <- errText
+		}()
+		return done
+	}
+	first := setTemperature(20)
+	within(t, "the slow command", started)
+	second := setTemperature(21)
+	waitFor(t, func() bool { return h.intentCount() == 2 })
+	h.setUnit("°F")
+	release()
+	if errText := within(t, "the slow command", first); errText != "" {
+		t.Errorf("slow command = %q", errText)
+	}
+	if errText := within(t, "the second command", second); errText != codeUnavailable {
+		t.Errorf("second command = %q, want %q", errText, codeUnavailable)
+	}
+	if calls := h.ha.recorded(); len(calls) != 1 || calls[0].Data["temperature"] != 20.0 {
+		t.Errorf("Home Assistant calls = %+v, want the slow one at 20 only", calls)
+	}
+	// The slow command gives the turn back before it records its result: its entry may come last.
+	if e := h.lastRefusal(); path(e, "result", "status") != "failed" || path(e, "result", "error") != errTemperatureUnitChanged ||
+		path(e, "request", "parameters", "temperature") != 2100.0 {
+		t.Errorf("audit entry = %s", mustJSON(e))
+	}
+	if h.intentCount() != 0 {
+		t.Errorf("%d intents left", h.intentCount())
+	}
+}
+
+// A direct command whose device is removed (or renamed) while it waits for its turn is
+// failed/not_found, as a confirmed one is: the device is gone, the mandate did not change.
+func TestADirectCommandWaitingForItsTurnSeesTheDeviceGone(t *testing.T) {
+	h := newHarness(t, nil)
+	started, release := h.hang()
+	defer release()
+	first := h.turnOn("light.kitchen")
+	within(t, "the slow command", started)
+	second := h.turnOn("light.kitchen")
+	waitFor(t, func() bool { return h.intentCount() == 2 })
+	h.removeDevice("light.kitchen")
+	release()
+	if errText := within(t, "the slow command", first); errText != "" {
+		t.Errorf("slow command = %q", errText)
+	}
+	if errText := within(t, "the second command", second); errText != codeFailed+": "+codeNotFound {
+		t.Errorf("second command = %q, want %q", errText, codeFailed+": "+codeNotFound)
+	}
+	if n := len(h.ha.recorded()); n != 1 {
+		t.Errorf("%d calls, want the slow one only", n)
+	}
+	if e := h.lastRefusal(); path(e, "result", "status") != "failed" || path(e, "result", "error") != codeNotFound ||
+		path(e, "result", "denied_by") != nil {
+		t.Errorf("audit entry = %s", mustJSON(e))
+	}
+}
+
+// lastRefusal is the last entry of the audit log that is no execution; nil if there is none.
+func (h *harness) lastRefusal() map[string]any {
+	h.t.Helper()
+	entries := h.entries()
+	for i := len(entries) - 1; i >= 0; i-- {
+		if path(entries[i], "result", "status") != "executed" {
+			return entries[i]
+		}
+	}
+	return nil
 }
 
 // An agent that may not read the device learns nothing of it from a stale confirmation:
@@ -826,7 +976,7 @@ func TestARequestGivenUpWhileWaitingForItsKey(t *testing.T) {
 	if err := within(t, "the request given up", done); err == nil || err.Error() != codeFailed {
 		t.Errorf("askHuman = %v", err)
 	}
-	if e := h.lastEntry(); path(e, "result", "status") != "failed" || path(e, "result", "error") != "ha_unavailable" {
+	if e := h.lastEntry(); path(e, "result", "status") != "failed" || path(e, "result", "error") != "abandoned" {
 		t.Errorf("audit entry = %s", mustJSON(e))
 	}
 	if n := len(f.requests()); n != 0 {

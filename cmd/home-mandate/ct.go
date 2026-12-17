@@ -78,7 +78,7 @@ func (g *gateway) newCTWatch(ctx context.Context, client *ha.Client, uiAPI *atom
 			}
 		},
 		Logger: logger})
-	if _, err := client.SubscribeEvents(ctx, ha.EventMobileAppNotificationAction, w.HandleEvent); err != nil {
+	if _, err := client.SubscribeEvents(ctx, ha.EventMobileAppNotificationAction, ha.Optional, w.HandleEvent); err != nil {
 		return ctSetting{}, fmt.Errorf("subscribe %s for certificate monitoring: %w", ha.EventMobileAppNotificationAction, err)
 	}
 	logger.Info("certificate monitoring on", "name", name, "own_key", key != nil)

@@ -535,3 +535,52 @@ func TestReconnectedDuringARefreshKeepsTheCatalogNotReadyAndAsksForARefresh(t *t
 		t.Error("no refresh requested")
 	}
 }
+
+// From a lost connection until the next one's subscriptions are confirmed, no refresh
+// makes the catalog ready: a retry or the periodic refresh that starts in between reads
+// Home Assistant while events are still missing. After Reconnected the next refresh does.
+func TestNoRefreshBetweenDisconnectedAndReconnectedMakesTheCatalogReady(t *testing.T) {
+	c := New(house(), nil)
+	if err := c.Refresh(context.Background()); err != nil || !c.Ready() {
+		t.Fatalf("first refresh: ready %v, %v", c.Ready(), err)
+	}
+	c.Disconnected()
+	if c.Ready() {
+		t.Error("ready after Disconnected")
+	}
+	if err := c.Refresh(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if c.Ready() {
+		t.Error("a refresh between Disconnected and Reconnected made the catalog ready")
+	}
+	c.Reconnected()
+	if c.Ready() {
+		t.Error("ready after Reconnected before a refresh")
+	}
+	select {
+	case <-c.refresh:
+	default:
+		t.Error("Reconnected requested no refresh")
+	}
+	if err := c.Refresh(context.Background()); err != nil || !c.Ready() {
+		t.Errorf("refresh after Reconnected: ready %v, %v", c.Ready(), err)
+	}
+}
+
+// A connection lost and made again without a refresh in between leaves the catalog not
+// ready: events may be missing from the snapshot read before the loss.
+func TestAReconnectRightAfterADisconnectNeedsARefresh(t *testing.T) {
+	c := New(house(), nil)
+	if err := c.Refresh(context.Background()); err != nil || !c.Ready() {
+		t.Fatalf("first refresh: ready %v, %v", c.Ready(), err)
+	}
+	c.Disconnected()
+	c.Reconnected()
+	if c.Ready() {
+		t.Error("ready on the snapshot read before the connection was lost")
+	}
+	if err := c.Refresh(context.Background()); err != nil || !c.Ready() {
+		t.Errorf("refresh after Reconnected: ready %v, %v", c.Ready(), err)
+	}
+}

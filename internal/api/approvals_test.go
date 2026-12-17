@@ -272,6 +272,7 @@ func TestHistoryShowsOnlyKnownCausesAndErrors(t *testing.T) {
 		{`{"request":{"time":"2026-10-03T09:58:30Z"},"approval":{"outcome":"approved"},"result":{"status":"failed","error":"device_busy"}}`, "", "device_busy"},
 		{`{"request":{"time":"2026-10-03T09:58:30Z"},"approval":{"outcome":"approved"},"result":{"status":"failed","error":"token_unchecked"}}`, "", "token_unchecked"},
 		{`{"request":{"time":"2026-10-03T09:58:30Z"},"approval":{"outcome":"approved"},"result":{"status":"failed","error":"not_found"}}`, "", "not_found"},
+		{`{"request":{"time":"2026-10-03T09:58:30Z"},"approval":{"outcome":"approved"},"result":{"status":"failed","error":"abandoned"}}`, "", "abandoned"},
 	} {
 		got, err := h.srv.historyEntry(ctx, 1, testStart, json.RawMessage(tc.entry))
 		if err != nil || got.Cause != tc.cause || got.Error != tc.err {
