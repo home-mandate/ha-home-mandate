@@ -4,6 +4,7 @@ package mcp
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -297,8 +298,9 @@ func callDigest(category, action string, call ha.ServiceCall) string {
 }
 
 // afterApproval checks again what may have changed while the human decided: the
-// emergency stop, the agent's token (revoked, e.g. after refresh token reuse), the
-// mandate (a revoked agent's mandate denies) and the availability.
+// emergency stop, the agent's token (revoked, e.g. after refresh token reuse), the device
+// (removed or renamed), the mandate (a revoked agent's mandate denies), whether the request
+// still describes the device (stale) and the availability.
 //
 // A confirmation is valid until expires, its timeout after it was given (SPEC-v0 section
 // 11.1 item 5): it is checked right before the call, and the call to Home Assistant ends
@@ -317,6 +319,17 @@ func (g *Gateway) afterApproval(ctx context.Context, a agent.Agent, token string
 		_ = g.recordApproval(ctx, a, d, audit.Result{Status: audit.StatusDenied, DeniedBy: audit.DeniedByAuthentication}, appr)
 		return nil, actionOut{}, errors.New(codeDenied + ": unauthorized")
 	}
+	// A device removed or renamed meanwhile is gone, not a changed mandate; while the
+	// directory is not current it may only seem gone.
+	dev, exists := g.cfg.Catalog.Lookup(d.Resource.EntityID)
+	if !exists {
+		code := cmp.Or(g.unavailable(), codeNotFound)
+		_ = g.recordApproval(ctx, a, d, audit.Result{Status: audit.StatusFailed, Error: code}, appr)
+		if code != codeNotFound {
+			return nil, actionOut{}, errors.New(codeUnavailable)
+		}
+		return nil, actionOut{}, errors.New(codeFailed + ": " + codeNotFound)
+	}
 	snap, err := g.cfg.PDP.Snapshot(ctx, a.ClientID)
 	if err != nil {
 		g.cfg.Logger.Error("loading the mandate after an approval failed", "error", err)
@@ -326,6 +339,10 @@ func (g *Gateway) afterApproval(ctx context.Context, a agent.Agent, token string
 	if now := snap.Decide(d.Resource.EntityID, d.Action, d.Parameters); !executableAfterConfirmation(d.Result, now.Result) {
 		_ = g.recordApproval(ctx, a, d, audit.Result{Status: audit.StatusDenied, DeniedBy: audit.DeniedByMandate}, appr)
 		return nil, actionOut{}, errors.New(codeDenied + ": mandate_changed")
+	}
+	if stale(d, dev) {
+		_ = g.recordApproval(ctx, a, d, audit.Result{Status: audit.StatusDenied, DeniedBy: audit.DeniedByApproval, Error: errApprovalStale}, appr)
+		return nil, actionOut{}, errors.New(codeDenied + ": " + errApprovalStale)
 	}
 	if code := g.unavailable(); code != "" {
 		_ = g.recordApproval(ctx, a, d, audit.Result{Status: audit.StatusFailed, Error: code}, appr)
@@ -347,7 +364,7 @@ func (g *Gateway) afterApproval(ctx context.Context, a agent.Agent, token string
 	}
 	// The state that was shown (SPEC-v0 section 11.1 item 10, state.go); Home Assistant
 	// is connected and the directory current here (checked above).
-	dev, exists := g.cfg.Catalog.Lookup(d.Resource.EntityID)
+	dev, exists = g.cfg.Catalog.Lookup(d.Resource.EntityID)
 	if code := stateCheck(d.Resource.Category, d.Action, call, state, dev, exists); code != "" {
 		_ = g.recordApproval(ctx, a, d, audit.Result{Status: audit.StatusFailed, Error: code}, appr)
 		return nil, actionOut{}, errors.New(codeFailed + ": " + agentCode(code, canRead))
@@ -356,6 +373,25 @@ func (g *Gateway) afterApproval(ctx context.Context, a agent.Agent, token string
 		return g.readConfirmed(ctx, a, d, appr)
 	}
 	return g.execute(ctx, a, d, call, appr, expires)
+}
+
+// errApprovalStale is the error of a confirmation of a request that no longer describes
+// the device: it went out as non-critical and the device is critical now, or the device's
+// category changed (a cover that became a gate). What the approvers confirmed, and who was
+// asked, is not what would be executed; asked again, the request goes out as the device is
+// now.
+const errApprovalStale = "approval_stale"
+
+// stale tells whether the confirmed request d no longer describes the device dev as it is
+// now: its category changed, or the request was not critical and would be now. A device
+// that became less critical (mark removed) is not stale: more was asked than needed.
+func stale(d pdp.Decision, dev catalog.Device) bool {
+	if dev.Category != d.Resource.Category {
+		return true
+	}
+	now := d
+	now.Resource.Critical = dev.Critical
+	return !criticalRequest(d) && criticalRequest(now)
 }
 
 // executableAfterConfirmation tells whether a confirmed request may be executed after the
