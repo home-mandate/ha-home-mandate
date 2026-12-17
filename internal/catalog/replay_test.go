@@ -24,7 +24,7 @@ func freshSyncDiff(c *Catalog, src Source) (string, error) {
 	c.mu.RLock()
 	marks, aliases := c.marks, c.aliases
 	c.mu.RUnlock()
-	fresh := New(src, nil)
+	fresh := connected(src)
 	fresh.marks, fresh.aliases = marks, aliases
 	if err := fresh.Refresh(context.Background()); err != nil {
 		return "", err
@@ -153,7 +153,7 @@ const (
 // history of events instead of on the household as it is.
 func TestReplayedEventsMatchAFreshSync(t *testing.T) {
 	src := registeredHouse()
-	c := New(src, nil)
+	c := connected(src)
 	aliases := &fakeAliases{}
 	c.SetAliases(aliases)
 	c.SetMarks(holdingMarks{"lock.front_door": true})
@@ -348,7 +348,7 @@ func TestReplayedEventsMatchAFreshSync(t *testing.T) {
 // refresh: afterwards the catalog is what a fresh sync gives.
 func TestEventsDuringARegistryRefreshMatchAFreshSync(t *testing.T) {
 	src := blockingSource{fakeSource: registeredHouse(), entered: make(chan struct{}), release: make(chan struct{})}
-	c := New(src, nil)
+	c := connected(src)
 	refreshDuring := func(during func()) error {
 		done := make(chan error, 1)
 		go func() { done <- c.Refresh(context.Background()) }()
@@ -486,7 +486,7 @@ func TestAStateEventWithNullNewStateRemovesTheEntity(t *testing.T) {
 // like a registry change: that refresh no longer makes the catalog ready, the next one does.
 func TestAnInvalidateDuringARefreshKeepsTheCatalogNotReady(t *testing.T) {
 	src := blockingSource{fakeSource: house(), entered: make(chan struct{}), release: make(chan struct{})}
-	c := New(src, nil)
+	c := connected(src)
 	done := make(chan error, 1)
 	go func() { done <- c.Refresh(context.Background()) }()
 	<-src.entered // the states are fetched with the kitchen light off
@@ -517,7 +517,7 @@ func TestAnInvalidateDuringARefreshKeepsTheCatalogNotReady(t *testing.T) {
 // catalog ready, and a new refresh is requested.
 func TestReconnectedDuringARefreshKeepsTheCatalogNotReadyAndAsksForARefresh(t *testing.T) {
 	src := blockingSource{fakeSource: house(), entered: make(chan struct{}), release: make(chan struct{})}
-	c := New(src, nil)
+	c := connected(src)
 	done := make(chan error, 1)
 	go func() { done <- c.Refresh(context.Background()) }()
 	<-src.entered
@@ -540,7 +540,7 @@ func TestReconnectedDuringARefreshKeepsTheCatalogNotReadyAndAsksForARefresh(t *t
 // makes the catalog ready: a retry or the periodic refresh that starts in between reads
 // Home Assistant while events are still missing. After Reconnected the next refresh does.
 func TestNoRefreshBetweenDisconnectedAndReconnectedMakesTheCatalogReady(t *testing.T) {
-	c := New(house(), nil)
+	c := connected(house())
 	if err := c.Refresh(context.Background()); err != nil || !c.Ready() {
 		t.Fatalf("first refresh: ready %v, %v", c.Ready(), err)
 	}
@@ -568,10 +568,30 @@ func TestNoRefreshBetweenDisconnectedAndReconnectedMakesTheCatalogReady(t *testi
 	}
 }
 
+// A new catalog has no connection yet whose subscriptions are confirmed: a refresh before
+// the first Reconnected (one triggered by an early registry event, say) does not make it
+// ready, the first refresh after it does.
+func TestANewCatalogIsNotReadyBeforeItsFirstConnection(t *testing.T) {
+	c := New(house(), nil)
+	if err := c.Refresh(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if c.Ready() {
+		t.Error("ready before the first connection's subscriptions were confirmed")
+	}
+	c.Reconnected()
+	if c.Ready() {
+		t.Error("ready after Reconnected before a refresh")
+	}
+	if err := c.Refresh(context.Background()); err != nil || !c.Ready() {
+		t.Errorf("refresh after Reconnected: ready %v, %v", c.Ready(), err)
+	}
+}
+
 // A connection lost and made again without a refresh in between leaves the catalog not
 // ready: events may be missing from the snapshot read before the loss.
 func TestAReconnectRightAfterADisconnectNeedsARefresh(t *testing.T) {
-	c := New(house(), nil)
+	c := connected(house())
 	if err := c.Refresh(context.Background()); err != nil || !c.Ready() {
 		t.Fatalf("first refresh: ready %v, %v", c.Ready(), err)
 	}

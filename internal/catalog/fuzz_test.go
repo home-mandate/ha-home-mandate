@@ -124,7 +124,7 @@ func newFuzzHouse(t *testing.T, in []byte) *fuzzHouse {
 		floors: []ha.Floor{{FloorID: fuzzFloors[1], Name: "Ground"}, {FloorID: fuzzFloors[2], Name: "Long"}},
 	}
 	h := &fuzzHouse{t: t, in: in, src: src, hooked: &hookSource{fakeSource: src}, aliases: &fakeAliases{}}
-	h.c = New(h.hooked, nil)
+	h.c = connected(h.hooked)
 	h.c.SetAliases(h.aliases)
 	h.c.SetMarks(holdingMarks{"lock.a": true})
 	h.refresh()

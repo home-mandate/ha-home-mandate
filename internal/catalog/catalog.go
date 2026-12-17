@@ -164,6 +164,7 @@ type Catalog struct {
 
 	// disconnected is set from a lost connection (Disconnected) until the next one's
 	// subscriptions are confirmed (Reconnected): no refresh makes the catalog ready then.
+	// A new catalog starts so, until its first connection is confirmed.
 	disconnected bool
 }
 
@@ -200,17 +201,21 @@ func (c *Catalog) OnRefresh(fn func(renames []Rename)) {
 	c.onRefresh = fn
 }
 
-// New returns an empty catalog; call Refresh or Run to load it.
+// New returns an empty catalog; call Refresh or Run to load it. It is not ready before
+// the subscriptions of its first connection are confirmed (Reconnected): a refresh that
+// starts earlier, e.g. on a registry event that arrives while other subscriptions are
+// still being made, may miss what follows.
 func New(src Source, log *slog.Logger) *Catalog {
 	if log == nil {
 		log = slog.New(slog.DiscardHandler)
 	}
-	return &Catalog{src: src, log: log, devices: map[string]Device{}, refresh: make(chan struct{}, 1), now: time.Now, resync: resyncEvery}
+	return &Catalog{src: src, log: log, devices: map[string]Device{}, refresh: make(chan struct{}, 1), now: time.Now, resync: resyncEvery,
+		disconnected: true}
 }
 
 // Ready reports whether decisions can be made on the snapshot: it was loaded, covers
 // every registry change and Invalidate so far, is at most MaxAge old, and the connection
-// to Home Assistant is not lost (Disconnected until Reconnected).
+// to Home Assistant is confirmed (Reconnected, and not Disconnected since).
 func (c *Catalog) Ready() bool {
 	c.mu.RLock()
 	defer c.mu.RUnlock()
@@ -323,7 +328,8 @@ func (c *Catalog) Disconnected() {
 	c.changes++
 }
 
-// Reconnected is called once the subscriptions of a new connection are confirmed: a
+// Reconnected is called once the subscriptions of a new connection, also the first, are
+// confirmed: a
 // refresh that started before (a retry, or the periodic one) may lack the changes made
 // until then, so it does not make the catalog ready, and a new refresh is requested. It
 // ends Disconnected together with the invalidation, so that no refresh that started

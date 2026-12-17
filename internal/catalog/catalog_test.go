@@ -118,7 +118,7 @@ func house() *fakeSource {
 
 func loaded(t *testing.T, src *fakeSource) *Catalog {
 	t.Helper()
-	c := New(src, nil)
+	c := connected(src)
 	if err := c.Refresh(context.Background()); err != nil {
 		t.Fatal(err)
 	}
@@ -267,7 +267,7 @@ func TestDisabledAndUnknownEntitiesAreNotFound(t *testing.T) {
 
 func TestNotReadyBeforeTheFirstRefresh(t *testing.T) {
 	src := house()
-	c := New(src, nil)
+	c := connected(src)
 	if c.Ready() {
 		t.Error("ready before refresh")
 	}
@@ -340,7 +340,7 @@ func TestStateChangedUpdatesStateOnly(t *testing.T) {
 
 func TestRegistryUpdatesTriggerARefresh(t *testing.T) {
 	src := house()
-	c := New(src, nil)
+	c := connected(src)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	done := make(chan struct{})
@@ -372,7 +372,7 @@ func TestRegistryUpdatesTriggerARefresh(t *testing.T) {
 func TestRetriesAFailedRefresh(t *testing.T) {
 	src := house()
 	src.err = errors.New("not connected")
-	c := New(src, nil)
+	c := connected(src)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	go c.Run(ctx, 5*time.Millisecond)
@@ -439,7 +439,7 @@ func (b blockingSource) GetStates(ctx context.Context) ([]ha.State, error) {
 
 func TestEventsDuringARefreshAreNotLost(t *testing.T) {
 	src := blockingSource{fakeSource: house(), entered: make(chan struct{}), release: make(chan struct{})}
-	c := New(src, nil)
+	c := connected(src)
 	done := make(chan error, 1)
 	go func() { done <- c.Refresh(context.Background()) }()
 	<-src.entered // the snapshot (kitchen light "off") is fetched; now the light turns on
@@ -495,7 +495,7 @@ func TestInvalidateAndARegistryChangeAddUp(t *testing.T) {
 func TestAreasAndNames(t *testing.T) {
 	src := house()
 	src.areas = []ha.Area{{AreaID: "living_room", Name: "Wohnzimmer"}, {AreaID: "kitchen", Name: "Küche"}, {AreaID: "", Name: "broken"}}
-	c := New(src, nil)
+	c := connected(src)
 	if err := c.Refresh(context.Background()); err != nil {
 		t.Fatal(err)
 	}
@@ -524,7 +524,7 @@ func TestAreasAndNames(t *testing.T) {
 
 func TestRenamesAreReportedAfterTheRefresh(t *testing.T) {
 	src := house()
-	c := New(src, nil)
+	c := connected(src)
 	reports := make(chan []Rename, 4)
 	c.OnRefresh(func(renames []Rename) { reports <- renames })
 	ctx, cancel := context.WithCancel(context.Background())
@@ -564,7 +564,7 @@ func TestMalformedRenamesAreIgnored(t *testing.T) {
 		"oversized new id": {"action": "update", "entity_id": "light." + strings.Repeat("a", 300), "old_entity_id": "light.a"},
 	} {
 		t.Run(name, func(t *testing.T) {
-			c := New(house(), nil)
+			c := connected(house())
 			c.HandleEvent(event(t, "entity_registry_updated", data))
 			c.mu.Lock()
 			defer c.mu.Unlock()
@@ -576,7 +576,7 @@ func TestMalformedRenamesAreIgnored(t *testing.T) {
 }
 
 func TestRenamesAreBounded(t *testing.T) {
-	c := New(house(), nil)
+	c := connected(house())
 	for i := range maxRenames + 10 {
 		c.HandleEvent(event(t, "entity_registry_updated", map[string]any{"action": "update",
 			"entity_id": fmt.Sprintf("light.new_%d", i), "old_entity_id": fmt.Sprintf("light.old_%d", i)}))
@@ -732,7 +732,7 @@ func TestNotReadyWhileARegistryChangeIsPending(t *testing.T) {
 // the next one makes the catalog ready.
 func TestRegistryChangeDuringARefreshNeedsAnother(t *testing.T) {
 	src := blockingSource{fakeSource: house(), entered: make(chan struct{}), release: make(chan struct{})}
-	c := New(src, nil)
+	c := connected(src)
 	done := make(chan error, 1)
 	go func() { done <- c.Refresh(context.Background()) }()
 	<-src.entered
@@ -766,7 +766,7 @@ func TestRenameIsHeldWhileARefreshIsPending(t *testing.T) {
 // was missed.
 func TestNotReadyWhenTheSnapshotIsTooOld(t *testing.T) {
 	now := time.Date(2026, 10, 9, 12, 0, 0, 0, time.UTC)
-	c := New(house(), nil)
+	c := connected(house())
 	c.now = func() time.Time { return now }
 	if err := c.Refresh(context.Background()); err != nil || !c.Ready() {
 		t.Fatalf("not ready: %v", err)
@@ -791,7 +791,7 @@ func TestRunRefreshesPeriodically(t *testing.T) {
 		t.Errorf("a refresh every %v leaves fewer than three attempts within %v", resyncEvery, MaxAge)
 	}
 	src := house()
-	c := New(src, nil)
+	c := connected(src)
 	c.resync = 10 * time.Millisecond
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -810,7 +810,7 @@ func TestRunRefreshesPeriodically(t *testing.T) {
 func TestFailedRefreshesBackOff(t *testing.T) {
 	src := house()
 	src.err = errors.New("not connected")
-	c := New(src, nil)
+	c := connected(src)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	done := make(chan struct{})
@@ -826,4 +826,14 @@ func TestFailedRefreshesBackOff(t *testing.T) {
 	if n := src.refreshes(); n < 2 || n > 20 {
 		t.Errorf("%d attempts in 200 ms", n)
 	}
+}
+
+// connected is New with the subscriptions of its first connection confirmed (Reconnected),
+// as Home-Mandate's onConnect does; the refresh Reconnected requests is taken, so that the
+// test decides when the catalog refreshes.
+func connected(src Source) *Catalog {
+	c := New(src, nil)
+	c.Reconnected()
+	<-c.refresh
+	return c
 }
