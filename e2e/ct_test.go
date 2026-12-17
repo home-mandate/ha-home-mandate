@@ -257,6 +257,7 @@ func TestCTMonitoring(t *testing.T) {
 		t.Errorf("ct.status:\n%s", log)
 	}
 	if out, err := run("exec", g.name, "/home-mandate", "audit", "verify"); err != nil || !strings.Contains(out, "audit log valid") {
-		t.Errorf("audit verify = %q, %v", out, err)
+		// The export taken just before shows which entry the verification refused.
+		t.Errorf("audit verify = %q, %v; exported before:\n%s", out, err, log)
 	}
 }
