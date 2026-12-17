@@ -486,7 +486,7 @@
         }
       },
       {
-        "description": "Performs an action on one device, e.g. turn_on or unlock. Some actions need a human to confirm; give a short reason for them. The call waits a while for the answer; if nobody has answered by then, the result has status \"pending\": the action is NOT executed yet, and approval_status with the approval_id tells the outcome. The error outcome_unknown means the action may have been carried out: check with get_state before repeating it, or repeat it with the same idempotency_key.",
+        "description": "Performs an action on one device, e.g. turn_on or unlock. Some actions need a human to confirm; give a short reason for them. The call waits a while for the answer; if nobody has answered by then, the result has status \"pending\": the action is NOT executed yet, and approval_status with the approval_id tells the outcome. The error outcome_unknown means the action may have been carried out: check with get_state. A repeat with the same idempotency_key is never sent again (it returns the earlier outcome); use a new key if the action is still wanted.",
         "inputSchema": {
           "additionalProperties": false,
           "properties": {

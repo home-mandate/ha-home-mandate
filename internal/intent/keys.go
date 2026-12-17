@@ -13,9 +13,10 @@ import (
 // Idempotency keys of direct actions (SPEC-v0 section 11.1 item 12, table direct_keys):
 // the same key of the same agent within KeyTTL returns the outcome of the first call and
 // sends nothing again. A key is claimed (running) and committed before Home Assistant is
-// called and settled with the outcome when the execution has ended; one still running at
-// start is failed/outcome_unknown (Recover). Approval requests keep their key in the
-// approval journal.
+// called and settled with the outcome when the call was sent, or may have been; a call
+// that sent nothing releases it, so that the same key may be used again. One still
+// running at start is failed/outcome_unknown (Recover). Approval requests keep their key
+// in the approval journal.
 
 // KeyTTL is how long a key names its call, from the first call.
 const KeyTTL = 24 * time.Hour
@@ -40,8 +41,13 @@ type Keyed struct {
 	At time.Time
 }
 
-// ErrKeyTaken means the key already names a call that has not expired.
-var ErrKeyTaken = errors.New("intent: idempotency key taken")
+var (
+	// ErrKeyTaken means the key already names a call that has not expired.
+	ErrKeyTaken = errors.New("intent: idempotency key taken")
+	// ErrKeyNotRunning means Settle found no running key to settle: it was removed with its
+	// agent or as expired meanwhile, or settled already. The outcome was not stored.
+	ErrKeyNotRunning = errors.New("intent: idempotency key not running")
+)
 
 // Key returns the call the key of clientID names at now; not found once it is KeyTTL
 // old.
@@ -82,20 +88,43 @@ func (s *Store) Claim(ctx context.Context, clientID, key, entityID, digest strin
 	if err != nil {
 		return fmt.Errorf("%w: %w", ErrStore, err)
 	}
-	if n, err := res.RowsAffected(); err != nil || n != 1 {
+	n, err := res.RowsAffected()
+	if err != nil {
+		return fmt.Errorf("%w: %w", ErrStore, err)
+	}
+	if n != 1 {
 		return ErrKeyTaken
 	}
 	return nil
 }
 
 // Settle records the outcome of the call key of clientID names: status (not running) and
-// the code after it.
+// the code after it. ErrKeyNotRunning if the key is not running (any more).
 func (s *Store) Settle(ctx context.Context, clientID, key, status, code string, now time.Time) error {
 	if status == KeyRunning {
 		return fmt.Errorf("%w: a call settles with its outcome, not %s", ErrStore, status)
 	}
-	if _, err := s.db.ExecContext(ctx, `UPDATE direct_keys SET status = ?, error = ?, ended_at = ?
-		WHERE client_id = ? AND idempotency_key = ? AND status = ?`, status, code, format(now), clientID, key, KeyRunning); err != nil {
+	res, err := s.db.ExecContext(ctx, `UPDATE direct_keys SET status = ?, error = ?, ended_at = ?
+		WHERE client_id = ? AND idempotency_key = ? AND status = ?`, status, code, format(now), clientID, key, KeyRunning)
+	if err != nil {
+		return fmt.Errorf("%w: %w", ErrStore, err)
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return fmt.Errorf("%w: %w", ErrStore, err)
+	}
+	if n == 0 {
+		return ErrKeyNotRunning
+	}
+	return nil
+}
+
+// Release frees key of clientID while it is running, for a call that sent nothing to
+// Home Assistant: the key then names nothing, and the next call with it is a new one. A
+// settled key is kept.
+func (s *Store) Release(ctx context.Context, clientID, key string) error {
+	if _, err := s.db.ExecContext(ctx, `DELETE FROM direct_keys WHERE client_id = ? AND idempotency_key = ? AND status = ?`,
+		clientID, key, KeyRunning); err != nil {
 		return fmt.Errorf("%w: %w", ErrStore, err)
 	}
 	return nil

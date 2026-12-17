@@ -12,6 +12,7 @@ import (
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/home-mandate/ha-home-mandate/internal/agent"
+	"github.com/home-mandate/ha-home-mandate/internal/approval"
 	"github.com/home-mandate/ha-home-mandate/internal/audit"
 	"github.com/home-mandate/ha-home-mandate/internal/ha"
 	"github.com/home-mandate/ha-home-mandate/internal/intent"
@@ -25,17 +26,25 @@ import (
 // another call is idempotency_conflict, a key of an approval request for the same call
 // attaches to it or gets its outcome.
 //
-// The key is claimed (running) and committed before the execution and settled with its
-// outcome afterwards; a process that ends in between leaves it running, and the restart
-// sets it to failed/outcome_unknown (intent.Store.Recover). The check, the claim, the
-// execution and the outcome run under the key's lock, so concurrent calls with the same
+// The key is claimed (running) and committed before the execution. It is settled with the
+// outcome if the call went to Home Assistant, or may have (executed, ha_error,
+// outcome_unknown, ...); a call refused before it was sent (emergency stop, changed
+// mandate, busy device, ...) releases it, so that the same key may be used again once the
+// cause is gone. A process that ends in between leaves it running, and the restart sets
+// it to failed/outcome_unknown (intent.Store.Recover). The check, the claim, the execution
+// and the outcome run under the key's lock (lockKey), so concurrent calls with the same
 // key send once.
+
+// errIdempotencyStore is the error of a direct action refused because its idempotency key
+// could not be read or stored.
+const errIdempotencyStore = "idempotency_store"
 
 // Keys ties the idempotency key of a direct action to its call and outcome (intent.Store).
 type Keys interface {
 	Key(ctx context.Context, clientID, key string, now time.Time) (intent.Keyed, bool, error)
 	Claim(ctx context.Context, clientID, key, entityID, digest string, now time.Time) error
 	Settle(ctx context.Context, clientID, key, status, code string, now time.Time) error
+	Release(ctx context.Context, clientID, key string) error
 }
 
 // executeOnce executes the allowed call d once for the idempotency key of agent a.
@@ -47,31 +56,71 @@ func (g *Gateway) executeOnce(ctx context.Context, a agent.Agent, d pdp.Decision
 		_ = g.record(ctx, a, d, true, audit.Result{Status: audit.StatusFailed, Error: errFingerprint})
 		return nil, actionOut{}, errors.New(codeFailed)
 	}
-	lock := g.keyLock(a.ClientID + "\x00" + key)
-	lock.Lock()
+	unlock, err := g.lockKey(ctx, a.ClientID, key)
+	if err != nil {
+		// The agent gave up while another call with its key was under way.
+		_ = g.record(ctx, a, d, true, abandoned(err))
+		return nil, actionOut{}, errors.New(codeFailed)
+	}
 	r, err := g.keyRepeat(ctx, a.ClientID, d.Resource.EntityID, digest, key)
 	if err == nil && r == nil {
 		err = g.cfg.Keys.Claim(ctx, a.ClientID, key, d.Resource.EntityID, digest, g.cfg.Now())
 	}
 	if err != nil {
-		lock.Unlock()
-		g.cfg.Logger.Error("idempotency key unreadable or not stored, action refused", "error", err)
-		_ = g.record(ctx, a, d, true, audit.Result{Status: audit.StatusFailed, Error: errJournal})
-		return nil, actionOut{}, errors.New(codeUnavailable)
+		unlock()
+		return nil, actionOut{}, g.keyFailed(ctx, a, d, err)
 	}
 	if r != nil {
 		// Attaching to an open approval request waits for it: not under the lock.
-		lock.Unlock()
+		unlock()
 		return g.answerRepeat(ctx, a, d, r)
 	}
-	defer lock.Unlock()
-	res, out, err := g.execute(ctx, a, d, call, approvalRef{}, gd)
-	status, code := outcomeOf(err)
-	if serr := g.cfg.Keys.Settle(context.WithoutCancel(ctx), a.ClientID, key, status, code, g.cfg.Now()); serr != nil {
-		// The key stays running: a repeat is answered outcome_unknown, nothing is sent again.
-		g.cfg.Logger.Error("outcome of an idempotency key not stored", "entity_id", d.Resource.EntityID, "error", serr)
+	defer unlock()
+	done := g.dispatch(ctx, a, d, call, approvalRef{}, gd)
+	g.settleKey(ctx, a.ClientID, key, d.Resource.EntityID, done)
+	return done.res, done.out, done.err
+}
+
+// keyFailed records a direct action whose idempotency key could not be read or claimed
+// and returns the agent's answer: a request the agent gave up meanwhile as such
+// (abandoned), a fault of the approval journal (which the key also names) or of the key
+// store as unavailable.
+func (g *Gateway) keyFailed(ctx context.Context, a agent.Agent, d pdp.Decision, err error) error {
+	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		_ = g.record(ctx, a, d, true, abandoned(err))
+		return errors.New(codeFailed)
 	}
-	return res, out, err
+	cause := errIdempotencyStore
+	if errors.Is(err, approval.ErrJournal) {
+		cause = errJournal
+	}
+	g.cfg.Logger.Error("idempotency key unreadable or not stored, action refused", "error", err)
+	_ = g.record(ctx, a, d, true, audit.Result{Status: audit.StatusFailed, Error: cause})
+	return errors.New(codeUnavailable)
+}
+
+// settleKey stores the outcome of the execution done under key: settled if the call went
+// out, released if nothing was sent. A key that cannot be released is settled instead, as
+// what the agent was told; one whose outcome cannot be stored stays running, and a repeat
+// is answered outcome_unknown, nothing is sent again.
+func (g *Gateway) settleKey(ctx context.Context, clientID, key, entityID string, done dispatched) {
+	ctx = context.WithoutCancel(ctx)
+	if !done.sent {
+		err := g.cfg.Keys.Release(ctx, clientID, key)
+		if err == nil {
+			return
+		}
+		g.cfg.Logger.Error("idempotency key of a call that sent nothing not released; it keeps the refusal", "entity_id", entityID, "error", err)
+	}
+	status, code := outcomeOf(done.err)
+	err := g.cfg.Keys.Settle(ctx, clientID, key, status, code, g.cfg.Now())
+	switch {
+	case errors.Is(err, intent.ErrKeyNotRunning):
+		// Removed with its agent, or expired, while the call ran.
+		g.cfg.Logger.Warn("outcome of an idempotency key not stored: the idempotency key no longer running", "entity_id", entityID)
+	case err != nil:
+		g.cfg.Logger.Error("outcome of an idempotency key not stored", "entity_id", entityID, "error", err)
+	}
 }
 
 // outcomeOf is the status and code of a key from what execute answered the agent.

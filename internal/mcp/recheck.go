@@ -5,6 +5,7 @@ package mcp
 import (
 	"context"
 	"errors"
+	"time"
 
 	"github.com/home-mandate/spec/evaluator"
 
@@ -25,17 +26,33 @@ import (
 //
 // Both hold no database write: the checks only read, and the turn is held in memory.
 
-// errMandateUnavailable is the error of a request whose mandate could not be loaded again
-// before it was executed.
-const errMandateUnavailable = "mandate_unavailable"
+const (
+	// errMandateUnavailable is the error of a request whose mandate could not be loaded
+	// again before it was executed.
+	errMandateUnavailable = "mandate_unavailable"
+	// errTokenUnchecked is the error of a request whose token could not be checked again
+	// before it was executed: the store failed, which is no revocation.
+	errTokenUnchecked = "token_unchecked"
+	// errDeviceBusy is the error of a command that got no turn on its device: another
+	// command held it too long, or the agent already had a command waiting for it. Nothing
+	// was sent.
+	errDeviceBusy = "device_busy"
+	// recheckLimit bounds the reads of the checks right before the call (recheck), which
+	// hold the device's turn: a database that hangs refuses the command instead.
+	recheckLimit = 5 * time.Second
+)
+
+// recheckTimeout is recheckLimit, a variable for tests.
+var recheckTimeout = recheckLimit
 
 // recheck checks again what may have changed between the decision and the call; the
 // command may be sent if it returns a nil error. Otherwise the result is what to record,
 // with the codes of the checks after a confirmation (afterApproval), and the error is the
 // agent's answer. A request the agent gave up is checked all the same: only the call ends
-// with it.
+// with it. The reads are bounded by recheckTimeout.
 func (g *Gateway) recheck(ctx context.Context, a agent.Agent, d pdp.Decision, call ha.ServiceCall, gd guard) (audit.Result, error) {
-	ctx = context.WithoutCancel(ctx)
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), recheckTimeout)
+	defer cancel()
 	stop := func() (audit.Result, error) {
 		return audit.Result{Status: audit.StatusDenied, DeniedBy: audit.DeniedByEmergencyStop}, errors.New(codeDenied + ": emergency_stop")
 	}
@@ -45,11 +62,12 @@ func (g *Gateway) recheck(ctx context.Context, a agent.Agent, d pdp.Decision, ca
 	// The token may have expired meanwhile; what counts is that nothing revoked it. The
 	// check refuses during an emergency stop too: a stop pressed just now is named as such.
 	if _, err := g.cfg.Agents.StillAuthorized(ctx, gd.token, g.cfg.Resource); err != nil {
-		if !errors.Is(err, agent.ErrUnauthorized) {
-			g.cfg.Logger.Error("token check right before the call failed", "error", err)
-		}
 		if g.stopped(ctx) {
 			return stop()
+		}
+		if !errors.Is(err, agent.ErrUnauthorized) {
+			g.cfg.Logger.Error("token check right before the call failed", "error", err)
+			return audit.Result{Status: audit.StatusFailed, Error: errTokenUnchecked}, errors.New(codeUnavailable)
 		}
 		return audit.Result{Status: audit.StatusDenied, DeniedBy: audit.DeniedByAuthentication}, errors.New(codeDenied + ": unauthorized")
 	}
@@ -65,8 +83,20 @@ func (g *Gateway) recheck(ctx context.Context, a agent.Agent, d pdp.Decision, ca
 		return audit.Result{Status: audit.StatusFailed, Error: errMandateUnavailable}, errors.New(codeUnavailable)
 	}
 	t := g.lookUp(d.Resource.EntityID)
-	if now := t.decide(snap, d.Action, d.Parameters); !stillExecutable(d.Result, now.Result, gd.confirmed()) {
+	// A confirmed device removed or renamed while the command waited is gone, as after the
+	// confirmation (afterApproval); the directory is current here (checked above).
+	if gd.confirmed() && !t.known {
+		return audit.Result{Status: audit.StatusFailed, Error: codeNotFound}, errors.New(codeFailed + ": " + codeNotFound)
+	}
+	// A direct command is decided again; it goes out only as it was decided, so a device
+	// that changed its category (or became critical) is refused, never sent on a decision
+	// for what it was.
+	if now := t.decide(snap, d.Action, d.Parameters); !stillExecutable(d.Result, now.Result, gd.confirmed()) ||
+		!gd.confirmed() && t.known && stale(d, t.dev) {
 		return audit.Result{Status: audit.StatusDenied, DeniedBy: audit.DeniedByMandate}, errors.New(codeDenied + ": mandate_changed")
+	}
+	if gd.confirmed() && stale(d, t.dev) {
+		return audit.Result{Status: audit.StatusDenied, DeniedBy: audit.DeniedByApproval, Error: errApprovalStale}, staleAnswer(gd.canRead)
 	}
 	if gd.confirmed() && !g.cfg.Now().Before(gd.expires) {
 		return audit.Result{Status: audit.StatusDenied, DeniedBy: audit.DeniedByApproval}, errors.New(codeDenied + ": approval_expired")
@@ -95,47 +125,45 @@ func (gd guard) confirmed() bool {
 	return !gd.expires.IsZero()
 }
 
-// deviceGate gives the turn on one device to one command at a time.
-type deviceGate struct {
-	turn chan struct{} // capacity 1: full while a command holds the turn
-	// users are the commands holding or waiting for the turn; the gate is dropped when
-	// none is left, so the gates are bounded by the requests under way. Guarded by
-	// Gateway.gatesMu.
-	users int
-}
-
 // deviceTurn waits until no other command on entityID is being checked or sent, while
-// ctx lasts and at most CallTimeout, and returns what ends the turn. The turn is per
-// device, whichever agent asks; the emergency stop never waits for it.
-func (g *Gateway) deviceTurn(ctx context.Context, entityID string) (func(), error) {
-	g.gatesMu.Lock()
-	if g.gates == nil {
-		g.gates = map[string]*deviceGate{}
-	}
-	gate := g.gates[entityID]
-	if gate == nil {
-		gate = &deviceGate{turn: make(chan struct{}, 1)}
-		g.gates[entityID] = gate
-	}
-	gate.users++
-	g.gatesMu.Unlock()
-	leave := func() {
-		g.gatesMu.Lock()
-		defer g.gatesMu.Unlock()
-		if gate.users--; gate.users == 0 {
-			delete(g.gates, entityID)
-		}
-	}
+// ctx lasts and at most CallTimeout, and returns what ends the turn (once, however often it
+// is called). The turn is per device, whichever agent asks; the emergency stop never waits
+// for it. An agent waits with one command per device at a time: while one waits, another
+// of the same agent gets errAlreadyWaiting at once, so that no agent keeps a device's turn
+// with a queue of slow commands.
+func (g *Gateway) deviceTurn(ctx context.Context, clientID, entityID string) (func(), error) {
 	wait, cancel := context.WithTimeout(ctx, g.cfg.CallTimeout)
 	defer cancel()
-	select {
-	case gate.turn <- struct{}{}:
-		return func() {
-			<-gate.turn
-			leave()
-		}, nil
-	case <-wait.Done():
-		leave()
-		return nil, wait.Err()
+	return g.gates.lock(wait, entityID, clientID)
+}
+
+// noTurn records a command that got no turn on its device, sent nothing, and returns the
+// agent's answer: for an agent that gave up, as a call it gave up (abandoned); otherwise
+// failed/device_busy, also to the agent, which may try again shortly. The entry is kept
+// if the log cannot take it now (denyOrKeep).
+func (g *Gateway) noTurn(ctx context.Context, a agent.Agent, d pdp.Decision, appr approvalRef, err error) error {
+	g.cfg.Logger.Warn("no turn on the device, action not executed", "entity_id", d.Resource.EntityID, "error", err)
+	if ctx.Err() != nil {
+		g.denyOrKeep(ctx, a, d, appr, abandoned(ctx.Err()))
+		return errors.New(codeFailed)
 	}
+	g.denyOrKeep(ctx, a, d, appr, audit.Result{Status: audit.StatusFailed, Error: errDeviceBusy})
+	return errors.New(codeFailed + ": " + errDeviceBusy)
+}
+
+// abandoned is the result of a request its agent gave up (err, the end of its context)
+// before anything was sent: failed as a call to Home Assistant it gave up (callFailure),
+// never a denial.
+func abandoned(err error) audit.Result {
+	return audit.Result{Status: audit.StatusFailed, Error: callFailure(err)}
+}
+
+// staleAnswer is the agent's answer to a confirmation that no longer describes the device
+// (approval_stale): an agent that may not read the device gets the generic answer of the
+// state checks (agentCode), as it may learn nothing about the device.
+func staleAnswer(canRead bool) error {
+	if !canRead {
+		return errors.New(codeFailed + ": " + errNotExecuted)
+	}
+	return errors.New(codeDenied + ": " + errApprovalStale)
 }

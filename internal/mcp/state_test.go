@@ -3,7 +3,6 @@
 package mcp
 
 import (
-	"fmt"
 	"testing"
 
 	"github.com/home-mandate/ha-home-mandate/internal/approval"
@@ -97,20 +96,17 @@ func TestStateAtExecution(t *testing.T) {
 	}
 }
 
-// The locks of the checks are a fixed set: agent-chosen keys cannot make them grow, and
-// the same key always gets the same lock.
+// The device locks of the checks are a fixed set: agents cannot make them grow, and the
+// same agent and device always get the same lock. Key locks are per exact key and bounded
+// by the requests under way (lockMap).
 func TestStripedLocks(t *testing.T) {
 	g := New(Config{})
-	key1, key2 := g.keyLock("a"), g.keyLock("a")
-	device1, device2 := g.deviceLock("a"), g.deviceLock("a")
-	if key1 != key2 || device1 != device2 {
+	first, again := g.deviceLock("a"), g.deviceLock("a")
+	if first != again {
 		t.Error("the same key, another lock")
 	}
-	for i := range 10000 {
-		g.keyLock(fmt.Sprint("key-", i))
-	}
-	if len(g.keyLocks) != lockStripes || len(g.deviceLocks) != lockStripes {
-		t.Errorf("%d, %d locks", len(g.keyLocks), len(g.deviceLocks))
+	if len(g.deviceLocks) != lockStripes {
+		t.Errorf("%d locks", len(g.deviceLocks))
 	}
 }
 
