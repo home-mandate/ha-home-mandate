@@ -14,7 +14,6 @@ import (
 	"maps"
 	"math"
 	"strings"
-	"sync"
 	"time"
 
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
@@ -56,18 +55,20 @@ func (g *Gateway) askHuman(ctx context.Context, a agent.Agent, token string, d p
 	}
 	// The key first, then the device: the same key for two devices at once is checked and
 	// registered by one call at a time (always in this order, so no deadlock).
-	var keyLock *sync.Mutex
+	unlockKey := func() {}
 	if key != "" {
-		keyLock = g.keyLock(a.ClientID + "\x00" + key)
-		keyLock.Lock()
+		var err error
+		if unlockKey, err = g.lockKey(ctx, a.ClientID, key); err != nil {
+			// The agent gave up while another call with its key was under way.
+			_ = g.record(ctx, a, d, true, abandoned(err))
+			return nil, actionOut{}, errors.New(codeFailed)
+		}
 	}
 	deviceLock := g.deviceLock(deviceKey(a.ClientID, d.Resource.EntityID))
 	deviceLock.Lock()
 	unlock := func() {
 		deviceLock.Unlock()
-		if keyLock != nil {
-			keyLock.Unlock()
-		}
+		unlockKey()
 	}
 	locked := true
 	defer func() {
@@ -342,7 +343,7 @@ func (g *Gateway) afterApproval(ctx context.Context, a agent.Agent, token string
 	}
 	if stale(d, dev) {
 		_ = g.recordApproval(ctx, a, d, audit.Result{Status: audit.StatusDenied, DeniedBy: audit.DeniedByApproval, Error: errApprovalStale}, appr)
-		return nil, actionOut{}, errors.New(codeDenied + ": " + errApprovalStale)
+		return nil, actionOut{}, staleAnswer(canRead)
 	}
 	if code := g.unavailable(); code != "" {
 		_ = g.recordApproval(ctx, a, d, audit.Result{Status: audit.StatusFailed, Error: code}, appr)

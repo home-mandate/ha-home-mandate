@@ -235,8 +235,9 @@ func TestAnExecutionTheLogCannotRecordKeepsItsIntent(t *testing.T) {
 	}
 }
 
-// Many agents' requests and the stop at once: every request is either executed and
-// recorded as such or denied, and once the stop has returned no new request is sent.
+// Many requests and the stop at once: every request is either executed and recorded as
+// such, denied, or busy (one waiting command per agent and device; nothing sent), and once
+// the stop has returned no new request is sent.
 func TestEmergencyStopAmongManyRequests(t *testing.T) {
 	h := newHarness(t, nil)
 	const requests = 24
@@ -258,7 +259,7 @@ func TestEmergencyStopAmongManyRequests(t *testing.T) {
 		switch errText := within(t, "request", results); errText {
 		case "":
 			executed++
-		case "denied: emergency_stop":
+		case "denied: emergency_stop", codeFailed + ": " + errDeviceBusy:
 		default:
 			t.Errorf("request: %q", errText)
 		}

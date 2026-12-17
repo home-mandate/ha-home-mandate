@@ -221,10 +221,10 @@ type Gateway struct {
 	waits        map[string]*waiting     // approval requests followed, by the agent's approval ID
 	open         map[string]*waiting     // the open request per agent and device (deviceKey)
 	byKey        map[string]*waiting     // open requests by agent and idempotency key
-	keyLocks     [lockStripes]sync.Mutex // dedup.go
-	deviceLocks  [lockStripes]sync.Mutex
-	cooldowns    map[string]cooldown  // waits after requests not approved, per agent and device
-	rejectedLog  map[string]time.Time // last auth.rejected entry per error code (invalid token or proof)
+	keyLocks     lockMap                 // per idempotency key of an agent (dedup.go, directkey.go)
+	deviceLocks  [lockStripes]sync.Mutex // dedup.go
+	cooldowns    map[string]cooldown     // waits after requests not approved, per agent and device
+	rejectedLog  map[string]time.Time    // last auth.rejected entry per error code (invalid token or proof)
 	// statusLimiter bounds approval_status and approval_cancel per agent.
 	statusLimiter *ratelimit.Limiter
 	// closing: after Close, requests that end are left to the next start.
@@ -236,16 +236,17 @@ type Gateway struct {
 	deferred []deferredDenial
 	flushing bool
 	// gates give the turn on a device to one command at a time (recheck.go).
-	gatesMu sync.Mutex
-	gates   map[string]*deviceGate
+	gates lockMap
 }
 
-// deferredDenial is a denial by the audit log waiting to be written, with what ends its
-// journal row or intent if the entry's own attempt to do so fails.
+// deferredDenial is a denial (or the failure of a call) waiting to be written, with what
+// ends its journal row or intent if the entry's own attempt to do so fails. sent: the call
+// went to Home Assistant, or may have.
 type deferredDenial struct {
 	entry  audit.Entry
 	appr   approvalRef
 	result audit.Result
+	sent   bool
 }
 
 // New registers the tools.
@@ -286,8 +287,8 @@ func New(cfg Config) *Gateway {
 		Description: "Performs an action on one device, e.g. turn_on or unlock. Some actions need a human to confirm; " +
 			"give a short reason for them. The call waits a while for the answer; if nobody has answered by then, the result " +
 			"has status \"pending\": the action is NOT executed yet, and approval_status with the approval_id tells the outcome. " +
-			"The error outcome_unknown means the action may have been carried out: check with get_state before repeating it, " +
-			"or repeat it with the same idempotency_key."}, g.performAction)
+			"The error outcome_unknown means the action may have been carried out: check with get_state. A repeat with the same " +
+			"idempotency_key is never sent again (it returns the earlier outcome); use a new key if the action is still wanted."}, g.performAction)
 	addTool(g.server, &sdk.Tool{Name: "approval_status",
 		Description: "Returns the outcome of an action that waits for a human's approval, by the approval_id perform_action " +
 			"gave: executed, refused (an error with the reason) or still pending. Waits a while for the outcome itself."}, g.approvalStatus)
@@ -782,13 +783,28 @@ func exactParams(req *sdk.CallToolRequest) (map[string]any, error) {
 // may have changed since the decision is checked again (recheck.go, gd). A confirmed
 // action ends at gd.expires at the latest.
 func (g *Gateway) execute(ctx context.Context, a agent.Agent, d pdp.Decision, call ha.ServiceCall, appr approvalRef, gd guard) (*sdk.CallToolResult, actionOut, error) {
-	expires := gd.expires
+	r := g.dispatch(ctx, a, d, call, appr, gd)
+	return r.res, r.out, r.err
+}
+
+// dispatched is what execute answers, and whether the call went to Home Assistant: sent
+// once CallService was called, whatever it returned.
+type dispatched struct {
+	res  *sdk.CallToolResult
+	out  actionOut
+	err  error
+	sent bool
+}
+
+// dispatch is execute, telling whether anything was sent (directkey.go keeps an
+// idempotency key only then).
+func (g *Gateway) dispatch(ctx context.Context, a agent.Agent, d pdp.Decision, call ha.ServiceCall, appr approvalRef, gd guard) dispatched {
 	// A confirmed action is marked executing in the journal, a direct one enters the intent
 	// store. Without that, nothing is dispatched and the request is denied by the audit log.
 	if err := g.intend(ctx, a, d, &appr); err != nil {
 		g.cfg.Logger.Error("intent not stored, action not executed", "error", err)
 		g.denyUnrecorded(ctx, a, d, appr, causeOf(err))
-		return nil, actionOut{}, errors.New(codeUnavailable)
+		return dispatched{err: errors.New(codeUnavailable)}
 	}
 	g.flushDeferred(ctx)
 	executed := audit.Result{Status: audit.StatusExecuted}
@@ -798,40 +814,48 @@ func (g *Gateway) execute(ctx context.Context, a agent.Agent, d pdp.Decision, ca
 		// cannot take yet is kept (denyUnrecorded).
 		g.cfg.Logger.Error("audit log unavailable, action not executed", "error", err)
 		g.denyUnrecorded(ctx, a, d, appr, causeOf(err))
-		return nil, actionOut{}, errors.New(codeUnavailable)
+		return dispatched{err: errors.New(codeUnavailable)}
 	}
-	release, err := g.deviceTurn(ctx, call.EntityID)
+	release, err := g.deviceTurn(ctx, a.ClientID, call.EntityID)
 	if err != nil {
-		// Not sent: the agent gave up, or another command on the device took too long.
-		g.cfg.Logger.Warn("no turn on the device, action not executed", "entity_id", call.EntityID, "error", err)
-		_ = g.recordApproval(ctx, a, d, audit.Result{Status: audit.StatusFailed, Error: callFailure(err)}, appr)
-		return nil, actionOut{}, errors.New(codeFailed)
+		return dispatched{err: g.noTurn(ctx, a, d, appr, err)}
 	}
+	// Given back however this ends, also by a panic; before the result is recorded when it
+	// ends normally, so that the next command on the device need not wait for the log.
+	defer release()
 	// A request the agent gave up is no emergency stop: only the call below ends with it.
 	if result, refusal := g.recheck(ctx, a, d, call, gd); refusal != nil {
 		release()
 		g.denyOrKeep(ctx, a, d, appr, result)
-		return nil, actionOut{}, refusal
+		return dispatched{err: refusal}
 	}
 	start := g.cfg.Now()
-	err = g.callService(ctx, call, expires)
+	err = g.callService(ctx, call, gd.expires)
 	release()
 	if err != nil {
-		code := callFailure(err)
-		g.cfg.Logger.Warn("service call failed", "entity_id", call.EntityID, "service", call.Service, "error", err)
-		took := max(g.cfg.Now().Sub(start).Milliseconds(), 0)
-		_ = g.recordApproval(ctx, a, d, audit.Result{Status: audit.StatusFailed, Error: code, DurationMs: took}, appr)
-		if code == approval.ErrorOutcomeUnknown {
-			return nil, actionOut{}, errors.New(codeFailed + ": " + code)
-		}
-		return nil, actionOut{}, errors.New(codeFailed)
+		return dispatched{err: g.callFailed(ctx, a, d, call, appr, err, start), sent: true}
 	}
 	if err := g.recordApproval(ctx, a, d, executed, appr); err != nil {
 		// Report the truth, log loudly. The intent or journal row stays and is recorded at the
 		// next start as outcome_unknown.
 		g.cfg.Logger.Error("action executed but its audit entry was lost; recorded as outcome_unknown at the next start", "entity_id", call.EntityID, "error", err)
 	}
-	return nil, actionOut{Status: "executed"}, nil
+	return dispatched{out: actionOut{Status: "executed"}, sent: true}
+}
+
+// callFailed records a call to Home Assistant that returned err and returns the agent's
+// answer. The entry is kept if the log cannot take it now (recordOrKeep): a definite
+// refusal by Home Assistant stays one, and does not become outcome_unknown at the next
+// start unless the process ends first.
+func (g *Gateway) callFailed(ctx context.Context, a agent.Agent, d pdp.Decision, call ha.ServiceCall, appr approvalRef, err error, start time.Time) error {
+	code := callFailure(err)
+	g.cfg.Logger.Warn("service call failed", "entity_id", call.EntityID, "service", call.Service, "result", code, "error", err)
+	took := max(g.cfg.Now().Sub(start).Milliseconds(), 0)
+	g.recordOrKeep(ctx, a, d, appr, audit.Result{Status: audit.StatusFailed, Error: code, DurationMs: took}, true)
+	if code == approval.ErrorOutcomeUnknown {
+		return errors.New(codeFailed + ": " + code)
+	}
+	return errors.New(codeFailed)
 }
 
 // guard is what execute checks again right before the call (recheck): the token of the
@@ -1086,9 +1110,17 @@ func (g *Gateway) denyUnrecorded(ctx context.Context, a agent.Agent, d pdp.Decis
 	g.denyOrKeep(ctx, a, d, appr, audit.Result{Status: audit.StatusDenied, DeniedBy: audit.DeniedByAudit, Error: cause})
 }
 
-// denyOrKeep records result, the denial of a request whose intent may be stored already, or
-// keeps it until the log can be written (denyUnrecorded).
+// denyOrKeep records result, the refusal of a request whose intent may be stored already
+// and that sent nothing, or keeps it until the log can be written (recordOrKeep).
 func (g *Gateway) denyOrKeep(ctx context.Context, a agent.Agent, d pdp.Decision, appr approvalRef, result audit.Result) {
+	g.recordOrKeep(ctx, a, d, appr, result, false)
+}
+
+// recordOrKeep records result, the end of a request whose intent may be stored already, or
+// keeps it until the log can be written (denyUnrecorded). sent: the call went to Home
+// Assistant, or may have; such an entry, if dropped beyond the bound, leaves its intent
+// for the next start (outcome_unknown) rather than leaving no trace of the call.
+func (g *Gateway) recordOrKeep(ctx context.Context, a agent.Agent, d pdp.Decision, appr approvalRef, result audit.Result, sent bool) {
 	g.flushDeferred(ctx)
 	g.deferMu.Lock()
 	waiting := len(g.deferred) > 0
@@ -1098,7 +1130,7 @@ func (g *Gateway) denyOrKeep(ctx context.Context, a agent.Agent, d pdp.Decision,
 			return
 		}
 	}
-	den := deferredDenial{entry: g.approvalEntry(a, d, result, appr), appr: appr, result: result}
+	den := deferredDenial{entry: g.approvalEntry(a, d, result, appr), appr: appr, result: result, sent: sent}
 	var dropped *deferredDenial
 	g.deferMu.Lock()
 	if len(g.deferred) >= maxDeferred {
@@ -1108,11 +1140,14 @@ func (g *Gateway) denyOrKeep(ctx context.Context, a agent.Agent, d pdp.Decision,
 	kept := len(g.deferred)
 	g.deferMu.Unlock()
 	if dropped != nil {
-		g.cfg.Logger.Error("audit log unavailable; the oldest denial kept for it is lost (recorded as outcome_unknown at the next start unless its intent ends now)",
-			"entity_id", dropped.entry.Request.Resource.EntityID)
-		_ = g.endNow(context.WithoutCancel(ctx), dropped.appr, dropped.result)
+		g.cfg.Logger.Error("audit log unavailable; the oldest entry kept for it is lost (recorded as outcome_unknown at the next start unless its intent ends now)",
+			"entity_id", dropped.entry.Request.Resource.EntityID, "result", dropped.result.Status, "error", dropped.result.Error)
+		if !dropped.sent {
+			_ = g.endNow(context.WithoutCancel(ctx), dropped.appr, dropped.result)
+		}
 	}
-	g.cfg.Logger.Error("audit log unavailable; denial kept until it can be written", "kept", kept, "since", g.cfg.Now().UTC().Format(time.RFC3339))
+	g.cfg.Logger.Error("audit log unavailable; entry kept until it can be written", "entity_id", d.Resource.EntityID,
+		"result", result.Status, "error", result.Error, "kept", kept, "since", g.cfg.Now().UTC().Format(time.RFC3339))
 }
 
 // flushDeferred writes the denials kept by denyUnrecorded, oldest first, and stops at the
@@ -1164,7 +1199,10 @@ func (g *Gateway) writeDeferred(ctx context.Context, den deferredDenial) bool {
 		return true
 	case errors.Is(err, audit.ErrInvalidEntry):
 		g.cfg.Logger.Error("kept denial refused by the audit log, dropped", "error", err)
-		_ = g.endNow(ctx, den.appr, den.result)
+		if !den.sent {
+			// A call that went out keeps its intent for the next start (recordOrKeep).
+			_ = g.endNow(ctx, den.appr, den.result)
+		}
 		return true
 	case den.entry.Also != nil && (errors.Is(err, approval.ErrJournal) || errors.Is(err, intent.ErrStore)):
 		e := den.entry

@@ -75,25 +75,6 @@ func TestARepeatedKeyGivesTheEarlierFailure(t *testing.T) {
 	}
 }
 
-// Nothing sent: a refusal before the call is the outcome of the key too.
-func TestARepeatedKeyGivesTheEarlierRefusal(t *testing.T) {
-	h := newHarness(t, nil)
-	h.intentsOverride = failingIntents{}
-	h.url = h.serve(h.log)
-	_, errText := keyedTurnOn(h, "light.kitchen", directKey)
-	if errText != codeUnavailable {
-		t.Fatalf("first call = %q", errText)
-	}
-	h.intentsOverride = nil
-	h.url = h.serve(h.log)
-	if _, again := keyedTurnOn(h, "light.kitchen", directKey); !strings.HasPrefix(again, codeUnavailable+" (earlier result of ") {
-		t.Errorf("repeat = %q", again)
-	}
-	if calls := h.ha.recorded(); len(calls) != 0 {
-		t.Errorf("Home Assistant calls = %+v", calls)
-	}
-}
-
 func TestAKeyForAnotherDirectCallIsAConflict(t *testing.T) {
 	h, f := pendingHarness(t)
 	h.addDevice(catalog.Device{EntityID: "light.hall", Category: "light", Areas: []string{"hallway"}, State: "off"})

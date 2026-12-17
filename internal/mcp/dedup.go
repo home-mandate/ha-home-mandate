@@ -63,9 +63,8 @@ func deviceKey(clientID, entityID string) string {
 	return clientID + "\x00" + entityID
 }
 
-// lockStripes is the number of locks for keys and for devices each: a fixed set, so
-// agent-chosen keys cannot make it grow. Two keys may share a lock; that only serializes
-// their checks.
+// lockStripes is the number of device locks: a fixed set, so agents cannot make it grow.
+// Two agents and devices may share a lock; that only serializes their checks.
 const lockStripes = 256
 
 func stripe(key string) uint32 {
@@ -74,10 +73,16 @@ func stripe(key string) uint32 {
 	return h.Sum32() % lockStripes
 }
 
-// keyLock and deviceLock serialize the checks and the creation of a request per
-// idempotency key and per agent and device; always taken in this order.
-func (g *Gateway) keyLock(key string) *sync.Mutex    { return &g.keyLocks[stripe(key)] }
+// deviceLock serializes the checks and the creation of a request per agent and device;
+// it is taken after the key's lock (lockKey).
 func (g *Gateway) deviceLock(key string) *sync.Mutex { return &g.deviceLocks[stripe(key)] }
+
+// lockKey takes the lock of an agent's idempotency key (one per exact key, lockMap) while
+// ctx lasts: the checks and the creation of a request, or a direct execution with the key,
+// run under it. It is always taken before the device lock and the device's turn.
+func (g *Gateway) lockKey(ctx context.Context, clientID, key string) (func(), error) {
+	return g.keyLocks.lock(ctx, clientID+"\x00"+key, "")
+}
 
 // repeated is what an earlier request answers for a repeated call; nil if there is none
 // and a new request is to be made. It runs with the device lock held.

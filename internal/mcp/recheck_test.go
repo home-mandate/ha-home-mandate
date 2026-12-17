@@ -316,7 +316,7 @@ func TestTwoConfirmationsAtOnceOpenTheGarageOnce(t *testing.T) {
 	}
 }
 
-// A command waits for its turn at most CallTimeout: then it is not sent (ha_unavailable).
+// A command waits for its turn at most CallTimeout: then it is not sent (device_busy).
 func TestTheWaitForATurnIsBounded(t *testing.T) {
 	h := newHarness(t, nil)
 	started, release := h.hang() // ignores the call's end: holds the turn until released
@@ -326,10 +326,10 @@ func TestTheWaitForATurnIsBounded(t *testing.T) {
 	h.gw.mu.Unlock()
 	first := h.turnOn("light.kitchen")
 	within(t, "first call to Home Assistant", started)
-	if errText := within(t, "second call", h.turnOn("light.kitchen")); errText != codeFailed {
+	if errText := within(t, "second call", h.turnOn("light.kitchen")); errText != codeFailed+": "+errDeviceBusy {
 		t.Errorf("second call = %q", errText)
 	}
-	if e := h.lastEntry(); path(e, "result", "status") != "failed" || path(e, "result", "error") != "ha_unavailable" {
+	if e := h.lastEntry(); path(e, "result", "status") != "failed" || path(e, "result", "error") != errDeviceBusy {
 		t.Errorf("audit entry = %s", mustJSON(e))
 	}
 	release()
@@ -337,41 +337,38 @@ func TestTheWaitForATurnIsBounded(t *testing.T) {
 	if n := len(h.ha.recorded()); n != 1 {
 		t.Errorf("%d calls, want 1", n)
 	}
+	if h.intentCount() != 0 {
+		t.Errorf("%d intents left", h.intentCount())
+	}
 }
 
 // The turns are kept only while commands hold or wait for them.
 func TestTurnsAreDroppedWhenNoCommandWaits(t *testing.T) {
 	h := newHarness(t, nil)
 	ctx := context.Background()
-	end, err := h.gw.deviceTurn(ctx, "light.kitchen")
+	end, err := h.gw.deviceTurn(ctx, h.agent.ClientID, "light.kitchen")
 	if err != nil {
 		t.Fatal(err)
 	}
 	waiting, cancel := context.WithCancel(ctx)
 	got := make(chan error, 1)
 	go func() {
-		_, err := h.gw.deviceTurn(waiting, "light.kitchen")
+		_, err := h.gw.deviceTurn(waiting, h.agent.ClientID, "light.kitchen")
 		got <- err
 	}()
-	waitFor(t, func() bool {
-		h.gw.gatesMu.Lock()
-		defer h.gw.gatesMu.Unlock()
-		return h.gw.gates["light.kitchen"] != nil && h.gw.gates["light.kitchen"].users == 2
-	})
+	waitFor(t, func() bool { return h.gw.gates.users("light.kitchen") == 2 })
 	cancel()
 	if err := within(t, "a wait given up", got); !errors.Is(err, context.Canceled) {
 		t.Errorf("deviceTurn = %v", err)
 	}
-	other, err := h.gw.deviceTurn(ctx, "light.hallway")
+	other, err := h.gw.deviceTurn(ctx, h.agent.ClientID, "light.hallway")
 	if err != nil {
 		t.Fatal(err)
 	}
 	other()
 	end()
-	h.gw.gatesMu.Lock()
-	defer h.gw.gatesMu.Unlock()
-	if len(h.gw.gates) != 0 {
-		t.Errorf("gates left: %v", h.gw.gates)
+	if n := h.gw.gates.size(); n != 0 {
+		t.Errorf("%d turns left", n)
 	}
 }
 

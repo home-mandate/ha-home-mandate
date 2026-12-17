@@ -60,7 +60,7 @@ func TestAKeyThatCannotBeStoredRefusesTheAction(t *testing.T) {
 	if _, errText := keyedTurnOn(h, "light.kitchen", directKey); errText != codeUnavailable {
 		t.Errorf("call = %q", errText)
 	}
-	if e := h.lastEntry(); path(e, "result", "status") != "failed" || path(e, "result", "error") != errJournal {
+	if e := h.lastEntry(); path(e, "result", "status") != "failed" || path(e, "result", "error") != errIdempotencyStore {
 		t.Errorf("audit entry = %s", mustJSON(e))
 	}
 	if calls := h.ha.recorded(); len(calls) != 0 {
