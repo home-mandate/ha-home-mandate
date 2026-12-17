@@ -70,7 +70,7 @@ Reason: only this way can every request be mapped unambiguously to a device and 
 |---|---|---|
 | `list_devices` | `read` | Lists only devices the agent has at least read access to; filters (`area`, `category`, `search`), pages of at most 500 devices, and on the first page without filters the areas and categories with their counts |
 | `get_state` | `read` | State of a device; with the decision *ask* after a human's confirmation (section 7) |
-| `perform_action` | depends on the category, e.g. `turn_on`, `unlock` | Performs an action, after the decision; optional `idempotency_key` ties repeated calls to one approval request (section 7) |
+| `perform_action` | depends on the category, e.g. `turn_on`, `unlock` | Performs an action, after the decision; optional `idempotency_key` ties repeated calls to one approval request or one execution (section 7) |
 | `list_my_permissions` | – | Shows the agent what it may do (helps models avoid pointless requests), grouped by category and identical permissions, filtered and paged like `list_devices`; an action allowed only within limits is listed with them (`evaluator.Mandate.Limits`, in the agent's units; a refusal outside them names them too; SPEC-v0 section 11.5). Never shows other agents' rules. |
 | `approval_status` | – (no action) | Outcome of the agent's own request that waits for a human, by its approval ID: executed, the refusal, or still pending (section 7) |
 | `approval_cancel` | – (no action) | Withdraws the agent's own open request (`cancelled`, `cause: withdrawn`); never an answer (section 7) |
@@ -653,8 +653,15 @@ the stop are checked on every request.
      result of <time>; nothing new was asked)"; never a plain `executed`. A new intention
      needs a new key. The key is checked and registered under a lock of its
      own, so one key for two devices at once gives one request and one conflict. The same key with another device,
-     action or parameters: `invalid_params: idempotency_conflict`. It applies to actions
-     that need a confirmation; for carefully built agents, not relied on for chat clients.
+     action or parameters: `invalid_params: idempotency_conflict`. A direct action (an
+     allow) with a key is executed once as well (`mcp/directkey.go`, table `direct_keys`):
+     the key is stored as running before the call and with its outcome after it, under the
+     key's lock, so concurrent calls send once; a repeat within 24 hours of the first call
+     gets `already_executed` or the earlier answer with "(earlier result of <time>;
+     nothing was sent again)". A key still running at start (the process ended during the
+     call) becomes `failed: outcome_unknown`. One key names one call, asked for or
+     executed directly. Keys go after 24 hours and with their agent when it is removed.
+     For carefully built agents, not relied on for chat clients.
   - **Audit of repeated calls:** each is a request of an authenticated agent, so it is a
     `decision` entry (SPEC-v0 section 9.2) and counts towards the rate limit; it made no
     request of its own, so it has no `approval` object (section 9.1) and is `denied`,
