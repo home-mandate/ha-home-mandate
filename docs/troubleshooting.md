@@ -283,6 +283,8 @@ The audit entry names the cause:
 | `timezone_unknown` | Home Assistant's configuration (time zone) has not been read since the connection was made. Home-Mandate retries every 1, 2, 4 … seconds up to every minute. | Wait; check the log for `cannot read the Home Assistant configuration`. |
 | `service_user_unknown` | Home-Mandate's own Home Assistant user is not known yet. | As above, `cannot read Home-Mandate's own Home Assistant user`. |
 | `clock_behind` | The host clock is behind the audit log. | [The clock is behind](#the-clock-is-behind). |
+| `token_unchecked` | The agent's token could not be checked again right before the call: the database did not answer. Nothing was sent. | Check that the data directory is writable and the disk not full. |
+| `idempotency_store` | The `idempotency_key` of a direct action could not be read or stored. Nothing was sent. | As above. |
 
 A banner "Too many renames from Home Assistant wait to be stored" also refuses every
 request until the renames can be stored; check that the data directory is writable and the

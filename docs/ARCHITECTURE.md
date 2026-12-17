@@ -527,6 +527,16 @@ the stop are checked on every request.
     `failed`/`outcome_unknown` and deleted, each with its entry in one transaction, so a
     crash during the start leaves no duplicate. A `read` has no intent: it changes nothing
     and its entry is written in the transaction that returns the state, as before.
+  - **One command per device, checked right before the call** (`mcp/recheck.go`): a
+    command waits for its device's turn (one command per device at a time, whichever
+    agent; at most the call timeout of 10 seconds, and one waiting command per agent and device), then
+    the emergency stop, the token, availability, the clock, the mandate, for a confirmed
+    request the device (removed: `failed`/`not_found`; another category or newly critical:
+    `approval_stale`) and the state that was shown are checked again, with reads bounded by
+    5 seconds. A direct command whose device changed its category meanwhile is refused
+    (`mandate_changed`), never sent on the decision for what the device was. A command that
+    gets no turn sends nothing and is `failed`/`device_busy`; a failure of the call itself is
+    kept like a denial while the log cannot be written.
   - **Denied by the audit log:** when the intent or the entry cannot be written (disk full,
     read-only storage), the action is not executed and the request is recorded as `denied`
     with `denied_by: audit` and the cause as `error`: `log_unwritable`, or
@@ -558,8 +568,10 @@ the stop are checked on every request.
   whole steps of the vocabulary's unit, as in the specification: 21.5 degrees is `2150`,
   a volume level of 0.4 is `40`, so the canonical form holds integers only. The checks
   and the creation of a request run under a lock per agent and device (and per idempotency key),
-  so concurrent identical calls make one request; the locks are a fixed set of 256 each,
-  chosen by hash, so agent-chosen keys cannot make them grow.
+  so concurrent identical calls make one request. The device locks are a fixed set of 256,
+  chosen by hash; a key lock is one per exact key of an agent (`mcp/locks.go`), kept only
+  while a call holds or waits for it, so agent-chosen keys neither share a lock nor make
+  the set grow beyond the requests under way, and a wait for it ends with the call.
   1. **One open request per agent and device:** while a request of the agent for the
      resolved device is open or executing, the same call asks nobody: it attaches to that
      request and behaves like `approval_status` of it (same approval ID, same pending
@@ -656,7 +668,9 @@ the stop are checked on every request.
      action or parameters: `invalid_params: idempotency_conflict`. A direct action (an
      allow) with a key is executed once as well (`mcp/directkey.go`, table `direct_keys`):
      the key is stored as running before the call and with its outcome after it, under the
-     key's lock, so concurrent calls send once; a repeat within 24 hours of the first call
+     key's lock, so concurrent calls send once; a call refused before anything was sent
+     (emergency stop, changed mandate, busy device, an intent or entry that cannot be
+     written) releases the key, so the same key is a new call once the cause is gone; a repeat within 24 hours of the first call
      gets `already_executed` or the earlier answer with "(earlier result of <time>;
      nothing was sent again)". A key still running at start (the process ended during the
      call) becomes `failed: outcome_unknown`. One key names one call, asked for or
