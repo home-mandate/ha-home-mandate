@@ -530,13 +530,17 @@ the stop are checked on every request.
   - **One command per device, checked right before the call** (`mcp/recheck.go`): a
     command waits for its device's turn (one command per device at a time, whichever
     agent; at most the call timeout of 10 seconds, and one waiting command per agent and device), then
-    the emergency stop, the token, availability, the clock, the mandate, for a confirmed
-    request the device (removed: `failed`/`not_found`; another category or newly critical:
-    `approval_stale`) and the state that was shown are checked again, with reads bounded by
-    5 seconds. A direct command whose device changed its category meanwhile is refused
-    (`mandate_changed`), never sent on the decision for what the device was. A command that
-    gets no turn sends nothing and is `failed`/`device_busy`; a failure of the call itself is
-    kept like a denial while the log cannot be written.
+    the emergency stop, the token, availability, the clock, the mandate, the device
+    (removed or renamed: `failed`/`not_found`, direct or confirmed; for a confirmed request
+    another category or newly critical: `approval_stale`), the household's temperature unit
+    (changed: `failed`/`temperature_unit_changed`, the agent gets `unavailable`, direct or
+    confirmed) and for a confirmed request the state that was shown are checked again, with
+    reads bounded by 5 seconds. A direct command whose device changed its category meanwhile
+    is refused (`mandate_changed`), never sent on the decision for what the device was. A
+    command that gets no turn sends nothing and is `failed`/`device_busy` (an agent that may
+    not read the device gets `failed: not_executed`); one whose agent gave up while it
+    waited for its turn or for its idempotency key is `failed`/`abandoned`; a failure of the
+    call itself is kept like a denial while the log cannot be written.
   - **Denied by the audit log:** when the intent or the entry cannot be written (disk full,
     read-only storage), the action is not executed and the request is recorded as `denied`
     with `denied_by: audit` and the cause as `error`: `log_unwritable`, or

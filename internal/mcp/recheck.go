@@ -22,8 +22,8 @@ import (
 //     sent one after the other, and the second is checked against what the first did.
 //  2. With its turn, everything that may have changed since the decision is checked again
 //     (recheck): the emergency stop, the token, availability, the clock, the mandate, the
-//     validity of a confirmation, the unit of a confirmed temperature and the state that
-//     was shown with it.
+//     device, the validity of a confirmation, the unit of a temperature and the state that
+//     was shown with a confirmation.
 //
 // Both hold no database write: the checks only read, and the turn is held in memory.
 
@@ -84,16 +84,16 @@ func (g *Gateway) recheck(ctx context.Context, a agent.Agent, d pdp.Decision, ca
 		return audit.Result{Status: audit.StatusFailed, Error: errMandateUnavailable}, errors.New(codeUnavailable)
 	}
 	t := g.lookUp(d.Resource.EntityID)
-	// A confirmed device removed or renamed while the command waited is gone, as after the
-	// confirmation (afterApproval); the directory is current here (checked above).
-	if gd.confirmed() && !t.known {
+	// A device removed or renamed while the command waited is gone, direct or confirmed, as
+	// after a confirmation (afterApproval); the directory is current here (checked above).
+	if !t.known {
 		return audit.Result{Status: audit.StatusFailed, Error: codeNotFound}, errors.New(codeFailed + ": " + codeNotFound)
 	}
 	// A direct command is decided again; it goes out only as it was decided, so a device
 	// that changed its category (or became critical) is refused, never sent on a decision
 	// for what it was.
 	if now := t.decide(snap, d.Action, d.Parameters); !stillExecutable(d.Result, now.Result, gd.confirmed()) ||
-		!gd.confirmed() && t.known && stale(d, t.dev) {
+		!gd.confirmed() && stale(d, t.dev) {
 		return audit.Result{Status: audit.StatusDenied, DeniedBy: audit.DeniedByMandate}, errors.New(codeDenied + ": mandate_changed")
 	}
 	if gd.confirmed() && stale(d, t.dev) {
@@ -102,11 +102,10 @@ func (g *Gateway) recheck(ctx context.Context, a agent.Agent, d pdp.Decision, ca
 	if gd.confirmed() && !g.cfg.Now().Before(gd.expires) {
 		return audit.Result{Status: audit.StatusDenied, DeniedBy: audit.DeniedByApproval}, errors.New(codeDenied + ": approval_expired")
 	}
-	// The household's unit may have changed while the confirmed command waited.
-	if gd.confirmed() {
-		if result, refusal := g.unitChanged(d); refusal != nil {
-			return result, refusal
-		}
+	// The household's unit may have changed while the command waited, direct or confirmed:
+	// its temperature was decided in the old unit.
+	if result, refusal := g.unitChanged(d); refusal != nil {
+		return result, refusal
 	}
 	// The state that was shown (SPEC-v0 section 11.1 item 10, state.go), as it is now that
 	// no other command on the device is under way.
@@ -146,26 +145,30 @@ func (g *Gateway) deviceTurn(ctx context.Context, clientID, entityID string) (fu
 
 // noTurn records a command that got no turn on its device, sent nothing, and returns the
 // agent's answer: for an agent that gave up, as a call it gave up (abandoned); otherwise
-// failed/device_busy, also to the agent, which may try again shortly. A confirmed command
-// of an agent that may not read the device answers the generic not_executed (agentCode),
-// as the state checks do; a direct one keeps device_busy, as every refusal after the
-// decision does: its mandate allowed the agent the action itself. The entry is kept if the
-// log cannot take it now (denyOrKeep).
+// failed/device_busy, also to the agent, which may try again shortly. A command of an
+// agent that may not read the device, direct or confirmed, answers the generic
+// not_executed (agentCode), as the state checks do: whether the device is busy tells of
+// the device. The entry is kept if the log cannot take it now (denyOrKeep).
 func (g *Gateway) noTurn(ctx context.Context, a agent.Agent, d pdp.Decision, appr approvalRef, gd guard, err error) error {
 	g.cfg.Logger.Warn("no turn on the device, action not executed", "entity_id", d.Resource.EntityID, "error", err)
 	if ctx.Err() != nil {
-		g.denyOrKeep(ctx, a, d, appr, abandoned(ctx.Err()))
+		g.denyOrKeep(ctx, a, d, appr, abandoned())
 		return errors.New(codeFailed)
 	}
 	g.denyOrKeep(ctx, a, d, appr, audit.Result{Status: audit.StatusFailed, Error: errDeviceBusy})
-	return errors.New(codeFailed + ": " + agentCode(errDeviceBusy, gd.canRead || !gd.confirmed()))
+	return errors.New(codeFailed + ": " + agentCode(errDeviceBusy, gd.canRead))
 }
 
-// abandoned is the result of a request its agent gave up (err, the end of its context)
-// before anything was sent: failed as a call to Home Assistant it gave up (callFailure),
-// never a denial.
-func abandoned(err error) audit.Result {
-	return audit.Result{Status: audit.StatusFailed, Error: callFailure(err)}
+// errAbandoned is the result error of a request its agent gave up while it waited for its
+// idempotency key's lock, the key's read or its device's turn: nothing was sent, and Home
+// Assistant was not involved. A call to Home Assistant the agent gave up is not abandoned:
+// callFailure decides it.
+const errAbandoned = "abandoned"
+
+// abandoned is the result of a request its agent gave up before anything was sent:
+// failed/abandoned, never a denial.
+func abandoned() audit.Result {
+	return audit.Result{Status: audit.StatusFailed, Error: errAbandoned}
 }
 
 // staleAnswer is the agent's answer to a confirmation that no longer describes the device

@@ -97,10 +97,10 @@ func TestCommandsOutsideAllowlistNeverReachHA(t *testing.T) {
 			t.Errorf("request(%v) = %v, want ErrCommandNotAllowed", cmd, err)
 		}
 	}
-	if _, err := c.SubscribeEvents(context.Background(), "call_service", func(Event) {}); !errors.Is(err, ErrCommandNotAllowed) {
+	if _, err := c.SubscribeEvents(context.Background(), "call_service", Required, func(Event) {}); !errors.Is(err, ErrCommandNotAllowed) {
 		t.Errorf("SubscribeEvents(call_service) = %v, want ErrCommandNotAllowed", err)
 	}
-	if _, err := c.SubscribeEvents(context.Background(), EventStateChanged, nil); err == nil {
+	if _, err := c.SubscribeEvents(context.Background(), EventStateChanged, Required, nil); err == nil {
 		t.Error("SubscribeEvents with nil handler succeeded")
 	}
 	roundTrip(t, c)

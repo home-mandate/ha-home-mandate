@@ -233,7 +233,7 @@ func TestARequestGivenUpWhileWaitingForItsTurn(t *testing.T) {
 	if err := within(t, "the request given up", done); err == nil || err.Error() != codeFailed {
 		t.Errorf("execute = %v", err)
 	}
-	if e := h.lastEntry(); path(e, "result", "status") != "failed" || path(e, "result", "error") != "ha_unavailable" {
+	if e := h.lastEntry(); path(e, "result", "status") != "failed" || path(e, "result", "error") != "abandoned" {
 		t.Errorf("audit entry = %s", mustJSON(e))
 	}
 	release()

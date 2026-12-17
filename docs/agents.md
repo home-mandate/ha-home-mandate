@@ -369,8 +369,8 @@ Tool errors are short codes without internal details. Every refusal is in the au
 | `denied: no_approver` | Nobody can be asked: no approver with a device (for critical actions: with **Critical requests too**). | Set up approvers ([troubleshooting.md](troubleshooting.md#approvals-do-not-arrive)). |
 | `denied: approval_expired`, `denied: mandate_changed` | The approval came, but its validity had ended, or the mandate changed meanwhile. | Ask again. |
 | `denied: approval_stale` | The approval came, but the device changed meanwhile (marked critical, or another kind of device): the humans confirmed something else. An agent that may not read the device gets `failed: not_executed` instead. | Ask again; the new request describes the device as it is now. |
-| `failed: device_busy` | Nothing was sent: another command on the device took too long, or the agent already has a command waiting for this device (one waiting command per agent and device). | Try again in a few seconds; do not send several commands to one device at once. |
-| `failed: not_found` (after an approval) | The device was removed or renamed while the human decided. | Look it up again with `list_devices`. |
+| `failed: device_busy` | Nothing was sent: another command on the device took too long, or the agent already has a command waiting for this device (one waiting command per agent and device). An agent that may not read the device gets `failed: not_executed` instead. | Try again in a few seconds; do not send several commands to one device at once. |
+| `failed: not_found` (after an approval, or after waiting for the device's turn) | The device was removed or renamed while the human decided, or while the command waited for another command on the device. | Look it up again with `list_devices`. |
 | `denied: emergency_stop` | The emergency stop is active. | – |
 | `denied: unauthorized` | The agent's access was revoked while it waited. | – |
 | `failed: result_gone` (from `approval_status`) | A read was confirmed, but its state was read more than 15 minutes ago or before a restart; Home-Mandate keeps it only in memory, never in its database. | Call `get_state` again; it asks again. |

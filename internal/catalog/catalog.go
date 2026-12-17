@@ -161,6 +161,10 @@ type Catalog struct {
 	loaded time.Time
 	now    func() time.Time
 	resync time.Duration
+
+	// disconnected is set from a lost connection (Disconnected) until the next one's
+	// subscriptions are confirmed (Reconnected): no refresh makes the catalog ready then.
+	disconnected bool
 }
 
 const (
@@ -205,12 +209,13 @@ func New(src Source, log *slog.Logger) *Catalog {
 }
 
 // Ready reports whether decisions can be made on the snapshot: it was loaded, covers
-// every registry change and Invalidate so far and is at most MaxAge old.
+// every registry change and Invalidate so far, is at most MaxAge old, and the connection
+// to Home Assistant is not lost (Disconnected until Reconnected).
 func (c *Catalog) Ready() bool {
 	c.mu.RLock()
 	defer c.mu.RUnlock()
 	// Renames that can no longer be held would be forgotten: nothing is decided then.
-	return c.ready && c.synced == c.changes && c.now().Sub(c.loaded) <= MaxAge &&
+	return c.ready && !c.disconnected && c.synced == c.changes && c.now().Sub(c.loaded) <= MaxAge &&
 		(c.aliases == nil || !c.aliases.Overflowing())
 }
 
@@ -307,11 +312,27 @@ func (c *Catalog) Invalidate() {
 	c.changes++
 }
 
+// Disconnected is called when the connection to Home Assistant is lost: it invalidates
+// the catalog, and until Reconnected no refresh makes it ready, also one that starts in
+// between (a retry, or the periodic one) and reads Home Assistant while events are
+// missing.
+func (c *Catalog) Disconnected() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.disconnected = true
+	c.changes++
+}
+
 // Reconnected is called once the subscriptions of a new connection are confirmed: a
 // refresh that started before (a retry, or the periodic one) may lack the changes made
-// until then, so it does not make the catalog ready, and a new refresh is requested.
+// until then, so it does not make the catalog ready, and a new refresh is requested. It
+// ends Disconnected together with the invalidation, so that no refresh that started
+// before makes the catalog ready in between.
 func (c *Catalog) Reconnected() {
-	c.Invalidate()
+	c.mu.Lock()
+	c.disconnected = false
+	c.changes++ // as Invalidate
+	c.mu.Unlock()
 	c.RequestRefresh()
 }
 

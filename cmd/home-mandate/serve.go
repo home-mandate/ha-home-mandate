@@ -314,7 +314,7 @@ func newGateway(ctx context.Context, s *state, logger *slog.Logger) (*gateway, e
 		return nil, err
 	}
 	for _, event := range append([]string{ha.EventStateChanged}, registryEvents...) {
-		if _, err := client.SubscribeEvents(ctx, event, g.catalog.HandleEvent); err != nil {
+		if _, err := client.SubscribeEvents(ctx, event, ha.Required, g.catalog.HandleEvent); err != nil {
 			return nil, fmt.Errorf("subscribe %s: %w", event, err)
 		}
 	}
@@ -346,10 +346,10 @@ func newGateway(ctx context.Context, s *state, logger *slog.Logger) (*gateway, e
 		},
 		Journal: s.journal, Clearer: client})
 	g.approvals = approvals
-	if _, err := client.SubscribeEvents(ctx, ha.EventMobileAppNotificationAction, approvals.HandleEvent); err != nil {
+	if _, err := client.SubscribeEvents(ctx, ha.EventMobileAppNotificationAction, ha.Optional, approvals.HandleEvent); err != nil {
 		return nil, fmt.Errorf("subscribe %s: %w", ha.EventMobileAppNotificationAction, err)
 	}
-	if _, err := client.SubscribeEvents(ctx, ha.EventMobileAppNotificationCleared, approvals.HandleCleared); err != nil {
+	if _, err := client.SubscribeEvents(ctx, ha.EventMobileAppNotificationCleared, ha.Optional, approvals.HandleCleared); err != nil {
 		return nil, fmt.Errorf("subscribe %s: %w", ha.EventMobileAppNotificationCleared, err)
 	}
 
@@ -691,7 +691,7 @@ func writeTimeout(wait time.Duration) time.Duration {
 
 // onDisconnect stops decisions until the catalog and the time zone are reloaded.
 func (g *gateway) onDisconnect() {
-	g.catalog.Invalidate()
+	g.catalog.Disconnected()
 	g.timeZone.Store("")
 	g.mu.Lock()
 	g.haSince = time.Now()
