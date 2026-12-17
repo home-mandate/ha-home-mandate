@@ -58,20 +58,61 @@ func TestADirectActionWithAKeyIsExecutedOnce(t *testing.T) {
 	}
 }
 
+// A call that went out, or may have, keeps its key with the outcome: a refusal by Home
+// Assistant (ha_error) and a lost answer (outcome_unknown).
 func TestARepeatedKeyGivesTheEarlierFailure(t *testing.T) {
-	h := newHarness(t, nil)
-	h.loseAnswers(ha.ErrDisconnected, 0)
-	first, errText := keyedTurnOn(h, "light.kitchen", directKey)
-	if errText == "" {
-		t.Fatalf("first call = %v", first)
+	for name, err := range map[string]error{
+		"refused by Home Assistant": &ha.CommandError{Code: "home_assistant_error", Message: "secret detail"},
+		"answer lost":               fmt.Errorf("%w: %w", ha.ErrOutcomeUnknown, ha.ErrDisconnected),
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := newHarness(t, nil)
+			h.loseAnswers(err, 0)
+			first, errText := keyedTurnOn(h, "light.kitchen", directKey)
+			if errText == "" {
+				t.Fatalf("first call = %v", first)
+			}
+			_, again := keyedTurnOn(h, "light.kitchen", directKey)
+			if !strings.HasPrefix(again, errText+" (earlier result of ") || !strings.Contains(again, "nothing was sent again") {
+				t.Errorf("repeat = %q, first %q", again, errText)
+			}
+			repeatEntry(t, h.lastEntry(), errDuplicate)
+			if calls := h.ha.recorded(); len(calls) != 1 {
+				t.Errorf("Home Assistant calls = %+v, want 1", calls)
+			}
+		})
 	}
-	_, again := keyedTurnOn(h, "light.kitchen", directKey)
-	if !strings.HasPrefix(again, errText+" (earlier result of ") || !strings.Contains(again, "nothing was sent again") {
-		t.Errorf("repeat = %q, first %q", again, errText)
-	}
-	repeatEntry(t, h.lastEntry(), errDuplicate)
-	if calls := h.ha.recorded(); len(calls) != 1 {
-		t.Errorf("Home Assistant calls = %+v, want 1", calls)
+}
+
+// A call to Home Assistant that failed before it was sent (the ha client's contract: an
+// error without ha.ErrOutcomeUnknown and no refusal by Home Assistant) releases its key:
+// failed/ha_unavailable, and the same key executes once Home Assistant works.
+func TestAKeyOfACallThatWasNotSentIsReleased(t *testing.T) {
+	for name, err := range map[string]error{
+		"disconnected":      ha.ErrDisconnected,
+		"canceled":          context.Canceled,
+		"deadline exceeded": context.DeadlineExceeded,
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := newHarness(t, nil)
+			h.ha.set(func(f *fakeHA) { f.err = err })
+			if _, errText := keyedTurnOn(h, "light.kitchen", directKey); errText != codeFailed {
+				t.Errorf("first call = %q", errText)
+			}
+			if e := h.lastEntry(); path(e, "result", "status") != "failed" || path(e, "result", "error") != "ha_unavailable" {
+				t.Errorf("audit entry = %s", mustJSON(e))
+			}
+			if _, kept, err := h.intents.Key(context.Background(), h.agent.ClientID, directKey, h.now.Now()); err != nil || kept {
+				t.Errorf("key kept = %v, %v", kept, err)
+			}
+			h.ha.set(func(f *fakeHA) { f.err = nil })
+			if out, errText := keyedTurnOn(h, "light.kitchen", directKey); errText != "" || out["status"] != statusExecuted {
+				t.Errorf("same key once Home Assistant works = %v, %q", out, errText)
+			}
+			if calls := h.ha.recorded(); len(calls) != 1 {
+				t.Errorf("Home Assistant calls = %+v, want 1", calls)
+			}
+		})
 	}
 }
 

@@ -280,6 +280,48 @@ func TestABusyConfirmationFromTheJournal(t *testing.T) {
 	within(t, "the slow command", off)
 }
 
+// An agent that may not read the device learns nothing of it from a busy device: a
+// confirmation that gets no turn is the generic not_executed, also from the journal; the
+// audit entry keeps device_busy. A direct command keeps device_busy (TestTheWaitForATurnIsBounded):
+// the mandate allowed its agent the action itself.
+func TestNoDeviceOracleFromABusyDevice(t *testing.T) {
+	h, f := heldHarness(t, func(d map[string]any) {
+		kitchenLightAsk(d)
+		d["rules"] = append([]any{map[string]any{"id": "r-read-light", "resource": map[string]any{"entity_id": "light.kitchen"},
+			"actions": []any{"read"}, "decision": "ask"}}, d["rules"].([]any)...)
+	})
+	started, release := h.hang()
+	defer release()
+	off := make(chan string, 1)
+	s := h.session()
+	go func() {
+		_, errText := h.call(s, "perform_action", map[string]any{"entity_id": "light.kitchen", "action": "turn_off"})
+		off <- errText
+	}()
+	within(t, "the slow command", started)
+	out, errText := h.call(h.session(), "perform_action", map[string]any{"entity_id": "light.kitchen", "action": "turn_on"})
+	if errText != "" || out["status"] != statusPending {
+		t.Fatalf("perform_action = %v, %q", out, errText)
+	}
+	h.gw.mu.Lock()
+	h.gw.cfg.CallTimeout = 50 * time.Millisecond
+	h.gw.mu.Unlock()
+	f.end(f.heldIDs()[0], approvedNow(h))
+	want := codeFailed + ": " + errNotExecuted
+	if got, errText := settledStatus(t, h, out["approval_id"]); statusText(got, errText) != want {
+		t.Errorf("approval_status = %v, %q", got, errText)
+	}
+	if e := h.lastEntryOf("turn_on"); path(e, "result", "error") != errDeviceBusy {
+		t.Errorf("audit entry = %s", mustJSON(e))
+	}
+	h.now.advance(resultKeep + time.Minute) // from the journal now
+	if got, errText := h.call(h.session(), "approval_status", map[string]any{"approval_id": out["approval_id"]}); statusText(got, errText) != want {
+		t.Errorf("approval_status from the journal = %v, %q", got, errText)
+	}
+	release()
+	within(t, "the slow command", off)
+}
+
 // One agent waits for one device's turn with one command at a time: a second command while
 // it waits is busy at once, nothing is sent, and its key is free afterwards. Another
 // agent's command waits as before.
@@ -416,6 +458,38 @@ func TestADroppedEntryOfACallThatWentOutLeavesItsIntent(t *testing.T) {
 	keep(denial, false) // drops the oldest denial, which ends its intent
 	if n := h.intentCount(); n != maxDeferred+1 {
 		t.Errorf("%d intents, want %d: a dropped denial ends its intent", n, maxDeferred+1)
+	}
+}
+
+// A kept entry of a call that failed before it was sent (ha_unavailable) and is dropped
+// beyond the bound ends its intent: nothing went out, so the next start must not record it
+// as outcome_unknown.
+func TestADroppedEntryOfACallNotSentEndsItsIntent(t *testing.T) {
+	h := newHarness(t, nil)
+	auditor := &flakyAuditor{log: h.log}
+	h.url = h.serve(stopThenFail{auditor})
+	h.ha.set(func(f *fakeHA) { f.err = ha.ErrDisconnected })
+	if errText := within(t, "perform_action", h.turnOn("light.kitchen")); errText != codeFailed {
+		t.Errorf("perform_action = %q", errText)
+	}
+	if n := h.intentCount(); n != 1 {
+		t.Fatalf("%d intents, want the one of the kept entry", n)
+	}
+	ctx := context.Background()
+	d, err := h.gw.enforce(ctx, h.agent, h.gw.lookUp("light.kitchen"), "turn_on", nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	denial := audit.Result{Status: audit.StatusDenied, DeniedBy: audit.DeniedByEmergencyStop}
+	for range maxDeferred { // the last drops the call that was not sent
+		appr := approvalRef{}
+		if err := h.gw.intend(ctx, h.agent, d, &appr); err != nil {
+			t.Fatal(err)
+		}
+		h.gw.recordOrKeep(ctx, h.agent, d, appr, denial, false)
+	}
+	if n := h.intentCount(); n != maxDeferred {
+		t.Errorf("%d intents, want %d: the dropped call that was not sent ends its intent", n, maxDeferred)
 	}
 }
 
@@ -627,12 +701,26 @@ func TestAConfirmationWaitingForItsTurnSeesTheDeviceChange(t *testing.T) {
 			if calls := h.ha.recorded(); len(calls) != 1 || calls[0].Service != "turn_off" {
 				t.Errorf("Home Assistant calls = %+v, want the slow turn_off only", calls)
 			}
-			if e := h.lastEntry(); path(e, "approval", "outcome") != "approved" || path(e, "result", "status") != tc.status ||
+			// The slow command gives the turn back before it records its result, so its entry
+			// may come after the confirmation's.
+			if e := h.lastEntryOf("turn_on"); path(e, "approval", "outcome") != "approved" || path(e, "result", "status") != tc.status ||
 				path(e, "result", "denied_by") != tc.deniedBy || path(e, "result", "error") != tc.errCode {
 				t.Errorf("audit entry = %s", mustJSON(e))
 			}
 		})
 	}
+}
+
+// lastEntryOf is the last entry of the audit log for action; nil if there is none.
+func (h *harness) lastEntryOf(action string) map[string]any {
+	h.t.Helper()
+	entries := h.entries()
+	for i := len(entries) - 1; i >= 0; i-- {
+		if path(entries[i], "request", "action") == action {
+			return entries[i]
+		}
+	}
+	return nil
 }
 
 // A direct command whose device changes category while it waits for its turn is not sent

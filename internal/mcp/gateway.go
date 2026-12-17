@@ -787,8 +787,10 @@ func (g *Gateway) execute(ctx context.Context, a agent.Agent, d pdp.Decision, ca
 	return r.res, r.out, r.err
 }
 
-// dispatched is what execute answers, and whether the call went to Home Assistant: sent
-// once CallService was called, whatever it returned.
+// dispatched is what execute answers, and whether the call went to Home Assistant, or may
+// have: sent once CallService succeeded, lost its answer (outcome_unknown) or was refused
+// by Home Assistant (ha_error); not sent if it failed before it went out (ha_unavailable,
+// callFailure), as the ha client's contract says.
 type dispatched struct {
 	res  *sdk.CallToolResult
 	out  actionOut
@@ -818,7 +820,7 @@ func (g *Gateway) dispatch(ctx context.Context, a agent.Agent, d pdp.Decision, c
 	}
 	release, err := g.deviceTurn(ctx, a.ClientID, call.EntityID)
 	if err != nil {
-		return dispatched{err: g.noTurn(ctx, a, d, appr, err)}
+		return dispatched{err: g.noTurn(ctx, a, d, appr, gd, err)}
 	}
 	// Given back however this ends, also by a panic; before the result is recorded when it
 	// ends normally, so that the next command on the device need not wait for the log.
@@ -833,7 +835,7 @@ func (g *Gateway) dispatch(ctx context.Context, a agent.Agent, d pdp.Decision, c
 	err = g.callService(ctx, call, gd.expires)
 	release()
 	if err != nil {
-		return dispatched{err: g.callFailed(ctx, a, d, call, appr, err, start), sent: true}
+		return g.callFailed(ctx, a, d, call, appr, err, start)
 	}
 	if err := g.recordApproval(ctx, a, d, executed, appr); err != nil {
 		// Report the truth, log loudly. The intent or journal row stays and is recorded at the
@@ -844,18 +846,26 @@ func (g *Gateway) dispatch(ctx context.Context, a agent.Agent, d pdp.Decision, c
 }
 
 // callFailed records a call to Home Assistant that returned err and returns the agent's
-// answer. The entry is kept if the log cannot take it now (recordOrKeep): a definite
-// refusal by Home Assistant stays one, and does not become outcome_unknown at the next
-// start unless the process ends first.
-func (g *Gateway) callFailed(ctx context.Context, a agent.Agent, d pdp.Decision, call ha.ServiceCall, appr approvalRef, err error, start time.Time) error {
+// answer, sent if the call went out, or may have (sentBy). The entry is kept if the log
+// cannot take it now (recordOrKeep): a definite refusal by Home Assistant stays one, and
+// does not become outcome_unknown at the next start unless the process ends first; a call
+// that was not sent never does.
+func (g *Gateway) callFailed(ctx context.Context, a agent.Agent, d pdp.Decision, call ha.ServiceCall, appr approvalRef, err error, start time.Time) dispatched {
 	code := callFailure(err)
+	sent := sentBy(code)
 	g.cfg.Logger.Warn("service call failed", "entity_id", call.EntityID, "service", call.Service, "result", code, "error", err)
 	took := max(g.cfg.Now().Sub(start).Milliseconds(), 0)
-	g.recordOrKeep(ctx, a, d, appr, audit.Result{Status: audit.StatusFailed, Error: code, DurationMs: took}, true)
+	g.recordOrKeep(ctx, a, d, appr, audit.Result{Status: audit.StatusFailed, Error: code, DurationMs: took}, sent)
 	if code == approval.ErrorOutcomeUnknown {
-		return errors.New(codeFailed + ": " + code)
+		return dispatched{err: errors.New(codeFailed + ": " + code), sent: sent}
 	}
-	return errors.New(codeFailed)
+	return dispatched{err: errors.New(codeFailed), sent: sent}
+}
+
+// sentBy tells from the result error of a failed call (callFailure) whether it went to
+// Home Assistant, or may have: all but ha_unavailable, which was not sent.
+func sentBy(code string) bool {
+	return code != errHAUnavailable
 }
 
 // guard is what execute checks again right before the call (recheck): the token of the
@@ -880,10 +890,14 @@ func callFailure(err error) string {
 	case errors.Is(err, ha.ErrOutcomeUnknown):
 		return approval.ErrorOutcomeUnknown
 	case errors.Is(err, ha.ErrDisconnected), errors.Is(err, context.DeadlineExceeded), errors.Is(err, context.Canceled):
-		return "ha_unavailable"
+		return errHAUnavailable
 	}
 	return "ha_error"
 }
+
+// errHAUnavailable is the result error of a call to Home Assistant that was not sent
+// (callFailure).
+const errHAUnavailable = "ha_unavailable"
 
 // callService calls Home Assistant for at most CallTimeout, and not beyond expires if set.
 func (g *Gateway) callService(ctx context.Context, call ha.ServiceCall, expires time.Time) error {

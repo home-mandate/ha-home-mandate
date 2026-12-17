@@ -8,8 +8,11 @@ import (
 	"errors"
 	"log/slog"
 	"strings"
+	"sync"
 	"testing"
 	"time"
+
+	"github.com/home-mandate/ha-home-mandate/internal/ha"
 )
 
 // unsettledKeys stores keys but never their outcome, as a database that fails after the
@@ -97,5 +100,104 @@ func TestAKeyThatCannotBeReleasedKeepsTheRefusal(t *testing.T) {
 	}
 	if calls := h.ha.recorded(); len(calls) != 0 {
 		t.Errorf("Home Assistant calls = %+v", calls)
+	}
+}
+
+// boundedKeys records whether every write of a key ran with a deadline and without the
+// agent's end; giveUp, if set, ends the agent's request right after the claim committed,
+// and the claim then reports what its context says, as a driver may.
+type boundedKeys struct {
+	Keys
+	mu        sync.Mutex
+	unbounded []string
+	giveUp    func()
+}
+
+func (k *boundedKeys) check(ctx context.Context, what string) {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	if _, ok := ctx.Deadline(); !ok {
+		k.unbounded = append(k.unbounded, what)
+	}
+}
+
+func (k *boundedKeys) Claim(ctx context.Context, clientID, key, entityID, digest string, now time.Time) error {
+	k.check(ctx, "claim")
+	if err := k.Keys.Claim(context.WithoutCancel(ctx), clientID, key, entityID, digest, now); err != nil {
+		return err
+	}
+	if k.giveUp != nil {
+		k.giveUp()
+	}
+	return ctx.Err()
+}
+
+func (k *boundedKeys) Settle(ctx context.Context, clientID, key, status, code string, now time.Time) error {
+	k.check(ctx, "settle")
+	return k.Keys.Settle(ctx, clientID, key, status, code, now)
+}
+
+func (k *boundedKeys) Release(ctx context.Context, clientID, key string) error {
+	k.check(ctx, "release")
+	return k.Keys.Release(ctx, clientID, key)
+}
+
+// The writes of a key are bounded, also those that hold the key's lock: claim, settle and
+// release.
+func TestKeyWritesAreBounded(t *testing.T) {
+	h := newHarness(t, nil)
+	keys := &boundedKeys{Keys: h.intents}
+	h.gw.mu.Lock()
+	h.gw.cfg.Keys = keys
+	h.gw.mu.Unlock()
+	if out, errText := keyedTurnOn(h, "light.kitchen", directKey); out["status"] != statusExecuted {
+		t.Fatalf("executed call = %v, %q", out, errText)
+	}
+	h.ha.set(func(f *fakeHA) { f.err = ha.ErrDisconnected })
+	if _, errText := keyedTurnOn(h, "light.kitchen", "lights-0002"); errText != codeFailed {
+		t.Fatalf("call not sent = %q", errText)
+	}
+	keys.mu.Lock()
+	defer keys.mu.Unlock()
+	if len(keys.unbounded) != 0 {
+		t.Errorf("unbounded key writes: %v", keys.unbounded)
+	}
+}
+
+// ctxHA sends nothing once the call's context has ended, as ha.Client does before it
+// writes: the context's error alone, without ha.ErrOutcomeUnknown.
+type ctxHA struct{ *fakeHA }
+
+func (c ctxHA) CallService(ctx context.Context, call ha.ServiceCall) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	return c.fakeHA.CallService(ctx, call)
+}
+
+// A claim committed just as the agent gives up is no claim left running: the request goes
+// on as one given up, nothing is sent, and the key is free again; a repeat executes
+// instead of answering outcome_unknown.
+func TestAKeyClaimedAsTheAgentGivesUpIsNotLeftRunning(t *testing.T) {
+	h := newHarness(t, nil)
+	ctx, cancel := context.WithCancel(context.Background())
+	h.gw.mu.Lock()
+	h.gw.cfg.Keys = &boundedKeys{Keys: h.intents, giveUp: cancel}
+	h.gw.cfg.HA = ctxHA{h.ha}
+	h.gw.mu.Unlock()
+	d, err := h.gw.enforce(context.Background(), h.agent, h.gw.lookUp("light.kitchen"), "turn_on", nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _, err = h.gw.executeOnce(ctx, h.agent, d, ha.ServiceCall{Domain: "light", Service: "turn_on", EntityID: "light.kitchen"},
+		directKey, guard{token: h.token})
+	if err == nil || err.Error() != codeFailed {
+		t.Errorf("executeOnce = %v", err)
+	}
+	if n := len(h.ha.recorded()); n != 0 {
+		t.Fatalf("%d calls", n)
+	}
+	if out, errText := keyedTurnOn(h, "light.kitchen", directKey); errText != "" || out["status"] != statusExecuted {
+		t.Errorf("repeat = %v, %q", out, errText)
 	}
 }

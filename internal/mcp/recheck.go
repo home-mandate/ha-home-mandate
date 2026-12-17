@@ -22,7 +22,8 @@ import (
 //     sent one after the other, and the second is checked against what the first did.
 //  2. With its turn, everything that may have changed since the decision is checked again
 //     (recheck): the emergency stop, the token, availability, the clock, the mandate, the
-//     validity of a confirmation and the state that was shown with it.
+//     validity of a confirmation, the unit of a confirmed temperature and the state that
+//     was shown with it.
 //
 // Both hold no database write: the checks only read, and the turn is held in memory.
 
@@ -101,6 +102,12 @@ func (g *Gateway) recheck(ctx context.Context, a agent.Agent, d pdp.Decision, ca
 	if gd.confirmed() && !g.cfg.Now().Before(gd.expires) {
 		return audit.Result{Status: audit.StatusDenied, DeniedBy: audit.DeniedByApproval}, errors.New(codeDenied + ": approval_expired")
 	}
+	// The household's unit may have changed while the confirmed command waited.
+	if gd.confirmed() {
+		if result, refusal := g.unitChanged(d); refusal != nil {
+			return result, refusal
+		}
+	}
 	// The state that was shown (SPEC-v0 section 11.1 item 10, state.go), as it is now that
 	// no other command on the device is under way.
 	if code := stateCheck(d.Resource.Category, d.Action, call, gd.state, t.dev, t.known); code != "" {
@@ -139,16 +146,19 @@ func (g *Gateway) deviceTurn(ctx context.Context, clientID, entityID string) (fu
 
 // noTurn records a command that got no turn on its device, sent nothing, and returns the
 // agent's answer: for an agent that gave up, as a call it gave up (abandoned); otherwise
-// failed/device_busy, also to the agent, which may try again shortly. The entry is kept
-// if the log cannot take it now (denyOrKeep).
-func (g *Gateway) noTurn(ctx context.Context, a agent.Agent, d pdp.Decision, appr approvalRef, err error) error {
+// failed/device_busy, also to the agent, which may try again shortly. A confirmed command
+// of an agent that may not read the device answers the generic not_executed (agentCode),
+// as the state checks do; a direct one keeps device_busy, as every refusal after the
+// decision does: its mandate allowed the agent the action itself. The entry is kept if the
+// log cannot take it now (denyOrKeep).
+func (g *Gateway) noTurn(ctx context.Context, a agent.Agent, d pdp.Decision, appr approvalRef, gd guard, err error) error {
 	g.cfg.Logger.Warn("no turn on the device, action not executed", "entity_id", d.Resource.EntityID, "error", err)
 	if ctx.Err() != nil {
 		g.denyOrKeep(ctx, a, d, appr, abandoned(ctx.Err()))
 		return errors.New(codeFailed)
 	}
 	g.denyOrKeep(ctx, a, d, appr, audit.Result{Status: audit.StatusFailed, Error: errDeviceBusy})
-	return errors.New(codeFailed + ": " + errDeviceBusy)
+	return errors.New(codeFailed + ": " + agentCode(errDeviceBusy, gd.canRead || !gd.confirmed()))
 }
 
 // abandoned is the result of a request its agent gave up (err, the end of its context)

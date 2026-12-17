@@ -360,11 +360,10 @@ func (g *Gateway) afterApproval(ctx context.Context, a agent.Agent, token string
 		_ = g.recordApproval(ctx, a, d, audit.Result{Status: audit.StatusDenied, DeniedBy: audit.DeniedByApproval}, appr)
 		return nil, actionOut{}, errors.New(codeDenied + ": approval_expired")
 	}
-	// A temperature confirmed in one unit is never executed in another: the household's
-	// unit may have changed while the human decided.
-	if unit := unitOf(d.Parameters); unit != "" && unit != g.temperatureUnit() {
-		_ = g.recordApproval(ctx, a, d, audit.Result{Status: audit.StatusFailed, Error: errTemperatureUnitChanged}, appr)
-		return nil, actionOut{}, errors.New(codeUnavailable)
+	// The household's unit may have changed while the human decided.
+	if result, refusal := g.unitChanged(d); refusal != nil {
+		_ = g.recordApproval(ctx, a, d, result, appr)
+		return nil, actionOut{}, refusal
 	}
 	// The state that was shown (SPEC-v0 section 11.1 item 10, state.go); Home Assistant
 	// is connected and the directory current here (checked above).
@@ -377,6 +376,17 @@ func (g *Gateway) afterApproval(ctx context.Context, a agent.Agent, token string
 		return g.readConfirmed(ctx, a, d, appr)
 	}
 	return g.execute(ctx, a, d, call, appr, guard{token: token, expires: expires, state: state, canRead: canRead})
+}
+
+// unitChanged refuses a temperature confirmed in another unit than the household's now: it
+// is never executed in another unit (failed/temperature_unit_changed, unavailable to the
+// agent). Checked after the confirmation (afterApproval) and again right before the call
+// (recheck). A nil error: no temperature, or the same unit.
+func (g *Gateway) unitChanged(d pdp.Decision) (audit.Result, error) {
+	if unit := unitOf(d.Parameters); unit != "" && unit != g.temperatureUnit() {
+		return audit.Result{Status: audit.StatusFailed, Error: errTemperatureUnitChanged}, errors.New(codeUnavailable)
+	}
+	return audit.Result{}, nil
 }
 
 // errApprovalStale is the error of a confirmation of a request that no longer describes

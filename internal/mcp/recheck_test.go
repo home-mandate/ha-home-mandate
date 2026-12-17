@@ -420,3 +420,31 @@ func TestTheStopIsReadRightBeforeTheCall(t *testing.T) {
 		t.Errorf("%d calls reached Home Assistant", n)
 	}
 }
+
+// A temperature confirmed in one unit is not sent in another, also when the household's
+// unit changes while the confirmed command waits for its turn: the same result as after
+// the confirmation (TestTemperatureUnitChangedWhileTheHumanDecides).
+func TestTemperatureUnitChangedRightBeforeTheCall(t *testing.T) {
+	f := &fakeApprover{result: approval.Result{ID: requestID, Outcome: approval.OutcomeApproved, By: approverID, At: answeredAt}}
+	h := newHarness(t, func(d map[string]any) {
+		d["rules"] = []any{
+			map[string]any{"id": "r-read", "resource": map[string]any{"any": true}, "actions": []any{"read"}, "decision": "allow"},
+			map[string]any{"id": "r-heating", "resource": map[string]any{"category": "climate"}, "actions": []any{"set_temperature"}, "decision": "ask"},
+		}
+	})
+	f.journal, h.approver = h.journal, f
+	h.journalOverride = executingHook{h.journal, func() { h.setUnit("°F") }}
+	h.url = h.serve(h.log)
+	_, errText := h.call(h.session(), "perform_action", map[string]any{"entity_id": "climate.living_room", "action": "set_temperature",
+		"params": map[string]any{"temperature": 21.0}})
+	if errText != codeUnavailable || len(h.ha.recorded()) != 0 {
+		t.Errorf("perform_action = %q, %d calls", errText, len(h.ha.recorded()))
+	}
+	if e := h.lastEntry(); path(e, "result", "status") != "failed" || path(e, "result", "error") != errTemperatureUnitChanged ||
+		path(e, "approval", "outcome") != "approved" {
+		t.Errorf("audit entry = %s", mustJSON(e))
+	}
+	if r := h.journalResult(requestID); r["status"] != "failed" || r["error"] != errTemperatureUnitChanged {
+		t.Errorf("journal result = %v", r)
+	}
+}
