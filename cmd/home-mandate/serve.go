@@ -709,7 +709,7 @@ func (g *gateway) onConnect(ctx context.Context) {
 	g.mu.Lock()
 	g.haSince = time.Now()
 	g.mu.Unlock()
-	g.catalog.RequestRefresh()
+	g.catalog.Reconnected()
 	defer func() {
 		if g.api != nil {
 			g.background.Go(g.api.SystemChanged)

@@ -307,6 +307,14 @@ func (c *Catalog) Invalidate() {
 	c.changes++
 }
 
+// Reconnected is called once the subscriptions of a new connection are confirmed: a
+// refresh that started before (a retry, or the periodic one) may lack the changes made
+// until then, so it does not make the catalog ready, and a new refresh is requested.
+func (c *Catalog) Reconnected() {
+	c.Invalidate()
+	c.RequestRefresh()
+}
+
 // Refresh reloads states and registries. On failure the last snapshot stays, and so does
 // a pending registry change.
 func (c *Catalog) Refresh(ctx context.Context) error {

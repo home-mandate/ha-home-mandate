@@ -483,3 +483,28 @@ func TestAnInvalidateDuringARefreshKeepsTheCatalogNotReady(t *testing.T) {
 		t.Errorf("after the next refresh: ready %v, light.kitchen %q; want ready, on", c.Ready(), d.State)
 	}
 }
+
+// Reconnected runs once the subscriptions of a new connection are confirmed. A refresh
+// that started before that (a retry or the periodic one, right after the connection came
+// up) may have fetched states without the events that follow: it must not make the
+// catalog ready, and a new refresh is requested.
+func TestReconnectedDuringARefreshKeepsTheCatalogNotReadyAndAsksForARefresh(t *testing.T) {
+	src := blockingSource{fakeSource: house(), entered: make(chan struct{}), release: make(chan struct{})}
+	c := New(src, nil)
+	done := make(chan error, 1)
+	go func() { done <- c.Refresh(context.Background()) }()
+	<-src.entered
+	c.Reconnected()
+	src.release <- struct{}{}
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	if c.Ready() {
+		t.Error("ready on states fetched before the subscriptions were confirmed")
+	}
+	select {
+	case <-c.refresh:
+	default:
+		t.Error("no refresh requested")
+	}
+}
