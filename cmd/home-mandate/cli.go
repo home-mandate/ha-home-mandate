@@ -56,6 +56,7 @@ type state struct {
 	approvers *approval.Approvers
 	// journal is the approval journal; serve gives it its logger.
 	journal *approval.Journal
+	// intents is the intent store; serve gives it its logger.
 	intents *intent.Store
 }
 
@@ -134,7 +135,7 @@ func openStore(ctx context.Context, dataDir string) (*state, error) {
 		return ids, nil
 	})
 	return &state{store: st, household: household, log: log, agents: agents, mandates: mandates,
-		admission: adm, approvers: approvers, journal: approval.NewJournal(st.DB(), nil)}, nil
+		admission: adm, approvers: approvers, journal: approval.NewJournal(st.DB(), nil), intents: intent.New(st.DB(), nil)}, nil
 }
 
 // settingMandateIssuer holds the issuer of the mandates this installation stores.

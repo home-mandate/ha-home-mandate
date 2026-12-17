@@ -181,6 +181,9 @@ type Config struct {
 	// Intents, if set, keeps the intent of every direct execution before Home Assistant is
 	// called (SPEC-v0 section 9); nil only in tests.
 	Intents Intents
+	// Keys, if set, ties the idempotency key of a direct action to its outcome (intent.Store,
+	// directkey.go); nil only in tests, and then a key is not checked for direct actions.
+	Keys    Keys
 	Logger  *slog.Logger
 	Version string
 	// TimeZone returns the household's time zone and ServiceUser Home-Mandate's own Home
@@ -492,8 +495,9 @@ type (
 		Action   string         `json:"action" jsonschema:"action from the device category, e.g. turn_on"`
 		Params   map[string]any `json:"params,omitempty" jsonschema:"parameters of the action, e.g. brightness_pct"`
 		Reason   string         `json:"reason,omitempty" jsonschema:"why you want this; shown to the human who confirms, marked as your claim"`
-		// IdempotencyKey ties repeated calls to one approval request (issue #27).
-		IdempotencyKey string `json:"idempotency_key,omitempty" jsonschema:"optional key of 8 to 64 letters, digits, _ or -: the same key within 24 hours returns the outcome of the first call instead of asking again"`
+		// IdempotencyKey ties repeated calls to one approval request or one direct execution
+		// (issue #27, directkey.go).
+		IdempotencyKey string `json:"idempotency_key,omitempty" jsonschema:"optional key of 8 to 64 letters, digits, _ or -: the same key within 24 hours returns the outcome of the first call instead of asking or executing again"`
 	}
 	stateOut struct {
 		EntityID   string         `json:"entity_id"`
@@ -689,6 +693,9 @@ func (g *Gateway) performAction(ctx context.Context, req *sdk.CallToolRequest, i
 	}
 	if ask {
 		return g.askHuman(ctx, a, tokenOf(req), d, call, in.Reason, in.IdempotencyKey)
+	}
+	if in.IdempotencyKey != "" && g.cfg.Keys != nil {
+		return g.executeOnce(ctx, a, d, call, in.IdempotencyKey)
 	}
 	return g.execute(ctx, a, d, call, approvalRef{}, time.Time{})
 }

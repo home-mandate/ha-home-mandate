@@ -371,7 +371,7 @@ func newGateway(ctx context.Context, s *state, logger *slog.Logger) (*gateway, e
 	proofs := dpop.NewVerifier(time.Now)
 	gw := mcp.New(mcp.Config{Resource: resource, ResourceMetadataURL: metadata, Agents: s.agents, PDP: decider, Catalog: g.catalog, HA: client,
 		TemperatureUnit: g.temperatureUnit, TimeZone: g.householdTimeZone, ServiceUser: g.serviceUser,
-		Limiter: restoredLimiter(ctx, s.log, time.Now, logger), ApprovalLimit: s.cfg.ApprovalTimeout, ApprovalWait: s.cfg.ApprovalWait, Clock: s.log, Audit: s.log, Approvals: approvals, Journal: s.journal, Intents: s.intents, Logger: logger, Version: version,
+		Limiter: restoredLimiter(ctx, s.log, time.Now, logger), ApprovalLimit: s.cfg.ApprovalTimeout, ApprovalWait: s.cfg.ApprovalWait, Clock: s.log, Audit: s.log, Approvals: approvals, Journal: s.journal, Intents: s.intents, Keys: s.intents, Logger: logger, Version: version,
 		DPoPMode: s.cfg.DPoP, DPoP: proofs})
 	g.mcp = gw
 	as, handler, err := withOAuth(s, gw.Handler(), http.HandlerFunc(g.serveDirect), resource, proofs, logger)
@@ -932,9 +932,17 @@ func expireRemovals(ctx context.Context, s *state, logger *slog.Logger) {
 	}
 }
 
+// expireKeys deletes the idempotency keys of direct actions that are a day old at now
+// (intent.Store.ExpireKeys); a lookup ignores them already.
+func expireKeys(ctx context.Context, intents *intent.Store, now time.Time, logger *slog.Logger) {
+	if _, err := intents.ExpireKeys(ctx, now); err != nil {
+		logger.Error("deleting expired idempotency keys failed", "error", err)
+	}
+}
+
 // retention truncates the audit log, removes what no entry refers to any more and
-// deletes expired tokens and approval requests that ended a day ago, at start and then
-// daily.
+// deletes expired tokens, approval requests that ended a day ago and idempotency keys of
+// direct actions a day old, at start and then daily.
 func (g *gateway) retention(ctx context.Context) {
 	for {
 		expireLog(ctx, g.state.log, g.logger)
@@ -942,6 +950,7 @@ func (g *gateway) retention(ctx context.Context) {
 		if _, err := g.state.journal.Expire(ctx); err != nil {
 			g.logger.Error("deleting ended approval requests failed", "error", err)
 		}
+		expireKeys(ctx, g.state.intents, time.Now(), g.logger)
 		if n, err := g.state.agents.PurgeExpiredTokens(ctx, tokenPurgeCutoff(time.Now(), g.state.cfg.ApprovalTimeout)); err != nil {
 			g.logger.Error("deleting expired tokens failed", "error", err)
 		} else if n > 0 {

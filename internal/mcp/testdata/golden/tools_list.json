@@ -499,7 +499,7 @@
               "type": "string"
             },
             "idempotency_key": {
-              "description": "optional key of 8 to 64 letters, digits, _ or -: the same key within 24 hours returns the outcome of the first call instead of asking again",
+              "description": "optional key of 8 to 64 letters, digits, _ or -: the same key within 24 hours returns the outcome of the first call instead of asking or executing again",
               "type": "string"
             },
             "params": {

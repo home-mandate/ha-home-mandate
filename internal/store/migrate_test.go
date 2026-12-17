@@ -522,3 +522,49 @@ func TestApprovalJournalOnlyMovesForward(t *testing.T) {
 		}
 	}
 }
+
+// Migration 0025 adds the idempotency keys of direct actions to a database of 0024 (an
+// update from 0.1.5) without touching what is there; a key is running without an end and
+// ended with one, and one per agent.
+func TestDirectKeysMigration(t *testing.T) {
+	ctx := context.Background()
+	db := openRaw(t)
+	if err := migrate(ctx, db, upTo(t, 24)); err != nil {
+		t.Fatal(err)
+	}
+	if tableExists(t, db, "direct_keys") {
+		t.Fatal("direct_keys before 0025")
+	}
+	if _, err := db.Exec(`INSERT INTO execution_intents (id, created_at, decision) VALUES ('` + strings.Repeat("a", 32) + `', 't', '{}')`); err != nil {
+		t.Fatal(err)
+	}
+	if err := migrate(ctx, db, embeddedMigrations()); err != nil {
+		t.Fatal(err)
+	}
+	var intents int
+	if err := db.QueryRow(`SELECT count(*) FROM execution_intents`).Scan(&intents); err != nil || intents != 1 {
+		t.Errorf("intents after the migration = %d, %v", intents, err)
+	}
+	insert := func(client, key, status, ended string) string {
+		return `INSERT INTO direct_keys (client_id, idempotency_key, entity_id, params_digest, status, created_at, ended_at)
+			VALUES ('` + client + `', '` + key + `', 'light.kitchen', 'sha256:1', '` + status + `', 't', ` + ended + `)`
+	}
+	for _, tc := range []struct {
+		stmt string
+		ok   bool
+	}{
+		{insert("hm-client:a", "lights-0001", "running", "NULL"), true},
+		{insert("hm-client:a", "lights-0001", "running", "NULL"), false}, // one per agent and key
+		{insert("hm-client:b", "lights-0001", "executed", "'t'"), true},
+		{insert("hm-client:a", "lights-0002", "running", "'t'"), false},
+		{insert("hm-client:a", "lights-0003", "failed", "NULL"), false},
+		{insert("hm-client:a", "lights-0004", "other", "'t'"), false},
+		{insert("hm-client:a", "short", "denied", "'t'"), false},
+		{insert("hm-client:a", strings.Repeat("k", 65), "denied", "'t'"), false},
+		{insert("hm-client:a", "lights-0005", "unavailable", "'t'"), true},
+	} {
+		if _, err := db.Exec(tc.stmt); (err == nil) != tc.ok {
+			t.Errorf("%s: err = %v, want ok %v", tc.stmt, err, tc.ok)
+		}
+	}
+}
