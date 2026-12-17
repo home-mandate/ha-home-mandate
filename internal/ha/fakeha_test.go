@@ -28,6 +28,7 @@ type fakeHA struct {
 	ignorePing    bool
 	failSubscribe bool
 	refuseEvents  []string      // subscribe_events for these event types fails
+	silentEvents  []string      // subscribe_events for these event types is never answered
 	holdSubscribe chan struct{} // if set, subscribe results wait for it
 	handlers      map[string]func(fakeMsg) (any, *CommandError)
 	conns         []*websocket.Conn
@@ -139,7 +140,7 @@ func (f *fakeHA) authenticate(ctx context.Context, conn *websocket.Conn, mode st
 func (f *fakeHA) dispatch(ctx context.Context, conn *websocket.Conn, m fakeMsg) {
 	f.mu.Lock()
 	f.received = append(f.received, m)
-	ignorePing, failSubscribe, refuseEvents, holdSubscribe := f.ignorePing, f.failSubscribe, f.refuseEvents, f.holdSubscribe
+	ignorePing, failSubscribe, refuseEvents, silentEvents, holdSubscribe := f.ignorePing, f.failSubscribe, f.refuseEvents, f.silentEvents, f.holdSubscribe
 	h := f.handlers[m.typ()]
 	f.mu.Unlock()
 
@@ -152,6 +153,9 @@ func (f *fakeHA) dispatch(ctx context.Context, conn *websocket.Conn, m fakeMsg) 
 		et, _ := m["event_type"].(string)
 		if failSubscribe || slices.Contains(refuseEvents, et) {
 			f.writeResult(ctx, conn, m.id(), nil, &CommandError{Code: "unauthorized", Message: "Unauthorized"})
+			return
+		}
+		if slices.Contains(silentEvents, et) {
 			return
 		}
 		f.mu.Lock()

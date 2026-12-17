@@ -1028,3 +1028,111 @@ func TestOnConnectRunsWhenOnlyOptionalSubscriptionsAreRefused(t *testing.T) {
 		t.Errorf("expected the documented error message, got %q", log)
 	}
 }
+
+// shortSubscribeTimeout sets subscribeTimeout to d for the test.
+func shortSubscribeTimeout(t *testing.T, d time.Duration) {
+	t.Helper()
+	old := subscribeTimeout
+	subscribeTimeout = d
+	t.Cleanup(func() { subscribeTimeout = old })
+}
+
+// A required subscription Home Assistant never answers, while it answers pings, ends the
+// connection after subscribeTimeout like a refusal: OnConnect does not run, Run
+// reconnects, and once HA answers OnConnect runs once.
+func TestAnUnansweredRequiredSubscriptionEndsTheConnection(t *testing.T) {
+	shortSubscribeTimeout(t, 100*time.Millisecond)
+	f := newFakeHA(t)
+	f.set(func(f *fakeHA) { f.silentEvents = []string{EventStateChanged} })
+	connected := make(chan []string, 4)
+	var buf lockedBuffer
+	cfg := testConfig(f.url())
+	cfg.Logger = slog.New(slog.NewTextHandler(&buf, nil))
+	cfg.OnConnect = func(context.Context) { connected <- f.subscribedOnLatest() }
+	c, err := New(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.SubscribeEvents(context.Background(), EventStateChanged, Required, func(Event) {}); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() {
+		_ = c.Run(ctx)
+		close(done)
+	}()
+	defer func() {
+		cancel()
+		<-done
+	}()
+
+	f.waitAuthenticated(2)
+	select {
+	case got := <-connected:
+		t.Fatalf("OnConnect ran with an unanswered subscription (subscribed: %v)", got)
+	default:
+	}
+	if log := buf.String(); !strings.Contains(log, "level=ERROR") || !strings.Contains(log, "event_type="+EventStateChanged) {
+		t.Errorf("expected an error naming the unanswered subscription, got %q", log)
+	}
+
+	f.set(func(f *fakeHA) { f.silentEvents = nil })
+	select {
+	case got := <-connected:
+		if want := []string{EventStateChanged}; !slices.Equal(got, want) {
+			t.Errorf("OnConnect ran with subscriptions %v, want %v", got, want)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("OnConnect not called once every subscription was confirmed")
+	}
+}
+
+// An optional subscription Home Assistant never answers is logged and skipped after
+// subscribeTimeout: the connection stays up and OnConnect runs.
+func TestAnUnansweredOptionalSubscriptionIsSkipped(t *testing.T) {
+	shortSubscribeTimeout(t, 100*time.Millisecond)
+	f := newFakeHA(t)
+	f.set(func(f *fakeHA) { f.silentEvents = []string{EventMobileAppNotificationAction} })
+	connected := make(chan []string, 4)
+	var buf lockedBuffer
+	cfg := testConfig(f.url())
+	cfg.Logger = slog.New(slog.NewTextHandler(&buf, nil))
+	cfg.OnConnect = func(context.Context) { connected <- f.subscribedOnLatest() }
+	c, err := New(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.SubscribeEvents(context.Background(), EventStateChanged, Required, func(Event) {}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.SubscribeEvents(context.Background(), EventMobileAppNotificationAction, Optional, func(Event) {}); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() {
+		_ = c.Run(ctx)
+		close(done)
+	}()
+	defer func() {
+		cancel()
+		<-done
+	}()
+
+	select {
+	case got := <-connected:
+		if want := []string{EventStateChanged}; !slices.Equal(got, want) {
+			t.Errorf("OnConnect ran with subscriptions %v, want %v", got, want)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("OnConnect not called although only an optional subscription went unanswered")
+	}
+	if n := f.authenticated(); n != 1 {
+		t.Errorf("authenticated %d times, want 1: the connection must stay up", n)
+	}
+	if log := buf.String(); !strings.Contains(log, `level=ERROR msg="home assistant subscription failed"`) ||
+		!strings.Contains(log, "event_type="+EventMobileAppNotificationAction) {
+		t.Errorf("expected an error naming the unanswered subscription, got %q", log)
+	}
+}

@@ -7,20 +7,29 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"time"
 )
+
+// subscribeLimit bounds how long resubscribe waits for Home Assistant to confirm one
+// subscription: one it never answers, while it answers pings, would otherwise hold the
+// connection without the events (and OnConnect) for good.
+const subscribeLimit = 10 * time.Second
+
+// subscribeTimeout is subscribeLimit, a variable for tests.
+var subscribeTimeout = subscribeLimit
 
 // Need says whether the client can follow Home Assistant without a subscription.
 type Need int
 
 const (
 	// Required subscriptions keep the client current, e.g. the catalog's state_changed.
-	// If HA refuses one after a reconnect, the connection ends without OnConnect and Run
-	// reconnects.
+	// If HA refuses one after a reconnect, or does not confirm it within subscribeTimeout,
+	// the connection ends without OnConnect and Run reconnects.
 	Required Need = iota
 	// Optional subscriptions serve a feature that may be missing, e.g. the mobile app
 	// events a Home Assistant user without administrator rights may not subscribe to. If
-	// HA refuses one after a reconnect, the refusal is logged and the connection carries
-	// on; the next connection tries again.
+	// HA refuses one after a reconnect, or does not confirm it within subscribeTimeout,
+	// that is logged and the connection carries on; the next connection tries again.
 	Optional
 )
 
@@ -133,8 +142,9 @@ func (c *Client) unsubscribeID(id int64) {
 }
 
 // resubscribe activates the subscriptions registered before the current connection. It
-// stops at the first required one HA does not confirm and returns its error; an optional
-// one HA does not confirm is logged and skipped.
+// stops at the first required one HA does not confirm, by a refusal or within
+// subscribeTimeout, and returns its error; an optional one HA does not confirm is logged
+// and skipped.
 func (c *Client) resubscribe(ctx context.Context) error {
 	c.mu.Lock()
 	var subs []*Subscription
@@ -145,7 +155,7 @@ func (c *Client) resubscribe(ctx context.Context) error {
 	}
 	c.mu.Unlock()
 	for _, s := range subs {
-		err := c.activate(ctx, s)
+		err := c.activateWithin(ctx, s)
 		switch {
 		case err == nil:
 		case s.need == Optional:
@@ -160,4 +170,12 @@ func (c *Client) resubscribe(ctx context.Context) error {
 		}
 	}
 	return nil
+}
+
+// activateWithin is activate, bounded by subscribeTimeout. A subscription that times out
+// after its command was written is ended on HA by activate.
+func (c *Client) activateWithin(ctx context.Context, s *Subscription) error {
+	ctx, cancel := context.WithTimeout(ctx, subscribeTimeout)
+	defer cancel()
+	return c.activate(ctx, s)
 }
