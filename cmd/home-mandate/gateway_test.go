@@ -410,6 +410,36 @@ func TestGatewayBehindAProxy(t *testing.T) {
 		}
 	})
 
+	// Issue #161: the proxy passes the public name on over loopback.
+	t.Run("an agent through the proxy on the same host", func(t *testing.T) {
+		g := startBehindProxy(t, haSrv.URL, "127.0.0.1")
+		ctx := context.Background()
+		a, err := g.state.agents.Register(ctx, "Proxy", localAdmin)
+		if err != nil {
+			t.Fatal(err)
+		}
+		tokens, err := g.state.agents.IssueTokens(ctx, a.ClientID, "https://hm.example.org/mcp")
+		if err != nil {
+			t.Fatal(err)
+		}
+		for host, want := range map[string]int{"hm.example.org": http.StatusOK, "evil.example": http.StatusForbidden} {
+			req, _ := http.NewRequest(http.MethodPost, "http://"+g.listener.Addr().String()+"/mcp", strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"ping"}`))
+			req.Host = host
+			req.Header.Set("Authorization", "Bearer "+tokens.AccessToken)
+			req.Header.Set("Content-Type", "application/json")
+			req.Header.Set("Accept", "application/json, text/event-stream")
+			resp, err := http.DefaultClient.Do(req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			body, _ := io.ReadAll(resp.Body)
+			resp.Body.Close()
+			if resp.StatusCode != want {
+				t.Errorf("Host %s = %d %q, want %d", host, resp.StatusCode, body, want)
+			}
+		}
+	})
+
 	t.Run("refused to anyone else", func(t *testing.T) {
 		g := startBehindProxy(t, haSrv.URL, "192.0.2.10")
 		for _, path := range []string{"/ui/signin", "/mcp", "/.well-known/oauth-authorization-server"} {

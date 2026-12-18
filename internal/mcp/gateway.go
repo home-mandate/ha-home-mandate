@@ -342,9 +342,10 @@ func openObjects(s *jsonschema.Schema) {
 func (g *Gateway) Handler() http.Handler {
 	h := sdk.NewStreamableHTTPHandler(func(*http.Request) *sdk.Server { return g.server }, &sdk.StreamableHTTPOptions{
 		Stateless: true, JSONResponse: true, MaxRequestBodyBytes: maxRequestBytes, Logger: g.cfg.Logger,
+		DisableLocalhostProtection: true, // rebindingGuard does it, and knows the public name
 	})
 	protected := sdkauth.RequireBearerToken(g.verify, &sdkauth.RequireBearerTokenOptions{
-		ResourceMetadataURL: g.cfg.ResourceMetadataURL, AllowMissingExpiration: true})(h)
+		ResourceMetadataURL: g.cfg.ResourceMetadataURL, AllowMissingExpiration: true})(rebindingGuard(g.cfg.Resource, h))
 	mux := http.NewServeMux()
 	mux.Handle(Path, protected)
 	return mux

@@ -26,6 +26,12 @@ export const test = base.extend<{ problems: string[] }>({
   ],
 });
 
+/** mockReady waits for the mock client: the page loads it after its load event, so hmMock may
+ * still be missing when goto returns. */
+export async function mockReady(page: Page): Promise<void> {
+  await page.waitForFunction(() => 'hmMock' in window);
+}
+
 /** pageScroll returns how far the page can scroll sideways; 0 means no horizontal scrolling. */
 export function pageScroll(page: Page): Promise<number> {
   return page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
