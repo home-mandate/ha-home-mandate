@@ -2,7 +2,7 @@
 
 // Audit log against the mock build: filters and search in the URL, details next to the
 // list, the keyboard path, a broken chain, and the mobile view with entries on their own page.
-import { expect, pageScroll, test } from './support.ts';
+import { expect, mockReady, pageScroll, test } from './support.ts';
 
 const text = {
   de: { search: 'Gerät, Bereich oder Agent', doors: '4 Einträge', events: 'Ereignisse', ask: 'Nachfragen', all: '15 Einträge', asks: '5 Einträge', detail: 'Eintrag Nr. 8', technical: 'Technische Details',
@@ -55,6 +55,7 @@ test('shows details next to the list, reachable with the keyboard only', async (
 test('marks entries from a broken chain on', async ({ page }, info) => {
   const t = text[info.project.name as Lang];
   await page.goto('./#/audit');
+  await mockReady(page);
   await page.evaluate(() => (window as unknown as { hmMock: { breakChain(n: number): void } }).hmMock.breakChain(10));
   const entries = page.getByRole('region', { name: t.events });
   await expect(entries.getByRole('img', { name: t.broken })).toHaveCount(6);
