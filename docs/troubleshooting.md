@@ -139,27 +139,31 @@ request is refused (agents get `unavailable`) until the clock is right.
    NAT) no request arrives at Home-Mandate, nothing shows in its log, and ChatGPT asks for
    manual OAuth configuration instead. `dig +short A <your public name>` shows whether
    there is one; see [reverse-proxy.md](deploy/reverse-proxy.md#check).
-5. **Behind `HM_PROXY`:** every request gets an empty `403` and the log says `request from
+5. **`403` with `invalid Host header` on `/mcp`:** the proxy on the same host passes on a name
+   other than the host of `HM_PUBLIC_URL`. Let it pass on the original `Host`, as the
+   examples in [deploy/reverse-proxy.md](deploy/reverse-proxy.md) do. Up to 0.1.5 every proxy
+   that reaches Home-Mandate over `127.0.0.1` gets this answer; update.
+6. **Behind `HM_PROXY`:** every request gets an empty `403` and the log says `request from
    outside the proxy refused` with the address it saw (at most once a minute): `HM_PROXY`
    is not the address the proxy connects from. See
    [reverse-proxy.md](deploy/reverse-proxy.md#which-address-is-hm_proxy). Never publish the
    port in that setup to "fix" it.
-6. **The consent page says "The agent could not be identified, or its return address is
+7. **The consent page says "The agent could not be identified, or its return address is
    not allowed":** the client's metadata document could not be fetched (it must be on a
    public address, port 443, at most 5 KB), or the client returns to an address its
    document does not list. Clients that only support dynamic registration cannot connect
    directly; use `mcp-remote` or a pairing code ([agents.md](agents.md)).
-7. **Pairing code:** "The code is wrong, expired or already used" — codes are valid for 10
+8. **Pairing code:** "The code is wrong, expired or already used" — codes are valid for 10
    minutes; let the agent show a new one. After too many wrong codes pairing is locked for
    ten minutes.
-8. **Approval takes long and the agent gives up, or nginx answers 504:** an agent's call
+9. **Approval takes long and the agent gives up, or nginx answers 504:** an agent's call
    waits up to 45 seconds (`approval_wait_seconds` / `HM_APPROVAL_WAIT`), then gets a
    pending result and asks again with `approval_status`. Clients cut calls off: Claude
    Desktop after about 60 seconds, so keep the wait below that. The proxy must allow the
    wait plus 40 seconds (85 s by default) ([reverse-proxy.md](deploy/reverse-proxy.md#what-every-proxy-must-do)). If
    the agent says the action is done although it was pending, its model ignored the
    result's text; answering *Allow* still executes it once.
-9. **After an emergency stop with revoked access, or a revocation**, the agent's tokens are
+10. **After an emergency stop with revoked access, or a revocation**, the agent's tokens are
    gone. After such an emergency stop, let the agent sign in again and choose **Reconnect** for its existing
    entry on the sign-in or pairing page: it keeps its mandate. If no agent is offered there,
    the agent signed in with another OAuth client than before (another `client_id`, or a
@@ -167,7 +171,7 @@ request is refused (agents get `unavailable`) until the clock is right.
    and revoke and remove the old entry. After a revocation, admit it again. If only its
    mandate was revoked, the agent stays admitted and gets `denied: revoked`; give it a new
    mandate on its page.
-10. **An agent shows "Not signed in"**: it has no valid access, after an emergency stop that
+11. **An agent shows "Not signed in"**: it has no valid access, after an emergency stop that
    revoked it or because it was not used for 30 days. It works again after it signs in and you reconnect
    it; if you admitted it anew instead, remove the old entry (**Revoke access** with
    **Also remove the agent and its mandates from the lists**).
