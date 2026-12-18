@@ -242,6 +242,7 @@ Every line is at least one test. New attack ideas are added here before they are
 - Applying a template that lacks rules, approval or limits → `invalid_mandate`, nothing stored
 - Free client identifier shaped like a URL (`https://…`) → refused, so it can never show as a checked domain
 - `requested_from` behind a proxy: `X-Forwarded-For` or `Forwarded` from a peer outside the configured trusted proxies → ignored; the address is normalized and at most 45 characters
+- MCP request that arrives over loopback under a foreign host name (DNS rebinding) → 403; the host of the public URL, as a proxy on the same host passes it on, and loopback names are served (`mcp.TestHostOnALoopbackListener`, `cmd/home-mandate.TestGatewayBehindAProxy`, issue #161)
 - Redirect URIs from client metadata: not `https` (except loopback), with userinfo, fragment, wildcards, control, bidi or format characters, more than 10 or longer than 2048 characters → refused; a later metadata fetch never widens the admitted set
 - Admission by a non-admin → rejected
 - Client metadata on a private, loopback, link-local, site-local, IPv4-compatible (`::/96`) or Teredo address (also after DNS resolution), other port than 443, redirect, more than 5 KB, repeated keys → rejected without a connection to the private address
