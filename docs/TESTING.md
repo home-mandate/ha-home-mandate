@@ -167,6 +167,15 @@ protection class, expired, not yet valid) needs its own named test.
     logs a read; the new version starts on the same data → agents, mandates and the agent's
     token unchanged, every mandate still parses, audit log valid and keeps all entries, the
     agent reads again (`TestUpdateKeepsAgentsMandatesAndLog`).
+15. What a household would check by hand after an update (`e2e/household_test.go`), on a light
+    that only these tests use: the agent switches it, not during the emergency stop, and again
+    once the stop is lifted (`TestHouseholdSwitchesAroundAnEmergencyStop`); the approver says
+    yes => switched, then no => `denied: approval_rejected`, unchanged
+    (`TestHouseholdApproverSaysYesThenNo`); the light is marked critical while the request
+    waits, then approved => `denied: approval_stale`, unchanged, and the history of approvals
+    and the page of the request give the reason (`TestHouseholdDeviceBecomesCriticalWhileARequestWaits`); Home Assistant
+    restarts => the agent switches again without signing in
+    (`TestHouseholdSwitchesAfterHomeAssistantRestarts`).
 
 ## 4. Negative test catalog
 
@@ -233,6 +242,7 @@ Every line is at least one test. New attack ideas are added here before they are
 - Applying a template that lacks rules, approval or limits → `invalid_mandate`, nothing stored
 - Free client identifier shaped like a URL (`https://…`) → refused, so it can never show as a checked domain
 - `requested_from` behind a proxy: `X-Forwarded-For` or `Forwarded` from a peer outside the configured trusted proxies → ignored; the address is normalized and at most 45 characters
+- MCP request that arrives over loopback under a foreign host name (DNS rebinding) → 403; the host of the public URL, as a proxy on the same host passes it on, and loopback names are served (`mcp.TestHostOnALoopbackListener`, `cmd/home-mandate.TestGatewayBehindAProxy`, issue #161)
 - Redirect URIs from client metadata: not `https` (except loopback), with userinfo, fragment, wildcards, control, bidi or format characters, more than 10 or longer than 2048 characters → refused; a later metadata fetch never widens the admitted set
 - Admission by a non-admin → rejected
 - Client metadata on a private, loopback, link-local, site-local, IPv4-compatible (`::/96`) or Teredo address (also after DNS resolution), other port than 443, redirect, more than 5 KB, repeated keys → rejected without a connection to the private address

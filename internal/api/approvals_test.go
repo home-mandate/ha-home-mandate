@@ -274,6 +274,20 @@ func TestHistoryShowsOnlyKnownCausesAndErrors(t *testing.T) {
 		{`{"request":{"time":"2026-10-03T09:58:30Z"},"approval":{"outcome":"approved"},"result":{"status":"failed","error":"not_found"}}`, "", "not_found"},
 		{`{"request":{"time":"2026-10-03T09:58:30Z"},"approval":{"outcome":"approved"},"result":{"status":"failed","error":"abandoned"}}`, "", "abandoned"},
 		{`{"request":{"time":"2026-10-03T09:58:30Z"},"approval":{"outcome":"approved"},"result":{"status":"failed","error":"temperature_unit_changed"}}`, "", "temperature_unit_changed"},
+		// Approved, but refused before the call (issue #263): the reason, never just "approved".
+		{`{"request":{"time":"2026-10-03T09:58:30Z"},"approval":{"outcome":"approved"},"result":{"status":"executed"}}`, "", ""},
+		{`{"request":{"time":"2026-10-03T09:58:30Z"},"approval":{"outcome":"approved"},"result":{"status":"denied","denied_by":"approval","error":"approval_stale"}}`, "", "approval_stale"},
+		{`{"request":{"time":"2026-10-03T09:58:30Z"},"approval":{"outcome":"approved"},"result":{"status":"denied","denied_by":"approval"}}`, "", "approval_expired"},
+		{`{"request":{"time":"2026-10-03T09:58:30Z"},"approval":{"outcome":"approved"},"result":{"status":"denied","denied_by":"mandate"}}`, "", "mandate_changed"},
+		{`{"request":{"time":"2026-10-03T09:58:30Z"},"approval":{"outcome":"approved"},"result":{"status":"denied","denied_by":"emergency_stop"}}`, "", "emergency_stop"},
+		{`{"request":{"time":"2026-10-03T09:58:30Z"},"approval":{"outcome":"approved"},"result":{"status":"denied","denied_by":"authentication"}}`, "", "unauthorized"},
+		{`{"request":{"time":"2026-10-03T09:58:30Z"},"approval":{"outcome":"approved"},"result":{"status":"denied","denied_by":"audit","error":"log_unwritable"}}`, "", "log_unwritable"},
+		{`{"request":{"time":"2026-10-03T09:58:30Z"},"approval":{"outcome":"approved"},"result":{"status":"denied","denied_by":"approval","error":"<b>new</b>"}}`, "", "other"},
+		{`{"request":{"time":"2026-10-03T09:58:30Z"},"approval":{"outcome":"approved"},"result":{"status":"denied","denied_by":"rate_limit"}}`, "", "other"},
+		{`{"request":{"time":"2026-10-03T09:58:30Z"},"approval":{"outcome":"approved"},"result":{"status":"later"}}`, "", "other"},
+		{`{"request":{"time":"2026-10-03T09:58:30Z"},"approval":{"outcome":"approved"},"result":{}}`, "", "other"},
+		{`{"request":{"time":"2026-10-03T09:58:30Z"},"approval":{"outcome":"rejected"},"result":{"status":"denied","denied_by":"approval"}}`, "", ""},
+		{`{"request":{"time":"2026-10-03T09:58:30Z"},"approval":{"outcome":"timeout"},"result":{"status":"denied","denied_by":"approval"}}`, "", ""},
 	} {
 		got, err := h.srv.historyEntry(ctx, 1, testStart, json.RawMessage(tc.entry))
 		if err != nil || got.Cause != tc.cause || got.Error != tc.err {
@@ -338,6 +352,43 @@ func TestApprovalPage(t *testing.T) {
 	}
 }
 
+// The page says when an approved request was not executed, and why (issue #263): while the
+// confirmation executes it says so, and only an executed one has neither.
+func TestApprovalPageAfterAnApproval(t *testing.T) {
+	h := newHarness(t)
+	id := strings.Repeat("a", 32)
+	for _, tc := range []struct {
+		name   string
+		closed approval.Closed
+		want   wireApprovalPage
+	}{
+		{"executing", approval.Closed{Outcome: approval.OutcomeApproved, Executing: true}, wireApprovalPage{Executing: true}},
+		{"executed", approval.Closed{Outcome: approval.OutcomeApproved, Result: audit.Result{Status: audit.StatusExecuted}}, wireApprovalPage{}},
+		{"stale", approval.Closed{Outcome: approval.OutcomeApproved, Result: audit.Result{Status: audit.StatusDenied, DeniedBy: audit.DeniedByApproval, Error: "approval_stale"}},
+			wireApprovalPage{Error: "approval_stale"}},
+		{"mandate", approval.Closed{Outcome: approval.OutcomeApproved, Result: audit.Result{Status: audit.StatusDenied, DeniedBy: audit.DeniedByMandate}},
+			wireApprovalPage{Error: "mandate_changed"}},
+		{"failed", approval.Closed{Outcome: approval.OutcomeApproved, Result: audit.Result{Status: audit.StatusFailed, Error: "device_busy"}},
+			wireApprovalPage{Error: "device_busy"}},
+		{"no result", approval.Closed{Outcome: approval.OutcomeApproved}, wireApprovalPage{Error: "other"}},
+	} {
+		h.closed.set(id, tc.closed)
+		tc.want.Status, tc.want.Outcome = pageClosed, approval.OutcomeApproved
+		var got wireApprovalPage
+		h.ok(http.MethodGet, "/api/approvals/"+id, nil, &got)
+		if got != tc.want {
+			t.Errorf("%s = %+v, want %+v", tc.name, got, tc.want)
+		}
+	}
+	// A refused request has no error of its own: it was never to be executed.
+	h.closed.set(id, approval.Closed{Outcome: approval.OutcomeRejected, Result: audit.Result{Status: audit.StatusDenied, DeniedBy: audit.DeniedByApproval}})
+	var got wireApprovalPage
+	h.ok(http.MethodGet, "/api/approvals/"+id, nil, &got)
+	if got != (wireApprovalPage{Status: pageClosed, Outcome: approval.OutcomeRejected}) {
+		t.Errorf("rejected = %+v", got)
+	}
+}
+
 // An approver withdrawn while the request is open (removed from the approvers) no longer
 // sees it, though the mandate still names them.
 func TestApprovalPageAfterWithdrawal(t *testing.T) {
@@ -366,10 +417,10 @@ func TestApprovalPageJournalFirst(t *testing.T) {
 	h := newHarness(t)
 	h.putApprover(approval.Approver{UserID: adminID, UI: true})
 	id, _ := h.ask(lightRequest(adminID))
-	h.closed.set(id, approval.Closed{Outcome: approval.OutcomeApproved})
+	h.closed.set(id, approval.Closed{Outcome: approval.OutcomeApproved, Executing: true})
 	var got wireApprovalPage
 	h.ok(http.MethodGet, "/api/approvals/"+id, nil, &got)
-	if got != (wireApprovalPage{Status: pageClosed, Outcome: approval.OutcomeApproved}) {
+	if got != (wireApprovalPage{Status: pageClosed, Outcome: approval.OutcomeApproved, Executing: true}) {
 		t.Errorf("page = %+v", got)
 	}
 }

@@ -215,6 +215,15 @@ describe('Requests', () => {
     await live('Approval for Haustür ended: Approved by Alex · on the phone');
   });
 
+  it('announces and shows why an approved request was not carried out (issue #263)', async () => {
+    const { api } = await start();
+    await within(await pending()).findAllByRole('article');
+    api.control.closeApproval('a1000000000000000000000000000001', 'approved', 'Alex', 'push', undefined, 'mandate_changed');
+    await live('Approval for Haustür ended: Approved by Alex · on the phone');
+    expect(plain(document.querySelector('[aria-live="polite"]')?.textContent)).toContain('Not executed: the agent’s mandate no longer allows it');
+    expect((await screen.findAllByText('Not executed: the agent’s mandate no longer allows it')).length).toBeGreaterThan(0);
+  });
+
   it('says that approvals cannot be delivered while Home Assistant is down', async () => {
     const { api } = await start();
     await pending();

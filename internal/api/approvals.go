@@ -144,6 +144,10 @@ type wireApprovalPage struct {
 	Request *wireApprovalRequest `json:"request,omitempty"`
 	Outcome string               `json:"outcome,omitempty"`
 	Cause   string               `json:"cause,omitempty"`
+	// Executing: approved, and the action is being executed.
+	Executing bool `json:"executing,omitempty"`
+	// Error is why an approved request was not executed (notExecuted); empty if it was.
+	Error string `json:"error,omitempty"`
 }
 
 // pageOutcomes are the outcomes a request's page passes on; anything else is unavailable.
@@ -176,6 +180,11 @@ func (s *Server) getApproval(r *request) (any, error) {
 			out := wireApprovalPage{Status: pageClosed, Outcome: c.Outcome}
 			if c.Outcome == approval.OutcomeCancelled {
 				out.Cause = known(historyCauses, c.Cause, "")
+			}
+			if c.Outcome == approval.OutcomeApproved {
+				if out.Executing = c.Executing; !c.Executing {
+					out.Error = notExecuted(c.Result.Status, c.Result.DeniedBy, c.Result.Error)
+				}
 			}
 			return out, nil
 		}
@@ -227,7 +236,8 @@ type historySource struct {
 // historyEntry maps a decision entry that ended an approval request. A cancelled request
 // has its cause; one without an approval was ended by the emergency stop or a
 // revocation in an older version (decision F1) and is shown as cancelled with that cause.
-// error is set for a confirmed action that failed, e.g. outcome_unknown after a restart.
+// error is set for a confirmed action that failed or was refused before the call, e.g.
+// outcome_unknown after a restart or approval_stale (issue #263).
 func (s *Server) historyEntry(ctx context.Context, seq int64, recorded time.Time, entry json.RawMessage) (wireHistoryEntry, error) {
 	var src historySource
 	if err := json.Unmarshal(entry, &src); err != nil {
@@ -251,10 +261,33 @@ func (s *Server) historyEntry(ctx context.Context, seq int64, recorded time.Time
 	default:
 		out.Outcome, out.Cause = audit.OutcomeCancelled, audit.CauseRevoked
 	}
-	if src.Result.Status == audit.StatusFailed {
+	switch {
+	case out.Outcome == approval.OutcomeApproved:
+		out.Error = notExecuted(src.Result.Status, src.Result.DeniedBy, src.Result.Error)
+	case src.Result.Status == audit.StatusFailed:
 		out.Error = known(historyErrors, src.Result.Error, otherError)
 	}
 	return out, nil
+}
+
+// notExecuted is why an approved request was not executed, from a fixed list; empty only
+// if it was executed. A refusal after the approval has the reason the agent got: its error
+// if it has one, else who refused.
+func notExecuted(status, deniedBy, code string) string {
+	switch status {
+	case audit.StatusExecuted:
+		return ""
+	case audit.StatusFailed:
+		return known(historyErrors, code, otherError)
+	case audit.StatusDenied:
+		if code != "" {
+			return known(refusalErrors, code, otherError)
+		}
+		if reason, ok := refusals[deniedBy]; ok {
+			return reason
+		}
+	}
+	return otherError
 }
 
 // The causes and errors the history passes on; anything else (a log of another version,
@@ -264,6 +297,14 @@ var (
 	historyErrors = []string{"outcome_unknown", "ha_unavailable", "ha_error", "mandate_unavailable", "clock_behind",
 		"journal_unavailable", "timezone_unknown", "service_user_unknown", "already_in_state", "state_changed",
 		"device_busy", "token_unchecked", "not_found", "abandoned", "temperature_unit_changed"}
+	// refusalErrors and refusals are the reasons of a refusal after an approval.
+	refusalErrors = []string{"approval_stale", "log_unwritable", "journal_unavailable"}
+	refusals      = map[string]string{
+		audit.DeniedByApproval:       "approval_expired",
+		audit.DeniedByMandate:        "mandate_changed",
+		audit.DeniedByEmergencyStop:  "emergency_stop",
+		audit.DeniedByAuthentication: "unauthorized",
+	}
 )
 
 const otherError = "other"

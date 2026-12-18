@@ -920,8 +920,9 @@ export interface ApprovalHistoryEntry {
   /** Channel of the answer (decision F2); absent without an answer by a person. */
   via?: 'push' | 'ui';
   /**
-   * Error of a confirmed action that failed, e.g. outcome_unknown: Home-Mandate was
-   * restarted while it executed the action; whether it happened is unknown.
+   * Why an approved request was not executed, from a fixed list of the server: the error of
+   * a failed action (outcome_unknown: whether it happened is unknown) or the reason it was
+   * refused after the approval (approval_stale, mandate_changed). Absent if it was executed.
    */
   error?: string;
   created_at: string;
@@ -937,13 +938,14 @@ export interface Approvals {
 /**
  * GET api/approvals/{id}: the page of one request that every notification links to (issue
  * #53). open: the person is one of its approvers and sees it as on the list. closed: it
- * was answered or has ended; everyone sees only the outcome, never who answered.
+ * was answered or has ended; everyone sees only the outcome, never who answered; executing
+ * while an approved action is carried out, error as in the history if it was not.
  * unavailable: anything else alike (not an approver, unknown, or deleted after a day), so
  * the page tells nothing about requests of others.
  */
 export type ApprovalPage =
   | { status: 'open'; request: ApprovalRequest }
-  | { status: 'closed'; outcome: ApprovalOutcome; cause?: ApprovalCause }
+  | { status: 'closed'; outcome: ApprovalOutcome; cause?: ApprovalCause; executing?: boolean; error?: string }
   | { status: 'unavailable' };
 
 /**

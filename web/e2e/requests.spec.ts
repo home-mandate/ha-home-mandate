@@ -7,9 +7,9 @@ import { expect, pageScroll, test } from './support.ts';
 
 const text = {
   de: { open: /^Offen/, history: 'Verlauf', decline: 'Ablehnen', approve: 'Freigeben', yes: 'Ja, freigeben', confirm: 'Freigabe bestätigen',
-    declined: /^Abgelehnt von \u2068?Markus\u2069? · in Home-Mandate/, declinedPage: 'Abgelehnt', allApprovals: /Alle Rückfragen/, approvedPage: 'Freigegeben', approved: /^Freigegeben von \u2068?Markus\u2069? · in Home-Mandate/ },
+    declined: /^Abgelehnt von \u2068?Markus\u2069? · in Home-Mandate/, declinedPage: 'Abgelehnt', notExecuted: 'Freigegeben, aber nicht ausgeführt', stale: /^Nicht ausgeführt: Das Gerät hat sich nach der Anfrage geändert/, allApprovals: /Alle Rückfragen/, approvedPage: 'Freigegeben', approved: /^Freigegeben von \u2068?Markus\u2069? · in Home-Mandate/ },
   en: { open: /^Pending/, history: 'History', decline: 'Decline', approve: 'Approve', yes: 'Yes, approve', confirm: 'Confirm approval',
-    declined: /^Declined by \u2068?Markus\u2069? · in Home-Mandate/, declinedPage: 'Declined', allApprovals: /All approvals/, approvedPage: 'Approved', approved: /^Approved by \u2068?Markus\u2069? · in Home-Mandate/ },
+    declined: /^Declined by \u2068?Markus\u2069? · in Home-Mandate/, declinedPage: 'Declined', notExecuted: 'Approved, but not carried out', stale: /^Not executed: the device changed after the request/, allApprovals: /All approvals/, approvedPage: 'Approved', approved: /^Approved by \u2068?Markus\u2069? · in Home-Mandate/ },
 } as const;
 
 type Lang = keyof typeof text;
@@ -159,4 +159,27 @@ test('in the app panel, the route the panel hands over opens the request page', 
   const app = page.frameLocator('#app');
   await expect(app.getByRole('link', { name: t.allApprovals })).toBeVisible();
   await expect(app.getByRole('article')).toHaveCount(1);
+});
+
+// Approved, then refused before the call (issue #263): the history and the request's page
+// say that nothing was carried out, and why; neither shows it as a plain approval.
+test('an approved request that was not carried out says so', async ({ page }, info) => {
+  const t = text[info.project.name as Lang];
+  const id = 'e2e00000000000000000000000000263';
+  await page.setViewportSize({ width: 375, height: 667 });
+  await page.goto('./#/audit/requests');
+  await answerable(page, id);
+  await page.evaluate((requestId) => {
+    const mock = (window as unknown as { hmMock: { closeApproval(...args: unknown[]): void } }).hmMock;
+    mock.closeApproval(requestId, 'approved', 'Markus', 'push', undefined, 'approval_stale');
+  }, id);
+  await page.getByRole('tab', { name: t.history }).click();
+  const entry = page.getByRole('tabpanel', { name: t.history }).getByRole('listitem').first();
+  await expect(entry.getByText(t.stale)).toBeVisible();
+  await expect(entry.locator('.icon')).toHaveClass(/warning/);
+  expect(await pageScroll(page)).toBe(0);
+  await page.goto(`./#/audit/requests/${id}`);
+  await expect(page.getByRole('heading', { name: t.notExecuted })).toBeVisible();
+  await expect(page.getByText(t.stale)).toBeVisible();
+  expect(await pageScroll(page)).toBe(0);
 });

@@ -775,7 +775,8 @@ the stop are checked on every request.
   with large buttons, backed by `GET /api/approvals/{id}`. Only those whose answer counts
   now (the approvers asked, less those withdrawn since) see what is to be confirmed; once
   the request is answered or has ended, everyone sees its outcome from the approval
-  journal and nobody's name; anyone else, an unknown ID and one deleted after a day get
+  journal and nobody's name; an approved request is shown as approved only once it was
+  executed, otherwise with the reason it was not, as in the history (issue #263); anyone else, an unknown ID and one deleted after a day get
   the same `unavailable`. Every notification that links to a request leads to this page.
 - **Hint in Home Assistant (B2, off by default):** a persistent notification without any
   content of the request (no agent, device, reason or nonce) and with its own

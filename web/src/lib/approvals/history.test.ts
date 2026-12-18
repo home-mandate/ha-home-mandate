@@ -14,6 +14,26 @@ const iso = (name: string) => `\u2068${name}\u2069`;
 const base = approvalsHistoryFixture[1] as ApprovalHistoryEntry; // approved by Markus after 0:42
 const with_ = (patch: Partial<ApprovalHistoryEntry>): ApprovalHistoryEntry => ({ ...base, ...patch });
 
+/** Every reason with a text of its own, as the server's fixed list gives it. */
+const REASONS: Record<string, string> = {
+  approval_stale: 'Not executed: the device changed after the request, for example it was marked critical. Ask the agent to request it again',
+  approval_expired: 'Not executed: the approval came too late',
+  mandate_changed: 'Not executed: the agent’s mandate no longer allows it',
+  emergency_stop: 'Not executed: the emergency stop was pressed',
+  unauthorized: 'Not executed: the agent’s access was revoked',
+  device_busy: 'Not executed: another command for the device was still running',
+  not_found: 'Not executed: the device no longer exists or was renamed',
+  abandoned: 'Not executed: the agent stopped waiting before the command was sent',
+  token_unchecked: 'Not executed: Home-Mandate couldn’t check the agent’s access',
+  temperature_unit_changed: 'Not executed: the temperature unit of the household changed after the request',
+  ha_unavailable: 'Not executed: Home Assistant was not reachable',
+  ha_error: 'Home Assistant reported an error. Please check the device',
+  log_unwritable: 'Not executed: the audit log couldn’t be written',
+  already_in_state: 'Not executed: the device was already in that state',
+  state_changed: 'Not executed: the device’s state changed after the request',
+  outcome_unknown: 'Unknown whether it happened: Home Assistant’s answer was lost or Home-Mandate was restarted. Please check the device',
+};
+
 describe('historyOutcome', () => {
   it('gives every ending its own form and words (design README 6.9)', () => {
     expect(historyOutcome(base)).toEqual({ icon: 'allow', tone: 'positive', text: `Approved by ${iso('Markus')} · after 0:42`, hint: null, dashed: false });
@@ -49,6 +69,23 @@ describe('historyOutcome', () => {
     });
   });
 
+  it('shows an approved request that was not carried out as such, with the reason (issue #263)', () => {
+    for (const [error, hint] of Object.entries(REASONS)) {
+      const got = historyOutcome(with_({ error }));
+      expect(got, error).toEqual({ icon: 'warning', tone: 'warning', text: `Approved by ${iso('Markus')} · after 0:42`, hint, dashed: false });
+    }
+    for (const error of ['other', 'code_of_tomorrow', 'constructor']) {
+      expect(historyOutcome(with_({ error }))).toMatchObject({ tone: 'warning', hint: 'Outcome not known. Please check the device' });
+      // What the code means is unknown, so it must not claim that nothing happened.
+      expect(pageOutcome('approved', undefined, { error })).toMatchObject({ text: 'Approved, outcome unknown', tone: 'warning' });
+    }
+    for (const error of ['clock_behind', 'mandate_unavailable', 'timezone_unknown', 'service_user_unknown', 'journal_unavailable']) {
+      expect(pageOutcome('approved', undefined, { error }), error).toMatchObject({
+        text: 'Approved, but not carried out', hint: 'Not executed: Home-Mandate was not ready to check the request again',
+      });
+    }
+  });
+
   it('says where an answer was given when it came from the UI or a phone (F2)', () => {
     expect(historyOutcome(with_({ via: 'ui' })).text).toBe(`Approved by ${iso('Markus')} · in Home-Mandate · after 0:42`);
     expect(historyOutcome(with_({ via: 'push' })).text).toBe(`Approved by ${iso('Markus')} · on the phone · after 0:42`);
@@ -60,6 +97,14 @@ describe('historyOutcome', () => {
 });
 
 describe('pageOutcome', () => {
+  it('is green only for an executed request (issue #263)', () => {
+    expect(pageOutcome('approved', undefined, { executing: true })).toEqual({ icon: 'ask', tone: 'muted', text: 'Approved, being carried out', hint: null, dashed: false });
+    for (const [error, hint] of Object.entries(REASONS)) {
+      const text = { outcome_unknown: 'Approved, outcome unknown', ha_error: 'Approved, but failed' }[error] ?? 'Approved, but not carried out';
+      expect(pageOutcome('approved', undefined, { error }), error).toEqual({ icon: 'warning', tone: 'warning', text, hint, dashed: false });
+    }
+  });
+
   it('shows the end of a request on its page without anybody’s name (issue #53)', () => {
     expect(pageOutcome('approved', undefined)).toEqual({ icon: 'allow', tone: 'positive', text: 'Approved', hint: null, dashed: false });
     expect(pageOutcome('rejected', undefined)).toEqual({ icon: 'deny', tone: 'danger', text: 'Declined', hint: null, dashed: false });

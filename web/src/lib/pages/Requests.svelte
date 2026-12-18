@@ -68,7 +68,10 @@
 
   /** announce says the end of a request once; the same text twice in a row is said again. */
   async function announce(entry: ApprovalHistoryEntry) {
-    await live.say(m.request_closed_live({ device: isolate(entry.device_name), result: historyOutcome(entry).text }));
+    const { text, hint } = historyOutcome(entry);
+    // Approved but not carried out must not sound like approved (issue #263).
+    const result = entry.outcome === 'approved' && hint ? `${text}. ${hint}` : text;
+    await live.say(m.request_closed_live({ device: isolate(entry.device_name), result }));
   }
 
   /** keepFocus moves the focus to the section heading when the focused card's request has ended. */

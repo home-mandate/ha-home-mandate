@@ -279,8 +279,14 @@ func startHA() error {
 	if err := os.WriteFile(filepath.Join(dir, "configuration.yaml"), []byte(haConfiguration), 0o644); err != nil {
 		return err
 	}
+	// A fixed port: Docker gives a container with a free one another at every start, and the
+	// gateway sends browsers to the address it was started with (HM_HA_BROWSER_URL).
+	port, err := freePort()
+	if err != nil {
+		return err
+	}
 	if _, err := run("run", "-d", "--name", env.ha, "--network", env.network, "--network-alias", "homeassistant",
-		"-p", "127.0.0.1::8123", "-v", dir+":/config", "-v", env.certs+":/config/certs:ro", haImage); err != nil {
+		"-p", "127.0.0.1:"+port+":8123", "-v", dir+":/config", "-v", env.certs+":/config/certs:ro", haImage); err != nil {
 		return err
 	}
 	env.teardown = append(env.teardown, func() { _, _ = run("rm", "-f", env.ha) })

@@ -53,6 +53,28 @@ describe('outcomeOf', () => {
     expect(outcomeOf(failed('state_changed'))).toEqual({ tone: 'warning', text: 'Failed', why: 'Not executed: the device’s state changed after the request' });
   });
 
+  it('says in plain words why nothing was executed (issue #263)', () => {
+    const after = (result: NonNullable<AuditEntry['result']>): AuditEntry => ({ ...bySeq(8), result });
+    const failed: Record<string, RegExp> = {
+      device_busy: /another command/, not_found: /no longer exists/, abandoned: /stopped waiting/, token_unchecked: /couldn’t check/,
+      idempotency_store: /couldn’t check whether/, temperature_unit_changed: /temperature unit/, ha_unavailable: /not reachable/,
+    };
+    for (const [error, why] of Object.entries(failed)) {
+      expect(outcomeOf(after({ status: 'failed', error })), error).toEqual({ tone: 'warning', text: 'Failed', why: expect.stringMatching(why) });
+    }
+    expect(outcomeOf(after({ status: 'failed', error: 'ha_error' }))).toEqual({ tone: 'danger', text: 'Failed', why: expect.stringContaining('reported an error') });
+    const refused = (denied_by: 'approval' | 'mandate' | 'authentication', error?: string) => outcomeOf(after({ status: 'denied', denied_by, ...(error ? { error } : {}) }));
+    // Nobody declined: a person approved, and it was refused afterwards.
+    expect(refused('approval', 'approval_stale')).toEqual({ tone: 'warning', text: 'Approved, but not carried out', why: expect.stringContaining('marked critical') });
+    expect(refused('approval')).toMatchObject({ text: 'Approved, but not carried out', why: 'Not executed: the approval came too late' });
+    expect(refused('mandate')).toMatchObject({ text: 'Approved, but not carried out', why: expect.stringContaining('no longer allows') });
+    expect(refused('authentication')).toMatchObject({ text: 'Approved, but not carried out', why: expect.stringContaining('revoked') });
+    // A code the UI does not know is shown as it is.
+    expect(refused('approval', 'code_of_tomorrow')).toMatchObject({ text: 'Approved, but not carried out', why: 'code_of_tomorrow' });
+    expect(outcomeOf(after({ status: 'denied', denied_by: 'emergency_stop' }))).toMatchObject({ text: 'Approved, but not carried out', why: 'Not executed: the emergency stop was pressed' });
+    expect(outcomeOf(after({ status: 'denied', denied_by: 'audit' }))).toMatchObject({ text: 'Approved, but not carried out', why: null });
+  });
+
   it('names repeated requests that asked nobody (issue #27)', () => {
     const denied = (error: string): AuditEntry => ({ ...bySeq(4), approval: undefined, result: { status: 'denied', denied_by: 'approval', error } });
     expect(outcomeOf(denied('approval_duplicate'))).toEqual({ tone: 'danger', text: 'Declined', why: 'This call executed nothing itself: it was tied to the open request for the same action' });
