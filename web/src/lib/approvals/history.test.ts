@@ -75,7 +75,14 @@ describe('historyOutcome', () => {
       expect(got, error).toEqual({ icon: 'warning', tone: 'warning', text: `Approved by ${iso('Markus')} · after 0:42`, hint, dashed: false });
     }
     for (const error of ['other', 'code_of_tomorrow', 'constructor']) {
-      expect(historyOutcome(with_({ error }))).toMatchObject({ tone: 'warning', hint: 'Not executed. The audit log has the details.' });
+      expect(historyOutcome(with_({ error }))).toMatchObject({ tone: 'warning', hint: 'Outcome not known. Please check the device' });
+      // What the code means is unknown, so it must not claim that nothing happened.
+      expect(pageOutcome('approved', undefined, { error })).toMatchObject({ text: 'Approved, outcome unknown', tone: 'warning' });
+    }
+    for (const error of ['clock_behind', 'mandate_unavailable', 'timezone_unknown', 'service_user_unknown', 'journal_unavailable']) {
+      expect(pageOutcome('approved', undefined, { error }), error).toMatchObject({
+        text: 'Approved, but not carried out', hint: 'Not executed: Home-Mandate was not ready to check the request again',
+      });
     }
   });
 
@@ -96,7 +103,6 @@ describe('pageOutcome', () => {
       const text = { outcome_unknown: 'Approved, outcome unknown', ha_error: 'Approved, but failed' }[error] ?? 'Approved, but not carried out';
       expect(pageOutcome('approved', undefined, { error }), error).toEqual({ icon: 'warning', tone: 'warning', text, hint, dashed: false });
     }
-    expect(pageOutcome('approved', undefined, { error: 'other' })).toMatchObject({ text: 'Approved, but not carried out', tone: 'warning' });
   });
 
   it('shows the end of a request on its page without anybody’s name (issue #53)', () => {

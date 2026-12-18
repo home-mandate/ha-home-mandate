@@ -39,6 +39,7 @@
   let { app, id }: Props = $props();
 
   const SKELETON = ['40%', '70%', '60%'];
+  const EXECUTING_RELOAD_MS = 3000;
   const uid = $props.id();
 
   let busy = $state(false);
@@ -50,16 +51,27 @@
     return { page, catalog };
   });
 
+  const isExecuting = (p: ApprovalPage | undefined) => p?.status === 'closed' && p.executing === true;
+
+  // While the approved action is carried out the page looks again by itself: if the end
+  // could not be stored with its audit entry, no event follows it.
+  $effect(() => {
+    if (!isExecuting(loader.data?.page)) return;
+    const timer = setTimeout(() => void reload(), EXECUTING_RELOAD_MS);
+    return () => clearTimeout(timer);
+  });
+
   /**
    * reload fetches the page again. Once the request has ended it says the outcome and,
    * if a button that is gone now had the focus, moves the focus to the page's heading.
    */
   async function reload() {
-    const wasOpen = loader.data?.page.status === 'open';
+    const before = loader.data?.page;
+    const wasPending = before?.status === 'open' || isExecuting(before);
     const focused = document.activeElement;
     await loader.run();
     const page = loader.data?.page;
-    if (!wasOpen || page?.status === 'open') return;
+    if (!wasPending || page?.status === 'open' || (isExecuting(before) && isExecuting(page))) return;
     await tick();
     if (focused instanceof HTMLElement && !focused.isConnected) heading?.focus();
     if (page?.status === 'closed') await live.say(pageOutcome(page.outcome, page.cause, page).text);

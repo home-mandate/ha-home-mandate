@@ -86,6 +86,24 @@ describe('RequestPage', () => {
     expect(screen.queryByText(/Markus/)).toBeNull();
   });
 
+  it('follows an action that is being carried out until its end, and says it', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const closed = { status: 'closed', outcome: 'approved' } as const;
+      await start((client) =>
+        vi.spyOn(client, 'approval')
+          .mockResolvedValueOnce({ ...closed, executing: true })
+          .mockResolvedValueOnce({ ...closed, executing: true })
+          .mockResolvedValue({ ...closed, error: 'device_busy' }));
+      expect(await screen.findByRole('heading', { name: 'Approved, being carried out' })).toBeTruthy();
+      await vi.advanceTimersByTimeAsync(7000);
+      expect(await screen.findByRole('heading', { name: 'Approved, but not carried out' })).toBeTruthy();
+      await waitFor(() => expect(plain(document.querySelector('[aria-live="polite"]')?.textContent)).toBe('Approved, but not carried out'));
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('says the same for anyone else and for an unknown request', async () => {
     await start();
     expect(await screen.findByText(/You can’t answer this request/)).toBeTruthy();

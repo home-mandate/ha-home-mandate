@@ -5,7 +5,7 @@
 // answer (cancelled) by its cause.
 
 import type { ApprovalCause, ApprovalHistoryEntry, ApprovalOutcome } from '../api/types.ts';
-import { notExecutedReason } from '../audit/not-executed.ts';
+import { isReasonKnown, notExecutedReason } from '../audit/not-executed.ts';
 import { answeredAfter } from '../audit/outcome.ts';
 import type { IconName } from '../components/Icon.svelte';
 import { m } from '../i18n.ts';
@@ -83,7 +83,7 @@ export function pageOutcome(
 
 /** pageError is the heading of an approved request that was not executed, or not for sure. */
 function pageError(error: string): string {
-  if (error === 'outcome_unknown') return m.request_page_unknown();
+  if (error === 'outcome_unknown' || !isReasonKnown(error)) return m.request_page_unknown();
   return error === 'ha_error' ? m.request_page_failed() : m.request_page_not_executed();
 }
 

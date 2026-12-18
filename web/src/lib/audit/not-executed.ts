@@ -35,17 +35,28 @@ const REFUSALS: Partial<Record<DeniedBy, string>> = {
   authentication: 'unauthorized',
 };
 
+/**
+ * Codes of checks that could not be made, so nothing was sent. The audit log shows the code
+ * itself, which docs/troubleshooting.md explains.
+ */
+const NOT_READY = ['clock_behind', 'mandate_unavailable', 'timezone_unknown', 'service_user_unknown', 'journal_unavailable'];
+
 /** knownReason explains a code; null for one the UI does not know. */
 export function knownReason(code: string): string | null {
   return Object.hasOwn(TEXTS, code) ? (TEXTS[code]?.() ?? null) : null;
 }
 
-/** notExecutedReason explains a code; one the UI does not know gets a general text. */
-export function notExecutedReason(code: string): string {
-  return knownReason(code) ?? m.result_not_executed_other();
+/** isReasonKnown tells whether the code says what happened; otherwise the action may have been executed. */
+export function isReasonKnown(code: string): boolean {
+  return Object.hasOwn(TEXTS, code) || NOT_READY.includes(code);
 }
 
-/** refusalReason explains why an approved request was refused before it was executed. */
-export function refusalReason(deniedBy: DeniedBy | undefined, error: string | undefined): string {
-  return notExecutedReason(error ?? (deniedBy && REFUSALS[deniedBy]) ?? '');
+/** notExecutedReason explains a code; for one the UI does not know it claims nothing. */
+export function notExecutedReason(code: string): string {
+  return knownReason(code) ?? (isReasonKnown(code) ? m.result_not_ready() : m.result_reason_unknown());
+}
+
+/** refusalCode is why an approved request was refused before it was executed; null if the entry does not say. */
+export function refusalCode(deniedBy: DeniedBy | undefined, error: string | undefined): string | null {
+  return error ?? (deniedBy && REFUSALS[deniedBy]) ?? null;
 }

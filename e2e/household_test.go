@@ -108,6 +108,27 @@ func TestHouseholdDeviceBecomesCriticalWhileARequestWaits(t *testing.T) {
 	}
 	before := haState(t, householdLight)
 	id, n := pendingRequest(t, s, notes, householdLight, toggle(before))
+	var approvals struct {
+		History []struct {
+			EntityID string `json:"entity_id"`
+			Outcome  string `json:"outcome"`
+			Error    string `json:"error"`
+		} `json:"history"`
+		Open []struct {
+			ID       string `json:"id"`
+			EntityID string `json:"entity_id"`
+		} `json:"open"`
+	}
+	ui.ok(http.MethodGet, "api/approvals", nil, &approvals)
+	request := "" // its ID in the UI, another than the agent's
+	for _, r := range approvals.Open {
+		if r.EntityID == householdLight {
+			request = r.ID
+		}
+	}
+	if request == "" {
+		t.Fatalf("no open request in the UI: %+v", approvals.Open)
+	}
 	t.Cleanup(func() { mark(false) })
 	mark(true)
 	answer(t, adminApprover, n.Actions[0])
@@ -120,17 +141,15 @@ func TestHouseholdDeviceBecomesCriticalWhileARequestWaits(t *testing.T) {
 	if !hasLine(auditLog(t), `"entity_id":"`+householdLight+`"`, `"outcome":"approved"`, `"status":"denied"`, `"error":"approval_stale"`) {
 		t.Error("no denied/approval_stale entry in the audit log")
 	}
-	var approvals struct {
-		History []struct {
-			EntityID string `json:"entity_id"`
-			Outcome  string `json:"outcome"`
-			Error    string `json:"error"`
-		} `json:"history"`
-	}
 	ui.ok(http.MethodGet, "api/approvals", nil, &approvals)
 	if len(approvals.History) == 0 || approvals.History[0].EntityID != householdLight ||
 		approvals.History[0].Outcome != "approved" || approvals.History[0].Error != "approval_stale" {
 		t.Errorf("history = %+v", approvals.History)
+	}
+	var page struct{ Status, Outcome, Error string }
+	ui.ok(http.MethodGet, "api/approvals/"+request, nil, &page)
+	if page.Status != "closed" || page.Outcome != "approved" || page.Error != "approval_stale" {
+		t.Errorf("page of the request = %+v", page)
 	}
 }
 

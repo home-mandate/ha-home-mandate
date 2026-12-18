@@ -173,7 +173,7 @@ protection class, expired, not yet valid) needs its own named test.
     yes => switched, then no => `denied: approval_rejected`, unchanged
     (`TestHouseholdApproverSaysYesThenNo`); the light is marked critical while the request
     waits, then approved => `denied: approval_stale`, unchanged, and the history of approvals
-    gives the reason (`TestHouseholdDeviceBecomesCriticalWhileARequestWaits`); Home Assistant
+    and the page of the request give the reason (`TestHouseholdDeviceBecomesCriticalWhileARequestWaits`); Home Assistant
     restarts => the agent switches again without signing in
     (`TestHouseholdSwitchesAfterHomeAssistantRestarts`).
 

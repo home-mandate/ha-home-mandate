@@ -69,8 +69,10 @@ describe('outcomeOf', () => {
     expect(refused('approval')).toMatchObject({ text: 'Approved, but not carried out', why: 'Not executed: the approval came too late' });
     expect(refused('mandate')).toMatchObject({ text: 'Approved, but not carried out', why: expect.stringContaining('no longer allows') });
     expect(refused('authentication')).toMatchObject({ text: 'Approved, but not carried out', why: expect.stringContaining('revoked') });
-    // A code the UI does not know keeps the general text.
-    expect(refused('approval', 'code_of_tomorrow')).toMatchObject({ text: 'Approved, but not carried out', why: 'Not executed. The audit log has the details.' });
+    // A code the UI does not know is shown as it is.
+    expect(refused('approval', 'code_of_tomorrow')).toMatchObject({ text: 'Approved, but not carried out', why: 'code_of_tomorrow' });
+    expect(outcomeOf(after({ status: 'denied', denied_by: 'emergency_stop' }))).toMatchObject({ text: 'Approved, but not carried out', why: 'Not executed: the emergency stop was pressed' });
+    expect(outcomeOf(after({ status: 'denied', denied_by: 'audit' }))).toMatchObject({ text: 'Approved, but not carried out', why: null });
   });
 
   it('names repeated requests that asked nobody (issue #27)', () => {
