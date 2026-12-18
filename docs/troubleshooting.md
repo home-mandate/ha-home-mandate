@@ -175,7 +175,7 @@ request is refused (agents get `unavailable`) until the clock is right.
    revoked it or because it was not used for 30 days. It works again after it signs in and you reconnect
    it; if you admitted it anew instead, remove the old entry (**Revoke access** with
    **Also remove the agent and its mandates from the lists**).
-11. **Removed an agent or mandate by mistake**: a removed one stays revoked; **Show removed**
+12. **Removed an agent or mandate by mistake**: a removed one stays revoked; **Show removed**
    shows it read-only. Admit the agent again, or give it a new mandate.
 
 ## Signing in fails
