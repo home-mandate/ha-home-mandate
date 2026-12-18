@@ -3,7 +3,10 @@
 package mcp
 
 import (
+	"context"
+	"net"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 )
@@ -46,6 +49,38 @@ func TestHostOnALoopbackListener(t *testing.T) {
 		resp.Body.Close()
 		if resp.StatusCode != want {
 			t.Errorf("Host %q = %d, want %d", host, resp.StatusCode, want)
+		}
+	}
+}
+
+// Names that only look like the public one are foreign, and without a public address
+// only loopback names are served.
+func TestForeignNamesOverLoopback(t *testing.T) {
+	served := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) })
+	loopback := &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1), Port: 8765}
+	lan := &net.TCPAddr{IP: net.IPv4(192, 0, 2, 10), Port: 8765}
+	for _, tc := range []struct {
+		resource string
+		local    net.Addr
+		host     string
+		want     int
+	}{
+		{testResource, loopback, "hm.test", http.StatusNoContent},
+		{testResource, loopback, "hm.test.", http.StatusForbidden},
+		{testResource, loopback, "evil@hm.test", http.StatusForbidden},
+		{testResource, loopback, "", http.StatusForbidden},
+		{"", loopback, "", http.StatusForbidden},
+		{"", loopback, "hm.test", http.StatusForbidden},
+		{"", loopback, "127.0.0.1:8765", http.StatusNoContent},
+		{"", lan, "hm.test", http.StatusNoContent}, // the check is for loopback only
+	} {
+		req := httptest.NewRequest(http.MethodPost, "/mcp", nil)
+		req.Host = tc.host
+		req = req.WithContext(context.WithValue(req.Context(), http.LocalAddrContextKey, tc.local))
+		rec := httptest.NewRecorder()
+		rebindingGuard(tc.resource, served).ServeHTTP(rec, req)
+		if rec.Code != tc.want {
+			t.Errorf("resource %q, local %v, Host %q = %d, want %d", tc.resource, tc.local, tc.host, rec.Code, tc.want)
 		}
 	}
 }
