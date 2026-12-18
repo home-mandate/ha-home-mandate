@@ -152,7 +152,7 @@ interface State {
 export interface MockControls {
   emit(event: ServerEvent): void;
   openApproval(request: ApprovalRequest): void;
-  closeApproval(id: string, outcome: ApprovalHistoryEntry['outcome'], byName: string | null, via?: 'push' | 'ui', cause?: ApprovalCause): void;
+  closeApproval(id: string, outcome: ApprovalHistoryEntry['outcome'], byName: string | null, via?: 'push' | 'ui', cause?: ApprovalCause, error?: string): void;
   setHaConnected(connected: boolean): void;
   /** As a host clock behind the newest audit entry. */
   setClockBehind(behind: boolean): void;
@@ -754,6 +754,7 @@ export function createMockClient(options: MockOptions = {}): MockClient {
     byName: string | null,
     via?: 'push' | 'ui',
     cause?: ApprovalCause,
+    error?: string,
   ): ApprovalHistoryEntry | null {
     const request = state.approvals.open.find((r) => r.id === id);
     if (!request) return null;
@@ -771,9 +772,10 @@ export function createMockClient(options: MockOptions = {}): MockClient {
       created_at: request.created_at,
       answered_at: now().toISOString(),
       ...(via ? { via } : {}),
+      ...(error ? { error } : {}),
     };
     state = { ...state, approvals: { open: state.approvals.open.filter((r) => r.id !== id), history: [entry, ...state.approvals.history] } };
-    closed.set(id, { status: 'closed', outcome, ...(outcome === 'cancelled' && cause ? { cause } : {}) });
+    closed.set(id, { status: 'closed', outcome, ...(outcome === 'cancelled' && cause ? { cause } : {}), ...(error ? { error } : {}) });
     emit({ type: 'approval.closed', id, entry });
     return entry;
   }

@@ -7,6 +7,7 @@
 import type { ApprovalCause, AuditEntry, AuditEvent, Reason } from '../api/types.ts';
 import { m } from '../i18n.ts';
 import { cleanUntrusted, isolate } from '../untrusted.ts';
+import { knownReason, refusalReason } from './not-executed.ts';
 
 export interface Outcome {
   tone: 'positive' | 'danger' | 'warning' | 'ask';
@@ -93,11 +94,7 @@ export function outcomeOf(entry: AuditEntry): Outcome | null {
         why: approval?.outcome === 'approved' ? m.result_approved_by({ person: person(approval) }) : null,
       };
     case 'failed':
-      if (result.error === 'outcome_unknown') return { tone: 'warning', text: m.result_failed(), why: m.result_outcome_unknown() };
-      if (result.error === 'already_in_state') return { tone: 'warning', text: m.result_failed(), why: m.result_already_in_state() };
-      if (result.error === 'state_changed') return { tone: 'warning', text: m.result_failed(), why: m.result_state_changed() };
-      if (result.error === 'not_supported') return { tone: 'warning', text: m.result_failed(), why: m.result_not_supported() };
-      return { tone: 'danger', text: m.result_failed(), why: result.error ? cleanUntrusted(result.error, MAX_ERROR) : null };
+      return failedOutcome(result.error);
     case 'denied':
       break;
   }
@@ -108,6 +105,7 @@ export function outcomeOf(entry: AuditEntry): Outcome | null {
     case 'rate_limit':
       return { tone: 'danger', text: m.result_denied(), why: m.reason_rate() };
     case 'authentication':
+      if (approval?.outcome === 'approved') return approvedRefused(result);
       return { tone: 'danger', text: m.result_denied(), why: m.reason_auth() };
     case 'approval':
       switch (approval?.outcome) {
@@ -117,14 +115,29 @@ export function outcomeOf(entry: AuditEntry): Outcome | null {
           return { tone: 'danger', text: m.result_timeout(), why: null };
         case 'invalid_response':
           return { tone: 'warning', text: m.result_invalid(), why: null };
+        case 'approved':
+          return approvedRefused(result);
         default:
           if (result.error === 'approval_duplicate') return { tone: 'danger', text: m.result_denied(), why: m.reason_duplicate() };
           if (result.error === 'already_executed') return { tone: 'danger', text: m.result_denied(), why: m.reason_already_executed() };
           return { tone: 'danger', text: m.result_denied(), why: m.reason_approval() };
       }
     default:
+      if (approval?.outcome === 'approved') return approvedRefused(result);
       return { tone: 'danger', text: m.result_denied(), why: m.reason_mandate() };
   }
+}
+
+/** failedOutcome: allowed or approved, but not carried out; an unknown error is shown cleaned. */
+function failedOutcome(error: string | undefined): Outcome {
+  const known = error === undefined ? null : knownReason(error);
+  if (known !== null) return { tone: error === 'ha_error' ? 'danger' : 'warning', text: m.result_failed(), why: known };
+  return { tone: 'danger', text: m.result_failed(), why: error ? cleanUntrusted(error, MAX_ERROR) : null };
+}
+
+/** approvedRefused: a person approved, and the request was refused before it was executed (issue #263). */
+function approvedRefused(result: NonNullable<AuditEntry['result']>): Outcome {
+  return { tone: 'warning', text: m.request_page_not_executed(), why: refusalReason(result.denied_by, result.error) };
 }
 
 /** cancelledOutcome: a request that ended before anyone answered, by its cause. */

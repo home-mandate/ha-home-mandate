@@ -167,6 +167,15 @@ protection class, expired, not yet valid) needs its own named test.
     logs a read; the new version starts on the same data → agents, mandates and the agent's
     token unchanged, every mandate still parses, audit log valid and keeps all entries, the
     agent reads again (`TestUpdateKeepsAgentsMandatesAndLog`).
+15. What a household would check by hand after an update (`e2e/household_test.go`), on a light
+    that only these tests use: the agent switches it, not during the emergency stop, and again
+    once the stop is lifted (`TestHouseholdSwitchesAroundAnEmergencyStop`); the approver says
+    yes => switched, then no => `denied: approval_rejected`, unchanged
+    (`TestHouseholdApproverSaysYesThenNo`); the light is marked critical while the request
+    waits, then approved => `denied: approval_stale`, unchanged, and the history of approvals
+    gives the reason (`TestHouseholdDeviceBecomesCriticalWhileARequestWaits`); Home Assistant
+    restarts => the agent switches again without signing in
+    (`TestHouseholdSwitchesAfterHomeAssistantRestarts`).
 
 ## 4. Negative test catalog
 

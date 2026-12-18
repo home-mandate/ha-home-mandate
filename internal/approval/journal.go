@@ -256,9 +256,14 @@ func (j *Journal) Lookup(ctx context.Context, ref, clientID string) (Status, boo
 
 // Closed is what anyone who opens a request's page learns of it once it is answered or
 // ended (issue #53): the outcome and, with cancelled, the cause; never who answered.
+// Executing tells that a confirmation is being executed, Result what came of the request
+// once it has ended (issue #263); a result that cannot be read stays empty, which is no
+// execution.
 type Closed struct {
-	Outcome string
-	Cause   string
+	Outcome   string
+	Cause     string
+	Executing bool
+	Result    audit.Result
 }
 
 // Closed returns the outcome of the request with the UI's ID id once a confirmation is
@@ -266,8 +271,10 @@ type Closed struct {
 // A row ended without an approval (a corrupt one after a restart) is cancelled.
 func (j *Journal) Closed(ctx context.Context, id string) (Closed, bool, error) {
 	var c Closed
-	err := j.db.QueryRowContext(ctx, `SELECT outcome, cause FROM approval_journal WHERE id = ? AND state <> ?`, id, stateOpen).
-		Scan(&c.Outcome, &c.Cause)
+	var state string
+	var result sql.NullString
+	err := j.db.QueryRowContext(ctx, `SELECT outcome, cause, state, result FROM approval_journal WHERE id = ? AND state <> ?`, id, stateOpen).
+		Scan(&c.Outcome, &c.Cause, &state, &result)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Closed{}, false, nil
 	}
@@ -276,6 +283,13 @@ func (j *Journal) Closed(ctx context.Context, id string) (Closed, bool, error) {
 	}
 	if c.Outcome == "" {
 		c.Outcome = OutcomeCancelled
+	}
+	c.Executing = state == stateExecuting
+	if result.Valid {
+		if err := json.Unmarshal([]byte(result.String), &c.Result); err != nil {
+			j.logger.Error("result of an ended approval request unreadable", "error", err)
+			c.Result = audit.Result{}
+		}
 	}
 	return c, true, nil
 }

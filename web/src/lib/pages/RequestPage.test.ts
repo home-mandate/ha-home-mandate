@@ -77,6 +77,15 @@ describe('RequestPage', () => {
     expect(screen.queryByRole('button', { name: 'Decline' })).toBeNull();
   });
 
+  it('says that an approved request was not carried out, and why (issue #263)', async () => {
+    const { api } = await start((client) => client.control.openApproval(request({ can_answer: true })));
+    await screen.findByRole('article');
+    api.control.closeApproval(ID, 'approved', 'Markus', 'push', undefined, 'approval_stale');
+    expect(await screen.findByRole('heading', { name: 'Approved, but not carried out' })).toBeTruthy();
+    expect(screen.getByText(/marked critical/)).toBeTruthy();
+    expect(screen.queryByText(/Markus/)).toBeNull();
+  });
+
   it('says the same for anyone else and for an unknown request', async () => {
     await start();
     expect(await screen.findByText(/You can’t answer this request/)).toBeTruthy();

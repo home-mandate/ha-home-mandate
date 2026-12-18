@@ -857,7 +857,7 @@ func TestByIdempotencyKeyAndStateShown(t *testing.T) {
 }
 
 // The request page learns only the outcome (issue #53): nothing while open, approved once
-// a confirmation executes, the outcome and cause once ended; never who answered, and
+// a confirmation executes, the outcome, cause and result once ended (issue #263); never who answered, and
 // nothing after a day.
 func TestClosedGivesOnlyTheOutcome(t *testing.T) {
 	je := newJournalEnv(t)
@@ -874,7 +874,9 @@ func TestClosedGivesOnlyTheOutcome(t *testing.T) {
 	}
 	for id, want := range map[string]*Closed{
 		idOpen: nil, strings.Repeat("9", 32): nil, "": nil,
-		idExecuting: {Outcome: OutcomeApproved}, idEnded: {Outcome: OutcomeCancelled, Cause: audit.CauseWithdrawn},
+		idExecuting: {Outcome: OutcomeApproved, Executing: true},
+		idEnded: {Outcome: OutcomeCancelled, Cause: audit.CauseWithdrawn,
+			Result: audit.Result{Status: audit.StatusDenied, DeniedBy: audit.DeniedByApproval}},
 	} {
 		got, ok, err := je.journal.Closed(ctx, id)
 		if err != nil || ok != (want != nil) || (want != nil && got != *want) {
@@ -886,8 +888,16 @@ func TestClosedGivesOnlyTheOutcome(t *testing.T) {
 	if err := je.journal.EndNow(ctx, strings.Repeat("4", 32), nil, audit.Result{Status: audit.StatusFailed, Error: "unrecorded"}); err != nil {
 		t.Fatal(err)
 	}
-	if got, ok, _ := je.journal.Closed(ctx, strings.Repeat("4", 32)); !ok || got != (Closed{Outcome: OutcomeCancelled}) {
+	if got, ok, _ := je.journal.Closed(ctx, strings.Repeat("4", 32)); !ok ||
+		got != (Closed{Outcome: OutcomeCancelled, Result: audit.Result{Status: audit.StatusFailed, Error: "unrecorded"}}) {
 		t.Errorf("without an approval = %+v, %v", got, ok)
+	}
+	// A result that cannot be read never passes for an executed one, and does not break the page.
+	if _, err := je.db.Exec(`UPDATE approval_journal SET result = '{' WHERE id = ?`, idEnded); err != nil {
+		t.Fatal(err)
+	}
+	if got, ok, err := je.journal.Closed(ctx, idEnded); err != nil || !ok || got != (Closed{Outcome: OutcomeCancelled, Cause: audit.CauseWithdrawn}) {
+		t.Errorf("unreadable result = %+v, %v, %v", got, ok, err)
 	}
 	je.now = je.now.Add(keepEnded + time.Minute)
 	if _, err := je.journal.Expire(ctx); err != nil {

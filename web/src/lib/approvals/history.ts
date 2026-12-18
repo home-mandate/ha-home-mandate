@@ -5,6 +5,7 @@
 // answer (cancelled) by its cause.
 
 import type { ApprovalCause, ApprovalHistoryEntry, ApprovalOutcome } from '../api/types.ts';
+import { notExecutedReason } from '../audit/not-executed.ts';
 import { answeredAfter } from '../audit/outcome.ts';
 import type { IconName } from '../components/Icon.svelte';
 import { m } from '../i18n.ts';
@@ -14,7 +15,7 @@ export interface HistoryOutcome {
   icon: IconName;
   tone: 'positive' | 'danger' | 'warning' | 'muted';
   text: string;
-  /** Explanation under the text: for an invalid answer, a restart and an unknown outcome. */
+  /** Explanation under the text: for an invalid answer, a restart and an approved request that was not executed. */
   hint: string | null;
   /** A dashed edge, for a request that nobody answered. */
   dashed: boolean;
@@ -35,12 +36,9 @@ export function historyOutcome(entry: ApprovalHistoryEntry): HistoryOutcome {
   const plain = { hint: null, dashed: false };
   switch (entry.outcome) {
     case 'approved':
-      if (entry.error === 'already_in_state' || entry.error === 'state_changed') {
-        const hint = entry.error === 'already_in_state' ? m.result_already_in_state() : m.result_state_changed();
-        return { icon: 'warning', tone: 'warning', text: answered(entry, m.result_approved_by({ person })), hint, dashed: false };
-      }
-      if (entry.error === 'outcome_unknown') {
-        return { icon: 'warning', tone: 'warning', text: answered(entry, m.result_approved_by({ person })), hint: m.result_outcome_unknown(), dashed: false };
+      if (entry.error !== undefined) {
+        const text = answered(entry, m.result_approved_by({ person }));
+        return { icon: 'warning', tone: 'warning', text, hint: notExecutedReason(entry.error), dashed: false };
       }
       return { icon: 'allow', tone: 'positive', text: answered(entry, m.result_approved_by({ person })), ...plain };
     case 'rejected':
@@ -56,12 +54,21 @@ export function historyOutcome(entry: ApprovalHistoryEntry): HistoryOutcome {
 
 /**
  * pageOutcome is how a request's page shows its end (issue #53): the same icons and words
- * as the history, but nobody's name, since the page shows the outcome to everyone.
+ * as the history, but nobody's name, since the page shows the outcome to everyone. An
+ * approved request is green only once it was executed (issue #263).
  */
-export function pageOutcome(outcome: ApprovalOutcome, cause: ApprovalCause | undefined): HistoryOutcome {
+export function pageOutcome(
+  outcome: ApprovalOutcome,
+  cause: ApprovalCause | undefined,
+  result: { executing?: boolean; error?: string } = {},
+): HistoryOutcome {
   const plain = { hint: null, dashed: false };
   switch (outcome) {
     case 'approved':
+      if (result.executing) return { icon: 'ask', tone: 'muted', text: m.request_page_executing(), ...plain };
+      if (result.error !== undefined) {
+        return { icon: 'warning', tone: 'warning', text: pageError(result.error), hint: notExecutedReason(result.error), dashed: false };
+      }
       return { icon: 'allow', tone: 'positive', text: m.request_page_approved(), ...plain };
     case 'rejected':
       return { icon: 'deny', tone: 'danger', text: m.request_page_declined(), ...plain };
@@ -72,6 +79,12 @@ export function pageOutcome(outcome: ApprovalOutcome, cause: ApprovalCause | und
     case 'cancelled':
       return cancelled(cause);
   }
+}
+
+/** pageError is the heading of an approved request that was not executed, or not for sure. */
+function pageError(error: string): string {
+  if (error === 'outcome_unknown') return m.request_page_unknown();
+  return error === 'ha_error' ? m.request_page_failed() : m.request_page_not_executed();
 }
 
 /** cancelled is a request nobody answered before it ended, by its cause. */

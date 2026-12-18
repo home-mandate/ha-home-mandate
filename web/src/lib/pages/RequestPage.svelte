@@ -62,7 +62,7 @@
     if (!wasOpen || page?.status === 'open') return;
     await tick();
     if (focused instanceof HTMLElement && !focused.isConnected) heading?.focus();
-    if (page?.status === 'closed') await live.say(pageOutcome(page.outcome, page.cause).text);
+    if (page?.status === 'closed') await live.say(pageOutcome(page.outcome, page.cause, page).text);
   }
 
   onMount(() => {
@@ -128,7 +128,7 @@
   <p class="note"><Icon name="info" size={16} />{request.can_answer ? m.requests_ui_approve_note() : m.request_phone_note()}</p>
   <ClaimLegend />
 {:else if page.status === 'closed'}
-  {@const outcome = pageOutcome(page.outcome, page.cause)}
+  {@const outcome = pageOutcome(page.outcome, page.cause, page)}
   <section class="state" class:dashed={outcome.dashed} aria-labelledby="{uid}-outcome">
     <span class="icon {outcome.tone}"><Icon name={outcome.icon} size={32} /></span>
     <h2 id="{uid}-outcome" class={outcome.tone}>{outcome.text}</h2>
