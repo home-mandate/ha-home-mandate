@@ -12,8 +12,11 @@ saveExact: true
 # source-map-js < 1.2.2: GHSA-68fv-2mgg-jv7q (build and test tooling only).
 # cross-spawn < 7.1.1: GHSA-ghv9-86vm-4v8m, GHSA-m6qr-m48x-3xhh, GHSA-w3gc-668g-rf8f (Windows
 # only; eslint at lint time only). Remove once eslint requires >= 7.1.1.
+# parse5 < 8.1.1: GHSA-wp8c-jm64-5g84 (unit tests only, through jsdom). Remove once jsdom
+# requires >= 8.1.1.
 overrides:
   cross-spawn: 7.1.2
+  parse5: 8.1.1
   source-map-js: 1.2.2
 # Advisories that do not apply here (re-check when the parent updates):
 # deepmerge <= 4.3.1: GHSA-gcqx-w48m-w2h4, low. Only @sveltejs/vite-plugin-svelte uses it,
