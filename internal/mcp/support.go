@@ -7,7 +7,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/home-mandate/ha-home-mandate/internal/ha"
+	"github.com/home-mandate/ha-home-mandate/internal/hass"
 )
 
 // What an entity can do (issue #89, SPEC-v0 section 11.1 item 11): nobody is asked for an
@@ -42,7 +42,7 @@ var brightnessModes = []string{"brightness", "color_temp", "hs", "xy", "rgb", "r
 
 // canDo tells whether the entity with attrs can carry out the call of action; true when
 // it reports nothing that says otherwise.
-func canDo(category, action string, call ha.ServiceCall, attrs map[string]any) bool {
+func canDo(category, action string, call hass.ServiceCall, attrs map[string]any) bool {
 	switch {
 	case category == "light" && action == "set":
 		modes, known := stringList(attrs["supported_color_modes"])
@@ -84,8 +84,8 @@ func actionsItCanDo(category string, attrs map[string]any) []string {
 func canDoSome(category, action string, attrs map[string]any) bool {
 	switch {
 	case category == "light" && action == "set":
-		return canDo(category, action, ha.ServiceCall{Data: map[string]any{"brightness_pct": 0}}, attrs) ||
-			canDo(category, action, ha.ServiceCall{Data: map[string]any{"color_temp_kelvin": 0}}, attrs)
+		return canDo(category, action, hass.ServiceCall{Data: map[string]any{"brightness_pct": 0}}, attrs) ||
+			canDo(category, action, hass.ServiceCall{Data: map[string]any{"color_temp_kelvin": 0}}, attrs)
 	case category == "climate" && action == "set_mode":
 		modes, known := stringList(attrs["hvac_modes"])
 		return !known || len(modes) > 0
@@ -93,13 +93,13 @@ func canDoSome(category, action string, attrs map[string]any) bool {
 		return has(attrs, targetTemperature) || has(attrs, targetTemperatureRange)
 	case category == "alarm" && action == "arm":
 		for mode := range armBits {
-			if canDo(category, action, ha.ServiceCall{Service: "alarm_arm_" + mode}, attrs) {
+			if canDo(category, action, hass.ServiceCall{Service: "alarm_arm_" + mode}, attrs) {
 				return true
 			}
 		}
 		return false
 	}
-	return canDo(category, action, ha.ServiceCall{}, attrs)
+	return canDo(category, action, hass.ServiceCall{}, attrs)
 }
 
 // Parameter forms of set_temperature as the agent names them.
@@ -110,7 +110,7 @@ const (
 
 // requestedForm names the action as requested: for set_temperature with the form of the
 // setpoint, which decides whether the thermostat can carry it out.
-func requestedForm(category, action string, call ha.ServiceCall) string {
+func requestedForm(category, action string, call hass.ServiceCall) string {
 	switch {
 	case category != "climate" || action != "set_temperature":
 		return action
@@ -137,7 +137,7 @@ func supportedForm(category, action string, attrs map[string]any) string {
 }
 
 // isRange tells whether a set_temperature call sets a range of two temperatures.
-func isRange(call ha.ServiceCall) bool {
+func isRange(call hass.ServiceCall) bool {
 	_, ok := call.Data["target_temp_low"]
 	return ok
 }

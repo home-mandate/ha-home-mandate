@@ -44,7 +44,7 @@ without restructuring.
 |---|---|
 | `cmd/home-mandate` | Entry point, configuration, starting the services |
 | `internal/config` | Reads `/data/options.json` (app mode) or environment variables (container mode) |
-| `internal/ha` | Client for the HA WebSocket API: states, entity/device/area registry, service calls, notifications, event subscriptions |
+| `internal/hass` | Client for the HA WebSocket API: states, entity/device/area registry, service calls, notifications, event subscriptions |
 | `internal/catalog` | The resource directory: maps HA entities to the mandate vocabulary (category, set of areas with the floor, permitted actions), keeps the household's critical marks, reports renamed entities and devices that changed their areas |
 | `internal/mandate` | Storing, versioning and validating mandates; issues every version with issuer and version (SPEC-v0 section 3.5); returns the candidates for the selection. The **evaluation** comes from the reference library `home-mandate/spec/evaluator` (Go module, pinned version) |
 | `internal/pdp` | Selects the mandate (SPEC-v0 section 4.3) and evaluates; AuthZEN endpoint `POST /access/v1/evaluation`, bound to loopback only |
@@ -985,7 +985,7 @@ Decided by the maintainer on 2026-10-01.
    To keep the need-to-know principle anyway:
    - A dedicated HA user only for Home-Mandate (e.g. "Home-Mandate"), not a human's user;
      sign-in via long-lived token, which is never stored (section 9).
-   - `internal/ha` sends only the WebSocket commands from the table above (fixed allowlist in
+   - `internal/hass` sends only the WebSocket commands from the table above (fixed allowlist in
      the code); any other command is rejected before it is sent. A negative test checks this,
      and the table here is the source of the list.
    - `subscribe_events` only for `state_changed`, `*_registry_updated`,
@@ -1126,7 +1126,7 @@ Decided by the maintainer on 2026-10-01.
 - Migrations: `github.com/pressly/goose/v3` with embedded SQL files, plus own guards
   (checksums of applied migrations, no downgrade).
 - UI: Node 24 LTS, TypeScript 6.0 (TypeScript 7 does not yet work with `svelte-check`).
-- `internal/ha` is unit-tested against a simulated HA server; the E2E environment tests
+- `internal/hass` is unit-tested against a simulated HA server; the E2E environment tests
   against a real Home Assistant instance.
 
 ## 12. Local UI

@@ -10,7 +10,7 @@ import (
 	"time"
 
 	"github.com/home-mandate/ha-home-mandate/internal/approval"
-	"github.com/home-mandate/ha-home-mandate/internal/ha"
+	"github.com/home-mandate/ha-home-mandate/internal/hass"
 )
 
 // Tests of a call that Home Assistant executes while its answer is lost: the connection
@@ -19,15 +19,15 @@ import (
 // does; a call that never went out is ha_unavailable.
 
 // lostAnswerHA lets every call reach Home Assistant (it is recorded) and then loses the
-// answer as ha.Client does: it returns err, or with err nil waits for the end of the
-// call's context (the CallTimeout of the gateway) and returns ha.ErrOutcomeUnknown with
+// answer as hass.Client does: it returns err, or with err nil waits for the end of the
+// call's context (the CallTimeout of the gateway) and returns hass.ErrOutcomeUnknown with
 // its error.
 type lostAnswerHA struct {
 	*fakeHA
 	err error
 }
 
-func (l *lostAnswerHA) CallService(ctx context.Context, call ha.ServiceCall) error {
+func (l *lostAnswerHA) CallService(ctx context.Context, call hass.ServiceCall) error {
 	if err := l.fakeHA.CallService(ctx, call); err != nil {
 		return err
 	}
@@ -35,7 +35,7 @@ func (l *lostAnswerHA) CallService(ctx context.Context, call ha.ServiceCall) err
 		return l.err
 	}
 	<-ctx.Done()
-	return fmt.Errorf("%w: %w", ha.ErrOutcomeUnknown, ctx.Err())
+	return fmt.Errorf("%w: %w", hass.ErrOutcomeUnknown, ctx.Err())
 }
 
 // loseAnswers makes the gateway's calls to Home Assistant lose their answers (lostAnswerHA)
@@ -58,8 +58,8 @@ var lostAnswers = map[string]struct {
 	err     error
 	timeout time.Duration
 }{
-	"disconnected after the call was sent":      {err: fmt.Errorf("%w: %w", ha.ErrOutcomeUnknown, ha.ErrDisconnected)},
-	"deadline exceeded after the call was sent": {err: fmt.Errorf("%w: %w", ha.ErrOutcomeUnknown, context.DeadlineExceeded)},
+	"disconnected after the call was sent":      {err: fmt.Errorf("%w: %w", hass.ErrOutcomeUnknown, hass.ErrDisconnected)},
+	"deadline exceeded after the call was sent": {err: fmt.Errorf("%w: %w", hass.ErrOutcomeUnknown, context.DeadlineExceeded)},
 	"no answer within the CallTimeout":          {timeout: shortCallTimeout},
 }
 
@@ -127,7 +127,7 @@ func TestALostAnswerToAConfirmedActionIsOutcomeUnknown(t *testing.T) {
 // A call that never went out (no connection, the context ended before the write) is
 // failed/ha_unavailable and the agent hears "failed", direct or confirmed.
 func TestACallNotSentIsHAUnavailable(t *testing.T) {
-	notSent := map[string]error{"no connection": ha.ErrDisconnected, "deadline before the write": context.DeadlineExceeded,
+	notSent := map[string]error{"no connection": hass.ErrDisconnected, "deadline before the write": context.DeadlineExceeded,
 		"cancelled before the write": context.Canceled}
 	for name, err := range notSent {
 		t.Run("direct: "+name, func(t *testing.T) {
@@ -158,15 +158,15 @@ func TestACallNotSentIsHAUnavailable(t *testing.T) {
 }
 
 // giveUpHA is Home Assistant with an agent that gives up during the call: the agent's
-// context ends (giveUp), and the call returns err as ha.Client does then, a bare context
-// error if it was not written yet, ha.ErrOutcomeUnknown with it if it was.
+// context ends (giveUp), and the call returns err as hass.Client does then, a bare context
+// error if it was not written yet, hass.ErrOutcomeUnknown with it if it was.
 type giveUpHA struct {
 	*fakeHA
 	giveUp func()
 	err    error
 }
 
-func (g giveUpHA) CallService(context.Context, ha.ServiceCall) error {
+func (g giveUpHA) CallService(context.Context, hass.ServiceCall) error {
 	g.giveUp()
 	return g.err
 }
@@ -184,8 +184,8 @@ func TestACallTheAgentGaveUpBeforeItWasWrittenIsAbandoned(t *testing.T) {
 	}{
 		"cancelled before the write": {context.Canceled, errAbandoned, false},
 		"deadline before the write":  {context.DeadlineExceeded, errAbandoned, false},
-		"cancelled after the write":  {fmt.Errorf("%w: %w", ha.ErrOutcomeUnknown, context.Canceled), approval.ErrorOutcomeUnknown, true},
-		"disconnected as it gave up": {ha.ErrDisconnected, "ha_unavailable", false},
+		"cancelled after the write":  {fmt.Errorf("%w: %w", hass.ErrOutcomeUnknown, context.Canceled), approval.ErrorOutcomeUnknown, true},
+		"disconnected as it gave up": {hass.ErrDisconnected, "ha_unavailable", false},
 	} {
 		t.Run(name, func(t *testing.T) {
 			h := newHarness(t, nil)
@@ -198,7 +198,7 @@ func TestACallTheAgentGaveUpBeforeItWasWrittenIsAbandoned(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			_, _, err = h.gw.executeOnce(ctx, h.agent, d, ha.ServiceCall{Domain: "light", Service: "turn_on", EntityID: "light.kitchen"},
+			_, _, err = h.gw.executeOnce(ctx, h.agent, d, hass.ServiceCall{Domain: "light", Service: "turn_on", EntityID: "light.kitchen"},
 				directKey, guard{token: h.token})
 			if err == nil || !strings.HasPrefix(err.Error(), codeFailed) {
 				t.Errorf("executeOnce = %v", err)

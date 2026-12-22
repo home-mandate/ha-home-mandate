@@ -25,7 +25,7 @@ import (
 	"github.com/home-mandate/ha-home-mandate/internal/approval"
 	"github.com/home-mandate/ha-home-mandate/internal/audit"
 	"github.com/home-mandate/ha-home-mandate/internal/catalog"
-	"github.com/home-mandate/ha-home-mandate/internal/ha"
+	"github.com/home-mandate/ha-home-mandate/internal/hass"
 	"github.com/home-mandate/ha-home-mandate/internal/pdp"
 )
 
@@ -45,7 +45,7 @@ const (
 // request for the device was not approved waits before anyone is asked again. The
 // request outlives the call: it is followed in the background (follow), and the call
 // waits for its outcome at most ApprovalWait (await).
-func (g *Gateway) askHuman(ctx context.Context, a agent.Agent, token string, d pdp.Decision, call ha.ServiceCall, reason, key string) (*sdk.CallToolResult, actionOut, error) {
+func (g *Gateway) askHuman(ctx context.Context, a agent.Agent, token string, d pdp.Decision, call hass.ServiceCall, reason, key string) (*sdk.CallToolResult, actionOut, error) {
 	digest := callDigest(d.Resource.Category, d.Action, call)
 	if digest == "" {
 		// Fail closed: without a fingerprint repeats cannot be told apart.
@@ -172,7 +172,7 @@ func (g *Gateway) notStarted(ctx context.Context, a agent.Agent, d pdp.Decision,
 
 // settle records how a request ended and, after a confirmation, checks again and
 // executes. It runs in the background (follow) with a context of its own.
-func (g *Gateway) settle(ctx context.Context, a agent.Agent, token string, d pdp.Decision, call ha.ServiceCall, res approval.Result, timeout time.Duration, state string, canRead bool) (*sdk.CallToolResult, actionOut, error) {
+func (g *Gateway) settle(ctx context.Context, a agent.Agent, token string, d pdp.Decision, call hass.ServiceCall, res approval.Result, timeout time.Duration, state string, canRead bool) (*sdk.CallToolResult, actionOut, error) {
 	appr := approvalRef{approval: &audit.Approval{Outcome: res.Outcome, By: res.By, Via: res.Via, At: res.At, Cause: res.Cause},
 		id: res.ID, row: res.ID}
 	if res.Outcome == approval.OutcomeCancelled {
@@ -207,7 +207,7 @@ func (g *Gateway) settle(ctx context.Context, a agent.Agent, token string, d pdp
 // shownParams is what the human sees of the call besides device and action: its service
 // data, and for arming the alarm the mode, which is part of the service, not of the data.
 // A temperature carries its unit, so that 70 is not taken for degrees Celsius.
-func shownParams(d pdp.Decision, call ha.ServiceCall) map[string]any {
+func shownParams(d pdp.Decision, call hass.ServiceCall) map[string]any {
 	if d.Resource.Category == "alarm" && d.Action == "arm" {
 		return map[string]any{"mode": strings.TrimPrefix(call.Service, vocabulary["alarm"]["arm"].service)}
 	}
@@ -266,7 +266,7 @@ func (g *Gateway) cancelled(ctx context.Context, a agent.Agent, token string, d 
 // volume level of 0.4 is 40 (issue #108). So the canonical form holds integers only. It is
 // empty if a number is no whole step or the call cannot be encoded, which never happens
 // for a call that buildCall made.
-func callDigest(category, action string, call ha.ServiceCall) string {
+func callDigest(category, action string, call hass.ServiceCall) string {
 	params := vocabulary[category][action].params
 	stepped := make(map[string]any, len(call.Data))
 	for name, value := range call.Data {
@@ -307,7 +307,7 @@ func callDigest(category, action string, call ha.ServiceCall) string {
 // A confirmation is valid until expires, its timeout after it was given (SPEC-v0 section
 // 11.1 item 5): it is checked right before the call, and the call to Home Assistant ends
 // at that point at the latest.
-func (g *Gateway) afterApproval(ctx context.Context, a agent.Agent, token string, d pdp.Decision, call ha.ServiceCall, appr approvalRef, expires time.Time, state string, canRead bool) (*sdk.CallToolResult, actionOut, error) {
+func (g *Gateway) afterApproval(ctx context.Context, a agent.Agent, token string, d pdp.Decision, call hass.ServiceCall, appr approvalRef, expires time.Time, state string, canRead bool) (*sdk.CallToolResult, actionOut, error) {
 	if g.stopped(ctx) {
 		_ = g.recordApproval(ctx, a, d, audit.Result{Status: audit.StatusDenied, DeniedBy: audit.DeniedByEmergencyStop}, appr)
 		return nil, actionOut{}, errors.New(codeDenied + ": emergency_stop")

@@ -9,7 +9,7 @@ import (
 	"time"
 
 	"github.com/home-mandate/ha-home-mandate/internal/agent"
-	"github.com/home-mandate/ha-home-mandate/internal/ha"
+	"github.com/home-mandate/ha-home-mandate/internal/hass"
 	"github.com/home-mandate/ha-home-mandate/internal/i18n"
 )
 
@@ -243,7 +243,7 @@ func (s *Server) recordPairFailure() {
 
 // pairSession is a snapshot of a pairing session.
 type pairSession struct {
-	user     *ha.User
+	user     *hass.User
 	csrf     string
 	failures int
 }

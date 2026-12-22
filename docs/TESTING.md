@@ -40,7 +40,7 @@ Fuzz targets (`FUZZ_TARGETS` in the Makefile; a new parser of input from outside
 
 | Target | Input from outside | Checked besides "no panic" |
 |---|---|---|
-| `internal/ha:FuzzDecodeMessage` | Messages of Home Assistant's WebSocket API | Only typed messages, results and events with an ID |
+| `internal/hass:FuzzDecodeMessage` | Messages of Home Assistant's WebSocket API | Only typed messages, results and events with an ID |
 | `internal/catalog:FuzzEvents` | State and registry events of Home Assistant, malformed events, events during a refresh and reconnects | Whenever the catalog is ready it equals a fresh full sync of the same house; every listed device can be looked up, no other |
 | `internal/mcp:FuzzGatewayRequest` | Any body posted to the MCP endpoint, with and without the agent's token | No 5xx; Home Assistant is called only for what the mandate allows, never without a token |
 | `internal/mcp:FuzzToolArguments` | Arguments of `perform_action` for every action of the vocabulary and temperature unit | Defined errors only; only declared parameters reach the call; the executed value is the evaluated value |
@@ -335,7 +335,7 @@ Every line is at least one test. New attack ideas are added here before they are
 - Approvers API (`PUT|DELETE api/approvers/{id}`, test): without an admin session or CSRF token → rejected; a device that is not in the registry, more than 5, a duplicate, no channel, `ui_critical` without `ui`, the UI channel for someone who is no administrator now (checked live, fail closed) → `invalid_input` naming only the field; Home-Mandate's own HA user, a system user or someone without a person → refused; the channels of a person are replaced as a whole in one transaction; every change carries the version of the approvers it is based on (`base_version`, missing or malformed → `invalid_input`), the first change wins and one on an older version → `conflict` (409), the UI reloads and says so
 - Reach per kind of request and channel (push, UI only, none) matches the channels and the admin role now; candidate devices carry their owner, and the suggestion for critical requests is on only for the person's own iOS devices
 - Test notification: only to the approver's stored devices, neutral text without action buttons or nonce, rate limited per approver and overall (`Retry-After`)
-- `system.ha.commands` is generated from the allowlist `internal/ha` really uses (a test fails when they differ); `licenses.txt` is served as `text/plain` with `nosniff`
+- `system.ha.commands` is generated from the allowlist `internal/hass` really uses (a test fails when they differ); `licenses.txt` is served as `text/plain` with `nosniff`
 - Bell in Home Assistant (if switched on) → no agent name, device, reason, link, nonce or request ID in it; removed however the request ends
 
 **MCP interface**

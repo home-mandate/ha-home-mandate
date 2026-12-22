@@ -8,7 +8,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/home-mandate/ha-home-mandate/internal/ha"
+	"github.com/home-mandate/ha-home-mandate/internal/hass"
 )
 
 // resendDelay is how long a cleared notification waits before it is sent again: pressing
@@ -21,7 +21,7 @@ const resendDelay = 5 * time.Second
 // on the devices that had it, under the same tag, once per request and person. iOS reports
 // nothing; the tap target covers it. It runs on the read loop of the Home Assistant
 // client: it never calls the client synchronously.
-func (s *Service) HandleCleared(e ha.Event) {
+func (s *Service) HandleCleared(e hass.Event) {
 	var data struct {
 		Tag string `json:"tag"`
 	}
@@ -85,7 +85,7 @@ func (s *Service) resend(p *pending, user string) {
 // send delivers n to devices while p is open. If the request ended meanwhile, what was
 // sent is removed again: the end's own clearing may have come before it. It returns the
 // devices the delivery failed for.
-func (s *Service) send(ctx context.Context, p *pending, user string, devices []string, n ha.Notification) (failed []string) {
+func (s *Service) send(ctx context.Context, p *pending, user string, devices []string, n hass.Notification) (failed []string) {
 	var sent []string
 	for _, device := range devices {
 		if s.ended(p) || s.answersStopped() {

@@ -18,16 +18,16 @@ import (
 	"sync"
 	"time"
 
-	"github.com/home-mandate/ha-home-mandate/internal/ha"
+	"github.com/home-mandate/ha-home-mandate/internal/hass"
 )
 
 // Source is what the catalog reads from Home Assistant.
 type Source interface {
-	GetStates(ctx context.Context) ([]ha.State, error)
-	ListEntities(ctx context.Context) ([]ha.EntityEntry, error)
-	ListDevices(ctx context.Context) ([]ha.Device, error)
-	ListAreas(ctx context.Context) ([]ha.Area, error)
-	ListFloors(ctx context.Context) ([]ha.Floor, error)
+	GetStates(ctx context.Context) ([]hass.State, error)
+	ListEntities(ctx context.Context) ([]hass.EntityEntry, error)
+	ListDevices(ctx context.Context) ([]hass.Device, error)
+	ListAreas(ctx context.Context) ([]hass.Area, error)
+	ListFloors(ctx context.Context) ([]hass.Floor, error)
 }
 
 // Area is an area with its name, for the UI: an area of Home Assistant or a floor, whose
@@ -238,7 +238,7 @@ func (c *Catalog) Lookup(entityID string) (Device, bool) {
 // Aliases are the renames a human has not resolved yet (Renames).
 type Aliases interface {
 	Hold(Rename) bool
-	Observe([]ha.EntityEntry) []Rename
+	Observe([]hass.EntityEntry) []Rename
 	Formers(entityID string) []string
 	// Overflowing: more renames wait to be stored than can be held.
 	Overflowing() bool
@@ -301,7 +301,7 @@ func clone(d Device) Device {
 
 type stateChange struct {
 	entityID string
-	state    *ha.State // nil: removed
+	state    *hass.State // nil: removed
 }
 
 // maxPending bounds the events kept during one refresh.
@@ -430,7 +430,7 @@ func (c *Catalog) Refresh(ctx context.Context) error {
 // areaDirectory returns the areas and floors for the UI, sorted by ID, and the floor area
 // of every area that has a floor. A floor the floor registry does not list still counts:
 // its ID decides, and it is named by it.
-func areaDirectory(areaList []ha.Area, floorList []ha.Floor) ([]Area, map[string]string) {
+func areaDirectory(areaList []hass.Area, floorList []hass.Floor) ([]Area, map[string]string) {
 	floorName := make(map[string]string, len(floorList))
 	for _, f := range floorList {
 		if f.FloorID != "" {
@@ -463,7 +463,7 @@ func areaDirectory(areaList []ha.Area, floorList []ha.Floor) ([]Area, map[string
 	return areas, floorOf
 }
 
-func device(s ha.State, areas []string) Device {
+func device(s hass.State, areas []string) Device {
 	deviceClass, _ := s.Attributes["device_class"].(string)
 	return Device{EntityID: s.EntityID, Category: Category(s.EntityID, deviceClass), Areas: slices.Clone(areas),
 		State: s.State, Attributes: maps.Clone(s.Attributes)}
@@ -472,7 +472,7 @@ func device(s ha.State, areas []string) Device {
 // HandleEvent applies a state_changed event or schedules a refresh after a registry
 // change; until that refresh succeeds the catalog is not ready. It runs on the Home
 // Assistant read loop and never blocks.
-func (c *Catalog) HandleEvent(e ha.Event) {
+func (c *Catalog) HandleEvent(e hass.Event) {
 	if strings.HasSuffix(e.EventType, "_registry_updated") {
 		c.mu.Lock()
 		c.changes++
@@ -483,7 +483,7 @@ func (c *Catalog) HandleEvent(e ha.Event) {
 		c.RequestRefresh()
 		return
 	}
-	if e.EventType != ha.EventStateChanged {
+	if e.EventType != hass.EventStateChanged {
 		return
 	}
 	var data struct {
@@ -491,7 +491,7 @@ func (c *Catalog) HandleEvent(e ha.Event) {
 		// NewState is null for a removed entity and never missing.
 		NewState json.RawMessage `json:"new_state"`
 	}
-	var newState *ha.State
+	var newState *hass.State
 	if json.Unmarshal(e.Data, &data) != nil || data.NewState == nil ||
 		json.Unmarshal(data.NewState, &newState) != nil || newState != nil && newState.EntityID != data.EntityID {
 		// A malformed event, one without new_state included, may stand for a change: it is

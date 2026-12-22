@@ -37,7 +37,7 @@ import (
 	"unicode"
 
 	"github.com/home-mandate/ha-home-mandate/internal/audit"
-	"github.com/home-mandate/ha-home-mandate/internal/ha"
+	"github.com/home-mandate/ha-home-mandate/internal/hass"
 	"github.com/home-mandate/ha-home-mandate/internal/i18n"
 	"github.com/home-mandate/ha-home-mandate/internal/untrusted"
 )
@@ -99,7 +99,7 @@ var noncePattern = regexp.MustCompile(`^[0-9a-f]{32}$`)
 type (
 	// Notifier sends push notifications through Home Assistant.
 	Notifier interface {
-		Notify(ctx context.Context, service string, n ha.Notification) error
+		Notify(ctx context.Context, service string, n hass.Notification) error
 	}
 	// ApproverList returns the configured approvers.
 	ApproverList interface {
@@ -108,7 +108,7 @@ type (
 	// Bell shows a persistent notification in Home Assistant (B2), keyed by the
 	// request ID, and removes it again.
 	Bell interface {
-		Ring(ctx context.Context, id string, n ha.Notification) error
+		Ring(ctx context.Context, id string, n hass.Notification) error
 		Clear(ctx context.Context, id string) error
 	}
 	// Clearer removes a notification by its tag from a device of the Companion App.
@@ -239,7 +239,7 @@ type pending struct {
 	delivered []Notified // devices the request reached
 	// notices is the notification each person got, for sending it again once after it
 	// was cleared (resent); in memory only, it carries the nonce.
-	notices    map[string]ha.Notification
+	notices    map[string]hass.Notification
 	resent     map[string]bool
 	reasked    bool // asked again after a reconnect (Reconnected)
 	seq        uint64
@@ -331,7 +331,7 @@ func (s *Service) Start(ctx context.Context, req Request) (Pending, error) {
 	}
 	p := &pending{id: newNonce(), bellID: bellPrefix + newNonce(), tag: tagPrefix + newNonce(), approvers: map[string]bool{},
 		recipients: recipients, req: req, result: make(chan Result, 1), created: s.cfg.Now(),
-		notices: map[string]ha.Notification{}, resent: map[string]bool{}}
+		notices: map[string]hass.Notification{}, resent: map[string]bool{}}
 	p.expires = p.created.Add(s.timeout(req))
 	for _, r := range recipients {
 		p.approvers[r.UserID] = true
@@ -543,7 +543,7 @@ func (s *Service) tapTarget(id string) string {
 		return ""
 	}
 	target := s.cfg.TapTarget(id)
-	if target != "" && !ha.ValidTapTarget(target) {
+	if target != "" && !hass.ValidTapTarget(target) {
 		s.cfg.Logger.Warn("approval notifications get no tap target: it must be an https address or a path of Home Assistant")
 		return ""
 	}
@@ -563,7 +563,7 @@ func (s *Service) ring(ctx context.Context, p *pending) bool {
 		return false
 	}
 	lang := s.householdLanguage()
-	n := ha.Notification{Title: i18n.T(lang, i18n.ApprovalBellTitle, nil), Message: bellText(lang, s.cfg.App, s.requestAddress(p.id))}
+	n := hass.Notification{Title: i18n.T(lang, i18n.ApprovalBellTitle, nil), Message: bellText(lang, s.cfg.App, s.requestAddress(p.id))}
 	if err := s.cfg.Bell.Ring(ctx, p.bellID, n); err != nil {
 		s.cfg.Logger.Warn("approval hint in Home Assistant not shown", "error", err)
 	}
@@ -772,7 +772,7 @@ func (s *Service) cancel(match func(*pending) bool, cause string) int {
 
 // HandleEvent takes a mobile_app_notification_action event. It runs on the read loop of
 // the Home Assistant client: it never calls the client synchronously.
-func (s *Service) HandleEvent(e ha.Event) {
+func (s *Service) HandleEvent(e hass.Event) {
 	var data struct {
 		Action string `json:"action"`
 	}
@@ -826,7 +826,7 @@ func (s *Service) warn(p *pending, user string) {
 	defer cancel()
 	for _, r := range p.recipients {
 		lang := s.language(r.Approver)
-		n := ha.Notification{Title: i18n.T(lang, i18n.ApprovalInvalidTitle, nil), Message: i18n.T(lang, i18n.ApprovalInvalidMessage,
+		n := hass.Notification{Title: i18n.T(lang, i18n.ApprovalInvalidTitle, nil), Message: i18n.T(lang, i18n.ApprovalInvalidMessage,
 			i18n.Args{"user": user, "agent": sanitize(p.req.Agent, maxName), "device": sanitize(p.req.Device, maxName),
 				"action": i18n.ActionName(lang, p.req.Action)})}
 		for _, device := range r.channels.Devices {
@@ -853,7 +853,7 @@ func (s *Service) householdLanguage() i18n.Lang {
 
 // buildRequest is the notification of a request in lang. The agent's reason is shown
 // sanitized and marked as its claim.
-func buildRequest(lang i18n.Lang, req Request, nonce string) ha.Notification {
+func buildRequest(lang i18n.Lang, req Request, nonce string) hass.Notification {
 	agentName, device := sanitize(req.Agent, maxName), sanitize(req.Device, maxName)
 	args := i18n.Args{"agent": agentName, "device": device, "action": i18n.ActionName(lang, req.Action)}
 	message := i18n.ApprovalMessage
@@ -880,10 +880,10 @@ func buildRequest(lang i18n.Lang, req Request, nonce string) ha.Notification {
 		lines = append(lines, i18n.T(lang, i18n.ApprovalReason, i18n.Args{"reason": reason}))
 	}
 	lines = append(lines, i18n.T(lang, i18n.ApprovalNoAnswer, nil))
-	return ha.Notification{
+	return hass.Notification{
 		Title:   i18n.T(lang, i18n.ApprovalTitle, i18n.Args{"agent": agentName}),
 		Message: strings.Join(lines, "\n"),
-		Actions: []ha.NotificationAction{
+		Actions: []hass.NotificationAction{
 			{Action: approvePrefix + nonce, Title: i18n.T(lang, i18n.ApprovalApprove, nil)},
 			{Action: denyPrefix + nonce, Title: i18n.T(lang, i18n.ApprovalDeny, nil), Destructive: true},
 		},

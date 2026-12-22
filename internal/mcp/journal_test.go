@@ -18,7 +18,7 @@ import (
 
 	"github.com/home-mandate/ha-home-mandate/internal/approval"
 	"github.com/home-mandate/ha-home-mandate/internal/audit"
-	"github.com/home-mandate/ha-home-mandate/internal/ha"
+	"github.com/home-mandate/ha-home-mandate/internal/hass"
 )
 
 // Tests of the approval journal in the gateway (issue #27, SPEC-v0 section 11.1 item 9).
@@ -71,7 +71,7 @@ func TestEveryEndEndsTheJournalEntry(t *testing.T) {
 		"timeout":        {approval.Result{Outcome: approval.OutcomeTimeout, At: answeredAt}, nil, "denied"},
 		"invalid answer": {approval.Result{Outcome: approval.OutcomeInvalidResponse, By: "user-2", At: answeredAt}, nil, "denied"},
 		"call failed": {approval.Result{Outcome: approval.OutcomeApproved, By: approverID, At: answeredAt},
-			func(h *harness) { h.ha.set(func(f *fakeHA) { f.err = ha.ErrDisconnected }) }, "failed"},
+			func(h *harness) { h.ha.set(func(f *fakeHA) { f.err = hass.ErrDisconnected }) }, "failed"},
 		"mandate changed": {approval.Result{Outcome: approval.OutcomeApproved, By: approverID, At: answeredAt},
 			func(h *harness) { h.approver.(*fakeApprover).during = func() { h.revokeMandate() } }, "denied"},
 	} {
@@ -155,7 +155,7 @@ func TestCallDigest(t *testing.T) {
 		t.Fatal(err)
 	}
 	call := func(data map[string]any) string {
-		return callDigest("light", "set", ha.ServiceCall{Domain: "light", Service: "turn_on", EntityID: "light.kitchen", Data: data})
+		return callDigest("light", "set", hass.ServiceCall{Domain: "light", Service: "turn_on", EntityID: "light.kitchen", Data: data})
 	}
 	if call(a) != call(b) || !strings.HasPrefix(call(a), "sha256:") || len(call(a)) != 71 {
 		t.Errorf("digests %s, %s", call(a), call(b))
@@ -163,7 +163,7 @@ func TestCallDigest(t *testing.T) {
 	if call(a) == call(map[string]any{"brightness_pct": 51}) || call(nil) == call(a) {
 		t.Error("different calls share a digest")
 	}
-	if callDigest("light", "set", ha.ServiceCall{Data: map[string]any{"x": func() {}}}) != "" {
+	if callDigest("light", "set", hass.ServiceCall{Data: map[string]any{"x": func() {}}}) != "" {
 		t.Error("unencodable call has a digest")
 	}
 }
@@ -182,7 +182,7 @@ func TestCallDigestInSteps(t *testing.T) {
 		return d
 	}
 	climate := func(data map[string]any) string {
-		return callDigest("climate", "set_temperature", ha.ServiceCall{Domain: "climate", Service: "set_temperature", EntityID: "climate.hall", Data: data})
+		return callDigest("climate", "set_temperature", hass.ServiceCall{Domain: "climate", Service: "set_temperature", EntityID: "climate.hall", Data: data})
 	}
 	var written map[string]any
 	if err := json.Unmarshal([]byte(`{"temperature": 21.50}`), &written); err != nil {
@@ -196,13 +196,13 @@ func TestCallDigestInSteps(t *testing.T) {
 	if half == climate(map[string]any{"temperature": 21.51}) || climate(map[string]any{"temperature": 21.555}) != "" {
 		t.Error("steps are not told apart, or a fraction of a step has a fingerprint")
 	}
-	volume := callDigest("media", "set_volume", ha.ServiceCall{Domain: "media_player", Service: "volume_set", EntityID: "media_player.kitchen",
+	volume := callDigest("media", "set_volume", hass.ServiceCall{Domain: "media_player", Service: "volume_set", EntityID: "media_player.kitchen",
 		Data: map[string]any{"volume_level": 0.4}})
 	if want := digest(map[string]any{"domain": "media_player", "service": "volume_set", "entity_id": "media_player.kitchen",
 		"data": map[string]any{"volume_level": json.Number("40")}}); volume != want {
 		t.Errorf("volume 0.4: %q, want %q", volume, want)
 	}
-	if got, want := callDigest("light", "set", ha.ServiceCall{Domain: "light", Service: "turn_on", EntityID: "light.kitchen",
+	if got, want := callDigest("light", "set", hass.ServiceCall{Domain: "light", Service: "turn_on", EntityID: "light.kitchen",
 		Data: map[string]any{"brightness_pct": 50, "color_temp_kelvin": 2700.0}}),
 		digest(map[string]any{"domain": "light", "service": "turn_on", "entity_id": "light.kitchen",
 			"data": map[string]any{"brightness_pct": json.Number("50"), "color_temp_kelvin": json.Number("2700")}}); got != want {

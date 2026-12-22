@@ -12,7 +12,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/home-mandate/ha-home-mandate/internal/ha"
+	"github.com/home-mandate/ha-home-mandate/internal/hass"
 )
 
 // unsettledKeys stores keys but never their outcome, as a database that fails after the
@@ -153,7 +153,7 @@ func TestKeyWritesAreBounded(t *testing.T) {
 	if out, errText := keyedTurnOn(h, "light.kitchen", directKey); out["status"] != statusExecuted {
 		t.Fatalf("executed call = %v, %q", out, errText)
 	}
-	h.ha.set(func(f *fakeHA) { f.err = ha.ErrDisconnected })
+	h.ha.set(func(f *fakeHA) { f.err = hass.ErrDisconnected })
 	if _, errText := keyedTurnOn(h, "light.kitchen", "lights-0002"); errText != codeFailed {
 		t.Fatalf("call not sent = %q", errText)
 	}
@@ -164,11 +164,11 @@ func TestKeyWritesAreBounded(t *testing.T) {
 	}
 }
 
-// ctxHA sends nothing once the call's context has ended, as ha.Client does before it
-// writes: the context's error alone, without ha.ErrOutcomeUnknown.
+// ctxHA sends nothing once the call's context has ended, as hass.Client does before it
+// writes: the context's error alone, without hass.ErrOutcomeUnknown.
 type ctxHA struct{ *fakeHA }
 
-func (c ctxHA) CallService(ctx context.Context, call ha.ServiceCall) error {
+func (c ctxHA) CallService(ctx context.Context, call hass.ServiceCall) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -189,7 +189,7 @@ func TestAKeyClaimedAsTheAgentGivesUpIsNotLeftRunning(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, _, err = h.gw.executeOnce(ctx, h.agent, d, ha.ServiceCall{Domain: "light", Service: "turn_on", EntityID: "light.kitchen"},
+	_, _, err = h.gw.executeOnce(ctx, h.agent, d, hass.ServiceCall{Domain: "light", Service: "turn_on", EntityID: "light.kitchen"},
 		directKey, guard{token: h.token})
 	if err == nil || err.Error() != codeFailed {
 		t.Errorf("executeOnce = %v", err)

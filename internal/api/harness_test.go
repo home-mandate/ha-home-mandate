@@ -27,7 +27,7 @@ import (
 	"github.com/home-mandate/ha-home-mandate/internal/approval"
 	"github.com/home-mandate/ha-home-mandate/internal/audit"
 	"github.com/home-mandate/ha-home-mandate/internal/catalog"
-	"github.com/home-mandate/ha-home-mandate/internal/ha"
+	"github.com/home-mandate/ha-home-mandate/internal/hass"
 	"github.com/home-mandate/ha-home-mandate/internal/mandate"
 	"github.com/home-mandate/ha-home-mandate/internal/store"
 )
@@ -45,11 +45,11 @@ const (
 // fakeHA is a scriptable Home Assistant.
 type fakeHA struct {
 	mu        sync.Mutex
-	users     []ha.AuthUser
+	users     []hass.AuthUser
 	usersErr  error
-	states    []ha.State
-	entities  []ha.EntityEntry
-	devices   []ha.Device
+	states    []hass.State
+	entities  []hass.EntityEntry
+	devices   []hass.Device
 	services  []string
 	err       error // for everything but the users
 	notified  []string
@@ -57,26 +57,26 @@ type fakeHA struct {
 	userCalls int
 }
 
-func (f *fakeHA) ListUsers(context.Context) ([]ha.AuthUser, error) {
+func (f *fakeHA) ListUsers(context.Context) ([]hass.AuthUser, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.userCalls++
 	return slices.Clone(f.users), f.usersErr
 }
 
-func (f *fakeHA) GetStates(context.Context) ([]ha.State, error) {
+func (f *fakeHA) GetStates(context.Context) ([]hass.State, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return f.states, f.err
 }
 
-func (f *fakeHA) ListEntities(context.Context) ([]ha.EntityEntry, error) {
+func (f *fakeHA) ListEntities(context.Context) ([]hass.EntityEntry, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return f.entities, f.err
 }
 
-func (f *fakeHA) ListDevices(context.Context) ([]ha.Device, error) {
+func (f *fakeHA) ListDevices(context.Context) ([]hass.Device, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return f.devices, f.err
@@ -88,7 +88,7 @@ func (f *fakeHA) NotifyServices(context.Context) ([]string, error) {
 	return f.services, f.err
 }
 
-func (f *fakeHA) Notify(_ context.Context, service string, n ha.Notification) error {
+func (f *fakeHA) Notify(_ context.Context, service string, n hass.Notification) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if err := f.notifyErr[service]; err != nil {
@@ -112,14 +112,14 @@ func (f *fakeHA) sent() []string {
 
 func fakeHousehold() *fakeHA {
 	return &fakeHA{
-		users: []ha.AuthUser{
+		users: []hass.AuthUser{
 			{ID: adminID, Name: "Markus", IsOwner: true, IsActive: true, GroupIDs: []string{"system-admin"}},
 			{ID: annaID, Name: "Anna", IsActive: true, GroupIDs: []string{"system-admin"}},
 			{ID: guestID, Name: "Gast", IsActive: true, GroupIDs: []string{"system-users"}},
 			{ID: serviceID, Name: "Home-Mandate", IsActive: true, GroupIDs: []string{"system-admin"}},
 			{ID: "supervisor00000000000000000000000", Name: "Supervisor", IsActive: true, SystemGenerated: true, GroupIDs: []string{"system-admin"}},
 		},
-		states: []ha.State{
+		states: []hass.State{
 			{EntityID: "person.markus", State: "home", Attributes: map[string]any{"friendly_name": "Markus M.", "user_id": adminID,
 				"device_trackers": []any{"device_tracker.iphone_markus", "device_tracker.mac"}}},
 			{EntityID: "person.anna", State: "home", Attributes: map[string]any{"user_id": annaID, "device_trackers": []any{"device_tracker.pixel"}}},
@@ -128,12 +128,12 @@ func fakeHousehold() *fakeHA {
 			{EntityID: "person.nobody", State: "home", Attributes: map[string]any{"friendly_name": "No user"}},
 			{EntityID: "light.kitchen", State: "on"},
 		},
-		entities: []ha.EntityEntry{
+		entities: []hass.EntityEntry{
 			{EntityID: "device_tracker.iphone_markus", DeviceID: "dev-iphone"},
 			{EntityID: "device_tracker.mac", DeviceID: "dev-mac"},
 			{EntityID: "device_tracker.pixel", DeviceID: "dev-pixel"},
 		},
-		devices: []ha.Device{
+		devices: []hass.Device{
 			{ID: "dev-iphone", Name: "iPhone von Markus", Manufacturer: "Apple", Model: "iPhone16,1"},
 			{ID: "dev-mac", Name: "MacBook Pro", NameByUser: "Arbeits-Mac <b>", Manufacturer: "Apple", Model: "MacBookPro18,1"},
 			{ID: "dev-pixel", Name: "Pixel 9", Manufacturer: "Google", Model: "Pixel 9"},
@@ -241,10 +241,10 @@ func (f *fakeClosed) set(id string, c approval.Closed) {
 // recordingNotifier takes the pushes of the approval service.
 type recordingNotifier struct {
 	mu   sync.Mutex
-	sent []ha.Notification
+	sent []hass.Notification
 }
 
-func (n *recordingNotifier) Notify(_ context.Context, _ string, msg ha.Notification) error {
+func (n *recordingNotifier) Notify(_ context.Context, _ string, msg hass.Notification) error {
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	n.sent = append(n.sent, msg)

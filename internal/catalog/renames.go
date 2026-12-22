@@ -14,7 +14,7 @@ import (
 	"time"
 
 	"github.com/home-mandate/ha-home-mandate/internal/audit"
-	"github.com/home-mandate/ha-home-mandate/internal/ha"
+	"github.com/home-mandate/ha-home-mandate/internal/hass"
 )
 
 // Resolutions of a rename.
@@ -285,7 +285,7 @@ func (r *Renames) Open() map[string][]string {
 // household only remembers. A registry ID missing from one listing is kept, so that a
 // rename across that gap is still found. Entries without a registry ID (entities
 // without a unique ID cannot be renamed) are skipped.
-func (r *Renames) Observe(entries []ha.EntityEntry) []Rename {
+func (r *Renames) Observe(entries []hass.EntityEntry) []Rename {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	first := r.registry == nil

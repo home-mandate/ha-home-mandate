@@ -12,7 +12,7 @@ import (
 	"time"
 
 	"github.com/home-mandate/ha-home-mandate/internal/audit"
-	"github.com/home-mandate/ha-home-mandate/internal/ha"
+	"github.com/home-mandate/ha-home-mandate/internal/hass"
 )
 
 // Tests for decision F2 (answering on a phone or in the Home-Mandate UI) and F1
@@ -46,7 +46,7 @@ func (f *fakeAdmins) fail(err error) {
 
 type bellCall struct {
 	id string
-	n  ha.Notification
+	n  hass.Notification
 }
 
 // fakeBell records the persistent notifications (the bell in Home Assistant).
@@ -57,7 +57,7 @@ type fakeBell struct {
 	fail    bool
 }
 
-func (f *fakeBell) Ring(_ context.Context, id string, n ha.Notification) error {
+func (f *fakeBell) Ring(_ context.Context, id string, n hass.Notification) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.fail {

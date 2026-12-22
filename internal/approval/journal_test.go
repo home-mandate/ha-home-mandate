@@ -17,7 +17,7 @@ import (
 	"time"
 
 	"github.com/home-mandate/ha-home-mandate/internal/audit"
-	"github.com/home-mandate/ha-home-mandate/internal/ha"
+	"github.com/home-mandate/ha-home-mandate/internal/hass"
 	"github.com/home-mandate/ha-home-mandate/internal/i18n"
 	"github.com/home-mandate/ha-home-mandate/internal/store"
 )
@@ -615,7 +615,7 @@ func TestJournalReportsDatabaseErrors(t *testing.T) {
 	}
 }
 
-var _ Clearer = (*ha.Client)(nil)
+var _ Clearer = (*hass.Client)(nil)
 
 // After the delivery the journal lists only the devices the request reached, so that a
 // notice after a restart goes to no device that never had the request.

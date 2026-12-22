@@ -11,7 +11,7 @@ import (
 	"time"
 
 	"github.com/home-mandate/ha-home-mandate/internal/catalog"
-	"github.com/home-mandate/ha-home-mandate/internal/ha"
+	"github.com/home-mandate/ha-home-mandate/internal/hass"
 )
 
 // Tests of the idempotency key of a direct action (decision F1 of step 0c): the same key
@@ -62,8 +62,8 @@ func TestADirectActionWithAKeyIsExecutedOnce(t *testing.T) {
 // Assistant (ha_error) and a lost answer (outcome_unknown).
 func TestARepeatedKeyGivesTheEarlierFailure(t *testing.T) {
 	for name, err := range map[string]error{
-		"refused by Home Assistant": &ha.CommandError{Code: "home_assistant_error", Message: "secret detail"},
-		"answer lost":               fmt.Errorf("%w: %w", ha.ErrOutcomeUnknown, ha.ErrDisconnected),
+		"refused by Home Assistant": &hass.CommandError{Code: "home_assistant_error", Message: "secret detail"},
+		"answer lost":               fmt.Errorf("%w: %w", hass.ErrOutcomeUnknown, hass.ErrDisconnected),
 	} {
 		t.Run(name, func(t *testing.T) {
 			h := newHarness(t, nil)
@@ -84,12 +84,12 @@ func TestARepeatedKeyGivesTheEarlierFailure(t *testing.T) {
 	}
 }
 
-// A call to Home Assistant that failed before it was sent (the ha client's contract: an
-// error without ha.ErrOutcomeUnknown and no refusal by Home Assistant) releases its key:
+// A call to Home Assistant that failed before it was sent (the hass client's contract: an
+// error without hass.ErrOutcomeUnknown and no refusal by Home Assistant) releases its key:
 // failed/ha_unavailable, and the same key executes once Home Assistant works.
 func TestAKeyOfACallThatWasNotSentIsReleased(t *testing.T) {
 	for name, err := range map[string]error{
-		"disconnected":      ha.ErrDisconnected,
+		"disconnected":      hass.ErrDisconnected,
 		"canceled":          context.Canceled,
 		"deadline exceeded": context.DeadlineExceeded,
 	} {
@@ -116,14 +116,14 @@ func TestAKeyOfACallThatWasNotSentIsReleased(t *testing.T) {
 	}
 }
 
-// A call the ha client refuses itself (ha.ErrCommandNotAllowed, its allowlist) or cannot
-// encode (ha.ErrNotEncodable) never left the process: nothing was sent, so its key is
+// A call the hass client refuses itself (hass.ErrCommandNotAllowed, its allowlist) or cannot
+// encode (hass.ErrNotEncodable) never left the process: nothing was sent, so its key is
 // released and the same key executes once the call goes through. The entry keeps the code
 // callFailure gives it (ha_error: refused, if by the client and not by Home Assistant).
 func TestAKeyOfACallTheClientRefusedIsReleased(t *testing.T) {
 	for name, refusal := range map[string]error{
-		"not allowed":   fmt.Errorf("%w: service light.turn_on", ha.ErrCommandNotAllowed),
-		"not encodable": fmt.Errorf("%w: call_service: json: unsupported value: NaN", ha.ErrNotEncodable),
+		"not allowed":   fmt.Errorf("%w: service light.turn_on", hass.ErrCommandNotAllowed),
+		"not encodable": fmt.Errorf("%w: call_service: json: unsupported value: NaN", hass.ErrNotEncodable),
 	} {
 		t.Run(name, func(t *testing.T) {
 			h := newHarness(t, nil)

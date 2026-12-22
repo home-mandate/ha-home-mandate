@@ -7,7 +7,7 @@ import (
 
 	"github.com/home-mandate/ha-home-mandate/internal/approval"
 	"github.com/home-mandate/ha-home-mandate/internal/catalog"
-	"github.com/home-mandate/ha-home-mandate/internal/ha"
+	"github.com/home-mandate/ha-home-mandate/internal/hass"
 )
 
 // SPEC-v0 section 11.1 item 10 (issue #27, layer 3): the state the request started from
@@ -16,11 +16,11 @@ func TestStateAtExecution(t *testing.T) {
 	dev := func(state string, attrs map[string]any) catalog.Device {
 		return catalog.Device{State: state, Attributes: attrs}
 	}
-	call := func(data map[string]any) ha.ServiceCall { return ha.ServiceCall{Data: data} }
+	call := func(data map[string]any) hass.ServiceCall { return hass.ServiceCall{Data: data} }
 	for _, tc := range []struct {
 		name             string
 		category, action string
-		call             ha.ServiceCall
+		call             hass.ServiceCall
 		recorded         string
 		now              catalog.Device
 		want             string
@@ -40,8 +40,8 @@ func TestStateAtExecution(t *testing.T) {
 		{"switch", "switch", "turn_off", call(nil), "on", dev("off", nil), errAlreadyInState},
 		{"locked", "lock", "lock", call(nil), "unlocked", dev("locking", nil), errAlreadyInState},
 		{"unlock jammed", "lock", "unlock", call(nil), "locked", dev("jammed", nil), errStateChanged},
-		{"alarm armed", "alarm", "arm", ha.ServiceCall{Service: "alarm_arm_night"}, "disarmed", dev("armed_night", nil), errAlreadyInState},
-		{"alarm armed otherwise", "alarm", "arm", ha.ServiceCall{Service: "alarm_arm_night"}, "disarmed", dev("armed_away", nil), errStateChanged},
+		{"alarm armed", "alarm", "arm", hass.ServiceCall{Service: "alarm_arm_night"}, "disarmed", dev("armed_night", nil), errAlreadyInState},
+		{"alarm armed otherwise", "alarm", "arm", hass.ServiceCall{Service: "alarm_arm_night"}, "disarmed", dev("armed_away", nil), errStateChanged},
 		{"disarm", "alarm", "disarm", call(nil), "armed_away", dev("disarmed", nil), errAlreadyInState},
 		{"media play", "media", "play", call(nil), "paused", dev("playing", nil), errAlreadyInState},
 		{"media on", "media", "turn_on", call(nil), "off", dev("idle", nil), errAlreadyInState},
@@ -80,7 +80,7 @@ func TestStateAtExecution(t *testing.T) {
 			t.Errorf("%s: %q, want %q", tc.name, got, tc.want)
 		}
 	}
-	if got := stateCheck("cover", "open", ha.ServiceCall{}, "closed", catalog.Device{}, false); got != errStateChanged {
+	if got := stateCheck("cover", "open", hass.ServiceCall{}, "closed", catalog.Device{}, false); got != errStateChanged {
 		t.Errorf("device gone: %q", got)
 	}
 	// Only states of the category's known set are recorded and shown.

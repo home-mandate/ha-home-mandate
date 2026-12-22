@@ -14,7 +14,7 @@ import (
 	"time"
 
 	"github.com/home-mandate/ha-home-mandate/internal/approval"
-	"github.com/home-mandate/ha-home-mandate/internal/ha"
+	"github.com/home-mandate/ha-home-mandate/internal/hass"
 	"github.com/home-mandate/ha-home-mandate/internal/i18n"
 )
 
@@ -211,8 +211,8 @@ func (w *Watcher) deliver(ctx context.Context, p *pendingAck, recipients []recip
 		lang := w.language(r.Approver)
 		args := certArgs(w.cfg.Name, p.cert)
 		args["user"] = who
-		n := ha.Notification{Title: i18n.T(lang, i18n.CTConfirmTitle, nil), Message: i18n.T(lang, i18n.CTConfirmMessage, args),
-			Actions: []ha.NotificationAction{{Action: actionYes + p.nonce, Title: i18n.T(lang, i18n.CTConfirmYes, nil)},
+		n := hass.Notification{Title: i18n.T(lang, i18n.CTConfirmTitle, nil), Message: i18n.T(lang, i18n.CTConfirmMessage, args),
+			Actions: []hass.NotificationAction{{Action: actionYes + p.nonce, Title: i18n.T(lang, i18n.CTConfirmYes, nil)},
 				{Action: actionNo + p.nonce, Title: i18n.T(lang, i18n.CTConfirmNo, nil), Destructive: true}},
 			Tag: tagPrefix + p.nonce, Sticky: true, URL: link}
 		for _, device := range r.channels.Devices {
@@ -279,7 +279,7 @@ func (w *Watcher) take(id string) (*pendingAck, bool) {
 
 // HandleEvent takes a mobile_app_notification_action event. It runs on the read loop of
 // the Home Assistant client: it never calls the client synchronously.
-func (w *Watcher) HandleEvent(e ha.Event) {
+func (w *Watcher) HandleEvent(e hass.Event) {
 	var data struct {
 		Action string `json:"action"`
 	}
@@ -366,10 +366,10 @@ func (w *Watcher) settle(ctx context.Context, p *pendingAck, user string, via Vi
 	if via == ViaPush {
 		viaKey = i18n.CTViaPush
 	}
-	w.tellApprovers(ctx, func(lang i18n.Lang) ha.Notification {
+	w.tellApprovers(ctx, func(lang i18n.Lang) hass.Notification {
 		args := certArgs(w.cfg.Name, p.cert)
 		args["user"], args["via"] = who, i18n.T(lang, viaKey, nil)
-		return ha.Notification{Title: i18n.T(lang, i18n.CTAcknowledgedTitle, nil), Message: i18n.T(lang, i18n.CTAcknowledgedMessage, args)}
+		return hass.Notification{Title: i18n.T(lang, i18n.CTAcknowledgedTitle, nil), Message: i18n.T(lang, i18n.CTAcknowledgedMessage, args)}
 	})
 	w.reevaluate(ctx)
 }

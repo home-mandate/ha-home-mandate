@@ -36,7 +36,7 @@ import (
 	"github.com/home-mandate/ha-home-mandate/internal/audit"
 	"github.com/home-mandate/ha-home-mandate/internal/catalog"
 	"github.com/home-mandate/ha-home-mandate/internal/dpop"
-	"github.com/home-mandate/ha-home-mandate/internal/ha"
+	"github.com/home-mandate/ha-home-mandate/internal/hass"
 	"github.com/home-mandate/ha-home-mandate/internal/intent"
 	"github.com/home-mandate/ha-home-mandate/internal/pdp"
 )
@@ -109,7 +109,7 @@ type (
 		Ready() bool
 	}
 	Executor interface {
-		CallService(ctx context.Context, call ha.ServiceCall) error
+		CallService(ctx context.Context, call hass.ServiceCall) error
 		Connected() bool
 	}
 	// Clock tells whether the clock lies behind the newest audit entry (audit.Log).
@@ -733,7 +733,7 @@ func (g *Gateway) performAction(ctx context.Context, req *sdk.CallToolRequest, i
 // (issue #89, SPEC-v0 section 11.1 item 11): failed/not_supported, without an approval.
 // An agent that may read the device learns what it can do instead, of what its mandate
 // does not deny; any other gets the bare code.
-func (g *Gateway) refuseUnsupported(ctx context.Context, a agent.Agent, d pdp.Decision, dev catalog.Device, call ha.ServiceCall) (*sdk.CallToolResult, actionOut, error) {
+func (g *Gateway) refuseUnsupported(ctx context.Context, a agent.Agent, d pdp.Decision, dev catalog.Device, call hass.ServiceCall) (*sdk.CallToolResult, actionOut, error) {
 	_ = g.record(ctx, a, d, true, audit.Result{Status: audit.StatusFailed, Error: codeNotSupported})
 	snap, err := g.cfg.PDP.Snapshot(ctx, a.ClientID)
 	if err != nil || effective(snap.Decide(dev.EntityID, "read", nil).Result) != evaluator.Allow {
@@ -783,7 +783,7 @@ func exactParams(req *sdk.CallToolRequest) (map[string]any, error) {
 // Right before the call the command waits for its turn on the device, and with it what
 // may have changed since the decision is checked again (recheck.go, gd). A confirmed
 // action ends at gd.expires at the latest.
-func (g *Gateway) execute(ctx context.Context, a agent.Agent, d pdp.Decision, call ha.ServiceCall, appr approvalRef, gd guard) (*sdk.CallToolResult, actionOut, error) {
+func (g *Gateway) execute(ctx context.Context, a agent.Agent, d pdp.Decision, call hass.ServiceCall, appr approvalRef, gd guard) (*sdk.CallToolResult, actionOut, error) {
 	r := g.dispatch(ctx, a, d, call, appr, gd)
 	return r.res, r.out, r.err
 }
@@ -792,7 +792,7 @@ func (g *Gateway) execute(ctx context.Context, a agent.Agent, d pdp.Decision, ca
 // have: sent once CallService succeeded, lost its answer (outcome_unknown) or was refused
 // by Home Assistant (ha_error); not sent if it failed before it went out (ha_unavailable,
 // callFailure), its agent gave up before it was written (abandoned, gaveUp) or the ha
-// client refused it itself (sentBy), as the ha client's contract says.
+// client refused it itself (sentBy), as the hass client's contract says.
 type dispatched struct {
 	res  *sdk.CallToolResult
 	out  actionOut
@@ -802,7 +802,7 @@ type dispatched struct {
 
 // dispatch is execute, telling whether anything was sent (directkey.go keeps an
 // idempotency key only then).
-func (g *Gateway) dispatch(ctx context.Context, a agent.Agent, d pdp.Decision, call ha.ServiceCall, appr approvalRef, gd guard) dispatched {
+func (g *Gateway) dispatch(ctx context.Context, a agent.Agent, d pdp.Decision, call hass.ServiceCall, appr approvalRef, gd guard) dispatched {
 	// A confirmed action is marked executing in the journal, a direct one enters the intent
 	// store. Without that, nothing is dispatched and the request is denied by the audit log.
 	if err := g.intend(ctx, a, d, &appr); err != nil {
@@ -857,7 +857,7 @@ func (g *Gateway) dispatch(ctx context.Context, a agent.Agent, d pdp.Decision, c
 // cannot take it now (recordOrKeep): a definite refusal by Home Assistant stays one, and
 // does not become outcome_unknown at the next start unless the process ends first; a call
 // that was not sent never does.
-func (g *Gateway) callFailed(ctx context.Context, a agent.Agent, d pdp.Decision, call ha.ServiceCall, appr approvalRef, err error, start time.Time) dispatched {
+func (g *Gateway) callFailed(ctx context.Context, a agent.Agent, d pdp.Decision, call hass.ServiceCall, appr approvalRef, err error, start time.Time) dispatched {
 	code := callFailure(err)
 	sent := sentBy(err, code)
 	g.cfg.Logger.Warn("service call failed", "entity_id", call.EntityID, "service", call.Service, "result", code, "error", err)
@@ -870,11 +870,11 @@ func (g *Gateway) callFailed(ctx context.Context, a agent.Agent, d pdp.Decision,
 }
 
 // sentBy tells from a failed call's error and its result error (callFailure) whether it
-// went to Home Assistant, or may have: all but ha_unavailable and a call the ha client
-// refused itself (ha.ErrCommandNotAllowed, its allowlist; ha.ErrNotEncodable, a call it
+// went to Home Assistant, or may have: all but ha_unavailable and a call the hass client
+// refused itself (hass.ErrCommandNotAllowed, its allowlist; hass.ErrNotEncodable, a call it
 // could not encode), which never left the process.
 func sentBy(err error, code string) bool {
-	return code != errHAUnavailable && !errors.Is(err, ha.ErrCommandNotAllowed) && !errors.Is(err, ha.ErrNotEncodable)
+	return code != errHAUnavailable && !errors.Is(err, hass.ErrCommandNotAllowed) && !errors.Is(err, hass.ErrNotEncodable)
 }
 
 // guard is what execute checks again right before the call (recheck): the token of the
@@ -893,14 +893,14 @@ type guard struct {
 // callFailure is the result error of a call to Home Assistant that failed: outcome_unknown
 // if it went out, or may have, and its answer was lost (Home Assistant may have carried
 // it out, as after a restart during the call); ha_unavailable if it was not sent;
-// ha_error if Home Assistant refused it, or the ha client itself before sending it (not
+// ha_error if Home Assistant refused it, or the hass client itself before sending it (not
 // on its allowlist, or not encodable: sentBy). A call its agent gave up before it was
 // sent is no failure of Home Assistant: dispatch records it as abandoned (gaveUp).
 func callFailure(err error) string {
 	switch {
-	case errors.Is(err, ha.ErrOutcomeUnknown):
+	case errors.Is(err, hass.ErrOutcomeUnknown):
 		return approval.ErrorOutcomeUnknown
-	case errors.Is(err, ha.ErrDisconnected), errors.Is(err, context.DeadlineExceeded), errors.Is(err, context.Canceled):
+	case errors.Is(err, hass.ErrDisconnected), errors.Is(err, context.DeadlineExceeded), errors.Is(err, context.Canceled):
 		return errHAUnavailable
 	}
 	return "ha_error"
@@ -912,19 +912,19 @@ const errHAUnavailable = "ha_unavailable"
 
 // gaveUp tells whether a call to Home Assistant that returned err was given up by its
 // agent before it was sent: the agent's context (ctx, the one dispatch got) has ended and
-// the ha client answered with the context's error alone, without ha.ErrOutcomeUnknown, so
+// the hass client answered with the context's error alone, without hass.ErrOutcomeUnknown, so
 // nothing was written while Home Assistant was connected. The gateway's own bounds of the
 // call (CallTimeout, the end of a confirmation's validity) end only the call's context:
 // with the agent's context still open, such an error is ha_unavailable (callFailure). If
 // such a bound and the agent's end fall together, the call counts as given up: nothing
 // was sent either way and the key is released, only the audit's error differs.
 func gaveUp(ctx context.Context, err error) bool {
-	return ctx.Err() != nil && !errors.Is(err, ha.ErrOutcomeUnknown) &&
+	return ctx.Err() != nil && !errors.Is(err, hass.ErrOutcomeUnknown) &&
 		(errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded))
 }
 
 // callService calls Home Assistant for at most CallTimeout, and not beyond expires if set.
-func (g *Gateway) callService(ctx context.Context, call ha.ServiceCall, expires time.Time) error {
+func (g *Gateway) callService(ctx context.Context, call hass.ServiceCall, expires time.Time) error {
 	ctx, cancel := context.WithTimeout(ctx, g.cfg.CallTimeout)
 	defer cancel()
 	if !expires.IsZero() {
@@ -1318,8 +1318,8 @@ func (g *Gateway) entry(a agent.Agent, d pdp.Decision, withEvaluation bool, resu
 
 // readCall stands for a read in the approval request: there is no service to call, but
 // repeats are told apart by the same fingerprint as actions (callDigest).
-func readCall(entityID string) ha.ServiceCall {
-	return ha.ServiceCall{Domain: readDomain, Service: "read", EntityID: entityID}
+func readCall(entityID string) hass.ServiceCall {
+	return hass.ServiceCall{Domain: readDomain, Service: "read", EntityID: entityID}
 }
 
 // readDomain marks readCall; no domain of Home Assistant has this name, and a read is

@@ -20,7 +20,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/home-mandate/ha-home-mandate/internal/ha"
+	"github.com/home-mandate/ha-home-mandate/internal/hass"
 )
 
 // CallbackPath is where Home Assistant sends the human back after signing in.
@@ -41,7 +41,7 @@ var ErrSignInFailed = errors.New("oauth: sign-in through Home Assistant failed")
 // back to CallbackPath with a code, and SignIn turns the code into the user.
 type HomeAssistant interface {
 	AuthorizeURL(state string) string
-	SignIn(ctx context.Context, code string) (ha.User, error)
+	SignIn(ctx context.Context, code string) (hass.User, error)
 }
 
 // HASignInConfig configures HASignIn.
@@ -56,7 +56,7 @@ type HASignInConfig struct {
 	WebSocketURL string
 	Roots        *x509.CertPool
 	// Plaintext are the hosts reached without TLS, as for Home-Mandate's own connection.
-	Plaintext ha.Plaintext
+	Plaintext hass.Plaintext
 	// ServerName, if set, is the name Home Assistant's certificate is checked against
 	// (app mode: Home Assistant with its own TLS, reached as homeassistant).
 	ServerName string
@@ -71,7 +71,7 @@ type HASignIn struct {
 	clientID, redirectURI, browserURL, httpURL, wsURL string
 	roots                                             *x509.CertPool
 	client                                            *http.Client
-	currentUser                                       func(context.Context, string, *x509.CertPool, ha.Secret) (ha.User, error)
+	currentUser                                       func(context.Context, string, *x509.CertPool, hass.Secret) (hass.User, error)
 }
 
 // NewHASignIn validates cfg.
@@ -79,7 +79,7 @@ func NewHASignIn(cfg HASignInConfig) (*HASignIn, error) {
 	if cfg.PublicURL == "" || cfg.BrowserURL == "" || cfg.WebSocketURL == "" {
 		return nil, errors.New("oauth: sign-in needs the public URL and the Home Assistant URLs")
 	}
-	client, err := ha.HTTPClient(cfg.HTTPURL, cfg.Roots, cfg.Plaintext, cfg.ServerName)
+	client, err := hass.HTTPClient(cfg.HTTPURL, cfg.Roots, cfg.Plaintext, cfg.ServerName)
 	if err != nil {
 		return nil, fmt.Errorf("oauth: Home Assistant HTTP URL: %w", err)
 	}
@@ -92,8 +92,8 @@ func NewHASignIn(cfg HASignInConfig) (*HASignIn, error) {
 	}
 	return &HASignIn{clientID: cfg.PublicURL + "/", redirectURI: cfg.PublicURL + callback,
 		browserURL: cfg.BrowserURL, httpURL: cfg.HTTPURL, wsURL: cfg.WebSocketURL, roots: cfg.Roots,
-		client: client, currentUser: func(ctx context.Context, wsURL string, roots *x509.CertPool, token ha.Secret) (ha.User, error) {
-			return ha.CurrentUser(ctx, wsURL, roots, cfg.Plaintext, cfg.ServerName, token)
+		client: client, currentUser: func(ctx context.Context, wsURL string, roots *x509.CertPool, token hass.Secret) (hass.User, error) {
+			return hass.CurrentUser(ctx, wsURL, roots, cfg.Plaintext, cfg.ServerName, token)
 		}}, nil
 }
 
@@ -110,20 +110,20 @@ type haTokens struct {
 }
 
 // SignIn exchanges code, looks up the user and revokes the Home Assistant tokens.
-func (s *HASignIn) SignIn(ctx context.Context, code string) (ha.User, error) {
+func (s *HASignIn) SignIn(ctx context.Context, code string) (hass.User, error) {
 	if code == "" || len(code) > maxHACodeLen || strings.ContainsFunc(code, func(r rune) bool { return r <= ' ' || r > '~' }) {
-		return ha.User{}, fmt.Errorf("%w: malformed code", ErrSignInFailed)
+		return hass.User{}, fmt.Errorf("%w: malformed code", ErrSignInFailed)
 	}
 	tokens, err := s.exchange(ctx, code)
 	if tokens.RefreshToken != "" {
 		defer s.revoke(context.WithoutCancel(ctx), tokens.RefreshToken)
 	}
 	if err != nil {
-		return ha.User{}, fmt.Errorf("%w: %w", ErrSignInFailed, err)
+		return hass.User{}, fmt.Errorf("%w: %w", ErrSignInFailed, err)
 	}
-	u, err := s.currentUser(ctx, s.wsURL, s.roots, ha.Secret(tokens.AccessToken))
+	u, err := s.currentUser(ctx, s.wsURL, s.roots, hass.Secret(tokens.AccessToken))
 	if err != nil {
-		return ha.User{}, fmt.Errorf("%w: %w", ErrSignInFailed, err)
+		return hass.User{}, fmt.Errorf("%w: %w", ErrSignInFailed, err)
 	}
 	return u, nil
 }

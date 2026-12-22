@@ -15,7 +15,7 @@ import (
 
 	"github.com/home-mandate/ha-home-mandate/internal/api"
 	"github.com/home-mandate/ha-home-mandate/internal/ctwatch"
-	"github.com/home-mandate/ha-home-mandate/internal/ha"
+	"github.com/home-mandate/ha-home-mandate/internal/hass"
 	"github.com/home-mandate/ha-home-mandate/internal/netx"
 )
 
@@ -36,7 +36,7 @@ type ctSetting struct {
 // newCTWatch sets up the Certificate Transparency monitoring of the public name (issue
 // #66), after the listener, whose certificate tells the gateway's own key. The watcher
 // and the API need each other; until the API exists nobody is an administrator.
-func (g *gateway) newCTWatch(ctx context.Context, client *ha.Client, uiAPI *atomic.Pointer[api.Server], logger *slog.Logger) (ctSetting, error) {
+func (g *gateway) newCTWatch(ctx context.Context, client *hass.Client, uiAPI *atomic.Pointer[api.Server], logger *slog.Logger) (ctSetting, error) {
 	cfg := g.state.cfg
 	if !cfg.CTWatch {
 		return ctSetting{state: "off"}, nil
@@ -78,8 +78,8 @@ func (g *gateway) newCTWatch(ctx context.Context, client *ha.Client, uiAPI *atom
 			}
 		},
 		Logger: logger})
-	if _, err := client.SubscribeEvents(ctx, ha.EventMobileAppNotificationAction, ha.Optional, w.HandleEvent); err != nil {
-		return ctSetting{}, fmt.Errorf("subscribe %s for certificate monitoring: %w", ha.EventMobileAppNotificationAction, err)
+	if _, err := client.SubscribeEvents(ctx, hass.EventMobileAppNotificationAction, hass.Optional, w.HandleEvent); err != nil {
+		return ctSetting{}, fmt.Errorf("subscribe %s for certificate monitoring: %w", hass.EventMobileAppNotificationAction, err)
 	}
 	logger.Info("certificate monitoring on", "name", name, "own_key", key != nil)
 	return ctSetting{watcher: w, state: "active"}, nil

@@ -13,7 +13,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/home-mandate/ha-home-mandate/internal/ha"
+	"github.com/home-mandate/ha-home-mandate/internal/hass"
 )
 
 var (
@@ -144,17 +144,17 @@ func specFor(category, action, temperatureUnit string) (actionSpec, bool) {
 
 // buildCall turns an allowed action into exactly one service call on the entity; a
 // temperature is in the household's unit (temperatureUnit).
-func buildCall(entityID, category, action string, params map[string]any, temperatureUnit string) (ha.ServiceCall, error) {
+func buildCall(entityID, category, action string, params map[string]any, temperatureUnit string) (hass.ServiceCall, error) {
 	spec, ok := specFor(category, action, temperatureUnit)
 	if !ok || action == "read" {
-		return ha.ServiceCall{}, fmt.Errorf("%w: action %q", errInvalidParams, action)
+		return hass.ServiceCall{}, fmt.Errorf("%w: action %q", errInvalidParams, action)
 	}
 	data, err := callData(category, action, spec, params)
 	if err != nil {
-		return ha.ServiceCall{}, err
+		return hass.ServiceCall{}, err
 	}
 	if spec.service == "" {
-		return ha.ServiceCall{}, errNotSupported
+		return hass.ServiceCall{}, errNotSupported
 	}
 	domain, _, _ := strings.Cut(entityID, ".")
 	service := spec.service
@@ -164,7 +164,7 @@ func buildCall(entityID, category, action string, params map[string]any, tempera
 		service += mode
 		data = nil
 	}
-	return ha.ServiceCall{Domain: domain, Service: service, EntityID: entityID, Data: data}, nil
+	return hass.ServiceCall{Domain: domain, Service: service, EntityID: entityID, Data: data}, nil
 }
 
 // callData checks the parameters of a vocabulary action and returns the data of its

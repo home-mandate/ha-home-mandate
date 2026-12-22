@@ -14,7 +14,7 @@ import (
 	"github.com/home-mandate/ha-home-mandate/internal/agent"
 	"github.com/home-mandate/ha-home-mandate/internal/approval"
 	"github.com/home-mandate/ha-home-mandate/internal/audit"
-	"github.com/home-mandate/ha-home-mandate/internal/ha"
+	"github.com/home-mandate/ha-home-mandate/internal/hass"
 	"github.com/home-mandate/ha-home-mandate/internal/intent"
 	"github.com/home-mandate/ha-home-mandate/internal/pdp"
 )
@@ -48,7 +48,7 @@ type Keys interface {
 }
 
 // executeOnce executes the allowed call d once for the idempotency key of agent a.
-func (g *Gateway) executeOnce(ctx context.Context, a agent.Agent, d pdp.Decision, call ha.ServiceCall, key string, gd guard) (*sdk.CallToolResult, actionOut, error) {
+func (g *Gateway) executeOnce(ctx context.Context, a agent.Agent, d pdp.Decision, call hass.ServiceCall, key string, gd guard) (*sdk.CallToolResult, actionOut, error) {
 	digest := callDigest(d.Resource.Category, d.Action, call)
 	if digest == "" {
 		// Fail closed: without a fingerprint the key cannot tell calls apart.

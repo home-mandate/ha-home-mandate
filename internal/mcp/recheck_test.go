@@ -13,7 +13,7 @@ import (
 	"github.com/home-mandate/ha-home-mandate/internal/approval"
 	"github.com/home-mandate/ha-home-mandate/internal/audit"
 	"github.com/home-mandate/ha-home-mandate/internal/catalog"
-	"github.com/home-mandate/ha-home-mandate/internal/ha"
+	"github.com/home-mandate/ha-home-mandate/internal/hass"
 )
 
 // Tests of the checks right before the call to Home Assistant (recheck, execute) and of
@@ -224,7 +224,7 @@ func TestARequestGivenUpWhileWaitingForItsTurn(t *testing.T) {
 	}
 	done := make(chan error, 1)
 	go func() {
-		_, _, err := h.gw.execute(ctx, h.agent, d, ha.ServiceCall{Domain: "light", Service: "turn_on", EntityID: "light.kitchen"},
+		_, _, err := h.gw.execute(ctx, h.agent, d, hass.ServiceCall{Domain: "light", Service: "turn_on", EntityID: "light.kitchen"},
 			approvalRef{}, guard{token: h.token})
 		done <- err
 	}()

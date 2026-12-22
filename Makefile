@@ -18,7 +18,7 @@ GREMLINS    := github.com/go-gremlins/gremlins/cmd/gremlins@v0.6.0
 # for a release candidate).
 FUZZTIME     ?= 10m
 FUZZ_TARGETS := \
-	internal/ha:FuzzDecodeMessage \
+	internal/hass:FuzzDecodeMessage \
 	internal/mcp:FuzzGatewayRequest \
 	internal/mcp:FuzzToolArguments \
 	internal/approval:FuzzHandleEvent \

@@ -17,7 +17,7 @@ import (
 
 	"github.com/home-mandate/ha-home-mandate/internal/approval"
 	"github.com/home-mandate/ha-home-mandate/internal/audit"
-	"github.com/home-mandate/ha-home-mandate/internal/ha"
+	"github.com/home-mandate/ha-home-mandate/internal/hass"
 )
 
 // Tests of the short wait, the pending result, approval_status and approval_cancel
@@ -392,10 +392,10 @@ func TestJournalReasonCodes(t *testing.T) {
 // pushes records the notifications the real approval service sends.
 type pushes struct {
 	mu   sync.Mutex
-	sent []ha.Notification
+	sent []hass.Notification
 }
 
-func (p *pushes) Notify(_ context.Context, _ string, n ha.Notification) error {
+func (p *pushes) Notify(_ context.Context, _ string, n hass.Notification) error {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.sent = append(p.sent, n)
@@ -436,7 +436,7 @@ func TestPendingWithTheApprovalService(t *testing.T) {
 	}
 	ref := res.StructuredContent.(map[string]any)["approval_id"].(string)
 	data, _ := json.Marshal(map[string]any{"action": "HM_APPROVE_" + push.nonce()})
-	svc.HandleEvent(ha.Event{EventType: ha.EventMobileAppNotificationAction, Data: data, Context: ha.EventContext{UserID: approverID}})
+	svc.HandleEvent(hass.Event{EventType: hass.EventMobileAppNotificationAction, Data: data, Context: hass.EventContext{UserID: approverID}})
 	waitFor(t, func() bool { return len(h.ha.recorded()) == 1 })
 	if out, errText := h.call(h.session(), "approval_status", map[string]any{"approval_id": ref}); out["status"] != "executed" {
 		t.Errorf("status = %v, %q", out, errText)
@@ -547,7 +547,7 @@ func TestAnAnswerRacingWithCloseIsNeverLost(t *testing.T) {
 		data, _ := json.Marshal(map[string]any{"action": "HM_APPROVE_" + push.nonce()})
 		var wg sync.WaitGroup
 		wg.Go(func() {
-			svc.HandleEvent(ha.Event{EventType: ha.EventMobileAppNotificationAction, Data: data, Context: ha.EventContext{UserID: approverID}})
+			svc.HandleEvent(hass.Event{EventType: hass.EventMobileAppNotificationAction, Data: data, Context: hass.EventContext{UserID: approverID}})
 		})
 		wg.Go(func() { h.gw.Close(5 * time.Second) })
 		wg.Wait()

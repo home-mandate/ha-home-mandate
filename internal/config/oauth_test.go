@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/home-mandate/ha-home-mandate/internal/ha"
+	"github.com/home-mandate/ha-home-mandate/internal/hass"
 )
 
 func containerEnv(kv ...string) map[string]string {
@@ -117,14 +117,14 @@ func TestPlaintextHostsPerMode(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := ha.Plaintext{Hosts: []string{"supervisor", "homeassistant"}, Network: netip.MustParsePrefix("172.30.32.0/23")}
+	want := hass.Plaintext{Hosts: []string{"supervisor", "homeassistant"}, Network: netip.MustParsePrefix("172.30.32.0/23")}
 	if !reflect.DeepEqual(app.HAPlaintext, want) || !want.Network.Contains(SupervisorAddr) {
 		t.Errorf("app mode plaintext = %+v", app.HAPlaintext)
 	}
-	if _, err := ha.HTTPClient(app.HAHTTPURL, nil, app.HAPlaintext, ""); err != nil {
+	if _, err := hass.HTTPClient(app.HAHTTPURL, nil, app.HAPlaintext, ""); err != nil {
 		t.Errorf("app mode Home Assistant HTTP URL refused: %v", err)
 	}
-	if _, err := ha.New(ha.Config{URL: app.HAURL, Token: "t", Plaintext: app.HAPlaintext}); err != nil {
+	if _, err := hass.New(hass.Config{URL: app.HAURL, Token: "t", Plaintext: app.HAPlaintext}); err != nil {
 		t.Errorf("app mode Home Assistant URL refused: %v", err)
 	}
 
@@ -132,13 +132,13 @@ func TestPlaintextHostsPerMode(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !reflect.DeepEqual(container.HAPlaintext, ha.Plaintext{}) {
+	if !reflect.DeepEqual(container.HAPlaintext, hass.Plaintext{}) {
 		t.Errorf("container mode plaintext = %+v, want loopback only", container.HAPlaintext)
 	}
-	if _, err := ha.HTTPClient("http://homeassistant:8123", nil, container.HAPlaintext, ""); !errors.Is(err, ha.ErrInsecureURL) {
+	if _, err := hass.HTTPClient("http://homeassistant:8123", nil, container.HAPlaintext, ""); !errors.Is(err, hass.ErrInsecureURL) {
 		t.Errorf("container mode plaintext to homeassistant: %v", err)
 	}
-	if _, err := ha.HTTPClient("http://supervisor", nil, container.HAPlaintext, ""); !errors.Is(err, ha.ErrInsecureURL) {
+	if _, err := hass.HTTPClient("http://supervisor", nil, container.HAPlaintext, ""); !errors.Is(err, hass.ErrInsecureURL) {
 		t.Errorf("container mode plaintext to supervisor: %v", err)
 	}
 }

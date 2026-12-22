@@ -11,7 +11,7 @@ import (
 	"time"
 
 	"github.com/home-mandate/ha-home-mandate/internal/approval"
-	"github.com/home-mandate/ha-home-mandate/internal/ha"
+	"github.com/home-mandate/ha-home-mandate/internal/hass"
 	"github.com/home-mandate/ha-home-mandate/internal/i18n"
 	"github.com/home-mandate/ha-home-mandate/internal/untrusted"
 )
@@ -110,7 +110,7 @@ func (s *Server) candidates(ctx context.Context) (wireCandidates, error) {
 
 // people are the persons with an active Home Assistant user (not Home-Mandate's own, no
 // system user), sorted by user ID, and the owner of each device they track.
-func (s *Server) people(states []ha.State, entities []ha.EntityEntry, users map[string]ha.AuthUser) ([]wirePerson, map[string]string) {
+func (s *Server) people(states []hass.State, entities []hass.EntityEntry, users map[string]hass.AuthUser) ([]wirePerson, map[string]string) {
 	self := s.cfg.Status().ServiceUser
 	deviceOfEntity := map[string]string{}
 	for _, e := range entities {
@@ -144,8 +144,8 @@ func (s *Server) people(states []ha.State, entities []ha.EntityEntry, users map[
 
 // appDevices are the notify services of the Companion App with the device each belongs
 // to (mobile_app_<slug of its registered name>); unknown ones keep the service as name.
-func appDevices(services []string, devices []ha.Device, owner map[string]string) []wireCandidateDevice {
-	byService := map[string]ha.Device{}
+func appDevices(services []string, devices []hass.Device, owner map[string]string) []wireCandidateDevice {
+	byService := map[string]hass.Device{}
 	for _, d := range devices {
 		if d.Name != "" {
 			byService["mobile_app_"+slugify(d.Name)] = d
@@ -169,7 +169,7 @@ func appDevices(services []string, devices []ha.Device, owner map[string]string)
 
 // isIOS tells an iPhone or iPad: their app asks for unlocking before a notification
 // button counts. The Mac app, Android and anything unknown do not.
-func isIOS(d ha.Device) bool {
+func isIOS(d hass.Device) bool {
 	return d.Manufacturer == "Apple" && (strings.HasPrefix(d.Model, "iPhone") || strings.HasPrefix(d.Model, "iPad"))
 }
 
@@ -232,7 +232,7 @@ var errHAUnavailable = errors.New("api: home assistant unavailable")
 
 // unavailableOr maps a failure to ask Home Assistant to unavailable.
 func unavailableOr(err error) error {
-	if errors.Is(err, errUsersUnavailable) || errors.Is(err, errHAUnavailable) || errors.Is(err, ha.ErrDisconnected) ||
+	if errors.Is(err, errUsersUnavailable) || errors.Is(err, errHAUnavailable) || errors.Is(err, hass.ErrDisconnected) ||
 		errors.Is(err, context.DeadlineExceeded) {
 		return fail(codeUnavailable)
 	}
@@ -389,7 +389,7 @@ func (s *Server) testApprover(r *request) (any, error) {
 	if !ok {
 		lang = i18n.Pick(s.cfg.Status().Language)
 	}
-	n := ha.Notification{Title: i18n.T(lang, i18n.ApprovalTestTitle, nil), Message: i18n.T(lang, i18n.ApprovalTestMessage, nil)}
+	n := hass.Notification{Title: i18n.T(lang, i18n.ApprovalTestTitle, nil), Message: i18n.T(lang, i18n.ApprovalTestMessage, nil)}
 	sent := 0
 	for _, d := range list[i].Devices {
 		if err := s.cfg.HA.Notify(r.Context(), d.Service, n); err != nil {

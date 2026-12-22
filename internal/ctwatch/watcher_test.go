@@ -17,7 +17,7 @@ import (
 
 	"github.com/home-mandate/ha-home-mandate/internal/approval"
 	"github.com/home-mandate/ha-home-mandate/internal/audit"
-	"github.com/home-mandate/ha-home-mandate/internal/ha"
+	"github.com/home-mandate/ha-home-mandate/internal/hass"
 	"github.com/home-mandate/ha-home-mandate/internal/i18n"
 )
 
@@ -65,18 +65,18 @@ func (f *fakeSource) fail(err error) { f.mu.Lock(); defer f.mu.Unlock(); f.err =
 
 type sent struct {
 	service string
-	n       ha.Notification
+	n       hass.Notification
 }
 
 type fakeHA struct {
 	mu      sync.Mutex
 	pushes  []sent
 	cleared []string
-	bell    map[string]ha.Notification
+	bell    map[string]hass.Notification
 	failAll bool
 }
 
-func (f *fakeHA) Notify(_ context.Context, service string, n ha.Notification) error {
+func (f *fakeHA) Notify(_ context.Context, service string, n hass.Notification) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.failAll {
@@ -96,7 +96,7 @@ func (f *fakeHA) ClearNotification(_ context.Context, service, tag string) error
 	return nil
 }
 
-func (f *fakeHA) Ring(_ context.Context, id string, n ha.Notification) error {
+func (f *fakeHA) Ring(_ context.Context, id string, n hass.Notification) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.failAll {
@@ -124,7 +124,7 @@ func (f *fakeHA) takePushes() []sent {
 	return out
 }
 
-func (f *fakeHA) bellShows(id string) (ha.Notification, bool) {
+func (f *fakeHA) bellShows(id string) (hass.Notification, bool) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	n, ok := f.bell[id]
@@ -201,7 +201,7 @@ func newHarness(t *testing.T) *harness {
 	t.Helper()
 	s, db := newStore(t)
 	h := &harness{t: t, store: s, audit: audit.New(db, "household:t"), clock: &clock{t: t0}, spotter: &fakeSource{name: SourceCertSpotter},
-		crtsh: &fakeSource{name: SourceCrtSh}, ha: &fakeHA{bell: map[string]ha.Notification{}},
+		crtsh: &fakeSource{name: SourceCrtSh}, ha: &fakeHA{bell: map[string]hass.Notification{}},
 		key: &fakeKey{key: digestOf("own-key")}, admins: map[string]bool{"anna": true, "ben": true}, logs: &syncBuffer{}}
 	h.appr = &fakeApprovers{list: []approval.Approver{
 		{UserID: "anna", Devices: []approval.Device{{Service: "mobile_app_iphone", Critical: true}}, UI: true, UICritical: true, Language: "de"},
@@ -442,9 +442,9 @@ func action(t *testing.T, s sent, prefix string) string {
 	return ""
 }
 
-func pressed(user, act string) ha.Event {
+func pressed(user, act string) hass.Event {
 	data, _ := json.Marshal(map[string]string{"action": act})
-	return ha.Event{EventType: ha.EventMobileAppNotificationAction, Data: data, Context: ha.EventContext{UserID: user}}
+	return hass.Event{EventType: hass.EventMobileAppNotificationAction, Data: data, Context: hass.EventContext{UserID: user}}
 }
 
 // waitFor polls until cond holds; settling after a button runs in the background.
@@ -528,7 +528,7 @@ func TestAcknowledgementButtonsOfOthersAndNo(t *testing.T) {
 func TestAcknowledgementEventsThatAreNotOurs(t *testing.T) {
 	h := newHarness(t)
 	_, _ = ackFor(t, h)
-	for _, e := range []ha.Event{
+	for _, e := range []hass.Event{
 		{Data: json.RawMessage(`not json`)},
 		pressed("anna", "HM_APPROVE_00112233445566778899aabbccddeeff"),
 		pressed("anna", actionYes+"short"),
@@ -848,7 +848,7 @@ func TestBellsAfterARestart(t *testing.T) {
 	h := newHarness(t)
 	h.spotter.add(foreign("a", t0, t0.Add(90*24*time.Hour)))
 	h.round()
-	h.ha.bell[bellUnavailable] = ha.Notification{Message: "left from before"}
+	h.ha.bell[bellUnavailable] = hass.Notification{Message: "left from before"}
 	restarted := New(h.w.cfg)
 	restarted.Round(context.Background())
 	if _, ok := h.ha.bellShows(bellUnavailable); ok {
