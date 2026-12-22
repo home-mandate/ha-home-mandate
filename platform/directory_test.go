@@ -76,7 +76,7 @@ func TestCheckRejectsInvalidResourcesOneByOne(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if want := []Rejection{{ID: bad.ID, Code: tc.code}}; !reflect.DeepEqual(rejected, want) {
+			if want := []Rejection{{ID: echo(bad.ID), Code: tc.code}}; !reflect.DeepEqual(rejected, want) {
 				t.Errorf("rejected %v, want %v", rejected, want)
 			}
 			if len(got.Resources) != 1 || got.Resources[0].ID != "light.good" {
@@ -115,6 +115,7 @@ func TestCheckRefusesTheWholeSnapshot(t *testing.T) {
 		{"an ID twice", snapshot(lamp("light.a"), lamp("light.a")), ErrDuplicateID},
 		{"an identity twice", snapshot(twin, lamp("light.b")), ErrDuplicateIdentity},
 		{"an ID twice, one of them invalid", snapshot(lamp("light.a"), Resource{ID: "light.a"}), ErrDuplicateID},
+		{"two without an identity", snapshot(Resource{ID: "light.a", Category: "light"}, Resource{ID: "light.b", Category: "light"}), ErrDuplicateIdentity},
 		{"no time", func() Snapshot { s := snapshot(); s.Started = time.Time{}; return s }(), ErrNoTime},
 		{"an area twice", func() Snapshot { s := snapshot(); s.Areas = append(s.Areas, Area{ID: "kitchen"}); return s }(), ErrAreas},
 		{"an area with a space", func() Snapshot { s := snapshot(); s.Areas[1].ID = "the kitchen"; return s }(), ErrAreas},
@@ -193,6 +194,7 @@ func TestApplyRefuses(t *testing.T) {
 		{"a gap", Update{From: 6, To: 8, Started: later}, ErrGap},
 		{"a step back", Update{From: 7, To: 7, Started: later}, ErrGap},
 		{"no time", Update{From: 7, To: 8}, ErrNoTime},
+		{"areas it does not set", Update{From: 7, To: 8, Started: later, Areas: []Area{{ID: "hall"}}}, ErrUpdate},
 		{"a resource changed twice", Update{From: 7, To: 8, Started: later, Changed: []Resource{lamp("light.b"), lamp("light.b")}}, ErrUpdate},
 		{"changed and removed", Update{From: 7, To: 8, Started: later, Changed: []Resource{lamp("light.a")}, Removed: []string{"light.a"}}, ErrUpdate},
 		{"an unknown resource removed", Update{From: 7, To: 8, Started: later, Removed: []string{"light.x"}}, ErrUpdate},
@@ -205,5 +207,19 @@ func TestApplyRefuses(t *testing.T) {
 				t.Fatalf("Apply = %v, want %v", err, tc.want)
 			}
 		})
+	}
+}
+
+func TestRejectionsEchoAnIDFitToReport(t *testing.T) {
+	long := strings.Repeat("ü", MaxIDLength) // 2 bytes each
+	for _, tc := range []struct{ id, want string }{
+		{"light.a b", "light.a b"},
+		{"\xffx", "?x"},
+		{long, strings.Repeat("ü", MaxIDLength/2)},
+	} {
+		_, rejected, err := Check(snapshot(Resource{ID: tc.id, Identity: "r", Category: "light"}), known)
+		if err != nil || len(rejected) != 1 || rejected[0].ID != tc.want {
+			t.Errorf("Check(%q) = %+v, %v; want %q", tc.id, rejected, err, tc.want)
+		}
 	}
 }

@@ -99,6 +99,23 @@ func TestAHangingAdapterSendsNothingUntilItsContextEnds(t *testing.T) {
 	}
 }
 
+// cancelling ends the run as soon as the first message arrives.
+type cancelling struct {
+	*recorder
+	cancel context.CancelFunc
+}
+
+func (c cancelling) Status(s platform.Status) { c.recorder.Status(s); c.cancel() }
+
+func TestRunStopsSendingWhenItsContextEnds(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	h := cancelling{newRecorder(), cancel}
+	a := &Adapter{Script: []Step{{Status: &platform.Status{Connected: true}}, {Snapshot: ptr(base())}}}
+	if err := a.Run(ctx, h); !errors.Is(err, context.Canceled) || len(h.messages()) != 1 {
+		t.Fatalf("Run = %v with %d messages, want one", err, len(h.messages()))
+	}
+}
+
 func TestHostileScripts(t *testing.T) {
 	b := base()
 	scripts := Hostile(b)
@@ -120,7 +137,13 @@ func TestHostileScripts(t *testing.T) {
 	check("duplicate id", func(err error, _ []platform.Rejection) bool { return errors.Is(err, platform.ErrDuplicateID) })
 	check("duplicate identity", func(err error, _ []platform.Rejection) bool { return errors.Is(err, platform.ErrDuplicateIdentity) })
 	check("no time", func(err error, _ []platform.Rejection) bool { return errors.Is(err, platform.ErrNoTime) })
-	check("garbage", func(err error, rejected []platform.Rejection) bool { return err == nil && len(rejected) == 5 })
+	check("garbage", func(err error, rejected []platform.Rejection) bool {
+		codes := map[string]bool{}
+		for _, r := range rejected {
+			codes[r.Code] = true
+		}
+		return err == nil && len(rejected) == 5 && len(codes) == 5
+	})
 	apply := func(name string, i int, want error) {
 		t.Helper()
 		if _, err := platform.Apply(b, *scripts[name][i].Update); !errors.Is(err, want) {

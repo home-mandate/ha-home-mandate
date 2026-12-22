@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"time"
 	"unicode/utf8"
 )
@@ -46,6 +47,8 @@ type Resource struct {
 	// Category is its category in the vocabulary (SPEC-v0 section 5).
 	Category string `json:"category"`
 	// Areas is its set of areas: its room and every area above it (SPEC-v0 section 3.4).
+	// Check only makes sure each is known and named once; an area missing here makes a
+	// mandate for it match less, never more.
 	Areas []string `json:"areas"`
 }
 
@@ -129,9 +132,11 @@ type Adapter interface {
 }
 
 // Check returns the valid part of s, sorted by ID, and the resources it left out. known
-// reports whether a category is in the vocabulary. A snapshot that names an ID or an
-// identity twice, has no start time, invalid areas or more than the limits is refused as a
-// whole: which of two twins is right cannot be told. s is not changed.
+// reports whether a category is in the vocabulary and must not be nil. A snapshot that
+// names an ID or an identity twice, has no start time, invalid areas or more than the
+// limits is refused as a whole: which of two twins is right cannot be told, and this holds
+// for twins that are invalid themselves, such as two resources without an identity. s is
+// not changed.
 func Check(s Snapshot, known func(category string) bool) (Snapshot, []Rejection, error) {
 	if len(s.Resources) > MaxResources || len(s.Areas) > MaxAreas {
 		return Snapshot{}, nil, ErrTooLarge
@@ -155,10 +160,11 @@ func Check(s Snapshot, known func(category string) bool) (Snapshot, []Rejection,
 		ids[r.ID], identities[r.Identity] = true, true
 	}
 	out := Snapshot{Rev: s.Rev, Started: s.Started, Areas: areas, Resources: make([]Resource, 0, len(s.Resources))}
+	areaIDs := areaSet(areas)
 	var rejected []Rejection
 	for _, r := range s.Resources {
-		if code := checkResource(r, out.Areas, known); code != "" {
-			rejected = append(rejected, Rejection{ID: r.ID, Code: code})
+		if code := checkResource(r, areaIDs, known); code != "" {
+			rejected = append(rejected, Rejection{ID: echo(r.ID), Code: code})
 			continue
 		}
 		r.Areas = slices.Sorted(slices.Values(r.Areas))
@@ -169,8 +175,17 @@ func Check(s Snapshot, known func(category string) bool) (Snapshot, []Rejection,
 	return out, rejected, nil
 }
 
+// areaSet returns the IDs of areas, so a resource's areas are looked up in constant time.
+func areaSet(areas []Area) map[string]bool {
+	set := make(map[string]bool, len(areas))
+	for _, a := range areas {
+		set[a.ID] = true
+	}
+	return set
+}
+
 // checkResource returns why r is left out, or "".
-func checkResource(r Resource, areas []Area, known func(string) bool) string {
+func checkResource(r Resource, areas map[string]bool, known func(string) bool) string {
 	switch {
 	case !identifier(r.ID, MaxIDLength):
 		return RejectID
@@ -185,7 +200,7 @@ func checkResource(r Resource, areas []Area, known func(string) bool) string {
 	}
 	seen := make(map[string]bool, len(r.Areas))
 	for _, a := range r.Areas {
-		if seen[a] || !slices.ContainsFunc(areas, func(x Area) bool { return x.ID == a }) {
+		if seen[a] || !areas[a] {
 			return RejectAreas
 		}
 		seen[a] = true
@@ -220,8 +235,12 @@ func checkAreas(in []Area) ([]Area, error) {
 
 // Apply returns the snapshot that u makes of base: Rev u.To, the time u.Started, the
 // changed resources in full, the removed ones gone, and the areas of u if it sets them. It
-// refuses an update that does not follow base (ErrGap) or names a resource twice or one
-// base does not have (ErrUpdate). The result still needs Check; base is not changed.
+// refuses an update that does not follow base (ErrGap), names a resource twice or one base
+// does not have, or brings areas without setting them (ErrUpdate).
+//
+// base is the last snapshot as the adapter sent it, not what Check kept: the adapter may
+// remove or repair a resource that Check left out. The result still needs Check, which
+// also refuses it if it grew beyond the limits; base is not changed.
 func Apply(base Snapshot, u Update) (Snapshot, error) {
 	if u.From != base.Rev || u.To <= u.From {
 		return Snapshot{}, fmt.Errorf("%w: %d => %d after %d", ErrGap, u.From, u.To, base.Rev)
@@ -231,6 +250,9 @@ func Apply(base Snapshot, u Update) (Snapshot, error) {
 	}
 	if len(u.Changed) > MaxResources || len(u.Removed) > MaxResources {
 		return Snapshot{}, ErrTooLarge
+	}
+	if !u.SetAreas && len(u.Areas) > 0 {
+		return Snapshot{}, fmt.Errorf("%w: areas without SetAreas", ErrUpdate)
 	}
 	byID := make(map[string]Resource, len(base.Resources))
 	for _, r := range base.Resources {
@@ -264,9 +286,23 @@ func Apply(base Snapshot, u Update) (Snapshot, error) {
 	return out, nil
 }
 
-// identifier reports whether s is 1 to max printable ASCII characters without space.
-func identifier(s string, max int) bool {
-	if s == "" || len(s) > max {
+// echo returns id fit to be reported back: valid UTF-8 and at most MaxIDLength bytes, so
+// an adapter's garbage does not grow the answer or the log.
+func echo(id string) string {
+	id = strings.ToValidUTF8(id, "?")
+	if len(id) <= MaxIDLength {
+		return id
+	}
+	cut := MaxIDLength
+	for !utf8.RuneStart(id[cut]) {
+		cut--
+	}
+	return id[:cut]
+}
+
+// identifier reports whether s is 1 to limit printable ASCII characters without space.
+func identifier(s string, limit int) bool {
+	if s == "" || len(s) > limit {
 		return false
 	}
 	for i := range len(s) {

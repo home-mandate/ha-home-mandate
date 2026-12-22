@@ -33,11 +33,14 @@ type Adapter struct {
 
 var _ platform.Adapter = (*Adapter)(nil)
 
-// Run sends the script to h. It returns the context's error once ctx ends, or an error
-// for a step that does not hold exactly one message.
+// Run sends the script to h, step by step while ctx lasts. It returns the context's error
+// once ctx ends, or an error for a step that does not hold exactly one message.
 func (a *Adapter) Run(ctx context.Context, h platform.Host) error {
 	if !a.Hang {
 		for i, s := range a.Script {
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
 			if err := a.send(h, s); err != nil {
 				return fmt.Errorf("fake: step %d: %w", i, err)
 			}

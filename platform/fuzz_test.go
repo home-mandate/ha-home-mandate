@@ -45,7 +45,7 @@ func FuzzSnapshot(f *testing.F) {
 				t.Fatalf("%q twice", r.ID)
 			}
 			identities[r.Identity] = true
-			if code := checkResource(r, out.Areas, known); code != "" {
+			if code := checkResource(r, areaSet(out.Areas), known); code != "" {
 				t.Fatalf("kept %+v, invalid: %s", r, code)
 			}
 		}

@@ -13,8 +13,9 @@ import (
 
 // JSON returns a host that passes every message to h, and every answer back, through
 // encoding/json, as the wire to an adapter in another process will. What does not come
-// back the same (a field without a JSON form, text that is not UTF-8) or carries a field
-// the other side does not know is reported to tb; the message is delivered as it arrived.
+// back the same (a field without a JSON form, text that is not UTF-8) is reported to tb.
+// The host gets what came back through JSON, or the message itself if it could not be
+// encoded or decoded.
 func JSON(tb testing.TB, h platform.Host) platform.Host {
 	return jsonHost{tb: tb, h: h}
 }
