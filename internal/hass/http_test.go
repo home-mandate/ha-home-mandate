@@ -22,6 +22,8 @@ func TestHTTPClientValidatesTheOrigin(t *testing.T) {
 		"ftp://ha.example.org":           ErrInvalidURL,
 		"https://user:pw@ha.example.org": ErrInvalidURL,
 		"https://ha.example.org/?x=1":    ErrInvalidURL,
+		"https://ha.example.org/":        nil,
+		"https://ha.example.org/api":     ErrInvalidURL,
 		"":                               ErrInvalidURL,
 	} {
 		_, err := HTTPClient(raw, nil, Plaintext{}, "")
@@ -120,6 +122,9 @@ func TestCoreInfo(t *testing.T) {
 		{"error result", `{"result":"error","message":"no"}`, 200, 0, false, false},
 		{"no port", `{"result":"ok","data":{"ssl":false}}`, 200, 0, false, false},
 		{"port out of range", `{"result":"ok","data":{"port":70000,"ssl":false}}`, 200, 0, false, false},
+		{"lowest port", `{"result":"ok","data":{"port":1,"ssl":false}}`, 200, 1, false, true},
+		{"highest port", `{"result":"ok","data":{"port":65535,"ssl":false}}`, 200, 65535, false, true},
+		{"port above the range", `{"result":"ok","data":{"port":65536,"ssl":false}}`, 200, 0, false, false},
 		{"refused", `{"result":"error"}`, 403, 0, false, false},
 		{"not json", `<html>`, 200, 0, false, false},
 	} {
