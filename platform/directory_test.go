@@ -215,6 +215,7 @@ func TestRejectionsEchoAnIDFitToReport(t *testing.T) {
 	for _, tc := range []struct{ id, want string }{
 		{"light.a b", "light.a b"},
 		{"\xffx", "?x"},
+		{strings.Repeat("a", MaxIDLength-1) + " ", strings.Repeat("a", MaxIDLength-1) + " "},
 		{long, strings.Repeat("ü", MaxIDLength/2)},
 	} {
 		_, rejected, err := Check(snapshot(Resource{ID: tc.id, Identity: "r", Category: "light"}), known)
