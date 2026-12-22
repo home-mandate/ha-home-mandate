@@ -30,7 +30,7 @@ import (
 	"github.com/home-mandate/ha-home-mandate/internal/config"
 	"github.com/home-mandate/ha-home-mandate/internal/ctwatch"
 	"github.com/home-mandate/ha-home-mandate/internal/dpop"
-	"github.com/home-mandate/ha-home-mandate/internal/ha"
+	"github.com/home-mandate/ha-home-mandate/internal/hass"
 	"github.com/home-mandate/ha-home-mandate/internal/i18n"
 	"github.com/home-mandate/ha-home-mandate/internal/intent"
 	"github.com/home-mandate/ha-home-mandate/internal/mcp"
@@ -238,7 +238,7 @@ type gateway struct {
 	moves   *catalog.AreaMoves
 	state   *state
 	logger  *slog.Logger
-	client  *ha.Client
+	client  *hass.Client
 	catalog *catalog.Catalog
 	api     *api.Server
 	// approvals asks humans; on shutdown its removals of notifications are waited for.
@@ -284,7 +284,7 @@ func newGateway(ctx context.Context, s *state, logger *slog.Logger) (*gateway, e
 	if s.cfg.Mode == config.ModeApp {
 		g.slug = lookUpSlug(ctx, s.cfg, logger)
 	}
-	client, err := ha.New(ha.Config{URL: s.cfg.HAURL, Token: s.cfg.HAToken, RootCAs: s.cfg.HARootCAs, Plaintext: s.cfg.HAPlaintext, Logger: logger,
+	client, err := hass.New(hass.Config{URL: s.cfg.HAURL, Token: s.cfg.HAToken, RootCAs: s.cfg.HARootCAs, Plaintext: s.cfg.HAPlaintext, Logger: logger,
 		OnConnect: g.onConnect, OnDisconnect: g.onDisconnect})
 	if err != nil {
 		return nil, err
@@ -313,8 +313,8 @@ func newGateway(ctx context.Context, s *state, logger *slog.Logger) (*gateway, e
 	if g.moves, err = catalog.LoadAreaMoves(ctx, s.store.DB()); err != nil {
 		return nil, err
 	}
-	for _, event := range append([]string{ha.EventStateChanged}, registryEvents...) {
-		if _, err := client.SubscribeEvents(ctx, event, ha.Required, g.catalog.HandleEvent); err != nil {
+	for _, event := range append([]string{hass.EventStateChanged}, registryEvents...) {
+		if _, err := client.SubscribeEvents(ctx, event, hass.Required, g.catalog.HandleEvent); err != nil {
 			return nil, fmt.Errorf("subscribe %s: %w", event, err)
 		}
 	}
@@ -346,11 +346,11 @@ func newGateway(ctx context.Context, s *state, logger *slog.Logger) (*gateway, e
 		},
 		Journal: s.journal, Clearer: client})
 	g.approvals = approvals
-	if _, err := client.SubscribeEvents(ctx, ha.EventMobileAppNotificationAction, ha.Optional, approvals.HandleEvent); err != nil {
-		return nil, fmt.Errorf("subscribe %s: %w", ha.EventMobileAppNotificationAction, err)
+	if _, err := client.SubscribeEvents(ctx, hass.EventMobileAppNotificationAction, hass.Optional, approvals.HandleEvent); err != nil {
+		return nil, fmt.Errorf("subscribe %s: %w", hass.EventMobileAppNotificationAction, err)
 	}
-	if _, err := client.SubscribeEvents(ctx, ha.EventMobileAppNotificationCleared, ha.Optional, approvals.HandleCleared); err != nil {
-		return nil, fmt.Errorf("subscribe %s: %w", ha.EventMobileAppNotificationCleared, err)
+	if _, err := client.SubscribeEvents(ctx, hass.EventMobileAppNotificationCleared, hass.Optional, approvals.HandleCleared); err != nil {
+		return nil, fmt.Errorf("subscribe %s: %w", hass.EventMobileAppNotificationCleared, err)
 	}
 
 	decider := pdp.New(pdp.Config{Principal: s.household, Mandates: s.mandates, Catalog: g.catalog, TimeZone: g.householdTimeZone,
@@ -893,7 +893,7 @@ func (g *gateway) run(ctx context.Context) int {
 	wg.Wait()           // nothing may use the database after this returns
 	g.background.Wait() // Home Assistant's client has stopped, no callback starts more
 	switch {
-	case errors.Is(err, ha.ErrAuthInvalid):
+	case errors.Is(err, hass.ErrAuthInvalid):
 		g.logger.Error("Home Assistant rejected the access token")
 		return exitFailure
 	case serveFailed.Load():
@@ -986,10 +986,10 @@ func (g *gateway) expireProposals(ctx context.Context) {
 }
 
 // coreInfo asks the Supervisor how Home Assistant serves its HTTP API; replaced in tests.
-var coreInfo = ha.CoreInfo
+var coreInfo = hass.CoreInfo
 
 // appSlug asks the Supervisor for the app's slug; replaced in tests.
-var appSlug = ha.AppSlug
+var appSlug = hass.AppSlug
 
 // slugTimeout bounds asking the Supervisor for the app's slug at start.
 const slugTimeout = 5 * time.Second
@@ -1015,7 +1015,7 @@ func lookUpSlug(ctx context.Context, cfg config.Config, logger *slog.Logger) str
 // An error of the Supervisor is returned as it is; an unusable ha_browser_url wraps
 // config.ErrInvalid.
 func appHomeAssistant(ctx context.Context, cfg config.Config,
-	info func(context.Context, string, ha.Secret, ha.Plaintext) (int, bool, error)) (config.Config, error) {
+	info func(context.Context, string, hass.Secret, hass.Plaintext) (int, bool, error)) (config.Config, error) {
 	if cfg.Mode != config.ModeApp || cfg.PublicURL == "" {
 		return cfg, nil
 	}

@@ -15,7 +15,7 @@ import (
 	"time"
 
 	"github.com/home-mandate/ha-home-mandate/internal/audit"
-	"github.com/home-mandate/ha-home-mandate/internal/ha"
+	"github.com/home-mandate/ha-home-mandate/internal/hass"
 	"github.com/home-mandate/ha-home-mandate/internal/i18n"
 )
 
@@ -38,7 +38,7 @@ const maxDevices = 5
 
 // userIDPattern matches Home Assistant user IDs and the approver strings a mandate may
 // contain (SPEC-v0 schema). Devices must be notify services of the Companion App
-// (ha.ValidNotifyService).
+// (hass.ValidNotifyService).
 var userIDPattern = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
 
 // Approver is a Home Assistant user who answers approval requests (decision F2): on
@@ -136,7 +136,7 @@ func (ap Approver) validate() error {
 		return fmt.Errorf("%w: more than %d devices", ErrInvalidApprover, maxDevices)
 	}
 	for i, d := range ap.Devices {
-		if !ha.ValidNotifyService(d.Service) ||
+		if !hass.ValidNotifyService(d.Service) ||
 			slices.ContainsFunc(ap.Devices[:i], func(other Device) bool { return other.Service == d.Service }) {
 			return fmt.Errorf("%w: device %q: each device once, a notify service of the Companion App (mobile_app_…)", ErrInvalidApprover, d.Service)
 		}

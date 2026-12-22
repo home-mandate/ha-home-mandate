@@ -22,7 +22,7 @@ import (
 
 	"github.com/home-mandate/ha-home-mandate/internal/approval"
 	"github.com/home-mandate/ha-home-mandate/internal/audit"
-	"github.com/home-mandate/ha-home-mandate/internal/ha"
+	"github.com/home-mandate/ha-home-mandate/internal/hass"
 	"github.com/home-mandate/ha-home-mandate/internal/i18n"
 )
 
@@ -187,7 +187,7 @@ type approverAnchor struct {
 	approvers interface {
 		List(ctx context.Context) ([]approval.Approver, error)
 	}
-	notify   func(ctx context.Context, service string, n ha.Notification) error
+	notify   func(ctx context.Context, service string, n hass.Notification) error
 	language func() i18n.Lang
 }
 
@@ -211,7 +211,7 @@ func (a approverAnchor) tell(ctx context.Context, title, message i18n.Key, args 
 		if l, ok := i18n.Parse(ap.Language); ok {
 			lang = l
 		}
-		n := ha.Notification{Title: i18n.T(lang, title, nil), Message: i18n.T(lang, message, args)}
+		n := hass.Notification{Title: i18n.T(lang, title, nil), Message: i18n.T(lang, message, args)}
 		for _, d := range ap.Devices {
 			if a.notify(ctx, d.Service, n) == nil {
 				reached++

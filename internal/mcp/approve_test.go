@@ -18,7 +18,7 @@ import (
 
 	"github.com/home-mandate/ha-home-mandate/internal/approval"
 	"github.com/home-mandate/ha-home-mandate/internal/audit"
-	"github.com/home-mandate/ha-home-mandate/internal/ha"
+	"github.com/home-mandate/ha-home-mandate/internal/hass"
 	"github.com/home-mandate/ha-home-mandate/internal/pdp"
 )
 
@@ -270,7 +270,7 @@ func TestChecksAfterApproval(t *testing.T) {
 
 func TestFailedCallAfterApprovalIsLogged(t *testing.T) {
 	h := approvalHarness(t, &fakeApprover{result: approval.Result{Outcome: approval.OutcomeApproved, By: approverID, At: answeredAt}})
-	h.ha.set(func(f *fakeHA) { f.err = ha.ErrDisconnected })
+	h.ha.set(func(f *fakeHA) { f.err = hass.ErrDisconnected })
 	if errText := unlock(h, nil); errText != "failed" {
 		t.Errorf("perform_action = %q", errText)
 	}

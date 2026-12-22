@@ -15,7 +15,7 @@ import (
 
 	"github.com/home-mandate/ha-home-mandate/internal/approval"
 	"github.com/home-mandate/ha-home-mandate/internal/catalog"
-	"github.com/home-mandate/ha-home-mandate/internal/ha"
+	"github.com/home-mandate/ha-home-mandate/internal/hass"
 )
 
 // goldenActions are the actions the golden house allows on every device; ask and deny
@@ -313,7 +313,7 @@ func TestGoldenApprovalAnswers(t *testing.T) {
 	call("denied/approval_cancel", "approval_cancel", map[string]any{"approval_id": denied})
 
 	failed, id := ask("failed/perform_action", "lock.cellar")
-	h.ha.set(func(f *fakeHA) { f.err = &ha.CommandError{Code: "home_assistant_error", Message: "secret detail"} })
+	h.ha.set(func(f *fakeHA) { f.err = &hass.CommandError{Code: "home_assistant_error", Message: "secret detail"} })
 	f.end(id, approvedNow(h))
 	settled("failed/approval_status", failed)
 

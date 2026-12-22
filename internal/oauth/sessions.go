@@ -14,7 +14,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/home-mandate/ha-home-mandate/internal/ha"
+	"github.com/home-mandate/ha-home-mandate/internal/hass"
 )
 
 const (
@@ -42,8 +42,8 @@ type session struct {
 	expires time.Time
 	sender  string // address the sign-in started from
 	purpose string
-	haState string   // pending Home Assistant sign-in; cleared when used
-	user    *ha.User // set after a successful sign-in by an administrator
+	haState string     // pending Home Assistant sign-in; cleared when used
+	user    *hass.User // set after a successful sign-in by an administrator
 	csrf    string
 	authz   *authzRequest // purposeAuthorize: the agent's authorization request
 	device  string        // purposePair: device code hash of the entered pairing code

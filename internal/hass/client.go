@@ -7,7 +7,7 @@
 // ErrDisconnected, and requests in flight fail with ErrOutcomeUnknown when the connection
 // is lost, so nothing is executed later (E2E scenario 12). Run reconnects with exponential backoff and
 // restores event subscriptions; a rejected access token stops it for good.
-package ha
+package hass
 
 import (
 	"context"

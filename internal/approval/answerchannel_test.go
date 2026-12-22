@@ -12,7 +12,7 @@ import (
 	"time"
 
 	"github.com/home-mandate/ha-home-mandate/internal/audit"
-	"github.com/home-mandate/ha-home-mandate/internal/ha"
+	"github.com/home-mandate/ha-home-mandate/internal/hass"
 	"github.com/home-mandate/ha-home-mandate/internal/i18n"
 )
 
@@ -221,7 +221,7 @@ type silentNotifier struct {
 	calls int
 }
 
-func (s *silentNotifier) Notify(context.Context, string, ha.Notification) error {
+func (s *silentNotifier) Notify(context.Context, string, hass.Notification) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.calls++
@@ -257,7 +257,7 @@ func TestANotifierThatDeliversNothingEndsByTimeout(t *testing.T) {
 // doubleNotifier delivers every notification twice, as a phone that shows it twice.
 type doubleNotifier struct{ *fakeNotifier }
 
-func (d doubleNotifier) Notify(ctx context.Context, service string, n ha.Notification) error {
+func (d doubleNotifier) Notify(ctx context.Context, service string, n hass.Notification) error {
 	if err := d.fakeNotifier.Notify(ctx, service, n); err != nil {
 		return err
 	}

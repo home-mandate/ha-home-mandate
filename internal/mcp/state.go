@@ -8,7 +8,7 @@ import (
 	"strings"
 
 	"github.com/home-mandate/ha-home-mandate/internal/catalog"
-	"github.com/home-mandate/ha-home-mandate/internal/ha"
+	"github.com/home-mandate/ha-home-mandate/internal/hass"
 )
 
 // The state that was shown (SPEC-v0 section 11.1 item 10, issue #27 layer 3). A request
@@ -99,7 +99,7 @@ func shownState(category, state string) string {
 
 // stateCheck compares the device now (exists: found in the directory) with the state
 // recorded when the request was made; empty if the action may be executed.
-func stateCheck(category, action string, call ha.ServiceCall, recorded string, now catalog.Device, exists bool) string {
+func stateCheck(category, action string, call hass.ServiceCall, recorded string, now catalog.Device, exists bool) string {
 	rule, ok := targetStates[category][action]
 	if !ok || recorded == "" || !applies(rule, call) {
 		return ""
@@ -126,7 +126,7 @@ func repeatable(category string) bool {
 }
 
 // reached tells whether the device is in the state the action leads to.
-func reached(category, action string, rule stateRule, call ha.ServiceCall, dev catalog.Device) bool {
+func reached(category, action string, rule stateRule, call hass.ServiceCall, dev catalog.Device) bool {
 	switch {
 	case category == "alarm" && action == "arm":
 		return dev.State == "armed_"+strings.TrimPrefix(call.Service, vocabulary["alarm"]["arm"].service)
@@ -158,14 +158,14 @@ func attributeEquals(dev catalog.Device, attr string, requested any) bool {
 }
 
 // hasStateCheck tells whether the action has a state check (a row of targetStates).
-func hasStateCheck(category, action string, call ha.ServiceCall) bool {
+func hasStateCheck(category, action string, call hass.ServiceCall) bool {
 	rule, ok := targetStates[category][action]
 	return ok && applies(rule, call)
 }
 
 // reachedNow tells whether the device is in the state the call leads to now; false for
 // actions without a state check.
-func reachedNow(category, action string, call ha.ServiceCall, dev catalog.Device) bool {
+func reachedNow(category, action string, call hass.ServiceCall, dev catalog.Device) bool {
 	rule, ok := targetStates[category][action]
 	return ok && applies(rule, call) && shownState(category, dev.State) != "" && reached(category, action, rule, call, dev)
 }
@@ -173,7 +173,7 @@ func reachedNow(category, action string, call ha.ServiceCall, dev catalog.Device
 // applies tells whether a rule says anything about call: a rule by the state alone does
 // not for a call with data, whose effect goes beyond the state (a light turned on at
 // another brightness).
-func applies(rule stateRule, call ha.ServiceCall) bool {
+func applies(rule stateRule, call hass.ServiceCall) bool {
 	return rule.attr != "" || rule.param != "" || len(call.Data) == 0
 }
 

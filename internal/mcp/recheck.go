@@ -11,7 +11,7 @@ import (
 
 	"github.com/home-mandate/ha-home-mandate/internal/agent"
 	"github.com/home-mandate/ha-home-mandate/internal/audit"
-	"github.com/home-mandate/ha-home-mandate/internal/ha"
+	"github.com/home-mandate/ha-home-mandate/internal/hass"
 	"github.com/home-mandate/ha-home-mandate/internal/pdp"
 )
 
@@ -51,7 +51,7 @@ var recheckTimeout = recheckLimit
 // with the codes of the checks after a confirmation (afterApproval), and the error is the
 // agent's answer. A request the agent gave up is checked all the same: only the call ends
 // with it. The reads are bounded by recheckTimeout.
-func (g *Gateway) recheck(ctx context.Context, a agent.Agent, d pdp.Decision, call ha.ServiceCall, gd guard) (audit.Result, error) {
+func (g *Gateway) recheck(ctx context.Context, a agent.Agent, d pdp.Decision, call hass.ServiceCall, gd guard) (audit.Result, error) {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), recheckTimeout)
 	defer cancel()
 	stop := func() (audit.Result, error) {

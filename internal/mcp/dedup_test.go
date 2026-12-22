@@ -12,7 +12,7 @@ import (
 
 	"github.com/home-mandate/ha-home-mandate/internal/approval"
 	"github.com/home-mandate/ha-home-mandate/internal/catalog"
-	"github.com/home-mandate/ha-home-mandate/internal/ha"
+	"github.com/home-mandate/ha-home-mandate/internal/hass"
 )
 
 // Tests of repeated requests (issue #27 part C, SPEC-v0 section 11.1 items 2, 6 and 10).
@@ -490,7 +490,7 @@ func TestNoRequestWithoutAFingerprint(t *testing.T) {
 		t.Fatal(err)
 	}
 	d := snap.Decide("lock.front_door", "unlock", nil)
-	call := ha.ServiceCall{Domain: "lock", Service: "unlock", EntityID: "lock.front_door", Data: map[string]any{"x": func() {}}}
+	call := hass.ServiceCall{Domain: "lock", Service: "unlock", EntityID: "lock.front_door", Data: map[string]any{"x": func() {}}}
 	if _, _, err := h.gw.askHuman(context.Background(), h.agent, h.token, d, call, "", ""); err == nil || err.Error() != "failed" {
 		t.Errorf("askHuman = %v", err)
 	}

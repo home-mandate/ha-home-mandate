@@ -24,7 +24,7 @@ import (
 	"unicode"
 
 	"github.com/home-mandate/ha-home-mandate/internal/dpop"
-	"github.com/home-mandate/ha-home-mandate/internal/ha"
+	"github.com/home-mandate/ha-home-mandate/internal/hass"
 )
 
 // ErrInvalid means the configuration cannot be used.
@@ -65,10 +65,10 @@ type Config struct {
 	Mode    Mode
 	DataDir string
 	HAURL   string
-	HAToken ha.Secret
+	HAToken hass.Secret
 	// HAPlaintext are the hosts of Home Assistant reached without TLS: the Supervisor and
 	// Home Assistant on the hassio network in app mode, loopback only in container mode.
-	HAPlaintext ha.Plaintext
+	HAPlaintext hass.Plaintext
 	// HARootCAs replaces the system roots for wss:// to Home Assistant (HM_HA_CA_FILE),
 	// e.g. for a self-signed certificate. Nil means the system roots.
 	HARootCAs *x509.CertPool
@@ -122,7 +122,7 @@ type Config struct {
 	// #66); on by default, it runs only for a public https name.
 	CTWatch bool
 	// CTKey is an API key of Cert Spotter (SSLMate); empty means queries without one.
-	CTKey ha.Secret
+	CTKey hass.Secret
 }
 
 // String omits nothing but the token, which Secret redacts.
@@ -168,7 +168,7 @@ func Load(e Env) (Config, error) {
 		if e.Getenv("HM_PROXY") != "" {
 			return Config{}, fmt.Errorf("%w: HM_PROXY is not available in app mode", ErrInvalid)
 		}
-		return loadApp(ha.Secret(token), e.ReadFile)
+		return loadApp(hass.Secret(token), e.ReadFile)
 	}
 	return loadContainer(e)
 }
@@ -186,7 +186,7 @@ type appOptionsFile struct {
 	CTSSLMateKey           string `json:"ct_sslmate_key"`
 }
 
-func loadApp(token ha.Secret, readFile func(string) ([]byte, error)) (Config, error) {
+func loadApp(token hass.Secret, readFile func(string) ([]byte, error)) (Config, error) {
 	data, err := readFile(appOptions)
 	if err != nil {
 		return Config{}, fmt.Errorf("%w: read %s: %w", ErrInvalid, appOptions, err)
@@ -382,7 +382,7 @@ func loadContainer(e Env) (Config, error) {
 
 // containerToken reads the access token from HM_HA_TOKEN_FILE (preferred) or HM_HA_TOKEN,
 // which it then takes out of the environment.
-func containerToken(e Env) (ha.Secret, error) {
+func containerToken(e Env) (hass.Secret, error) {
 	token, file := e.Getenv("HM_HA_TOKEN"), e.Getenv("HM_HA_TOKEN_FILE")
 	switch {
 	case token != "" && file != "":
@@ -400,7 +400,7 @@ func containerToken(e Env) (ha.Secret, error) {
 	if token == "" || len(token) > maxTokenBytes {
 		return "", fmt.Errorf("%w: HM_HA_TOKEN or HM_HA_TOKEN_FILE is required", ErrInvalid)
 	}
-	return ha.Secret(token), nil
+	return hass.Secret(token), nil
 }
 
 // secretFile reads a secret from a regular file that neither group nor others can read;
@@ -425,7 +425,7 @@ func secretFile(e Env, option, file string) (string, error) {
 
 // containerCTKey reads the Cert Spotter key from HM_CT_SSLMATE_KEY_FILE (preferred) or
 // HM_CT_SSLMATE_KEY, which it then takes out of the environment; neither means none.
-func containerCTKey(e Env) (ha.Secret, error) {
+func containerCTKey(e Env) (hass.Secret, error) {
 	key, file := e.Getenv("HM_CT_SSLMATE_KEY"), e.Getenv("HM_CT_SSLMATE_KEY_FILE")
 	switch {
 	case key != "" && file != "":
@@ -450,11 +450,11 @@ func containerCTKey(e Env) (ha.Secret, error) {
 // header can carry, without spaces.
 var ctKeyPattern = regexp.MustCompile(`^[A-Za-z0-9._~+/=-]{1,256}$`)
 
-func ctKey(option, s string) (ha.Secret, error) {
+func ctKey(option, s string) (hass.Secret, error) {
 	if s != "" && !ctKeyPattern.MatchString(s) {
 		return "", fmt.Errorf("%w: %s is not a valid API key", ErrInvalid, option)
 	}
-	return ha.Secret(s), nil
+	return hass.Secret(s), nil
 }
 
 // ctWatch reads on or off; empty means on.
@@ -520,7 +520,7 @@ var hassioNetwork = netip.MustParsePrefix("172.30.32.0/23")
 // appPlaintext allows plaintext in app mode exactly to the Supervisor proxy
 // (ws://supervisor/core/websocket) and Home Assistant's HTTP API (appHAHTTP), and only
 // while they resolve into the hassio network.
-var appPlaintext = ha.Plaintext{Hosts: []string{"supervisor", "homeassistant"}, Network: hassioNetwork}
+var appPlaintext = hass.Plaintext{Hosts: []string{"supervisor", "homeassistant"}, Network: hassioNetwork}
 
 // ingressProxy reads HM_INGRESS_PROXY: required with HM_INGRESS_ADDR, one IP address (no
 // range, zone, unspecified or multicast address), meaningless without it.

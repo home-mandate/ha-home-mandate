@@ -11,16 +11,16 @@ import (
 	"testing"
 	"time"
 
-	"github.com/home-mandate/ha-home-mandate/internal/ha"
+	"github.com/home-mandate/ha-home-mandate/internal/hass"
 )
 
 // lastNotice keeps the last notification with buttons; it never blocks.
 type lastNotice struct {
 	mu sync.Mutex
-	n  ha.Notification
+	n  hass.Notification
 }
 
-func (l *lastNotice) Notify(_ context.Context, _ string, n ha.Notification) error {
+func (l *lastNotice) Notify(_ context.Context, _ string, n hass.Notification) error {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if len(n.Actions) > 0 {
@@ -29,7 +29,7 @@ func (l *lastNotice) Notify(_ context.Context, _ string, n ha.Notification) erro
 	return nil
 }
 
-func (l *lastNotice) get() ha.Notification {
+func (l *lastNotice) get() hass.Notification {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	return l.n
@@ -43,7 +43,7 @@ func (l *lastNotice) get() ha.Notification {
 func FuzzHandleEvent(f *testing.F) {
 	n := &lastNotice{}
 	svc, _ := newService(f, time.Hour, n)
-	open := func(t testing.TB) (Pending, ha.Notification) {
+	open := func(t testing.TB) (Pending, hass.Notification) {
 		req := request()
 		req.Timeout = time.Hour
 		p, err := svc.Start(context.Background(), req)
@@ -74,8 +74,8 @@ func FuzzHandleEvent(f *testing.F) {
 	f.Fuzz(func(t *testing.T, data []byte, user string) {
 		nonce := strings.TrimPrefix(notice.Actions[0].Action, approvePrefix)
 		data = bytes.ReplaceAll(bytes.ReplaceAll(data, []byte("NONCE"), []byte(nonce)), []byte("TAG"), []byte(notice.Tag))
-		svc.HandleCleared(ha.Event{EventType: ha.EventMobileAppNotificationCleared, Data: data, Context: ha.EventContext{UserID: user}})
-		svc.HandleEvent(ha.Event{EventType: ha.EventMobileAppNotificationAction, Data: data, Context: ha.EventContext{UserID: user}})
+		svc.HandleCleared(hass.Event{EventType: hass.EventMobileAppNotificationCleared, Data: data, Context: hass.EventContext{UserID: user}})
+		svc.HandleEvent(hass.Event{EventType: hass.EventMobileAppNotificationAction, Data: data, Context: hass.EventContext{UserID: user}})
 
 		var answer struct {
 			Action string `json:"action"`

@@ -11,7 +11,7 @@ import (
 	"time"
 
 	"github.com/home-mandate/ha-home-mandate/internal/approval"
-	"github.com/home-mandate/ha-home-mandate/internal/ha"
+	"github.com/home-mandate/ha-home-mandate/internal/hass"
 )
 
 func TestApproverCandidates(t *testing.T) {
@@ -67,12 +67,12 @@ func TestSlugify(t *testing.T) {
 		}
 	}
 	for _, tc := range []struct {
-		d    ha.Device
+		d    hass.Device
 		want bool
 	}{
-		{ha.Device{Manufacturer: "Apple", Model: "iPhone15,2"}, true}, {ha.Device{Manufacturer: "Apple", Model: "iPad13,1"}, true},
-		{ha.Device{Manufacturer: "Apple", Model: "Mac14,2"}, false}, {ha.Device{Manufacturer: "Google", Model: "iPhone"}, false},
-		{ha.Device{}, false},
+		{hass.Device{Manufacturer: "Apple", Model: "iPhone15,2"}, true}, {hass.Device{Manufacturer: "Apple", Model: "iPad13,1"}, true},
+		{hass.Device{Manufacturer: "Apple", Model: "Mac14,2"}, false}, {hass.Device{Manufacturer: "Google", Model: "iPhone"}, false},
+		{hass.Device{}, false},
 	} {
 		if got := isIOS(tc.d); got != tc.want {
 			t.Errorf("isIOS(%+v) = %v", tc.d, got)
@@ -216,7 +216,7 @@ func TestTestApprover(t *testing.T) {
 }
 
 func TestUnavailableOr(t *testing.T) {
-	for _, err := range []error{errUsersUnavailable, ha.ErrDisconnected} {
+	for _, err := range []error{errUsersUnavailable, hass.ErrDisconnected} {
 		var e *apiError
 		if !errors.As(unavailableOr(err), &e) || e.code != codeUnavailable {
 			t.Errorf("unavailableOr(%v) = %v", err, unavailableOr(err))

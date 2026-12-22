@@ -10,6 +10,7 @@ a negative test, no release without green end-to-end tests.**
 | Unit | `go test`, table-driven | every push to a branch | Every function, every branch |
 | Golden files | Every audit entry the gateway writes and every answer an agent gets (`tools/list` included), stored in `internal/mcp/testdata/golden`; `go test ./internal/mcp -run Golden -update` rewrites them | every push to a branch | A change of what agents and the log see is deliberate: it shows as a diff in the pull request |
 | Static analysis and secrets | `go vet`, staticcheck, `make secrets` (gitleaks over the whole history) | every push to a branch; the secret scan for every change | No known bug pattern, no secret in any commit |
+| Boundaries | `internal/boundary`: the imports of every Go file against the rules in ARCHITECTURE.md, section 3, "Boundaries" | every push to a branch | The core does not grow new ties to the Home Assistant adapter; `platform` stays free of both |
 | Conformance | Cases from `home-mandate/spec` (embedded in the Go module) against our own PDP; `mandate-conformance` against `tools/conformance` (process binding: classes evaluator, selection, audit, audit-anchored; HTTP binding: class pdp), `make conformance` | every pull request (Go cases: every push); every release attaches both reports with build provenance (`conformance-report.yml`) | Evaluation and selection exactly per specification, through Home-Mandate's own decision path |
 | Negative | Own test cases per package, catalog in section 4 | every push to a branch | Attacks and invalid input are rejected |
 | Fuzzing | `go test -fuzz`, `make fuzz`, one target per parser of input from outside (below) | every pull request 15 s per target, after the inputs earlier runs found (the corpus); Wednesday and Saturday 10 min per target, which grows the corpus; every release candidate 20 min per target | No panic, no 5xx, unknown input becomes `deny`, a refusal changes nothing |
@@ -40,7 +41,7 @@ Fuzz targets (`FUZZ_TARGETS` in the Makefile; a new parser of input from outside
 
 | Target | Input from outside | Checked besides "no panic" |
 |---|---|---|
-| `internal/ha:FuzzDecodeMessage` | Messages of Home Assistant's WebSocket API | Only typed messages, results and events with an ID |
+| `internal/hass:FuzzDecodeMessage` | Messages of Home Assistant's WebSocket API | Only typed messages, results and events with an ID |
 | `internal/catalog:FuzzEvents` | State and registry events of Home Assistant, malformed events, events during a refresh and reconnects | Whenever the catalog is ready it equals a fresh full sync of the same house; every listed device can be looked up, no other |
 | `internal/mcp:FuzzGatewayRequest` | Any body posted to the MCP endpoint, with and without the agent's token | No 5xx; Home Assistant is called only for what the mandate allows, never without a token |
 | `internal/mcp:FuzzToolArguments` | Arguments of `perform_action` for every action of the vocabulary and temperature unit | Defined errors only; only declared parameters reach the call; the executed value is the evaluated value |
@@ -335,7 +336,7 @@ Every line is at least one test. New attack ideas are added here before they are
 - Approvers API (`PUT|DELETE api/approvers/{id}`, test): without an admin session or CSRF token → rejected; a device that is not in the registry, more than 5, a duplicate, no channel, `ui_critical` without `ui`, the UI channel for someone who is no administrator now (checked live, fail closed) → `invalid_input` naming only the field; Home-Mandate's own HA user, a system user or someone without a person → refused; the channels of a person are replaced as a whole in one transaction; every change carries the version of the approvers it is based on (`base_version`, missing or malformed → `invalid_input`), the first change wins and one on an older version → `conflict` (409), the UI reloads and says so
 - Reach per kind of request and channel (push, UI only, none) matches the channels and the admin role now; candidate devices carry their owner, and the suggestion for critical requests is on only for the person's own iOS devices
 - Test notification: only to the approver's stored devices, neutral text without action buttons or nonce, rate limited per approver and overall (`Retry-After`)
-- `system.ha.commands` is generated from the allowlist `internal/ha` really uses (a test fails when they differ); `licenses.txt` is served as `text/plain` with `nosniff`
+- `system.ha.commands` is generated from the allowlist `internal/hass` really uses (a test fails when they differ); `licenses.txt` is served as `text/plain` with `nosniff`
 - Bell in Home Assistant (if switched on) → no agent name, device, reason, link, nonce or request ID in it; removed however the request ends
 
 **MCP interface**

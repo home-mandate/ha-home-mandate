@@ -10,7 +10,7 @@ import (
 	"testing"
 
 	"github.com/home-mandate/ha-home-mandate/internal/catalog"
-	"github.com/home-mandate/ha-home-mandate/internal/ha"
+	"github.com/home-mandate/ha-home-mandate/internal/hass"
 )
 
 func newRenames(t *testing.T) (*catalog.Renames, func() *catalog.Renames) {
@@ -113,8 +113,8 @@ func TestRenameBackUndoesTheRename(t *testing.T) {
 // ID, never cancelled against each other.
 func TestSwappedIDsAreTwoRenames(t *testing.T) {
 	r, _ := newRenames(t)
-	r.Observe([]ha.EntityEntry{{ID: "reg-1", EntityID: "lock.front"}, {ID: "reg-2", EntityID: "lock.back"}})
-	found := r.Observe([]ha.EntityEntry{{ID: "reg-1", EntityID: "lock.back"}, {ID: "reg-2", EntityID: "lock.front"}})
+	r.Observe([]hass.EntityEntry{{ID: "reg-1", EntityID: "lock.front"}, {ID: "reg-2", EntityID: "lock.back"}})
+	found := r.Observe([]hass.EntityEntry{{ID: "reg-1", EntityID: "lock.back"}, {ID: "reg-2", EntityID: "lock.front"}})
 	for _, f := range found {
 		r.Hold(f)
 	}
@@ -183,7 +183,7 @@ func TestCyclesStayVisible(t *testing.T) {
 
 func TestRegistryIDsFindRenamesAfterAnOutage(t *testing.T) {
 	r, reload := newRenames(t)
-	entries := []ha.EntityEntry{{ID: "reg-1", EntityID: "lock.cellar"}, {ID: "reg-2", EntityID: "light.kitchen"}, {EntityID: "sensor.no_unique_id"}}
+	entries := []hass.EntityEntry{{ID: "reg-1", EntityID: "lock.cellar"}, {ID: "reg-2", EntityID: "light.kitchen"}, {EntityID: "sensor.no_unique_id"}}
 	if found := r.Observe(entries); len(found) != 0 {
 		t.Fatalf("first observation found %v", found)
 	}
@@ -204,7 +204,7 @@ func TestRegistryIDsFindRenamesAfterAnOutage(t *testing.T) {
 	if again := later.Observe(entries); len(again) != 0 {
 		t.Errorf("the same registry again = %v", again)
 	}
-	if found := later.Observe([]ha.EntityEntry{{ID: "reg-1", EntityID: "lock. bad"}}); len(found) != 0 {
+	if found := later.Observe([]hass.EntityEntry{{ID: "reg-1", EntityID: "lock. bad"}}); len(found) != 0 {
 		t.Errorf("invalid ID = %v", found)
 	}
 	if later.Hold(rn("lock.a", "lock.a")) || later.Hold(rn("lock.a", "lock. b")) {
@@ -220,7 +220,7 @@ func TestRenamesThatCannotBeStoredStayHeld(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	r.Observe([]ha.EntityEntry{{ID: "reg-1", EntityID: "lock.a"}})
+	r.Observe([]hass.EntityEntry{{ID: "reg-1", EntityID: "lock.a"}})
 	r.Hold(rn("lock.a", "lock.b"))
 	_ = s.Close()
 	if err := r.Store(ctx); err == nil {

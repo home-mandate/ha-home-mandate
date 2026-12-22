@@ -13,7 +13,7 @@ import (
 	"testing"
 
 	"github.com/home-mandate/ha-home-mandate/internal/audit"
-	"github.com/home-mandate/ha-home-mandate/internal/ha"
+	"github.com/home-mandate/ha-home-mandate/internal/hass"
 	"github.com/home-mandate/ha-home-mandate/internal/intent"
 )
 
@@ -43,7 +43,7 @@ func TestADirectActionLeavesNoIntentBehind(t *testing.T) {
 	if h.intentCount() != 0 || path(h.lastEntry(), "result", "status") != "executed" {
 		t.Errorf("intents = %d, entry = %v", h.intentCount(), h.lastEntry())
 	}
-	h.ha.set(func(f *fakeHA) { f.err, f.onCall = ha.ErrDisconnected, nil })
+	h.ha.set(func(f *fakeHA) { f.err, f.onCall = hass.ErrDisconnected, nil })
 	if _, errText := h.call(h.session(), "perform_action", map[string]any{"entity_id": "light.kitchen", "action": "turn_on"}); errText != "failed" {
 		t.Fatalf("perform_action with Home Assistant down: %q", errText)
 	}

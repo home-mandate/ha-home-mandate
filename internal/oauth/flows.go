@@ -14,7 +14,7 @@ import (
 	"time"
 
 	"github.com/home-mandate/ha-home-mandate/internal/dpop"
-	"github.com/home-mandate/ha-home-mandate/internal/ha"
+	"github.com/home-mandate/ha-home-mandate/internal/hass"
 	"github.com/home-mandate/ha-home-mandate/internal/i18n"
 )
 
@@ -190,7 +190,7 @@ func (s *Server) signInState(id, state string) (purpose string, stored, valid bo
 
 // signedIn gives the administrator a session with a new cookie value: the stored session
 // rotated, or a new one after a pairing sign-in, which had none.
-func (s *Server) signedIn(r *http.Request, id string, stored bool, user ha.User) (string, error) {
+func (s *Server) signedIn(r *http.Request, id string, stored bool, user hass.User) (string, error) {
 	var newID string
 	if stored {
 		var ok bool
@@ -214,7 +214,7 @@ func (s *Server) endSession(w http.ResponseWriter, id string) {
 
 // consentState is a snapshot of a signed-in session that is admitting an agent.
 type consentState struct {
-	user    ha.User
+	user    hass.User
 	csrf    string
 	authz   *authzRequest
 	device  string

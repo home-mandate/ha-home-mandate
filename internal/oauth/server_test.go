@@ -31,7 +31,7 @@ import (
 	"github.com/home-mandate/ha-home-mandate/internal/agent"
 	"github.com/home-mandate/ha-home-mandate/internal/audit"
 	"github.com/home-mandate/ha-home-mandate/internal/dpop"
-	"github.com/home-mandate/ha-home-mandate/internal/ha"
+	"github.com/home-mandate/ha-home-mandate/internal/hass"
 	"github.com/home-mandate/ha-home-mandate/internal/i18n"
 	"github.com/home-mandate/ha-home-mandate/internal/mandate"
 	"github.com/home-mandate/ha-home-mandate/internal/store"
@@ -45,18 +45,18 @@ const (
 	testHousehold = "household:hm-0123456789ab"
 )
 
-var adminUser = ha.User{ID: "u-admin", Name: "Markus", IsAdmin: true}
+var adminUser = hass.User{ID: "u-admin", Name: "Markus", IsAdmin: true}
 
-type fakeSignIn struct{ users map[string]ha.User }
+type fakeSignIn struct{ users map[string]hass.User }
 
 func (fakeSignIn) AuthorizeURL(state string) string {
 	return "https://ha.test/auth/authorize?state=" + url.QueryEscape(state)
 }
 
-func (f fakeSignIn) SignIn(_ context.Context, code string) (ha.User, error) {
+func (f fakeSignIn) SignIn(_ context.Context, code string) (hass.User, error) {
 	u, ok := f.users[code]
 	if !ok {
-		return ha.User{}, ErrSignInFailed
+		return hass.User{}, ErrSignInFailed
 	}
 	return u, nil
 }
@@ -134,7 +134,7 @@ func newHarness(t testing.TB) *harness {
 	})
 	h := &harness{t: t, clock: clock, agents: agents, adm: adm, log: log}
 	h.server = New(Config{PublicURL: testPublicURL, Resource: testResource,
-		SignIn: fakeSignIn{users: map[string]ha.User{"admin-code": adminUser, "plain-code": {ID: "u-plain", Name: "Plain"}}},
+		SignIn: fakeSignIn{users: map[string]hass.User{"admin-code": adminUser, "plain-code": {ID: "u-plain", Name: "Plain"}}},
 		Clients: fakeClients{
 			testClient:    {ID: testClient, Name: "Claude <b>Code</b>", RedirectURIs: []string{testRedirect, "https://app.example.org/cb"}, Verified: true},
 			"n8n-kitchen": {ID: "n8n-kitchen", Name: "n8n-kitchen"},

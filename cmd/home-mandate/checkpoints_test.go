@@ -16,7 +16,7 @@ import (
 
 	"github.com/home-mandate/ha-home-mandate/internal/approval"
 	"github.com/home-mandate/ha-home-mandate/internal/audit"
-	"github.com/home-mandate/ha-home-mandate/internal/ha"
+	"github.com/home-mandate/ha-home-mandate/internal/hass"
 	"github.com/home-mandate/ha-home-mandate/internal/i18n"
 	"github.com/home-mandate/ha-home-mandate/internal/store"
 )
@@ -188,7 +188,7 @@ func (f fakeApprovers) List(context.Context) ([]approval.Approver, error) { retu
 
 type sent struct {
 	service string
-	n       ha.Notification
+	n       hass.Notification
 }
 
 func TestApproverAnchorTellsEveryDevice(t *testing.T) {
@@ -198,7 +198,7 @@ func TestApproverAnchorTellsEveryDevice(t *testing.T) {
 			{UserID: "u1", Language: "en", Devices: []approval.Device{{Service: "mobile_app_a"}, {Service: "mobile_app_broken"}}},
 			{UserID: "u2", Devices: []approval.Device{{Service: "mobile_app_b"}}},
 		}},
-		notify: func(_ context.Context, service string, n ha.Notification) error {
+		notify: func(_ context.Context, service string, n hass.Notification) error {
 			if service == "mobile_app_broken" {
 				return errors.New("unreachable")
 			}

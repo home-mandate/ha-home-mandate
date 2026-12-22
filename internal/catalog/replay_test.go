@@ -12,7 +12,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/home-mandate/ha-home-mandate/internal/ha"
+	"github.com/home-mandate/ha-home-mandate/internal/hass"
 )
 
 // freshSyncDiff describes how c differs from a catalog that loads src in one full sync;
@@ -71,7 +71,7 @@ func devicesByID(devices []Device) map[string]Device {
 
 // withState returns a copy of states in which s replaces the state of its entity or is
 // added. Copies, never changes in place: a refresh may still hold the old slice.
-func withState(states []ha.State, s ha.State) []ha.State {
+func withState(states []hass.State, s hass.State) []hass.State {
 	out := slices.Clone(states)
 	for i := range out {
 		if out[i].EntityID == s.EntityID {
@@ -83,21 +83,21 @@ func withState(states []ha.State, s ha.State) []ha.State {
 }
 
 // withoutState returns a copy of states without the state of id.
-func withoutState(states []ha.State, id string) []ha.State {
-	return slices.DeleteFunc(slices.Clone(states), func(s ha.State) bool { return s.EntityID == id })
+func withoutState(states []hass.State, id string) []hass.State {
+	return slices.DeleteFunc(slices.Clone(states), func(s hass.State) bool { return s.EntityID == id })
 }
 
 // stateOf returns the state of id in states.
-func stateOf(states []ha.State, id string) (ha.State, bool) {
-	i := slices.IndexFunc(states, func(s ha.State) bool { return s.EntityID == id })
+func stateOf(states []hass.State, id string) (hass.State, bool) {
+	i := slices.IndexFunc(states, func(s hass.State) bool { return s.EntityID == id })
 	if i < 0 {
-		return ha.State{}, false
+		return hass.State{}, false
 	}
 	return states[i], true
 }
 
 // withEntry returns a copy of entries in which fn changed the entry of id.
-func withEntry(entries []ha.EntityEntry, id string, fn func(*ha.EntityEntry)) []ha.EntityEntry {
+func withEntry(entries []hass.EntityEntry, id string, fn func(*hass.EntityEntry)) []hass.EntityEntry {
 	out := slices.Clone(entries)
 	for i := range out {
 		if out[i].EntityID == id {
@@ -108,7 +108,7 @@ func withEntry(entries []ha.EntityEntry, id string, fn func(*ha.EntityEntry)) []
 }
 
 // withDeviceArea returns a copy of devices in which device id is in area.
-func withDeviceArea(devices []ha.Device, id, area string) []ha.Device {
+func withDeviceArea(devices []hass.Device, id, area string) []hass.Device {
 	out := slices.Clone(devices)
 	for i := range out {
 		if out[i].ID == id {
@@ -118,12 +118,12 @@ func withDeviceArea(devices []ha.Device, id, area string) []ha.Device {
 	return out
 }
 
-func stateChanged(t *testing.T, s ha.State) ha.Event {
+func stateChanged(t *testing.T, s hass.State) hass.Event {
 	t.Helper()
 	return event(t, "state_changed", map[string]any{"entity_id": s.EntityID, "new_state": s})
 }
 
-func stateRemoved(t *testing.T, id string) ha.Event {
+func stateRemoved(t *testing.T, id string) hass.Event {
 	t.Helper()
 	return event(t, "state_changed", map[string]any{"entity_id": id, "new_state": nil})
 }
@@ -135,9 +135,9 @@ func registeredHouse() *fakeSource {
 	for i := range src.entities {
 		src.entities[i].ID = "reg-" + src.entities[i].EntityID
 	}
-	src.areas = []ha.Area{{AreaID: "kitchen", Name: "Küche", FloorID: "ground"}, {AreaID: "hallway", Name: "Flur", FloorID: "ground"},
+	src.areas = []hass.Area{{AreaID: "kitchen", Name: "Küche", FloorID: "ground"}, {AreaID: "hallway", Name: "Flur", FloorID: "ground"},
 		{AreaID: "porch", Name: "Veranda"}, {AreaID: "garden", Name: "Garten"}}
-	src.floors = []ha.Floor{{FloorID: "ground", Name: "Erdgeschoss"}}
+	src.floors = []hass.Floor{{FloorID: "ground", Name: "Erdgeschoss"}}
 	return src
 }
 
@@ -163,7 +163,7 @@ func TestReplayedEventsMatchAFreshSync(t *testing.T) {
 	steps := []struct {
 		name   string
 		change func(*fakeSource)
-		events func(*testing.T) []ha.Event
+		events func(*testing.T) []hass.Event
 		sync   int
 	}{{
 		name: "states change",
@@ -171,8 +171,8 @@ func TestReplayedEventsMatchAFreshSync(t *testing.T) {
 			f.states = withState(f.states, state("light.kitchen", "on", map[string]any{"friendly_name": "Kitchen", "brightness": 200.0}))
 			f.states = withState(f.states, state("sensor.temperature", "22.0", map[string]any{"unit_of_measurement": "°C"}))
 		},
-		events: func(t *testing.T) []ha.Event {
-			return []ha.Event{
+		events: func(t *testing.T) []hass.Event {
+			return []hass.Event{
 				stateChanged(t, state("light.kitchen", "on", map[string]any{"friendly_name": "Kitchen", "brightness": 200.0})),
 				stateChanged(t, state("sensor.temperature", "22.0", map[string]any{"unit_of_measurement": "°C"})),
 			}
@@ -180,11 +180,11 @@ func TestReplayedEventsMatchAFreshSync(t *testing.T) {
 	}, {
 		name: "a new entity appears on a device",
 		change: func(f *fakeSource) {
-			f.entities = append(slices.Clone(f.entities), ha.EntityEntry{ID: "reg-light.hallway", EntityID: "light.hallway", DeviceID: "d-lock"})
+			f.entities = append(slices.Clone(f.entities), hass.EntityEntry{ID: "reg-light.hallway", EntityID: "light.hallway", DeviceID: "d-lock"})
 			f.states = withState(f.states, state("light.hallway", "off", nil))
 		},
-		events: func(t *testing.T) []ha.Event {
-			return []ha.Event{
+		events: func(t *testing.T) []hass.Event {
+			return []hass.Event{
 				event(t, "entity_registry_updated", map[string]any{"action": "create", "entity_id": "light.hallway"}),
 				stateChanged(t, state("light.hallway", "off", nil)),
 			}
@@ -193,15 +193,15 @@ func TestReplayedEventsMatchAFreshSync(t *testing.T) {
 	}, {
 		name:   "an entity without a registry entry is removed",
 		change: func(f *fakeSource) { f.states = withoutState(f.states, "switch.pool_pump") },
-		events: func(t *testing.T) []ha.Event { return []ha.Event{stateRemoved(t, "switch.pool_pump")} },
+		events: func(t *testing.T) []hass.Event { return []hass.Event{stateRemoved(t, "switch.pool_pump")} },
 	}, {
 		name: "a registered entity is deleted",
 		change: func(f *fakeSource) {
-			f.entities = slices.DeleteFunc(slices.Clone(f.entities), func(e ha.EntityEntry) bool { return e.EntityID == "camera.porch" })
+			f.entities = slices.DeleteFunc(slices.Clone(f.entities), func(e hass.EntityEntry) bool { return e.EntityID == "camera.porch" })
 			f.states = withoutState(f.states, "camera.porch")
 		},
-		events: func(t *testing.T) []ha.Event {
-			return []ha.Event{
+		events: func(t *testing.T) []hass.Event {
+			return []hass.Event{
 				event(t, "entity_registry_updated", map[string]any{"action": "remove", "entity_id": "camera.porch"}),
 				stateRemoved(t, "camera.porch"),
 			}
@@ -211,14 +211,14 @@ func TestReplayedEventsMatchAFreshSync(t *testing.T) {
 		name: "two entities are renamed, their registry IDs kept",
 		change: func(f *fakeSource) {
 			for old, renamed := range map[string]string{"light.kitchen": "light.kitchen_ceiling", "lock.front_door": "lock.front_door_main"} {
-				f.entities = withEntry(f.entities, old, func(e *ha.EntityEntry) { e.EntityID = renamed })
+				f.entities = withEntry(f.entities, old, func(e *hass.EntityEntry) { e.EntityID = renamed })
 				s, _ := stateOf(f.states, old)
 				s.EntityID = renamed
 				f.states = withState(withoutState(f.states, old), s)
 			}
 		},
-		events: func(t *testing.T) []ha.Event {
-			var events []ha.Event
+		events: func(t *testing.T) []hass.Event {
+			var events []hass.Event
 			for _, rename := range []Rename{{Old: "light.kitchen", New: "light.kitchen_ceiling"}, {Old: "lock.front_door", New: "lock.front_door_main"}} {
 				s, _ := stateOf(src.states, rename.New)
 				events = append(events,
@@ -232,30 +232,30 @@ func TestReplayedEventsMatchAFreshSync(t *testing.T) {
 	}, {
 		name: "an entity moves to another area",
 		change: func(f *fakeSource) {
-			f.entities = withEntry(f.entities, "light.hallway", func(e *ha.EntityEntry) { e.AreaID = "kitchen" })
+			f.entities = withEntry(f.entities, "light.hallway", func(e *hass.EntityEntry) { e.AreaID = "kitchen" })
 		},
-		events: func(t *testing.T) []ha.Event {
-			return []ha.Event{event(t, "entity_registry_updated", map[string]any{"action": "update", "entity_id": "light.hallway",
+		events: func(t *testing.T) []hass.Event {
+			return []hass.Event{event(t, "entity_registry_updated", map[string]any{"action": "update", "entity_id": "light.hallway",
 				"changes": map[string]any{"area_id": nil}})}
 		},
 		sync: refreshAfterward,
 	}, {
 		name:   "a device moves to another area",
 		change: func(f *fakeSource) { f.devices = withDeviceArea(f.devices, "d-lock", "garden") },
-		events: func(t *testing.T) []ha.Event {
-			return []ha.Event{event(t, "device_registry_updated", map[string]any{"action": "update", "device_id": "d-lock",
+		events: func(t *testing.T) []hass.Event {
+			return []hass.Event{event(t, "device_registry_updated", map[string]any{"action": "update", "device_id": "d-lock",
 				"changes": map[string]any{"area_id": "hallway"}})}
 		},
 		sync: refreshAfterward,
 	}, {
 		name: "an area moves to a new floor",
 		change: func(f *fakeSource) {
-			f.floors = append(slices.Clone(f.floors), ha.Floor{FloorID: "upstairs", Name: "Obergeschoss"})
+			f.floors = append(slices.Clone(f.floors), hass.Floor{FloorID: "upstairs", Name: "Obergeschoss"})
 			f.areas = slices.Clone(f.areas)
 			f.areas[3].FloorID = "upstairs"
 		},
-		events: func(t *testing.T) []ha.Event {
-			return []ha.Event{
+		events: func(t *testing.T) []hass.Event {
+			return []hass.Event{
 				event(t, "floor_registry_updated", map[string]any{"action": "create", "floor_id": "upstairs"}),
 				event(t, "area_registry_updated", map[string]any{"action": "update", "area_id": "garden"}),
 			}
@@ -264,11 +264,11 @@ func TestReplayedEventsMatchAFreshSync(t *testing.T) {
 	}, {
 		name: "an entity is disabled",
 		change: func(f *fakeSource) {
-			f.entities = withEntry(f.entities, "light.kitchen_ceiling", func(e *ha.EntityEntry) { e.DisabledBy = "user" })
+			f.entities = withEntry(f.entities, "light.kitchen_ceiling", func(e *hass.EntityEntry) { e.DisabledBy = "user" })
 			f.states = withoutState(f.states, "light.kitchen_ceiling")
 		},
-		events: func(t *testing.T) []ha.Event {
-			return []ha.Event{
+		events: func(t *testing.T) []hass.Event {
+			return []hass.Event{
 				event(t, "entity_registry_updated", map[string]any{"action": "update", "entity_id": "light.kitchen_ceiling",
 					"changes": map[string]any{"disabled_by": nil}}),
 				stateRemoved(t, "light.kitchen_ceiling"),
@@ -280,7 +280,7 @@ func TestReplayedEventsMatchAFreshSync(t *testing.T) {
 		change: func(f *fakeSource) {
 			f.states = withState(f.states, state("climate.living_room", "off", nil))
 			f.states = withoutState(f.states, "media_player.tv")
-			f.entities = withEntry(f.entities, "lock.front_door_main", func(e *ha.EntityEntry) { e.EntityID = "lock.entrance" })
+			f.entities = withEntry(f.entities, "lock.front_door_main", func(e *hass.EntityEntry) { e.EntityID = "lock.entrance" })
 			s, _ := stateOf(f.states, "lock.front_door_main")
 			s.EntityID = "lock.entrance"
 			f.states = withState(withoutState(f.states, "lock.front_door_main"), s)
@@ -289,7 +289,7 @@ func TestReplayedEventsMatchAFreshSync(t *testing.T) {
 			aliases.observe = []Rename{{Old: "lock.front_door_main", New: "lock.entrance", Registry: "reg-lock.front_door"}}
 			aliases.mu.Unlock()
 		},
-		events: func(*testing.T) []ha.Event { return nil },
+		events: func(*testing.T) []hass.Event { return nil },
 		sync:   reconnect,
 	}}
 	for _, step := range steps {
@@ -368,7 +368,7 @@ func TestEventsDuringARegistryRefreshMatchAFreshSync(t *testing.T) {
 		fan := state("fan.attic", "on", nil)
 		src.set(func(f *fakeSource) {
 			f.states = withoutState(withState(withState(f.states, on), fan), "switch.pool_pump")
-			f.entities = withEntry(f.entities, "light.kitchen", func(e *ha.EntityEntry) { e.AreaID = "hallway" })
+			f.entities = withEntry(f.entities, "light.kitchen", func(e *hass.EntityEntry) { e.AreaID = "hallway" })
 		})
 		c.HandleEvent(stateChanged(t, on))
 		c.HandleEvent(stateChanged(t, fan))
@@ -441,7 +441,7 @@ func TestAMalformedStateEventInvalidatesTheCatalog(t *testing.T) {
 			if !c.Ready() {
 				t.Fatal("not ready after loading")
 			}
-			c.HandleEvent(ha.Event{EventType: ha.EventStateChanged, Data: json.RawMessage(data)})
+			c.HandleEvent(hass.Event{EventType: hass.EventStateChanged, Data: json.RawMessage(data)})
 			if d, ok := c.Lookup("light.kitchen"); !ok || d.State != "off" {
 				t.Errorf("light.kitchen = %+v, %v; want it unchanged", d, ok)
 			}

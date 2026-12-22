@@ -16,7 +16,7 @@ import (
 
 	"github.com/home-mandate/ha-home-mandate/internal/approval"
 	"github.com/home-mandate/ha-home-mandate/internal/audit"
-	"github.com/home-mandate/ha-home-mandate/internal/ha"
+	"github.com/home-mandate/ha-home-mandate/internal/hass"
 	"github.com/home-mandate/ha-home-mandate/internal/i18n"
 )
 
@@ -38,15 +38,15 @@ const (
 	bellUnavailable = "hm_ct_unavailable"
 )
 
-// Notifier sends a push notification to a device of the Companion App (ha.Client).
+// Notifier sends a push notification to a device of the Companion App (hass.Client).
 type Notifier interface {
-	Notify(ctx context.Context, service string, n ha.Notification) error
+	Notify(ctx context.Context, service string, n hass.Notification) error
 	ClearNotification(ctx context.Context, service, tag string) error
 }
 
-// Bell shows a persistent notification in Home Assistant (ha.Bell).
+// Bell shows a persistent notification in Home Assistant (hass.Bell).
 type Bell interface {
-	Ring(ctx context.Context, id string, n ha.Notification) error
+	Ring(ctx context.Context, id string, n hass.Notification) error
 	Clear(ctx context.Context, id string) error
 }
 
@@ -378,7 +378,7 @@ func (w *Watcher) availability(ctx context.Context, since, now time.Time) {
 	case down && !rung:
 		w.cfg.Logger.Error("certificate monitoring not possible: no query succeeded for 24 hours", "since", last.Format(time.RFC3339))
 		lang := w.cfg.Language()
-		n := ha.Notification{Title: i18n.T(lang, i18n.CTUnavailableTitle, nil), Message: i18n.T(lang, i18n.CTUnavailableMessage,
+		n := hass.Notification{Title: i18n.T(lang, i18n.CTUnavailableTitle, nil), Message: i18n.T(lang, i18n.CTUnavailableMessage,
 			i18n.Args{"name": w.cfg.Name, "since": last.UTC().Format("2006-01-02 15:04 UTC")})}
 		if w.cfg.Bell != nil && w.cfg.Bell.Ring(ctx, bellUnavailable, n) == nil {
 			w.setUnavailableRung(true)

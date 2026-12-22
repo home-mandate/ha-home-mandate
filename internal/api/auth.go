@@ -17,7 +17,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/home-mandate/ha-home-mandate/internal/ha"
+	"github.com/home-mandate/ha-home-mandate/internal/hass"
 )
 
 // userIDPattern is the form of Home Assistant user IDs (and of the approver strings a
@@ -67,7 +67,7 @@ type users struct {
 
 	mu       sync.Mutex
 	at       time.Time
-	byID     map[string]ha.AuthUser
+	byID     map[string]hass.AuthUser
 	failedAt time.Time
 	failure  error
 }
@@ -77,7 +77,7 @@ func newUsers(h HA, now func() time.Time) *users {
 }
 
 // all returns the users, refreshing them when older than usersTTL.
-func (u *users) all(ctx context.Context) (map[string]ha.AuthUser, error) {
+func (u *users) all(ctx context.Context) (map[string]hass.AuthUser, error) {
 	u.mu.Lock()
 	defer u.mu.Unlock()
 	if u.byID != nil && u.now().Sub(u.at) < usersTTL && !u.now().Before(u.at) {
@@ -97,7 +97,7 @@ func (u *users) all(ctx context.Context) (map[string]ha.AuthUser, error) {
 		return nil, u.failure
 	}
 	u.failure = nil
-	byID := make(map[string]ha.AuthUser, len(list))
+	byID := make(map[string]hass.AuthUser, len(list))
 	for _, user := range list {
 		byID[user.ID] = user
 	}

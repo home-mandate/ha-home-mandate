@@ -30,6 +30,7 @@ go.mod                                   go
 go.sum                                   go
 cmd/*                                    go
 internal/*                               go
+platform/*                               go
 tools/*                                  go
 e2e/*                                    go
 # Options, translations and the AppArmor profile are compared with the code.

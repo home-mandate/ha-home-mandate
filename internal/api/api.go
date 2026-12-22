@@ -26,7 +26,7 @@ import (
 	"github.com/home-mandate/ha-home-mandate/internal/approval"
 	"github.com/home-mandate/ha-home-mandate/internal/audit"
 	"github.com/home-mandate/ha-home-mandate/internal/catalog"
-	"github.com/home-mandate/ha-home-mandate/internal/ha"
+	"github.com/home-mandate/ha-home-mandate/internal/hass"
 	"github.com/home-mandate/ha-home-mandate/internal/mandate"
 	"github.com/home-mandate/ha-home-mandate/internal/oauth"
 	"github.com/home-mandate/ha-home-mandate/internal/store"
@@ -36,12 +36,12 @@ import (
 type (
 	// HA is what the API asks Home Assistant.
 	HA interface {
-		ListUsers(ctx context.Context) ([]ha.AuthUser, error)
-		GetStates(ctx context.Context) ([]ha.State, error)
-		ListEntities(ctx context.Context) ([]ha.EntityEntry, error)
-		ListDevices(ctx context.Context) ([]ha.Device, error)
+		ListUsers(ctx context.Context) ([]hass.AuthUser, error)
+		GetStates(ctx context.Context) ([]hass.State, error)
+		ListEntities(ctx context.Context) ([]hass.EntityEntry, error)
+		ListDevices(ctx context.Context) ([]hass.Device, error)
 		NotifyServices(ctx context.Context) ([]string, error)
-		Notify(ctx context.Context, service string, n ha.Notification) error
+		Notify(ctx context.Context, service string, n hass.Notification) error
 	}
 	// Catalog is the device catalog.
 	Catalog interface {

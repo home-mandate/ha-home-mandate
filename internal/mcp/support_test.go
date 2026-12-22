@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/home-mandate/ha-home-mandate/internal/ha"
+	"github.com/home-mandate/ha-home-mandate/internal/hass"
 )
 
 // Issue #89: what an entity can do, from Home Assistant's supported_features and
@@ -20,48 +20,48 @@ func TestCanDo(t *testing.T) {
 		name     string
 		category string
 		action   string
-		call     ha.ServiceCall
+		call     hass.ServiceCall
 		attrs    map[string]any
 		want     bool
 	}{
-		{"lock open without OPEN", "lock", "open", ha.ServiceCall{Service: "open"}, map[string]any{"supported_features": float64(0)}, false},
-		{"lock open with OPEN", "lock", "open", ha.ServiceCall{Service: "open"}, map[string]any{"supported_features": float64(1)}, true},
-		{"lock unlock needs nothing", "lock", "unlock", ha.ServiceCall{Service: "unlock"}, map[string]any{"supported_features": float64(0)}, true},
-		{"lock without supported_features", "lock", "open", ha.ServiceCall{Service: "open"}, map[string]any{}, true},
-		{"lock with a features value that is no number", "lock", "open", ha.ServiceCall{Service: "open"}, map[string]any{"supported_features": "1"}, true},
-		{"negative features tell nothing", "lock", "open", ha.ServiceCall{Service: "open"}, map[string]any{"supported_features": float64(-1)}, true},
-		{"fractional features tell nothing", "lock", "open", ha.ServiceCall{Service: "open"}, map[string]any{"supported_features": 0.5}, true},
-		{"features as int", "lock", "open", ha.ServiceCall{Service: "open"}, map[string]any{"supported_features": 0}, false},
-		{"cover stop without STOP", "cover", "stop", ha.ServiceCall{}, map[string]any{"supported_features": float64(1 | 2 | 4)}, false},
-		{"cover set_position with SET_POSITION", "cover", "set_position", ha.ServiceCall{}, map[string]any{"supported_features": float64(4)}, true},
-		{"gate close without CLOSE", "gate", "close", ha.ServiceCall{}, map[string]any{"supported_features": float64(1)}, false},
-		{"climate temperature without TARGET_TEMPERATURE", "climate", "set_temperature", ha.ServiceCall{}, map[string]any{"supported_features": float64(128)}, false},
-		{"climate temperature with it", "climate", "set_temperature", ha.ServiceCall{}, map[string]any{"supported_features": float64(1 | 128)}, true},
-		{"climate range without TARGET_TEMPERATURE_RANGE", "climate", "set_temperature", ha.ServiceCall{Data: map[string]any{"target_temp_low": 18.0, "target_temp_high": 22.0}},
+		{"lock open without OPEN", "lock", "open", hass.ServiceCall{Service: "open"}, map[string]any{"supported_features": float64(0)}, false},
+		{"lock open with OPEN", "lock", "open", hass.ServiceCall{Service: "open"}, map[string]any{"supported_features": float64(1)}, true},
+		{"lock unlock needs nothing", "lock", "unlock", hass.ServiceCall{Service: "unlock"}, map[string]any{"supported_features": float64(0)}, true},
+		{"lock without supported_features", "lock", "open", hass.ServiceCall{Service: "open"}, map[string]any{}, true},
+		{"lock with a features value that is no number", "lock", "open", hass.ServiceCall{Service: "open"}, map[string]any{"supported_features": "1"}, true},
+		{"negative features tell nothing", "lock", "open", hass.ServiceCall{Service: "open"}, map[string]any{"supported_features": float64(-1)}, true},
+		{"fractional features tell nothing", "lock", "open", hass.ServiceCall{Service: "open"}, map[string]any{"supported_features": 0.5}, true},
+		{"features as int", "lock", "open", hass.ServiceCall{Service: "open"}, map[string]any{"supported_features": 0}, false},
+		{"cover stop without STOP", "cover", "stop", hass.ServiceCall{}, map[string]any{"supported_features": float64(1 | 2 | 4)}, false},
+		{"cover set_position with SET_POSITION", "cover", "set_position", hass.ServiceCall{}, map[string]any{"supported_features": float64(4)}, true},
+		{"gate close without CLOSE", "gate", "close", hass.ServiceCall{}, map[string]any{"supported_features": float64(1)}, false},
+		{"climate temperature without TARGET_TEMPERATURE", "climate", "set_temperature", hass.ServiceCall{}, map[string]any{"supported_features": float64(128)}, false},
+		{"climate temperature with it", "climate", "set_temperature", hass.ServiceCall{}, map[string]any{"supported_features": float64(1 | 128)}, true},
+		{"climate range without TARGET_TEMPERATURE_RANGE", "climate", "set_temperature", hass.ServiceCall{Data: map[string]any{"target_temp_low": 18.0, "target_temp_high": 22.0}},
 			map[string]any{"supported_features": float64(1)}, false},
-		{"climate range with it", "climate", "set_temperature", ha.ServiceCall{Data: map[string]any{"target_temp_low": 18.0, "target_temp_high": 22.0}},
+		{"climate range with it", "climate", "set_temperature", hass.ServiceCall{Data: map[string]any{"target_temp_low": 18.0, "target_temp_high": 22.0}},
 			map[string]any{"supported_features": float64(2)}, true},
-		{"climate single setpoint on a range-only thermostat", "climate", "set_temperature", ha.ServiceCall{Data: map[string]any{"temperature": 21.0}},
+		{"climate single setpoint on a range-only thermostat", "climate", "set_temperature", hass.ServiceCall{Data: map[string]any{"temperature": 21.0}},
 			map[string]any{"supported_features": float64(2)}, false},
-		{"climate mode not offered", "climate", "set_mode", ha.ServiceCall{Data: map[string]any{"hvac_mode": "cool"}}, map[string]any{"hvac_modes": []any{"off", "heat"}}, false},
-		{"climate mode offered", "climate", "set_mode", ha.ServiceCall{Data: map[string]any{"hvac_mode": "heat"}}, map[string]any{"hvac_modes": []any{"off", "heat"}}, true},
-		{"climate without hvac_modes", "climate", "set_mode", ha.ServiceCall{Data: map[string]any{"hvac_mode": "cool"}}, map[string]any{}, true},
-		{"media volume without VOLUME_SET", "media", "set_volume", ha.ServiceCall{}, map[string]any{"supported_features": float64(1 | 16384)}, false},
-		{"media play with PLAY", "media", "play", ha.ServiceCall{}, map[string]any{"supported_features": float64(16384)}, true},
-		{"media turn_off without TURN_OFF", "media", "turn_off", ha.ServiceCall{}, map[string]any{"supported_features": float64(128)}, false},
-		{"alarm arm night without ARM_NIGHT", "alarm", "arm", ha.ServiceCall{Service: "alarm_arm_night"}, map[string]any{"supported_features": float64(1 | 2)}, false},
-		{"alarm arm away with ARM_AWAY", "alarm", "arm", ha.ServiceCall{Service: "alarm_arm_away"}, map[string]any{"supported_features": float64(2)}, true},
-		{"alarm arm custom_bypass with ARM_CUSTOM_BYPASS", "alarm", "arm", ha.ServiceCall{Service: "alarm_arm_custom_bypass"}, map[string]any{"supported_features": float64(16)}, true},
-		{"alarm arm vacation without ARM_VACATION", "alarm", "arm", ha.ServiceCall{Service: "alarm_arm_vacation"}, map[string]any{"supported_features": float64(1 | 2 | 4 | 16)}, false},
-		{"alarm arm vacation with ARM_VACATION", "alarm", "arm", ha.ServiceCall{Service: "alarm_arm_vacation"}, map[string]any{"supported_features": float64(32)}, true},
-		{"alarm disarm needs nothing", "alarm", "disarm", ha.ServiceCall{Service: "alarm_disarm"}, map[string]any{"supported_features": float64(0)}, true},
-		{"light brightness on an on/off light", "light", "set", ha.ServiceCall{Data: map[string]any{"brightness_pct": 50}}, light("onoff"), false},
-		{"light brightness on a dimmable light", "light", "set", ha.ServiceCall{Data: map[string]any{"brightness_pct": 50}}, light("brightness"), true},
-		{"light colour temperature without color_temp", "light", "set", ha.ServiceCall{Data: map[string]any{"color_temp_kelvin": 3000}}, light("hs"), false},
-		{"light colour temperature with it", "light", "set", ha.ServiceCall{Data: map[string]any{"color_temp_kelvin": 3000}}, light("color_temp", "hs"), true},
-		{"light without supported_color_modes", "light", "set", ha.ServiceCall{Data: map[string]any{"brightness_pct": 50}}, map[string]any{}, true},
-		{"light turn_on needs nothing", "light", "turn_on", ha.ServiceCall{}, light("onoff"), true},
-		{"switch needs nothing", "switch", "turn_on", ha.ServiceCall{}, map[string]any{"supported_features": float64(0)}, true},
+		{"climate mode not offered", "climate", "set_mode", hass.ServiceCall{Data: map[string]any{"hvac_mode": "cool"}}, map[string]any{"hvac_modes": []any{"off", "heat"}}, false},
+		{"climate mode offered", "climate", "set_mode", hass.ServiceCall{Data: map[string]any{"hvac_mode": "heat"}}, map[string]any{"hvac_modes": []any{"off", "heat"}}, true},
+		{"climate without hvac_modes", "climate", "set_mode", hass.ServiceCall{Data: map[string]any{"hvac_mode": "cool"}}, map[string]any{}, true},
+		{"media volume without VOLUME_SET", "media", "set_volume", hass.ServiceCall{}, map[string]any{"supported_features": float64(1 | 16384)}, false},
+		{"media play with PLAY", "media", "play", hass.ServiceCall{}, map[string]any{"supported_features": float64(16384)}, true},
+		{"media turn_off without TURN_OFF", "media", "turn_off", hass.ServiceCall{}, map[string]any{"supported_features": float64(128)}, false},
+		{"alarm arm night without ARM_NIGHT", "alarm", "arm", hass.ServiceCall{Service: "alarm_arm_night"}, map[string]any{"supported_features": float64(1 | 2)}, false},
+		{"alarm arm away with ARM_AWAY", "alarm", "arm", hass.ServiceCall{Service: "alarm_arm_away"}, map[string]any{"supported_features": float64(2)}, true},
+		{"alarm arm custom_bypass with ARM_CUSTOM_BYPASS", "alarm", "arm", hass.ServiceCall{Service: "alarm_arm_custom_bypass"}, map[string]any{"supported_features": float64(16)}, true},
+		{"alarm arm vacation without ARM_VACATION", "alarm", "arm", hass.ServiceCall{Service: "alarm_arm_vacation"}, map[string]any{"supported_features": float64(1 | 2 | 4 | 16)}, false},
+		{"alarm arm vacation with ARM_VACATION", "alarm", "arm", hass.ServiceCall{Service: "alarm_arm_vacation"}, map[string]any{"supported_features": float64(32)}, true},
+		{"alarm disarm needs nothing", "alarm", "disarm", hass.ServiceCall{Service: "alarm_disarm"}, map[string]any{"supported_features": float64(0)}, true},
+		{"light brightness on an on/off light", "light", "set", hass.ServiceCall{Data: map[string]any{"brightness_pct": 50}}, light("onoff"), false},
+		{"light brightness on a dimmable light", "light", "set", hass.ServiceCall{Data: map[string]any{"brightness_pct": 50}}, light("brightness"), true},
+		{"light colour temperature without color_temp", "light", "set", hass.ServiceCall{Data: map[string]any{"color_temp_kelvin": 3000}}, light("hs"), false},
+		{"light colour temperature with it", "light", "set", hass.ServiceCall{Data: map[string]any{"color_temp_kelvin": 3000}}, light("color_temp", "hs"), true},
+		{"light without supported_color_modes", "light", "set", hass.ServiceCall{Data: map[string]any{"brightness_pct": 50}}, map[string]any{}, true},
+		{"light turn_on needs nothing", "light", "turn_on", hass.ServiceCall{}, light("onoff"), true},
+		{"switch needs nothing", "switch", "turn_on", hass.ServiceCall{}, map[string]any{"supported_features": float64(0)}, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if got := canDo(tc.category, tc.action, tc.call, tc.attrs); got != tc.want {

@@ -10,7 +10,7 @@ import (
 	"github.com/home-mandate/ha-home-mandate/internal/approval"
 	"github.com/home-mandate/ha-home-mandate/internal/audit"
 	"github.com/home-mandate/ha-home-mandate/internal/catalog"
-	"github.com/home-mandate/ha-home-mandate/internal/ha"
+	"github.com/home-mandate/ha-home-mandate/internal/hass"
 )
 
 // goldenKnown maps the client ID of every agent of the harness to a placeholder that
@@ -257,11 +257,11 @@ func goldenAuditCases() []goldenAuditCase {
 
 		// failed
 		{"failed/ha_unavailable_during_the_call", plainHarness(nil), func(_ *testing.T, h *harness) any {
-			h.ha.set(func(f *fakeHA) { f.err = ha.ErrDisconnected })
+			h.ha.set(func(f *fakeHA) { f.err = hass.ErrDisconnected })
 			return goldenPerform(h, lightOn)
 		}},
 		{"failed/ha_error", plainHarness(nil), func(_ *testing.T, h *harness) any {
-			h.ha.set(func(f *fakeHA) { f.err = &ha.CommandError{Code: "home_assistant_error", Message: "secret detail"} })
+			h.ha.set(func(f *fakeHA) { f.err = &hass.CommandError{Code: "home_assistant_error", Message: "secret detail"} })
 			return goldenPerform(h, lightOn)
 		}},
 		{"failed/ha_unavailable_before_the_decision", plainHarness(nil), func(_ *testing.T, h *harness) any {
@@ -269,7 +269,7 @@ func goldenAuditCases() []goldenAuditCase {
 			return goldenPerform(h, lightOn)
 		}},
 		{"failed/ha_error_after_approval", approvedWhile(func(h *harness) {
-			h.ha.set(func(f *fakeHA) { f.err = &ha.CommandError{Code: "home_assistant_error", Message: "secret detail"} })
+			h.ha.set(func(f *fakeHA) { f.err = &hass.CommandError{Code: "home_assistant_error", Message: "secret detail"} })
 		}), unlockF},
 		{"failed/timezone_unknown", plainHarness(nil), func(_ *testing.T, h *harness) any {
 			h.setHousehold("", "hm-service-user")

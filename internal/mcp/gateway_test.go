@@ -31,7 +31,7 @@ import (
 	"github.com/home-mandate/ha-home-mandate/internal/audit"
 	"github.com/home-mandate/ha-home-mandate/internal/catalog"
 	"github.com/home-mandate/ha-home-mandate/internal/dpop"
-	"github.com/home-mandate/ha-home-mandate/internal/ha"
+	"github.com/home-mandate/ha-home-mandate/internal/hass"
 	"github.com/home-mandate/ha-home-mandate/internal/intent"
 	"github.com/home-mandate/ha-home-mandate/internal/mandate"
 	"github.com/home-mandate/ha-home-mandate/internal/pdp"
@@ -103,12 +103,12 @@ type fakeHA struct {
 	mu        sync.Mutex
 	connected bool
 	err       error
-	calls     []ha.ServiceCall
+	calls     []hass.ServiceCall
 	// onCall runs before each call, outside the lock.
 	onCall func()
 }
 
-func (f *fakeHA) CallService(_ context.Context, call ha.ServiceCall) error {
+func (f *fakeHA) CallService(_ context.Context, call hass.ServiceCall) error {
 	f.mu.Lock()
 	onCall := f.onCall
 	f.mu.Unlock()
@@ -136,10 +136,10 @@ func (f *fakeHA) set(fn func(*fakeHA)) {
 	fn(f)
 }
 
-func (f *fakeHA) recorded() []ha.ServiceCall {
+func (f *fakeHA) recorded() []hass.ServiceCall {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	return append([]ha.ServiceCall(nil), f.calls...)
+	return append([]hass.ServiceCall(nil), f.calls...)
 }
 
 // fakeClock answers whether the clock is behind the audit log.
@@ -626,8 +626,8 @@ func TestExecutionFailures(t *testing.T) {
 	h := newHarness(t, nil)
 	s := h.session()
 	for code, err := range map[string]error{
-		"ha_unavailable": ha.ErrDisconnected,
-		"ha_error":       &ha.CommandError{Code: "home_assistant_error", Message: "secret detail"},
+		"ha_unavailable": hass.ErrDisconnected,
+		"ha_error":       &hass.CommandError{Code: "home_assistant_error", Message: "secret detail"},
 	} {
 		h.ha.set(func(f *fakeHA) { f.err = err })
 		_, errText := h.call(s, "perform_action", map[string]any{"entity_id": "light.kitchen", "action": "turn_off"})
@@ -865,7 +865,7 @@ func TestNothingIsExecutedOrReadWithoutAnAuditEntry(t *testing.T) {
 
 func TestFailedActionLeavesOnlyAFailedEntry(t *testing.T) {
 	h := newHarness(t, nil)
-	h.ha.set(func(f *fakeHA) { f.err = ha.ErrDisconnected })
+	h.ha.set(func(f *fakeHA) { f.err = hass.ErrDisconnected })
 	if _, errText := h.call(h.session(), "perform_action", map[string]any{"entity_id": "light.kitchen", "action": "turn_on"}); errText != "failed" {
 		t.Fatalf("perform_action: %q", errText)
 	}

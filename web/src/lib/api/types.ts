@@ -93,7 +93,7 @@ export interface SystemStatus {
   approval_timeout_seconds: number;
   /**
    * user_name: Home-Mandate's own Home Assistant user. commands: the fixed allowlist of
-   * WebSocket commands it may send (internal/ha), shown under "Why admin rights?".
+   * WebSocket commands it may send (internal/hass), shown under "Why admin rights?".
    */
   ha: { connected: boolean; since: string | null; version: string | null; user_name: string | null; commands: string[] };
   /** URL agents connect to; null without TLS (MCP only on localhost then). */

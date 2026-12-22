@@ -18,7 +18,7 @@ import (
 	"github.com/home-mandate/ha-home-mandate/internal/approval"
 	"github.com/home-mandate/ha-home-mandate/internal/audit"
 	"github.com/home-mandate/ha-home-mandate/internal/catalog"
-	"github.com/home-mandate/ha-home-mandate/internal/ha"
+	"github.com/home-mandate/ha-home-mandate/internal/hass"
 	"github.com/home-mandate/ha-home-mandate/internal/intent"
 	"github.com/home-mandate/ha-home-mandate/internal/pdp"
 )
@@ -81,7 +81,7 @@ func TestAKeyOfACallThatWentOutKeepsItsOutcome(t *testing.T) {
 	}{
 		"Home Assistant refused": {fail: func(h *harness) { h.ha.set(func(f *fakeHA) { f.err = errors.New("service refused") }) },
 			first: codeFailed},
-		"answer lost": {fail: func(h *harness) { h.loseAnswers(fmt.Errorf("%w: %w", ha.ErrOutcomeUnknown, ha.ErrDisconnected), 0) },
+		"answer lost": {fail: func(h *harness) { h.loseAnswers(fmt.Errorf("%w: %w", hass.ErrOutcomeUnknown, hass.ErrDisconnected), 0) },
 			first: errLostAnswer},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -166,7 +166,7 @@ func TestACallGivenUpWhileWaitingForItsKey(t *testing.T) {
 	}
 	done := make(chan error, 1)
 	go func() {
-		_, _, err := h.gw.executeOnce(ctx, h.agent, d, ha.ServiceCall{Domain: "light", Service: "turn_on", EntityID: "light.kitchen"},
+		_, _, err := h.gw.executeOnce(ctx, h.agent, d, hass.ServiceCall{Domain: "light", Service: "turn_on", EntityID: "light.kitchen"},
 			directKey, guard{token: h.token})
 		done <- err
 	}()
@@ -496,7 +496,7 @@ func TestADroppedEntryOfACallNotSentEndsItsIntent(t *testing.T) {
 	h := newHarness(t, nil)
 	auditor := &flakyAuditor{log: h.log}
 	h.url = h.serve(stopThenFail{auditor})
-	h.ha.set(func(f *fakeHA) { f.err = ha.ErrDisconnected })
+	h.ha.set(func(f *fakeHA) { f.err = hass.ErrDisconnected })
 	if errText := within(t, "perform_action", h.turnOn("light.kitchen")); errText != codeFailed {
 		t.Errorf("perform_action = %q", errText)
 	}
@@ -527,7 +527,7 @@ type panickingHA struct {
 	panicked atomic.Bool
 }
 
-func (p *panickingHA) CallService(ctx context.Context, call ha.ServiceCall) error {
+func (p *panickingHA) CallService(ctx context.Context, call hass.ServiceCall) error {
 	if p.panicked.CompareAndSwap(false, true) {
 		panic("integration bug")
 	}
@@ -548,7 +548,7 @@ func TestAPanicGivesTheTurnBack(t *testing.T) {
 	recovered := make(chan any, 1)
 	go func() {
 		defer func() { recovered <- recover() }()
-		_, _, _ = h.gw.execute(ctx, h.agent, d, ha.ServiceCall{Domain: "light", Service: "turn_on", EntityID: "light.kitchen"},
+		_, _, _ = h.gw.execute(ctx, h.agent, d, hass.ServiceCall{Domain: "light", Service: "turn_on", EntityID: "light.kitchen"},
 			approvalRef{}, guard{token: h.token})
 	}()
 	if r := within(t, "the panic", recovered); r == nil {
@@ -665,7 +665,7 @@ func TestAKeyReadAfterTheAgentGaveUpIsNoStoreFault(t *testing.T) {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	_, _, err = h.gw.executeOnce(ctx, h.agent, d, ha.ServiceCall{Domain: "light", Service: "turn_on", EntityID: "light.kitchen"},
+	_, _, err = h.gw.executeOnce(ctx, h.agent, d, hass.ServiceCall{Domain: "light", Service: "turn_on", EntityID: "light.kitchen"},
 		directKey, guard{token: h.token})
 	if err == nil || err.Error() != codeFailed {
 		t.Errorf("executeOnce = %v", err)
@@ -969,7 +969,7 @@ func TestARequestGivenUpWhileWaitingForItsKey(t *testing.T) {
 	defer unlock()
 	done := make(chan error, 1)
 	go func() {
-		_, _, err := h.gw.askHuman(ctx, h.agent, h.token, d, ha.ServiceCall{Domain: "light", Service: "turn_on", EntityID: "light.kitchen"}, "", directKey)
+		_, _, err := h.gw.askHuman(ctx, h.agent, h.token, d, hass.ServiceCall{Domain: "light", Service: "turn_on", EntityID: "light.kitchen"}, "", directKey)
 		done <- err
 	}()
 	waitFor(t, func() bool { return h.gw.keyLocks.users(h.agent.ClientID+"\x00"+directKey) == 2 })
@@ -1030,7 +1030,7 @@ func TestARequestWhoseKeyCannotBeReadSaysWhy(t *testing.T) {
 			h.gw.mu.Lock()
 			h.gw.cfg.Keys = keyReadFails{Keys: h.intents, err: tc.err, giveUp: cancel}
 			h.gw.mu.Unlock()
-			_, _, err = h.gw.askHuman(ctx, h.agent, h.token, d, ha.ServiceCall{Domain: "light", Service: "turn_on", EntityID: "light.kitchen"}, "", directKey)
+			_, _, err = h.gw.askHuman(ctx, h.agent, h.token, d, hass.ServiceCall{Domain: "light", Service: "turn_on", EntityID: "light.kitchen"}, "", directKey)
 			if err == nil || err.Error() != tc.answer {
 				t.Errorf("askHuman = %v", err)
 			}

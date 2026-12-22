@@ -30,7 +30,7 @@ import (
 	"github.com/home-mandate/ha-home-mandate/internal/audit"
 	"github.com/home-mandate/ha-home-mandate/internal/config"
 	"github.com/home-mandate/ha-home-mandate/internal/dpop"
-	"github.com/home-mandate/ha-home-mandate/internal/ha"
+	"github.com/home-mandate/ha-home-mandate/internal/hass"
 	"github.com/home-mandate/ha-home-mandate/internal/intent"
 	"github.com/home-mandate/ha-home-mandate/internal/pdp"
 	"github.com/home-mandate/ha-home-mandate/internal/store"
@@ -419,13 +419,13 @@ func TestTapTarget(t *testing.T) {
 func TestLookUpSlug(t *testing.T) {
 	saved := appSlug
 	t.Cleanup(func() { appSlug = saved })
-	appSlug = func(context.Context, string, ha.Secret, ha.Plaintext) (string, error) {
+	appSlug = func(context.Context, string, hass.Secret, hass.Plaintext) (string, error) {
 		return "local_home_mandate", nil
 	}
 	if got := lookUpSlug(t.Context(), config.Config{}, slog.New(slog.DiscardHandler)); got != "local_home_mandate" {
 		t.Errorf("slug = %q", got)
 	}
-	appSlug = func(context.Context, string, ha.Secret, ha.Plaintext) (string, error) {
+	appSlug = func(context.Context, string, hass.Secret, hass.Plaintext) (string, error) {
 		return "", errors.New("refused")
 	}
 	if got := lookUpSlug(t.Context(), config.Config{}, slog.New(slog.DiscardHandler)); got != "" {
@@ -567,7 +567,7 @@ func TestAppHomeAssistantFromTheSupervisor(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			asked := false
-			info := func(_ context.Context, supervisor string, token ha.Secret, _ ha.Plaintext) (int, bool, error) {
+			info := func(_ context.Context, supervisor string, token hass.Secret, _ hass.Plaintext) (int, bool, error) {
 				asked = true
 				if supervisor != "http://supervisor" || token != "sup" {
 					t.Errorf("asked %q with %q", supervisor, token)

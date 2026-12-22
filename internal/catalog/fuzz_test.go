@@ -11,7 +11,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/home-mandate/ha-home-mandate/internal/ha"
+	"github.com/home-mandate/ha-home-mandate/internal/hass"
 )
 
 // The entity IDs, areas, floors, devices and states the fuzz target draws from: few, so
@@ -70,7 +70,7 @@ type hookSource struct {
 	during func()
 }
 
-func (h *hookSource) GetStates(ctx context.Context) ([]ha.State, error) {
+func (h *hookSource) GetStates(ctx context.Context) ([]hass.State, error) {
 	states, err := h.fakeSource.GetStates(ctx)
 	if fn := h.during; fn != nil {
 		h.during = nil
@@ -103,7 +103,7 @@ func (h *fuzzHouse) next() byte {
 
 func newFuzzHouse(t *testing.T, in []byte) *fuzzHouse {
 	src := &fakeSource{
-		states: []ha.State{
+		states: []hass.State{
 			state("light.a", "on", map[string]any{"friendly_name": "A"}),
 			state("switch.a", "off", nil),
 			state("cover.a", "closed", map[string]any{"device_class": "garage"}),
@@ -111,17 +111,17 @@ func newFuzzHouse(t *testing.T, in []byte) *fuzzHouse {
 			state("sensor.b", "21.5", map[string]any{"unit_of_measurement": "°C"}),
 			state("switch.b", "on", nil),
 		},
-		entities: []ha.EntityEntry{
+		entities: []hass.EntityEntry{
 			{ID: "r-light.a", EntityID: "light.a", AreaID: "a0"},
 			{ID: "r-lock.a", EntityID: "lock.a", DeviceID: "d0"},
 			{ID: "r-cover.a", EntityID: "cover.a", DeviceID: "d1", AreaID: "a1"},
 			{ID: "r-switch.b", EntityID: "switch.b", DisabledBy: "user"},
 			{ID: "r-sensor.b", EntityID: "sensor.b", DeviceID: "d2"},
 		},
-		devices: []ha.Device{{ID: "d0", AreaID: "a1"}, {ID: "d1", AreaID: "a2"}, {ID: "d2"}},
-		areas: []ha.Area{{AreaID: "a0", Name: "Kitchen", FloorID: fuzzFloors[1]}, {AreaID: "a1", Name: "Hall", FloorID: fuzzFloors[2]},
+		devices: []hass.Device{{ID: "d0", AreaID: "a1"}, {ID: "d1", AreaID: "a2"}, {ID: "d2"}},
+		areas: []hass.Area{{AreaID: "a0", Name: "Kitchen", FloorID: fuzzFloors[1]}, {AreaID: "a1", Name: "Hall", FloorID: fuzzFloors[2]},
 			{AreaID: "a2", Name: "Garden"}},
-		floors: []ha.Floor{{FloorID: fuzzFloors[1], Name: "Ground"}, {FloorID: fuzzFloors[2], Name: "Long"}},
+		floors: []hass.Floor{{FloorID: fuzzFloors[1], Name: "Ground"}, {FloorID: fuzzFloors[2], Name: "Long"}},
 	}
 	h := &fuzzHouse{t: t, in: in, src: src, hooked: &hookSource{fakeSource: src}, aliases: &fakeAliases{}}
 	h.c = connected(h.hooked)
@@ -173,7 +173,7 @@ func (h *fuzzHouse) check() {
 	}
 }
 
-func (h *fuzzHouse) handle(events ...ha.Event) {
+func (h *fuzzHouse) handle(events ...hass.Event) {
 	for _, e := range events {
 		h.c.HandleEvent(e)
 	}
@@ -182,7 +182,7 @@ func (h *fuzzHouse) handle(events ...ha.Event) {
 // registryChange changes the registries as Home Assistant does: the registry and its
 // event first, then the states and their events. The gateway refreshes after the
 // registry event, before the states follow (early) or after.
-func (h *fuzzHouse) registryChange(early bool, registry func() []ha.Event, states func() []ha.Event) {
+func (h *fuzzHouse) registryChange(early bool, registry func() []hass.Event, states func() []hass.Event) {
 	h.t.Helper()
 	h.handle(registry()...)
 	if h.c.Ready() {
@@ -210,7 +210,7 @@ func (h *fuzzHouse) entryIndex(b byte) int {
 
 func (h *fuzzHouse) used(id string) bool {
 	_, has := stateOf(h.src.states, id)
-	return has || slices.ContainsFunc(h.src.entities, func(e ha.EntityEntry) bool { return e.EntityID == id })
+	return has || slices.ContainsFunc(h.src.entities, func(e hass.EntityEntry) bool { return e.EntityID == id })
 }
 
 func (h *fuzzHouse) setState() {
@@ -227,19 +227,19 @@ func (h *fuzzHouse) removeState() {
 
 func (h *fuzzHouse) newEntity() {
 	id, where, how := fuzzID(h.next()), h.next(), h.next()
-	if slices.ContainsFunc(h.src.entities, func(e ha.EntityEntry) bool { return e.EntityID == id }) {
+	if slices.ContainsFunc(h.src.entities, func(e hass.EntityEntry) bool { return e.EntityID == id }) {
 		return
 	}
 	h.nextReg++
-	entry := ha.EntityEntry{ID: fmt.Sprintf("r%d", h.nextReg), EntityID: id,
+	entry := hass.EntityEntry{ID: fmt.Sprintf("r%d", h.nextReg), EntityID: id,
 		AreaID: fuzzAreas[int(where)%len(fuzzAreas)], DeviceID: fuzzDevices[int(where)/len(fuzzAreas)%len(fuzzDevices)]}
 	s := state(id, fuzzValues[int(how)%len(fuzzValues)], fuzzAttributes(how))
-	h.registryChange(how&0x80 != 0, func() []ha.Event {
+	h.registryChange(how&0x80 != 0, func() []hass.Event {
 		h.src.entities = append(slices.Clone(h.src.entities), entry)
-		return []ha.Event{event(h.t, "entity_registry_updated", map[string]any{"action": "create", "entity_id": id})}
-	}, func() []ha.Event {
+		return []hass.Event{event(h.t, "entity_registry_updated", map[string]any{"action": "create", "entity_id": id})}
+	}, func() []hass.Event {
 		h.src.states = withState(h.src.states, s)
-		return []ha.Event{stateChanged(h.t, s)}
+		return []hass.Event{stateChanged(h.t, s)}
 	})
 }
 
@@ -254,18 +254,18 @@ func (h *fuzzHouse) rename() {
 	if h.used(renamed) {
 		return
 	}
-	h.registryChange(how&0x80 != 0, func() []ha.Event {
-		h.src.entities = withEntry(h.src.entities, old, func(e *ha.EntityEntry) { e.EntityID = renamed })
-		return []ha.Event{event(h.t, "entity_registry_updated", map[string]any{"action": "update", "entity_id": renamed,
+	h.registryChange(how&0x80 != 0, func() []hass.Event {
+		h.src.entities = withEntry(h.src.entities, old, func(e *hass.EntityEntry) { e.EntityID = renamed })
+		return []hass.Event{event(h.t, "entity_registry_updated", map[string]any{"action": "update", "entity_id": renamed,
 			"old_entity_id": old, "changes": map[string]any{"entity_id": old}})}
-	}, func() []ha.Event {
+	}, func() []hass.Event {
 		s, ok := stateOf(h.src.states, old)
 		if !ok {
 			return nil
 		}
 		s.EntityID = renamed
 		h.src.states = withState(withoutState(h.src.states, old), s)
-		return []ha.Event{stateRemoved(h.t, old), stateChanged(h.t, s)}
+		return []hass.Event{stateRemoved(h.t, old), stateChanged(h.t, s)}
 	})
 }
 
@@ -275,23 +275,23 @@ func (h *fuzzHouse) moveEntity() {
 		return
 	}
 	id := h.src.entities[i].EntityID
-	h.registryChange(false, func() []ha.Event {
-		h.src.entities = withEntry(h.src.entities, id, func(e *ha.EntityEntry) {
+	h.registryChange(false, func() []hass.Event {
+		h.src.entities = withEntry(h.src.entities, id, func(e *hass.EntityEntry) {
 			if to&0x80 != 0 {
 				e.DeviceID = fuzzDevices[int(to)%len(fuzzDevices)]
 			} else {
 				e.AreaID = fuzzAreas[int(to)%len(fuzzAreas)]
 			}
 		})
-		return []ha.Event{event(h.t, "entity_registry_updated", map[string]any{"action": "update", "entity_id": id})}
+		return []hass.Event{event(h.t, "entity_registry_updated", map[string]any{"action": "update", "entity_id": id})}
 	}, nil)
 }
 
 func (h *fuzzHouse) moveDevice() {
 	device, to := fuzzDevices[1+int(h.next())%(len(fuzzDevices)-1)], fuzzAreas[int(h.next())%len(fuzzAreas)]
-	h.registryChange(false, func() []ha.Event {
+	h.registryChange(false, func() []hass.Event {
 		h.src.devices = withDeviceArea(h.src.devices, device, to)
-		return []ha.Event{event(h.t, "device_registry_updated", map[string]any{"action": "update", "device_id": device})}
+		return []hass.Event{event(h.t, "device_registry_updated", map[string]any{"action": "update", "device_id": device})}
 	}, nil)
 }
 
@@ -302,15 +302,15 @@ func (h *fuzzHouse) disable() {
 	}
 	id := h.src.entities[i].EntityID
 	disabling := h.src.entities[i].DisabledBy == ""
-	h.registryChange(how&2 != 0, func() []ha.Event {
-		h.src.entities = withEntry(h.src.entities, id, func(e *ha.EntityEntry) {
+	h.registryChange(how&2 != 0, func() []hass.Event {
+		h.src.entities = withEntry(h.src.entities, id, func(e *hass.EntityEntry) {
 			e.DisabledBy = ""
 			if disabling {
 				e.DisabledBy = "user"
 			}
 		})
-		return []ha.Event{event(h.t, "entity_registry_updated", map[string]any{"action": "update", "entity_id": id})}
-	}, func() []ha.Event {
+		return []hass.Event{event(h.t, "entity_registry_updated", map[string]any{"action": "update", "entity_id": id})}
+	}, func() []hass.Event {
 		// Home Assistant removes the state of a disabled entity and adds it back once
 		// enabled, after reloading the integration; with how&1 clear, not yet.
 		_, has := stateOf(h.src.states, id)
@@ -319,11 +319,11 @@ func (h *fuzzHouse) disable() {
 			return nil
 		case disabling && has:
 			h.src.states = withoutState(h.src.states, id)
-			return []ha.Event{stateRemoved(h.t, id)}
+			return []hass.Event{stateRemoved(h.t, id)}
 		case !disabling && !has:
 			s := state(id, "on", nil)
 			h.src.states = withState(h.src.states, s)
-			return []ha.Event{stateChanged(h.t, s)}
+			return []hass.Event{stateChanged(h.t, s)}
 		}
 		return nil
 	})
@@ -331,7 +331,7 @@ func (h *fuzzHouse) disable() {
 
 func (h *fuzzHouse) floor() {
 	kind, b := h.next(), h.next()
-	h.registryChange(false, func() []ha.Event {
+	h.registryChange(false, func() []hass.Event {
 		area := fuzzAreas[1+int(b)%(len(fuzzAreas)-1)]
 		floor := fuzzFloors[1+int(b)%(len(fuzzFloors)-1)]
 		switch kind % 5 {
@@ -342,12 +342,12 @@ func (h *fuzzHouse) floor() {
 					h.src.areas[i].FloorID = fuzzFloors[int(b)/len(fuzzAreas)%len(fuzzFloors)]
 				}
 			}
-			return []ha.Event{event(h.t, "area_registry_updated", map[string]any{"action": "update", "area_id": area})}
+			return []hass.Event{event(h.t, "area_registry_updated", map[string]any{"action": "update", "area_id": area})}
 		case 1: // a floor is renamed, or created
-			h.src.floors = slices.DeleteFunc(slices.Clone(h.src.floors), func(f ha.Floor) bool { return f.FloorID == floor })
-			h.src.floors = append(h.src.floors, ha.Floor{FloorID: floor, Name: fmt.Sprintf("Floor %d", b)})
+			h.src.floors = slices.DeleteFunc(slices.Clone(h.src.floors), func(f hass.Floor) bool { return f.FloorID == floor })
+			h.src.floors = append(h.src.floors, hass.Floor{FloorID: floor, Name: fmt.Sprintf("Floor %d", b)})
 		case 2: // a floor is removed; areas may still name it
-			h.src.floors = slices.DeleteFunc(slices.Clone(h.src.floors), func(f ha.Floor) bool { return f.FloorID == floor })
+			h.src.floors = slices.DeleteFunc(slices.Clone(h.src.floors), func(f hass.Floor) bool { return f.FloorID == floor })
 		case 3: // an area is renamed
 			h.src.areas = slices.Clone(h.src.areas)
 			for i := range h.src.areas {
@@ -355,16 +355,16 @@ func (h *fuzzHouse) floor() {
 					h.src.areas[i].Name = fmt.Sprintf("Area %d", b)
 				}
 			}
-			return []ha.Event{event(h.t, "area_registry_updated", map[string]any{"action": "update", "area_id": area})}
+			return []hass.Event{event(h.t, "area_registry_updated", map[string]any{"action": "update", "area_id": area})}
 		default: // an area is created or removed; entities may still name it
-			had := slices.ContainsFunc(h.src.areas, func(a ha.Area) bool { return a.AreaID == area })
-			h.src.areas = slices.DeleteFunc(slices.Clone(h.src.areas), func(a ha.Area) bool { return a.AreaID == area })
+			had := slices.ContainsFunc(h.src.areas, func(a hass.Area) bool { return a.AreaID == area })
+			h.src.areas = slices.DeleteFunc(slices.Clone(h.src.areas), func(a hass.Area) bool { return a.AreaID == area })
 			if !had {
-				h.src.areas = append(h.src.areas, ha.Area{AreaID: area, Name: area, FloorID: floor})
+				h.src.areas = append(h.src.areas, hass.Area{AreaID: area, Name: area, FloorID: floor})
 			}
-			return []ha.Event{event(h.t, "area_registry_updated", map[string]any{"action": "update", "area_id": area})}
+			return []hass.Event{event(h.t, "area_registry_updated", map[string]any{"action": "update", "area_id": area})}
 		}
-		return []ha.Event{event(h.t, "floor_registry_updated", map[string]any{"action": "update", "floor_id": floor})}
+		return []hass.Event{event(h.t, "floor_registry_updated", map[string]any{"action": "update", "floor_id": floor})}
 	}, nil)
 }
 
@@ -388,7 +388,7 @@ func (h *fuzzHouse) reconnect() {
 			if h.used(renamed) {
 				continue
 			}
-			h.src.entities = withEntry(h.src.entities, entry.EntityID, func(e *ha.EntityEntry) { e.EntityID = renamed })
+			h.src.entities = withEntry(h.src.entities, entry.EntityID, func(e *hass.EntityEntry) { e.EntityID = renamed })
 			if s, ok := stateOf(h.src.states, entry.EntityID); ok {
 				s.EntityID = renamed
 				h.src.states = withState(withoutState(h.src.states, entry.EntityID), s)
@@ -398,7 +398,7 @@ func (h *fuzzHouse) reconnect() {
 			h.aliases.mu.Unlock()
 		default:
 			if i := h.entryIndex(h.next()); i >= 0 {
-				h.src.entities = withEntry(h.src.entities, h.src.entities[i].EntityID, func(e *ha.EntityEntry) {
+				h.src.entities = withEntry(h.src.entities, h.src.entities[i].EntityID, func(e *hass.EntityEntry) {
 					e.AreaID = fuzzAreas[int(b)/4%len(fuzzAreas)]
 				})
 			}
@@ -424,33 +424,33 @@ func (h *fuzzHouse) malformed() {
 		return b
 	}
 	valid := fmt.Sprintf(`{"entity_id":%q,"new_state":{"entity_id":%q,"state":"x"}}`, id, id)
-	var e ha.Event
+	var e hass.Event
 	unknown := true // a malformed state event: the change is unknown
 	switch kind % 11 {
 	case 0:
-		e = ha.Event{EventType: ha.EventStateChanged, Data: json.RawMessage(`{`)}
+		e = hass.Event{EventType: hass.EventStateChanged, Data: json.RawMessage(`{`)}
 	case 1:
-		e = ha.Event{EventType: ha.EventStateChanged, Data: json.RawMessage(`{"entity_id":7,"new_state":null}`)}
+		e = hass.Event{EventType: hass.EventStateChanged, Data: json.RawMessage(`{"entity_id":7,"new_state":null}`)}
 	case 2:
-		e = ha.Event{EventType: ha.EventStateChanged, Data: json.RawMessage(fmt.Sprintf(`{"entity_id":%q,"new_state":"on"}`, id))}
+		e = hass.Event{EventType: hass.EventStateChanged, Data: json.RawMessage(fmt.Sprintf(`{"entity_id":%q,"new_state":"on"}`, id))}
 	case 3:
-		e = ha.Event{EventType: ha.EventStateChanged, Data: json.RawMessage(fmt.Sprintf(`{"entity_id":%q,"new_state":{"entity_id":%q,"state":5}}`, id, id))}
+		e = hass.Event{EventType: hass.EventStateChanged, Data: json.RawMessage(fmt.Sprintf(`{"entity_id":%q,"new_state":{"entity_id":%q,"state":5}}`, id, id))}
 	case 4:
-		e = ha.Event{EventType: ha.EventStateChanged, Data: json.RawMessage(`[]`)}
+		e = hass.Event{EventType: hass.EventStateChanged, Data: json.RawMessage(`[]`)}
 	case 5:
-		e = ha.Event{EventType: ha.EventStateChanged, Data: json.RawMessage(`null`)}
+		e = hass.Event{EventType: hass.EventStateChanged, Data: json.RawMessage(`null`)}
 	case 6:
-		e, unknown = ha.Event{EventType: "call_service", Data: json.RawMessage(valid)}, false
+		e, unknown = hass.Event{EventType: "call_service", Data: json.RawMessage(valid)}, false
 	case 7:
-		e, unknown = ha.Event{EventType: "", Data: json.RawMessage(valid)}, false
+		e, unknown = hass.Event{EventType: "", Data: json.RawMessage(valid)}, false
 	case 8:
-		e, unknown = ha.Event{EventType: "automation_triggered", Data: raw()}, false
+		e, unknown = hass.Event{EventType: "automation_triggered", Data: raw()}, false
 	case 10:
-		e = event(h.t, ha.EventStateChanged, map[string]any{"entity_id": id})
+		e = event(h.t, hass.EventStateChanged, map[string]any{"entity_id": id})
 	default:
 		typ := []string{"entity_registry_updated", "device_registry_updated", "area_registry_updated", "floor_registry_updated"}[int(h.next())%4]
 		data := raw()
-		h.registryChange(false, func() []ha.Event { return []ha.Event{{EventType: typ, Data: data}} }, nil)
+		h.registryChange(false, func() []hass.Event { return []hass.Event{{EventType: typ, Data: data}} }, nil)
 		return
 	}
 	h.handle(e)
@@ -476,7 +476,7 @@ func (h *fuzzHouse) mismatch() {
 	if id == other {
 		other += "_2"
 	}
-	h.handle(event(h.t, ha.EventStateChanged, map[string]any{"entity_id": id,
+	h.handle(event(h.t, hass.EventStateChanged, map[string]any{"entity_id": id,
 		"new_state": state(other, fuzzValues[int(h.next())%len(fuzzValues)], nil)}))
 	h.refreshAfterUnknownChange()
 }
@@ -501,7 +501,7 @@ func (h *fuzzHouse) duringRefresh() {
 		if registry {
 			if i := h.entryIndex(h.next()); i >= 0 {
 				id := h.src.entities[i].EntityID
-				h.src.entities = withEntry(h.src.entities, id, func(e *ha.EntityEntry) { e.AreaID = fuzzAreas[int(flags>>1)%len(fuzzAreas)] })
+				h.src.entities = withEntry(h.src.entities, id, func(e *hass.EntityEntry) { e.AreaID = fuzzAreas[int(flags>>1)%len(fuzzAreas)] })
 				h.handle(event(h.t, "entity_registry_updated", map[string]any{"action": "update", "entity_id": id}))
 			}
 		}
@@ -512,11 +512,11 @@ func (h *fuzzHouse) duringRefresh() {
 		if burst {
 			h.burst = true
 			on, off := state("light.d", "on", nil), state("light.d", "off", nil)
-			events := []ha.Event{stateChanged(h.t, on), stateChanged(h.t, off)}
+			events := []hass.Event{stateChanged(h.t, on), stateChanged(h.t, off)}
 			for i := range maxPending + 1 {
 				h.c.HandleEvent(events[i%2])
 			}
-			h.src.states = withState(h.src.states, []ha.State{on, off}[maxPending%2])
+			h.src.states = withState(h.src.states, []hass.State{on, off}[maxPending%2])
 		}
 	}
 	err := h.c.Refresh(context.Background())

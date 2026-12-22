@@ -9,7 +9,7 @@ import (
 
 	"github.com/home-mandate/ha-home-mandate/internal/catalog"
 	"github.com/home-mandate/ha-home-mandate/internal/config"
-	"github.com/home-mandate/ha-home-mandate/internal/ha"
+	"github.com/home-mandate/ha-home-mandate/internal/hass"
 )
 
 const timeFormat = "2006-01-02T15:04:05.000Z07:00"
@@ -119,7 +119,7 @@ func (s *Server) system(ctx context.Context) (wireSystem, error) {
 		Mode: s.cfg.Mode, Version: s.cfg.Version, Commit: s.cfg.Commit, ServerTime: *formatTime(s.now()),
 		RetentionDays: int(s.cfg.Retention / (24 * time.Hour)), ApprovalTimeoutSeconds: int(s.approvalTimeout() / time.Second),
 		HA: wireHA{Connected: st.HAConnected, Since: formatTime(st.HASince), Version: optional(st.HAVersion),
-			UserName: s.users.name(ctx, st.ServiceUser), Commands: ha.AllowedCommands()},
+			UserName: s.users.name(ctx, st.ServiceUser), Commands: hass.AllowedCommands()},
 		MCPURL: optional(s.cfg.MCPURL),
 		TLS: wireTLS{Present: tls.Present, ValidUntil: formatTime(tls.ValidUntil), RenewalFailed: tls.RenewalFailed,
 			Proxy: tls.Proxy},

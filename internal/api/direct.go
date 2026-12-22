@@ -10,7 +10,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/home-mandate/ha-home-mandate/internal/ha"
+	"github.com/home-mandate/ha-home-mandate/internal/hass"
 )
 
 // Direct mode (ARCHITECTURE section 12): in container mode without Ingress, the UI is
@@ -20,7 +20,7 @@ import (
 // SignIn signs a human in through Home Assistant (oauth.HASignIn with the UI's callback).
 type SignIn interface {
 	AuthorizeURL(state string) string
-	SignIn(ctx context.Context, code string) (ha.User, error)
+	SignIn(ctx context.Context, code string) (hass.User, error)
 }
 
 // Paths of direct mode; the UI's own files and API are below DirectPrefix.
@@ -284,12 +284,12 @@ func (s *Server) finishSignIn(w http.ResponseWriter, r *http.Request) {
 
 // exchange signs the user in through Home Assistant with code; busy when signInAtOnce
 // sign-ins are waiting for it already.
-func (s *Server) exchange(ctx context.Context, code string) (user ha.User, busy bool, err error) {
+func (s *Server) exchange(ctx context.Context, code string) (user hass.User, busy bool, err error) {
 	select {
 	case s.signing <- struct{}{}:
 		defer func() { <-s.signing }()
 	default:
-		return ha.User{}, true, nil
+		return hass.User{}, true, nil
 	}
 	user, err = s.cfg.Direct.SignIn(ctx, code)
 	return user, false, err

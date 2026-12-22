@@ -6,7 +6,7 @@ import (
 	"context"
 	"time"
 
-	"github.com/home-mandate/ha-home-mandate/internal/ha"
+	"github.com/home-mandate/ha-home-mandate/internal/hass"
 	"github.com/home-mandate/ha-home-mandate/internal/i18n"
 )
 
@@ -117,7 +117,7 @@ func (s *Service) askAgain(ctx context.Context, a missedAsk) {
 }
 
 // withNote is n with note as its first line; the actions are shared, not changed.
-func withNote(n ha.Notification, note string) ha.Notification {
+func withNote(n hass.Notification, note string) hass.Notification {
 	n.Message = note + "\n" + n.Message
 	return n
 }

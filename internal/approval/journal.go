@@ -13,7 +13,7 @@ import (
 	"time"
 
 	"github.com/home-mandate/ha-home-mandate/internal/audit"
-	"github.com/home-mandate/ha-home-mandate/internal/ha"
+	"github.com/home-mandate/ha-home-mandate/internal/hass"
 	"github.com/home-mandate/ha-home-mandate/internal/i18n"
 )
 
@@ -552,7 +552,7 @@ func (j *Journal) Announce(ctx context.Context, n Notifier) (int, error) {
 }
 
 // buildNotice is the notification that replaces a request's after a restart.
-func buildNotice(lang i18n.Lang, notice string, d decision, tag string) ha.Notification {
+func buildNotice(lang i18n.Lang, notice string, d decision, tag string) hass.Notification {
 	agentName, device, action := "", "", ""
 	if d.Agent != nil {
 		agentName = sanitize(d.Agent.DisplayName, maxName)
@@ -562,9 +562,9 @@ func buildNotice(lang i18n.Lang, notice string, d decision, tag string) ha.Notif
 	}
 	args := i18n.Args{"agent": agentName, "device": device, "action": action}
 	if notice == noticeUnknown {
-		return ha.Notification{Title: i18n.T(lang, i18n.ApprovalUnknownTitle, args), Message: i18n.T(lang, i18n.ApprovalUnknownMessage, args), Tag: tag}
+		return hass.Notification{Title: i18n.T(lang, i18n.ApprovalUnknownTitle, args), Message: i18n.T(lang, i18n.ApprovalUnknownMessage, args), Tag: tag}
 	}
-	return ha.Notification{Title: i18n.T(lang, i18n.ApprovalInterruptedTitle, args), Message: i18n.T(lang, i18n.ApprovalInterruptedMessage, args), Tag: tag}
+	return hass.Notification{Title: i18n.T(lang, i18n.ApprovalInterruptedTitle, args), Message: i18n.T(lang, i18n.ApprovalInterruptedMessage, args), Tag: tag}
 }
 
 // Expire deletes requests that ended more than a day ago.

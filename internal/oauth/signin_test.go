@@ -13,7 +13,7 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/home-mandate/ha-home-mandate/internal/ha"
+	"github.com/home-mandate/ha-home-mandate/internal/hass"
 )
 
 // fakeHAAuth is Home Assistant's /auth/token and /auth/revoke.
@@ -77,7 +77,7 @@ func (f *fakeHAAuth) exchanges() int {
 	return f.exchange
 }
 
-type userLookup = func(context.Context, string, *x509.CertPool, ha.Secret) (ha.User, error)
+type userLookup = func(context.Context, string, *x509.CertPool, hass.Secret) (hass.User, error)
 
 func newSignIn(t *testing.T, f *fakeHAAuth, user userLookup) *HASignIn {
 	t.Helper()
@@ -108,13 +108,13 @@ func TestAuthorizeURL(t *testing.T) {
 
 func TestSignIn(t *testing.T) {
 	f := newFakeHAAuth(t)
-	var gotToken ha.Secret
-	s := newSignIn(t, f, func(_ context.Context, ws string, _ *x509.CertPool, token ha.Secret) (ha.User, error) {
+	var gotToken hass.Secret
+	s := newSignIn(t, f, func(_ context.Context, ws string, _ *x509.CertPool, token hass.Secret) (hass.User, error) {
 		gotToken = token
 		if ws != "wss://ha.example.org/api/websocket" {
 			t.Errorf("websocket URL %s", ws)
 		}
-		return ha.User{ID: "u-1", Name: "Markus", IsAdmin: true}, nil
+		return hass.User{ID: "u-1", Name: "Markus", IsAdmin: true}, nil
 	})
 	u, err := s.SignIn(context.Background(), "ha-code")
 	if err != nil {
@@ -134,11 +134,11 @@ func TestSignIn(t *testing.T) {
 }
 
 func TestSignInRejects(t *testing.T) {
-	lookupFails := func(context.Context, string, *x509.CertPool, ha.Secret) (ha.User, error) {
-		return ha.User{}, ha.ErrAuthInvalid
+	lookupFails := func(context.Context, string, *x509.CertPool, hass.Secret) (hass.User, error) {
+		return hass.User{}, hass.ErrAuthInvalid
 	}
-	lookupOK := func(context.Context, string, *x509.CertPool, ha.Secret) (ha.User, error) {
-		return ha.User{ID: "u-1"}, nil
+	lookupOK := func(context.Context, string, *x509.CertPool, hass.Secret) (hass.User, error) {
+		return hass.User{ID: "u-1"}, nil
 	}
 	tests := map[string]struct {
 		status        int
@@ -178,8 +178,8 @@ func TestSignInRejects(t *testing.T) {
 
 func TestSignInErrorsDoNotLeakSecrets(t *testing.T) {
 	f := newFakeHAAuth(t)
-	s := newSignIn(t, f, func(context.Context, string, *x509.CertPool, ha.Secret) (ha.User, error) {
-		return ha.User{}, errors.New("boom")
+	s := newSignIn(t, f, func(context.Context, string, *x509.CertPool, hass.Secret) (hass.User, error) {
+		return hass.User{}, errors.New("boom")
 	})
 	_, err := s.SignIn(context.Background(), "ha-code")
 	if err == nil || strings.Contains(err.Error(), "ha-access") || strings.Contains(err.Error(), "ha-refresh") || strings.Contains(err.Error(), "ha-code") {
@@ -224,8 +224,8 @@ func TestNewHASignInValidates(t *testing.T) {
 // printable characters, the tilde included, is exchanged, and an answer of exactly
 // maxHAAnswerBytes is read.
 func TestSignInAtTheLimits(t *testing.T) {
-	lookupOK := func(context.Context, string, *x509.CertPool, ha.Secret) (ha.User, error) {
-		return ha.User{ID: "u-1"}, nil
+	lookupOK := func(context.Context, string, *x509.CertPool, hass.Secret) (hass.User, error) {
+		return hass.User{ID: "u-1"}, nil
 	}
 	f := newFakeHAAuth(t)
 	head := `{"access_token":"ha-access","refresh_token":"ha-refresh","pad":"`
@@ -262,8 +262,8 @@ func TestSignInSurvivesAFailedRevocation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s.currentUser = func(context.Context, string, *x509.CertPool, ha.Secret) (ha.User, error) {
-		return ha.User{ID: "u-1"}, nil
+	s.currentUser = func(context.Context, string, *x509.CertPool, hass.Secret) (hass.User, error) {
+		return hass.User{ID: "u-1"}, nil
 	}
 	if u, err := s.SignIn(context.Background(), "ha-code"); err != nil || u.ID != "u-1" {
 		t.Errorf("SignIn = %+v, %v", u, err)

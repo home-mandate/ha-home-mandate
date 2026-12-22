@@ -17,7 +17,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/home-mandate/ha-home-mandate/internal/ha"
+	"github.com/home-mandate/ha-home-mandate/internal/hass"
 )
 
 // lockedBuffer is a buffer the server may write while the test reads it.
@@ -156,7 +156,7 @@ func TestServeLogsStartupErrorsAsJSON(t *testing.T) {
 			}
 			saved := coreInfo
 			t.Cleanup(func() { coreInfo = saved })
-			coreInfo = func(context.Context, string, ha.Secret, ha.Plaintext) (int, bool, error) {
+			coreInfo = func(context.Context, string, hass.Secret, hass.Plaintext) (int, bool, error) {
 				return 0, false, errors.New("supervisor unreachable")
 			}
 		}, "cannot ask the Supervisor how Home Assistant is reached", "supervisor unreachable"},

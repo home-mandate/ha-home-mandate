@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-package ha
+package hass
 
 import "log/slog"
 
@@ -13,7 +13,7 @@ type Secret string
 func (Secret) String() string { return redacted }
 
 // GoString keeps %#v from printing the value.
-func (Secret) GoString() string { return `ha.Secret("` + redacted + `")` }
+func (Secret) GoString() string { return `hass.Secret("` + redacted + `")` }
 
 // LogValue keeps slog from printing the value.
 func (Secret) LogValue() slog.Value { return slog.StringValue(redacted) }

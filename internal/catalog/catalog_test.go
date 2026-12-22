@@ -13,23 +13,23 @@ import (
 	"testing"
 	"time"
 
-	"github.com/home-mandate/ha-home-mandate/internal/ha"
+	"github.com/home-mandate/ha-home-mandate/internal/hass"
 )
 
 // fakeSource is a scriptable Home Assistant.
 type fakeSource struct {
 	mu       sync.Mutex
-	states   []ha.State
-	entities []ha.EntityEntry
-	devices  []ha.Device
-	areas    []ha.Area
-	floors   []ha.Floor
+	states   []hass.State
+	entities []hass.EntityEntry
+	devices  []hass.Device
+	areas    []hass.Area
+	floors   []hass.Floor
 	err      error
 	areaErr  error
 	calls    int
 }
 
-func (f *fakeSource) ListAreas(context.Context) ([]ha.Area, error) {
+func (f *fakeSource) ListAreas(context.Context) ([]hass.Area, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.err != nil {
@@ -38,26 +38,26 @@ func (f *fakeSource) ListAreas(context.Context) ([]ha.Area, error) {
 	return f.areas, f.areaErr
 }
 
-func (f *fakeSource) ListFloors(context.Context) ([]ha.Floor, error) {
+func (f *fakeSource) ListFloors(context.Context) ([]hass.Floor, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return f.floors, f.err
 }
 
-func (f *fakeSource) GetStates(context.Context) ([]ha.State, error) {
+func (f *fakeSource) GetStates(context.Context) ([]hass.State, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.calls++
 	return f.states, f.err
 }
 
-func (f *fakeSource) ListEntities(context.Context) ([]ha.EntityEntry, error) {
+func (f *fakeSource) ListEntities(context.Context) ([]hass.EntityEntry, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return f.entities, f.err
 }
 
-func (f *fakeSource) ListDevices(context.Context) ([]ha.Device, error) {
+func (f *fakeSource) ListDevices(context.Context) ([]hass.Device, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return f.devices, f.err
@@ -75,13 +75,13 @@ func (f *fakeSource) refreshes() int {
 	return f.calls
 }
 
-func state(id, s string, attrs map[string]any) ha.State {
-	return ha.State{EntityID: id, State: s, Attributes: attrs}
+func state(id, s string, attrs map[string]any) hass.State {
+	return hass.State{EntityID: id, State: s, Attributes: attrs}
 }
 
 func house() *fakeSource {
 	return &fakeSource{
-		states: []ha.State{
+		states: []hass.State{
 			state("light.kitchen", "off", map[string]any{"friendly_name": "Kitchen"}),
 			state("switch.pool_pump", "on", nil),
 			state("climate.living_room", "heat", nil),
@@ -103,13 +103,13 @@ func house() *fakeSource {
 			state("number.wallbox_current", "16", nil),
 			state("person.anna", "home", map[string]any{"user_id": "u1"}),
 		},
-		entities: []ha.EntityEntry{
+		entities: []hass.EntityEntry{
 			{EntityID: "light.kitchen", AreaID: "kitchen"},
 			{EntityID: "lock.front_door", DeviceID: "d-lock"},
 			{EntityID: "camera.porch", DeviceID: "d-cam", AreaID: "porch"},
 			{EntityID: "switch.disabled", DisabledBy: "user"},
 		},
-		devices: []ha.Device{
+		devices: []hass.Device{
 			{ID: "d-lock", AreaID: "hallway"},
 			{ID: "d-cam", AreaID: "garden"},
 		},
@@ -196,9 +196,9 @@ func TestAreaComesFromEntityThenDevice(t *testing.T) {
 // always prefixed, also where an area of the same name exists.
 func TestAreasIncludeTheFloorOfTheArea(t *testing.T) {
 	src := house()
-	src.areas = []ha.Area{{AreaID: "kitchen", Name: "Küche", FloorID: "ground_floor"}, {AreaID: "hallway", Name: "Flur"},
+	src.areas = []hass.Area{{AreaID: "kitchen", Name: "Küche", FloorID: "ground_floor"}, {AreaID: "hallway", Name: "Flur"},
 		{AreaID: "porch", Name: "Veranda", FloorID: "porch"}}
-	src.floors = []ha.Floor{{FloorID: "ground_floor", Name: "Erdgeschoss"}, {FloorID: "porch", Name: "Außen"}}
+	src.floors = []hass.Floor{{FloorID: "ground_floor", Name: "Erdgeschoss"}, {FloorID: "porch", Name: "Außen"}}
 	c := loaded(t, src)
 	for id, areas := range map[string][]string{
 		"light.kitchen":   {"kitchen", "floor:ground_floor"},
@@ -220,7 +220,7 @@ func TestAreasIncludeTheFloorOfTheArea(t *testing.T) {
 // its ID decides, the name only labels it.
 func TestFloorWithoutRegistryEntryStillCounts(t *testing.T) {
 	src := house()
-	src.areas = []ha.Area{{AreaID: "kitchen", FloorID: "attic"}}
+	src.areas = []hass.Area{{AreaID: "kitchen", FloorID: "attic"}}
 	c := loaded(t, src)
 	if d, _ := c.Lookup("light.kitchen"); !slices.Equal(d.Areas, []string{"kitchen", "floor:attic"}) {
 		t.Errorf("areas %q", d.Areas)
@@ -292,13 +292,13 @@ func TestFailedRefreshKeepsTheLastSnapshot(t *testing.T) {
 	}
 }
 
-func event(t *testing.T, typ string, data any) ha.Event {
+func event(t *testing.T, typ string, data any) hass.Event {
 	t.Helper()
 	raw, err := json.Marshal(data)
 	if err != nil {
 		t.Fatal(err)
 	}
-	return ha.Event{EventType: typ, Data: raw}
+	return hass.Event{EventType: typ, Data: raw}
 }
 
 func TestStateChangedUpdatesStateOnly(t *testing.T) {
@@ -325,7 +325,7 @@ func TestStateChangedUpdatesStateOnly(t *testing.T) {
 		t.Errorf("new entity: %+v, %v", d, ok)
 	}
 	// Malformed events and events for disabled entities change nothing.
-	c.HandleEvent(ha.Event{EventType: "state_changed", Data: json.RawMessage(`{`)})
+	c.HandleEvent(hass.Event{EventType: "state_changed", Data: json.RawMessage(`{`)})
 	c.HandleEvent(event(t, "state_changed", map[string]any{"entity_id": "x", "new_state": map[string]any{"entity_id": "other.y", "state": "1"}}))
 	if _, ok := c.Lookup("other.y"); ok {
 		t.Error("event with mismatching entity_id was applied")
@@ -352,7 +352,7 @@ func TestRegistryUpdatesTriggerARefresh(t *testing.T) {
 	waitFor(t, "first refresh", func() bool { return c.Ready() })
 
 	src.set(func(f *fakeSource) {
-		f.entities = append(f.entities, ha.EntityEntry{EntityID: "switch.pool_pump", AreaID: "garden"})
+		f.entities = append(f.entities, hass.EntityEntry{EntityID: "switch.pool_pump", AreaID: "garden"})
 	})
 	before := src.refreshes()
 	for range 5 { // a burst is coalesced into few refreshes
@@ -430,7 +430,7 @@ type blockingSource struct {
 	entered, release chan struct{}
 }
 
-func (b blockingSource) GetStates(ctx context.Context) ([]ha.State, error) {
+func (b blockingSource) GetStates(ctx context.Context) ([]hass.State, error) {
 	states, err := b.fakeSource.GetStates(ctx)
 	b.entered <- struct{}{}
 	<-b.release
@@ -494,7 +494,7 @@ func TestInvalidateAndARegistryChangeAddUp(t *testing.T) {
 
 func TestAreasAndNames(t *testing.T) {
 	src := house()
-	src.areas = []ha.Area{{AreaID: "living_room", Name: "Wohnzimmer"}, {AreaID: "kitchen", Name: "Küche"}, {AreaID: "", Name: "broken"}}
+	src.areas = []hass.Area{{AreaID: "living_room", Name: "Wohnzimmer"}, {AreaID: "kitchen", Name: "Küche"}, {AreaID: "", Name: "broken"}}
 	c := connected(src)
 	if err := c.Refresh(context.Background()); err != nil {
 		t.Fatal(err)
@@ -630,7 +630,7 @@ func (f *fakeAliases) Hold(rn Rename) bool {
 	return true
 }
 
-func (f *fakeAliases) Observe([]ha.EntityEntry) []Rename {
+func (f *fakeAliases) Observe([]hass.EntityEntry) []Rename {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	found := f.observe

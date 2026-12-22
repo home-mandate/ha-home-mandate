@@ -16,7 +16,7 @@ import (
 	"time"
 
 	"github.com/home-mandate/ha-home-mandate/internal/audit"
-	"github.com/home-mandate/ha-home-mandate/internal/ha"
+	"github.com/home-mandate/ha-home-mandate/internal/hass"
 	"github.com/home-mandate/ha-home-mandate/internal/i18n"
 	"github.com/home-mandate/ha-home-mandate/internal/store"
 )
@@ -31,7 +31,7 @@ const (
 
 type sent struct {
 	service string
-	n       ha.Notification
+	n       hass.Notification
 }
 
 // fakeNotifier records notifications; services in fail refuse them.
@@ -48,7 +48,7 @@ func newFakeNotifier() *fakeNotifier {
 	return &fakeNotifier{fail: map[string]bool{}, ch: make(chan sent, 32)}
 }
 
-func (f *fakeNotifier) Notify(_ context.Context, service string, n ha.Notification) error {
+func (f *fakeNotifier) Notify(_ context.Context, service string, n hass.Notification) error {
 	if f.before != nil {
 		f.before(service)
 	}
@@ -166,9 +166,9 @@ func nonceOf(t *testing.T, s sent) string {
 	return strings.TrimPrefix(s.n.Actions[0].Action, "HM_APPROVE_")
 }
 
-func event(action, userID string) ha.Event {
+func event(action, userID string) hass.Event {
 	data, _ := json.Marshal(map[string]any{"action": action})
-	return ha.Event{EventType: ha.EventMobileAppNotificationAction, Data: data, Context: ha.EventContext{UserID: userID}}
+	return hass.Event{EventType: hass.EventMobileAppNotificationAction, Data: data, Context: hass.EventContext{UserID: userID}}
 }
 
 // E2E scenario 2 at unit level: an approver confirms.
@@ -307,14 +307,14 @@ func TestForeignAndMalformedAnswersAreIgnored(t *testing.T) {
 	e := newEnv(t, 200*time.Millisecond)
 	ch := e.ask(request())
 	nonce := nonceOf(t, e.notifier.next(t))
-	for _, ev := range []ha.Event{
+	for _, ev := range []hass.Event{
 		event("HM_APPROVE_00000000000000000000000000000000", u1), // unknown nonce
 		event("HM_APPROVE_"+strings.ToUpper(nonce), u1),          // not the canonical form
 		event("HM_APPROVE_"+nonce[:31], u1),                      // truncated
 		event("HM_APPROVE_"+nonce+"x", u1),                       // extended
 		event("OPEN_GARAGE", u1),                                 // another integration's action
 		event("", u1),
-		{EventType: ha.EventMobileAppNotificationAction, Data: json.RawMessage(`[1]`), Context: ha.EventContext{UserID: u1}},
+		{EventType: hass.EventMobileAppNotificationAction, Data: json.RawMessage(`[1]`), Context: hass.EventContext{UserID: u1}},
 	} {
 		e.svc.HandleEvent(ev)
 	}

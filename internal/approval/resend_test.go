@@ -9,15 +9,15 @@ import (
 	"testing"
 	"time"
 
-	"github.com/home-mandate/ha-home-mandate/internal/ha"
+	"github.com/home-mandate/ha-home-mandate/internal/hass"
 	"github.com/home-mandate/ha-home-mandate/internal/i18n"
 )
 
 const tapURL = "https://hm.example.org/ui/#/audit/requests"
 
-func clearedEvent(tag, userID string) ha.Event {
+func clearedEvent(tag, userID string) hass.Event {
 	data, _ := json.Marshal(map[string]any{"tag": tag, "message": "anything"})
-	return ha.Event{EventType: ha.EventMobileAppNotificationCleared, Data: data, Context: ha.EventContext{UserID: userID}}
+	return hass.Event{EventType: hass.EventMobileAppNotificationCleared, Data: data, Context: hass.EventContext{UserID: userID}}
 }
 
 // quiet fails if a notification arrives within d.
@@ -109,12 +109,12 @@ func TestClearedNotificationIsNotSentAgain(t *testing.T) {
 	first, _ := e.notifier.next(t), e.notifier.next(t)
 	tag := first.n.Tag
 
-	for _, ev := range []ha.Event{
+	for _, ev := range []hass.Event{
 		clearedEvent("hm_request_unknown", u1),
 		clearedEvent("other_tag", u1),
 		clearedEvent(tag, u3), // an approver who was not asked
 		clearedEvent(tag, ""),
-		{EventType: ha.EventMobileAppNotificationCleared, Data: []byte(`{"tag":`)},
+		{EventType: hass.EventMobileAppNotificationCleared, Data: []byte(`{"tag":`)},
 	} {
 		e.svc.HandleCleared(ev)
 	}

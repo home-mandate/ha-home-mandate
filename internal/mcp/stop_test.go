@@ -13,7 +13,7 @@ import (
 
 	"github.com/home-mandate/ha-home-mandate/internal/approval"
 	"github.com/home-mandate/ha-home-mandate/internal/audit"
-	"github.com/home-mandate/ha-home-mandate/internal/ha"
+	"github.com/home-mandate/ha-home-mandate/internal/hass"
 )
 
 // promptly bounds what must not wait for a call to Home Assistant that is under way. It is
@@ -300,7 +300,7 @@ func TestAnAbandonedRequestIsNoEmergencyStop(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, _, err = h.gw.execute(ctx, h.agent, d, ha.ServiceCall{Domain: "light", Service: "turn_on", EntityID: dev.EntityID}, approvalRef{}, guard{token: h.token})
+	_, _, err = h.gw.execute(ctx, h.agent, d, hass.ServiceCall{Domain: "light", Service: "turn_on", EntityID: dev.EntityID}, approvalRef{}, guard{token: h.token})
 	if err == nil || strings.Contains(err.Error(), "emergency_stop") {
 		t.Errorf("execute = %v", err)
 	}

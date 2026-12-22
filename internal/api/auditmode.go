@@ -7,7 +7,7 @@ import (
 	"encoding/json"
 	"slices"
 
-	"github.com/home-mandate/ha-home-mandate/internal/ha"
+	"github.com/home-mandate/ha-home-mandate/internal/hass"
 	"github.com/home-mandate/ha-home-mandate/internal/i18n"
 	"github.com/home-mandate/ha-home-mandate/internal/mandate"
 	"github.com/home-mandate/ha-home-mandate/internal/untrusted"
@@ -130,7 +130,7 @@ func (s *Server) tellApprovers(ctx context.Context, info mandate.Info, doc []byt
 			if l, ok := i18n.Parse(ap.Language); ok {
 				lang = l
 			}
-			n := ha.Notification{Title: i18n.T(lang, title, nil), Message: i18n.T(lang, message, args)}
+			n := hass.Notification{Title: i18n.T(lang, title, nil), Message: i18n.T(lang, message, args)}
 			for _, d := range ap.Devices {
 				if err := s.cfg.HA.Notify(ctx, d.Service, n); err == nil {
 					reached++
