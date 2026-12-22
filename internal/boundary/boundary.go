@@ -16,11 +16,13 @@
 package boundary
 
 import (
+	"bufio"
 	"errors"
 	"fmt"
 	"go/parser"
 	"go/token"
 	"io/fs"
+	"os"
 	"path"
 	"path/filepath"
 	"slices"
@@ -58,11 +60,18 @@ func (v Violation) String() string {
 }
 
 // Check reports every violation below root, files in walk order and then the stale entries
-// of r.Allowed sorted by name. It fails on a file it cannot parse.
+// of r.Allowed sorted by name. It fails on a file it cannot parse, and on rules that would
+// check nothing: a directory of r.Adapter or r.Leaf that does not exist, or no Go file.
 func Check(root string, r Rules) ([]Violation, error) {
 	if r.Module == "" || r.Adapter == "" || r.Leaf == "" {
 		return nil, errors.New("boundary: Module, Adapter and Leaf are required")
 	}
+	for _, dir := range []string{r.Adapter, r.Leaf} {
+		if info, err := os.Stat(filepath.Join(root, filepath.FromSlash(dir))); err != nil || !info.IsDir() {
+			return nil, fmt.Errorf("boundary: %s is not a directory below %s", dir, root)
+		}
+	}
+	sawGo := false
 	allowed := make(map[string]bool, len(r.Allowed))
 	for _, f := range r.Allowed {
 		allowed[f] = false
@@ -73,7 +82,7 @@ func Check(root string, r Rules) ([]Violation, error) {
 			return err
 		}
 		if d.IsDir() {
-			if p != root && skipDir(d.Name()) {
+			if p != root && (skipDir(d.Name()) || isModule(p)) {
 				return filepath.SkipDir
 			}
 			return nil
@@ -90,11 +99,15 @@ func Check(root string, r Rules) ([]Violation, error) {
 		if err != nil {
 			return fmt.Errorf("boundary: %s: %w", rel, err)
 		}
+		sawGo = true
 		found = append(found, r.file(rel, imports, allowed)...)
 		return nil
 	})
 	if err != nil {
 		return nil, err
+	}
+	if !sawGo {
+		return nil, fmt.Errorf("boundary: no Go file below %s", root)
 	}
 	var stale []string
 	for f, used := range allowed {
@@ -168,5 +181,44 @@ func isStd(p string) bool {
 
 // skipDir reports the directories the go tool ignores, and node_modules.
 func skipDir(name string) bool {
-	return name == "testdata" || name == "node_modules" || strings.HasPrefix(name, ".") || strings.HasPrefix(name, "_")
+	return name == "testdata" || name == "vendor" || name == "node_modules" ||
+		strings.HasPrefix(name, ".") || strings.HasPrefix(name, "_")
+}
+
+// isModule reports whether dir holds a go.mod: another module, which the go tool leaves out.
+func isModule(dir string) bool {
+	_, err := os.Stat(filepath.Join(dir, "go.mod"))
+	return err == nil
+}
+
+// ModulePath reads the module path from root's go.mod: the module line, without a comment
+// and with or without quotes.
+func ModulePath(root string) (string, error) {
+	f, err := os.Open(filepath.Join(root, "go.mod"))
+	if err != nil {
+		return "", fmt.Errorf("boundary: %w", err)
+	}
+	defer f.Close()
+	s := bufio.NewScanner(f)
+	for s.Scan() {
+		line, _, _ := strings.Cut(s.Text(), "//")
+		p, ok := strings.CutPrefix(strings.TrimSpace(line), "module ")
+		if !ok {
+			continue
+		}
+		p = strings.TrimSpace(p)
+		if strings.HasPrefix(p, `"`) {
+			if p, err = strconv.Unquote(p); err != nil {
+				return "", fmt.Errorf("boundary: go.mod: module %w", err)
+			}
+		}
+		if p == "" {
+			return "", errors.New("boundary: go.mod: empty module path")
+		}
+		return p, nil
+	}
+	if err := s.Err(); err != nil {
+		return "", fmt.Errorf("boundary: go.mod: %w", err)
+	}
+	return "", errors.New("boundary: go.mod names no module")
 }

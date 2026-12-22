@@ -3,10 +3,8 @@
 package boundary
 
 import (
-	"bufio"
-	"os"
 	"path/filepath"
-	"strings"
+	"slices"
 	"testing"
 )
 
@@ -85,9 +83,16 @@ var stillImportTheAdapter = []string{
 
 // TestRepository applies the boundaries to this repository.
 func TestRepository(t *testing.T) {
+	if !slices.IsSorted(stillImportTheAdapter) || len(slices.Compact(slices.Clone(stillImportTheAdapter))) != len(stillImportTheAdapter) {
+		t.Fatal("stillImportTheAdapter: keep it sorted, every file once")
+	}
 	root := filepath.Join("..", "..")
+	module, err := ModulePath(root)
+	if err != nil {
+		t.Fatal(err)
+	}
 	found, err := Check(root, Rules{
-		Module:       modulePath(t, root),
+		Module:       module,
 		Adapter:      "internal/hass",
 		AdapterUsers: []string{"cmd", "e2e", "tools"},
 		Leaf:         "platform",
@@ -99,22 +104,4 @@ func TestRepository(t *testing.T) {
 	for _, v := range found {
 		t.Error(v)
 	}
-}
-
-// modulePath reads the module path from go.mod.
-func modulePath(t *testing.T, root string) string {
-	t.Helper()
-	f, err := os.Open(filepath.Join(root, "go.mod"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer f.Close()
-	s := bufio.NewScanner(f)
-	for s.Scan() {
-		if p, ok := strings.CutPrefix(s.Text(), "module "); ok {
-			return strings.TrimSpace(p)
-		}
-	}
-	t.Fatal("go.mod names no module")
-	return ""
 }

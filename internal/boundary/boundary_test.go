@@ -27,6 +27,11 @@ func rules(allowed ...string) Rules {
 func tree(t *testing.T, files map[string]string) string {
 	t.Helper()
 	root := t.TempDir()
+	for _, dir := range []string{"internal/hass", "platform"} {
+		if err := os.MkdirAll(filepath.Join(root, filepath.FromSlash(dir)), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
 	for name, src := range files {
 		path := filepath.Join(root, filepath.FromSlash(name))
 		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
@@ -182,6 +187,9 @@ func TestCheckSkipsWhatIsNotBuilt(t *testing.T) {
 		"internal/core/README.md":      "import \"" + mod + "/internal/hass\"",
 		"internal/core/a.go":           src("core"),
 		"internal/core/testdatax/b.go": bad,
+		"vendor/example.org/lib/a.go":  bad,
+		"internal/tool/go.mod":         "module example.org/tool\n",
+		"internal/tool/a.go":           bad,
 	})
 	want := []string{"R1 internal/core/testdatax/b.go " + mod + "/internal/hass"}
 	if got := check(t, root, rules()); !slices.Equal(got, want) {
@@ -210,6 +218,53 @@ func TestCheckFailsOnAFileItCannotRead(t *testing.T) {
 	}
 	if _, err := Check(filepath.Join(root, "missing"), rules()); err == nil {
 		t.Fatal("Check of a missing directory: no error")
+	}
+}
+
+// A misspelled directory in the rules would make its rule check nothing; a root without Go
+// files would make every rule check nothing.
+func TestCheckRefusesRulesThatMatchNothing(t *testing.T) {
+	root := tree(t, map[string]string{"internal/core/a.go": src("core")})
+	for name, r := range map[string]Rules{
+		"adapter missing": {Module: mod, Adapter: "internal/has", Leaf: "platform"},
+		"leaf missing":    {Module: mod, Adapter: "internal/hass", Leaf: "platfrom"},
+		"leaf is a file":  {Module: mod, Adapter: "internal/hass", Leaf: "internal/core/a.go"},
+	} {
+		if _, err := Check(root, r); err == nil {
+			t.Errorf("%s: no error", name)
+		}
+	}
+	empty := tree(t, map[string]string{"README.md": "no Go here"})
+	if _, err := Check(empty, rules()); err == nil || !strings.Contains(err.Error(), "no Go file") {
+		t.Errorf("Check of a tree without Go files: err = %v", err)
+	}
+}
+
+func TestModulePath(t *testing.T) {
+	for name, tc := range map[string]struct{ mod, want string }{
+		"plain":           {"module example.org/m\n\ngo 1.27\n", "example.org/m"},
+		"quoted":          {"// comment\nmodule \"example.org/m\"\n", "example.org/m"},
+		"with a comment":  {"module example.org/m // the gateway\n", "example.org/m"},
+		"indented spaces": {"module   example.org/m  \n", "example.org/m"},
+	} {
+		root := tree(t, map[string]string{"go.mod": tc.mod})
+		if got, err := ModulePath(root); err != nil || got != tc.want {
+			t.Errorf("%s: ModulePath = %q, %v, want %q", name, got, err, tc.want)
+		}
+	}
+	for name, content := range map[string]string{
+		"no module line": "go 1.27\n",
+		"empty path":     "module \n",
+		"empty quotes":   "module \"\"\n",
+		"bad quotes":     "module \"example.org/m\n",
+	} {
+		root := tree(t, map[string]string{"go.mod": content})
+		if got, err := ModulePath(root); err == nil {
+			t.Errorf("%s: ModulePath = %q, want an error", name, got)
+		}
+	}
+	if _, err := ModulePath(t.TempDir()); err == nil {
+		t.Error("ModulePath without go.mod: no error")
 	}
 }
 
