@@ -19,6 +19,8 @@ GREMLINS    := github.com/go-gremlins/gremlins/cmd/gremlins@v0.6.0
 FUZZTIME     ?= 10m
 FUZZ_TARGETS := \
 	internal/hass:FuzzDecodeMessage \
+	platform:FuzzSnapshot \
+	platform:FuzzApply \
 	internal/mcp:FuzzGatewayRequest \
 	internal/mcp:FuzzToolArguments \
 	internal/approval:FuzzHandleEvent \
@@ -37,7 +39,7 @@ FUZZ_TARGETS := \
 # Coverage thresholds per package (docs/TESTING.md section 2). The strict packages are
 # enforced as soon as their directory exists.
 COVER_DEFAULT := 85
-STRICT_PKGS   := internal/pdp internal/oauth internal/approval internal/audit internal/api internal/dpop internal/ctwatch
+STRICT_PKGS   := platform internal/pdp internal/oauth internal/approval internal/audit internal/api internal/dpop internal/ctwatch
 COVER_FLAGS   := -default $(COVER_DEFAULT) $(foreach p,$(STRICT_PKGS),$(if $(wildcard $(p)),-min $(p)=95))
 
 VERSION ?= dev
@@ -98,14 +100,14 @@ conformance:
 # every Sunday (scheduled.yml) and for a release candidate (release.yml), one job per package,
 # not in pull requests.
 MUTATION_PKGS ?= intent:90 audit:90 mandate:90 dpop:90 pdp:90 untrusted:90 approval:90 \
-	agent:90 admission:90 catalog:90 oauth:90 api:90 mcp:90 hass:90
+	agent:90 admission:90 catalog:90 oauth:90 api:90 mcp:90 hass:90 platform:90
 
 ## mutation: the mutation tests of MUTATION_PKGS. Gremlins does not reliably enforce a threshold
 ## with its exit code, so awk checks the score; without a higher timeout coefficient, mutants
 ## time out when the build cache is warm. Every package runs; it fails at the end if any was low.
 mutation:
 	@failed=; for spec in $(MUTATION_PKGS); do \
-		pkg=./internal/$${spec%%:*}; min=$${spec#*:}; \
+		pkg=./internal/$${spec%%:*}; [ -d $$pkg ] || pkg=./$${spec%%:*}; min=$${spec#*:}; \
 		GOFLAGS=-count=1 go run $(GREMLINS) unleash -S lt --timeout-coefficient 20 $$pkg | tee mutation.out; \
 		awk -v min=$$min -v pkg=$$pkg '/^Test efficacy:/ { sub("%", "", $$3); found = 1; \
 			if ($$3 + 0 < min) { print pkg ": mutation score " $$3 "% < " min "%"; exit 1 } else print pkg ": mutation score " $$3 "% (at least " min "%)" } \

@@ -1,10 +1,18 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 // Package platform is the contract between the gateway's core and the adapters that connect
-// it to a smart home platform such as Home Assistant. It is empty so far: its types arrive
-// while the core is cut loose from internal/hass (#238).
+// it to a smart home platform such as Home Assistant. Its types arrive while the core is cut
+// loose from internal/hass (#238); so far it holds the directory.
 //
-// What it will hold, and the rules it keeps from the start:
+// The directory: an adapter reports every resource and area it knows as a Snapshot, then
+// what changed as an Update from one revision to the next, and its connection as a Status.
+// The adapter describes how a resource looks now; the core compares with what it knew and
+// draws the consequences (renames, moves, new resources). Check and Apply are the rules of
+// both sides: an invalid resource is left out, a snapshot that names an ID or an identity
+// twice is refused as a whole, an update that does not follow the last revision makes the
+// core ask for a snapshot.
+//
+// The rules the package keeps:
 //   - Neutral types only: resources, their state, commands and answers in the vocabulary of
 //     the Home-Mandate Specification, never the names or data structures of one platform.
 //   - Simple data that can cross a process boundary unchanged: no functions, channels or

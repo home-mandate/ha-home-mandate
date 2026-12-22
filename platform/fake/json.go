@@ -1,0 +1,70 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+package fake
+
+import (
+	"bytes"
+	"encoding/json"
+	"reflect"
+	"testing"
+
+	"github.com/home-mandate/ha-home-mandate/platform"
+)
+
+// JSON returns a host that passes every message to h, and every answer back, through
+// encoding/json, as the wire to an adapter in another process will. What does not come
+// back the same (a field without a JSON form, text that is not UTF-8) or carries a field
+// the other side does not know is reported to tb; the message is delivered as it arrived.
+func JSON(tb testing.TB, h platform.Host) platform.Host {
+	return jsonHost{tb: tb, h: h}
+}
+
+type jsonHost struct {
+	tb testing.TB
+	h  platform.Host
+}
+
+func (j jsonHost) Status(s platform.Status) { j.h.Status(trip(j.tb, s)) }
+
+func (j jsonHost) Directory(s platform.Snapshot) platform.Ack {
+	return trip(j.tb, j.h.Directory(trip(j.tb, s)))
+}
+
+func (j jsonHost) Changed(u platform.Update) platform.Ack {
+	return trip(j.tb, j.h.Changed(trip(j.tb, u)))
+}
+
+// trip encodes v and decodes it into a new value, refusing unknown fields.
+func trip[T any](tb testing.TB, v T) T {
+	tb.Helper()
+	data, err := json.Marshal(v)
+	if err != nil {
+		tb.Errorf("JSON: %T cannot be encoded: %v", v, err)
+		return v
+	}
+	var out T
+	dec := json.NewDecoder(bytes.NewReader(data))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&out); err != nil {
+		tb.Errorf("JSON: %T cannot be decoded: %v", v, err)
+		return v
+	}
+	if !reflect.DeepEqual(inUTC(v), inUTC(out)) {
+		tb.Errorf("JSON: %T changes on the way:\n%+v\n%+v", v, v, out)
+	}
+	return out
+}
+
+// inUTC returns v with its times in UTC: JSON keeps the instant, not the zone or the
+// monotonic reading.
+func inUTC(v any) any {
+	switch m := v.(type) {
+	case platform.Snapshot:
+		m.Started = m.Started.UTC()
+		return m
+	case platform.Update:
+		m.Started = m.Started.UTC()
+		return m
+	}
+	return v
+}
