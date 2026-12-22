@@ -98,7 +98,7 @@ conformance:
 # every Sunday (scheduled.yml) and for a release candidate (release.yml), one job per package,
 # not in pull requests.
 MUTATION_PKGS ?= intent:90 audit:90 mandate:90 dpop:90 pdp:90 untrusted:90 approval:90 \
-	agent:90 admission:90 catalog:90 oauth:90 api:90 mcp:90
+	agent:90 admission:90 catalog:90 oauth:90 api:90 mcp:90 hass:90
 
 ## mutation: the mutation tests of MUTATION_PKGS. Gremlins does not reliably enforce a threshold
 ## with its exit code, so awk checks the score; without a higher timeout coefficient, mutants
