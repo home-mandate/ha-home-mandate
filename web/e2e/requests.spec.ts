@@ -3,7 +3,7 @@
 // Approval requests against the mock build: pending and history, answering in the UI
 // (decision F2) with the inline confirmation, the keyboard path and the mobile switch.
 import type { Page } from '@playwright/test';
-import { expect, pageScroll, test } from './support.ts';
+import { expect, mockReady, pageScroll, test } from './support.ts';
 
 const text = {
   de: { open: /^Offen/, history: 'Verlauf', decline: 'Ablehnen', approve: 'Freigeben', yes: 'Ja, freigeben', confirm: 'Freigabe bestätigen',
@@ -16,6 +16,7 @@ type Lang = keyof typeof text;
 
 /** answerable opens a request the signed-in person may answer here. */
 async function answerable(page: Page, id: string) {
+  await mockReady(page);
   await page.evaluate((requestId) => {
     const mock = (window as unknown as { hmMock: { openApproval(r: unknown): void } }).hmMock;
     const now = Date.now();

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 // The frame against the mock build: header, emergency stop sheet, banners, mobile layout.
-import { expect, pageScroll, test } from './support.ts';
+import { expect, mockReady, pageScroll, test } from './support.ts';
 
 const text = {
   de: {
@@ -62,6 +62,7 @@ test('Escape and Cancel close the sheet and return focus', async ({ page }, info
 test('a broken audit chain shows a banner that leads to the entry', async ({ page }, info) => {
   const t = text[info.project.name as keyof typeof text];
   await page.goto('./');
+  await mockReady(page);
   await page.evaluate(() => (window as unknown as { hmMock: { breakChain(n: number): void } }).hmMock.breakChain(18342));
   await expect(page.getByRole('alert').filter({ hasText: t.chainBanner })).toBeVisible();
   await page.getByRole('button', { name: t.chain }).click();
