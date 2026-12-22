@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.1.6
+
+Patch of 0.1.5. Implements the Home-Mandate Specification v0.1.1. Changes since 0.1.5:
+
+Fixed
+- Agents can connect again when the reverse proxy runs on the same host and reaches
+  Home-Mandate over `127.0.0.1`: `/mcp` refused them with `403 Forbidden: invalid Host
+  header`. The host of the public URL is accepted there now; foreign names are still
+  refused (#161)
+
 ## 0.1.5
 
 Patch of 0.1.4. Implements the Home-Mandate Specification v0.1.1. Changes since 0.1.4:
