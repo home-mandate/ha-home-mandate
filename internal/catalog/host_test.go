@@ -451,7 +451,7 @@ func TestStatesTakesStateUpdates(t *testing.T) {
 	if d := devices["sensor.c"]; stateText(d) != "2" {
 		t.Errorf("sensor.c = %+v", d)
 	}
-	if !strings.Contains(buf.String(), "level=WARN msg=\"states or parts of them left out\" count=4") {
+	if !strings.Contains(buf.String(), "level=WARN msg=\"states or parts of them left out\" count=3") {
 		t.Errorf("log = %q", buf.String())
 	}
 	buf.Reset()
@@ -559,5 +559,91 @@ func TestTheVocabularyHasCategoriesAndActions(t *testing.T) {
 		if v.Category(tc.category) != tc.hasCategory || v.Action(tc.category, tc.action) != tc.hasAction {
 			t.Errorf("%s/%s: category %v, action %v", tc.category, tc.action, v.Category(tc.category), v.Action(tc.category, tc.action))
 		}
+	}
+}
+
+// The same bad state again is no news: the warning comes when the rejections of a resource
+// change, every other time the log has a debug entry. A snapshot forgets the rejections
+// of resources it no longer has.
+func TestTheSameBadStateIsWarnedOfOnce(t *testing.T) {
+	c, h := hostCatalog(t)
+	h.Directory(hostHouse())
+	var buf bytes.Buffer
+	c.log = slog.New(slog.NewTextHandler(&buf, &slog.HandlerOptions{Level: slog.LevelDebug}))
+	bad := on("light.a", "off")
+	bad.Readings["volume"] = text("x")
+	worse := on("light.a", "off")
+	worse.Readings["volume"] = text("x")
+	worse.Caps = map[string]platform.ActionCap{"explode": {}}
+	for _, step := range []struct {
+		name  string
+		u     platform.StateUpdate
+		warns int
+	}{
+		{"bad", platform.StateUpdate{States: []platform.State{bad}}, 1},
+		{"the same again", platform.StateUpdate{States: []platform.State{bad}}, 0},
+		{"another resource, the same light", platform.StateUpdate{States: []platform.State{bad, on("sensor.c", "1")}}, 0},
+		{"worse", platform.StateUpdate{States: []platform.State{worse}}, 1},
+		{"good", platform.StateUpdate{States: []platform.State{on("light.a", "on")}}, 0},
+		{"bad once more", platform.StateUpdate{States: []platform.State{bad}}, 1},
+		{"unknown resource", platform.StateUpdate{States: []platform.State{on("light.x", "on")}}, 0},
+		{"unknown resource again", platform.StateUpdate{States: []platform.State{on("light.x", "on")}}, 0},
+	} {
+		buf.Reset()
+		h.States(step.u)
+		if got := strings.Count(buf.String(), "level=WARN"); got != step.warns {
+			t.Errorf("%s: %d warnings, want %d: %s", step.name, got, step.warns, buf.String())
+		}
+		if step.warns == 0 && strings.Contains(step.name, "again") && !strings.Contains(buf.String(), "level=DEBUG") {
+			t.Errorf("%s: no debug entry: %s", step.name, buf.String())
+		}
+	}
+	s := hostHouse()
+	s.Resources = s.Resources[1:]
+	s.States = s.States[1:]
+	h.Directory(s)
+	c.mu.RLock()
+	_, kept := c.stateRejections["light.a"]
+	c.mu.RUnlock()
+	if kept {
+		t.Error("the rejections of a resource the snapshot no longer has are kept")
+	}
+}
+
+// The base of the next update keeps the states of a state update as checked: an invalid
+// reading is not in it, and a state left out as a whole is not either. Changed still
+// applies to it.
+func TestTheBaseKeepsCheckedStates(t *testing.T) {
+	c, h := hostCatalog(t)
+	h.Directory(hostHouse())
+	bad := on("light.a", "off")
+	bad.Readings["volume"] = text("x")
+	tooMany := on("lock.b", "unlocked")
+	for i := range platform.MaxReadings {
+		tooMany.Readings[fmt.Sprintf("r%d", i)] = text("x")
+	}
+	h.States(platform.StateUpdate{States: []platform.State{bad, tooMany, on("sensor.c", "3")}})
+	c.mu.RLock()
+	base := slices.Clone(c.sent.States)
+	c.mu.RUnlock()
+	byID := map[string]platform.State{}
+	for _, st := range base {
+		byID[st.ID] = st
+	}
+	if _, ok := byID["light.a"].Readings["volume"]; ok || stateText(Device{Available: true, Readings: byID["light.a"].Readings}) != "off" {
+		t.Errorf("light.a in the base: %+v", byID["light.a"])
+	}
+	if _, ok := byID["lock.b"]; ok {
+		t.Errorf("lock.b in the base: %+v", byID["lock.b"])
+	}
+	s := hostHouse()
+	if ack := h.Changed(platform.Update{From: s.Rev, To: s.Rev + 1, Started: time.Now(),
+		Changed: []platform.Resource{{ID: "light.x", Category: "light"}}}); ack.NeedFull {
+		t.Fatalf("ack %+v", ack)
+	}
+	devices := devicesOf(c)
+	if got := slices.Sorted(maps.Keys(devices)); !slices.Equal(got, []string{"light.a", "sensor.c"}) ||
+		stateText(devices["light.a"]) != "off" || stateText(devices["sensor.c"]) != "3" {
+		t.Errorf("devices %v", devices)
 	}
 }

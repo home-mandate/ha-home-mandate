@@ -86,11 +86,14 @@ type Catalog struct {
 	// update; base is false once an update or a snapshot was refused, so that only a
 	// snapshot makes the catalog current again (needFull).
 	sent     platform.Snapshot
-	sentIDs  map[string]bool // the IDs of sent's resources
 	base     bool
 	needFull bool
 	// rejected are the resources the last snapshot left out, logged when they change.
 	rejected []platform.Rejection
+	// stateRejections are the codes of the rejections of the last state update of each
+	// resource of dir that had any, sorted, so that a state rejected the same way again is
+	// not warned of again; pruned by every snapshot.
+	stateRejections map[string][]string
 	// connected and behind are the adapter's last status: while behind is beyond rev,
 	// a change is not in the snapshot yet, or events may be missing from it, and nothing
 	// is decided on it. A new catalog has no confirmed connection.
@@ -147,7 +150,7 @@ func New(log *slog.Logger) *Catalog {
 	if log == nil {
 		log = slog.New(slog.DiscardHandler)
 	}
-	return &Catalog{log: log, devices: map[string]Device{}, states: map[string]platform.State{}, now: time.Now}
+	return &Catalog{log: log, devices: map[string]Device{}, states: map[string]platform.State{}, stateRejections: map[string][]string{}, now: time.Now}
 }
 
 // Ready reports whether decisions can be made on the catalog: a snapshot was taken and

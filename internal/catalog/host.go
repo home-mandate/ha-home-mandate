@@ -92,7 +92,13 @@ func (c *Catalog) Changed(u platform.Update) platform.Ack {
 // CheckStates leaves out as a whole removes the state of its resource as well: an update
 // the catalog cannot take must never leave the old state standing. Of a state, invalid
 // readings are left out, invalid caps become none. An update refused as a whole asks for
-// a snapshot, as the contract says; until it comes the catalog is not ready.
+// a snapshot, as the contract says, and changes no state: the states stay as they were,
+// but until the snapshot comes the catalog is not ready (Ready), and nothing is decided
+// on them; every path that decides or acts checks Ready first.
+//
+// Rejections are logged as a warning when those of a resource change, so that an adapter
+// that sends the same bad state on every change does not flood the log; otherwise at
+// debug level.
 func (c *Catalog) States(u platform.StateUpdate) platform.Ack {
 	c.mu.Lock()
 	checked, rejected, err := platform.CheckStates(u, func(id string) (string, bool) {
@@ -115,13 +121,52 @@ func (c *Catalog) States(u platform.StateUpdate) platform.Ack {
 	for _, id := range checked.Gone {
 		c.dropStateLocked(id)
 	}
-	c.sent.States = sentStates(c.sent.States, u, c.sentIDs)
+	c.sent.States = sentStates(c.sent.States, u, checked.States)
+	news := c.newRejectionsLocked(u, rejected)
 	c.mu.Unlock()
-	if len(rejected) > 0 {
-		c.log.Warn("states or parts of them left out", "count", len(rejected),
-			"rejected", rejected[:min(len(rejected), maxLoggedRejections)])
+	switch {
+	case len(news) > 0:
+		c.log.Warn("states or parts of them left out", "count", len(news),
+			"rejected", news[:min(len(news), maxLoggedRejections)])
+	case len(rejected) > 0:
+		c.log.Debug("states or parts of them left out, as before", "count", len(rejected))
 	}
 	return platform.Ack{Rejected: rejected}
+}
+
+// newRejectionsLocked records the rejections of the resources u names and returns those
+// of the resources whose rejections changed and are not none. Only resources of the
+// directory are recorded; the rejections of others are no news. The caller holds the lock.
+func (c *Catalog) newRejectionsLocked(u platform.StateUpdate, rejected []platform.Rejection) []platform.Rejection {
+	codes := map[string][]string{}
+	for _, r := range rejected {
+		codes[r.ID] = append(codes[r.ID], r.Code)
+	}
+	for _, st := range u.States {
+		if _, ok := c.dir[st.ID]; ok && codes[st.ID] == nil {
+			delete(c.stateRejections, st.ID)
+		}
+	}
+	for _, id := range u.Gone {
+		delete(c.stateRejections, id)
+	}
+	var news []platform.Rejection
+	for _, r := range rejected {
+		if _, ok := c.dir[r.ID]; !ok {
+			continue
+		}
+		now := codes[r.ID]
+		slices.Sort(now)
+		if !slices.Equal(c.stateRejections[r.ID], now) {
+			news = append(news, r)
+		}
+	}
+	for id, now := range codes {
+		if _, ok := c.dir[id]; ok {
+			c.stateRejections[id] = slices.Compact(now)
+		}
+	}
+	return news
 }
 
 // dropStateLocked removes the state of id, and so its device. The caller holds the lock.
@@ -131,10 +176,11 @@ func (c *Catalog) dropStateLocked(id string) {
 }
 
 // sentStates returns states, the states of the last snapshot as sent and of the state
-// updates since, with those of u for the resources of that snapshot (ids): the base of the
-// next update (platform.Apply). A state of another ID would be dropped there anyway, and
-// is not kept, so that the base cannot grow.
-func sentStates(states []platform.State, u platform.StateUpdate, ids map[string]bool) []platform.State {
+// updates since, with every state u names replaced by its checked state (checked, which
+// CheckStates copied): the base of the next update (platform.Apply). A state left out as a
+// whole, or gone, has none there, as in the catalog; checked has only resources of the
+// directory, so the base cannot grow.
+func sentStates(states []platform.State, u platform.StateUpdate, checked []platform.State) []platform.State {
 	replaced := make(map[string]bool, len(u.States)+len(u.Gone))
 	for _, st := range u.States {
 		replaced[st.ID] = true
@@ -143,12 +189,7 @@ func sentStates(states []platform.State, u platform.StateUpdate, ids map[string]
 		replaced[id] = true
 	}
 	out := slices.DeleteFunc(slices.Clone(states), func(st platform.State) bool { return replaced[st.ID] })
-	for _, st := range u.States {
-		if ids[st.ID] {
-			out = append(out, st)
-		}
-	}
-	return out
+	return append(out, checked...)
 }
 
 // refuse keeps the last snapshot and makes the catalog not ready until a snapshot is
@@ -210,9 +251,10 @@ func (c *Catalog) take(s platform.Snapshot) platform.Ack {
 	}
 	c.has, c.needFull, c.rev, c.loaded = true, false, checked.Rev, checked.Started
 	c.sent, c.base = s, true
-	c.sentIDs = make(map[string]bool, len(s.Resources))
-	for _, r := range s.Resources {
-		c.sentIDs[r.ID] = true
+	for id := range c.stateRejections {
+		if _, ok := c.dir[id]; !ok {
+			delete(c.stateRejections, id)
+		}
 	}
 	changed := !slices.Equal(c.rejected, rejected)
 	c.rejected = rejected
