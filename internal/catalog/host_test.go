@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"log/slog"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -401,6 +402,9 @@ func TestRenamesAreFoundByIdentity(t *testing.T) {
 	}
 }
 
+// hostileScriptLimit bounds one hostile script, the oversized snapshot included.
+const hostileScriptLimit = 60 * time.Second
+
 // A hostile adapter never makes the catalog ready on what it must refuse, never makes it
 // panic, and never replaces the last valid snapshot with an invalid one.
 func TestHostileAdapters(t *testing.T) {
@@ -423,10 +427,13 @@ func TestHostileAdapters(t *testing.T) {
 						_, _ = c.Lookup("light.a")
 						_ = c.All()
 						_ = c.Areas()
+						runtime.Gosched() // leave the adapter its share on a small runner
 					}
 				})
 			}
-			waitFor(t, "the script", func() bool { return len(a.Acks()) == len(script) })
+			// "oversized" sends MaxResources+1 resources through JSON: on a busy runner under
+			// -race that takes longer than the usual limit.
+			waitWithin(t, hostileScriptLimit, "the script", func() bool { return len(a.Acks()) == len(script) })
 			cancel()
 			wg.Wait()
 			<-done
