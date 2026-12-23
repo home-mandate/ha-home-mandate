@@ -84,7 +84,7 @@ var porchShutter = catalog.Device{EntityID: "cover.porch", Category: "cover", Ar
 	Attributes: map[string]any{"device_class": "shutter", "supported_features": 15}}
 
 // becomesGarageDoor is what the directory makes of porchShutter after a state_changed
-// event with the device class garage (catalog.Category): the critical category gate.
+// event with the device class garage (hass.Category): the critical category gate.
 func becomesGarageDoor(h *harness) {
 	h.changeDevice("cover.porch", func(d *catalog.Device) {
 		d.Category = "gate"

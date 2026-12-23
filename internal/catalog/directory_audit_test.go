@@ -12,7 +12,7 @@ import (
 
 	"github.com/home-mandate/ha-home-mandate/internal/audit"
 	"github.com/home-mandate/ha-home-mandate/internal/catalog"
-	"github.com/home-mandate/ha-home-mandate/internal/hass"
+	"github.com/home-mandate/ha-home-mandate/platform"
 )
 
 // directoryEntries returns "actor-kind change entity<-former" of every directory.changed entry.
@@ -65,8 +65,8 @@ func TestDirectoryChangesAreAudited(t *testing.T) {
 	must(marks.Set(ctx, "lock.cellar", true, "user-1"))
 	must(marks.Set(ctx, "lock.cellar", true, "user-1")) // already marked: nothing recorded
 	must(marks.Set(ctx, "light.x", false, "user-1"))    // not marked: nothing recorded
-	renames.Observe([]hass.EntityEntry{{ID: "reg-1", EntityID: "lock.cellar"}})
-	for _, rn := range renames.Observe([]hass.EntityEntry{{ID: "reg-1", EntityID: "lock.cellar_door"}}) {
+	renames.Observe([]platform.Resource{{Identity: "reg-1", ID: "lock.cellar"}})
+	for _, rn := range renames.Observe([]platform.Resource{{Identity: "reg-1", ID: "lock.cellar_door"}}) {
 		renames.Hold(rn)
 	}
 	marks.Hold("lock.cellar", "lock.cellar_door")

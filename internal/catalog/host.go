@@ -1,0 +1,173 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+package catalog
+
+import (
+	"encoding/json"
+	"errors"
+	"slices"
+	"sync"
+
+	"github.com/home-mandate/ha-home-mandate/platform"
+	"github.com/home-mandate/spec/vocabulary"
+)
+
+// The catalog is the host of the directory adapter. Status may come at any time, also
+// while a snapshot or an update is taken.
+var _ platform.Host = (*Catalog)(nil)
+
+// vocabularyCategories are the categories of the vocabulary (SPEC-v0 section 5). An
+// unreadable vocabulary is empty: every resource is left out then.
+var vocabularyCategories = sync.OnceValue(func() map[string]bool {
+	var doc struct {
+		Categories map[string]json.RawMessage `json:"categories"`
+	}
+	if err := json.Unmarshal(vocabulary.V0(), &doc); err != nil {
+		return nil
+	}
+	out := make(map[string]bool, len(doc.Categories))
+	for c := range doc.Categories {
+		out[c] = true
+	}
+	return out
+})
+
+// knownCategory reports whether category is in the vocabulary.
+func knownCategory(category string) bool { return vocabularyCategories()[category] }
+
+// maxLoggedRejections bounds the rejected resources one log entry names.
+const maxLoggedRejections = 20
+
+// Status takes the adapter's status: its connection, and the revision of the newest
+// change it knows of. Until a snapshot or update covers that revision, nothing is decided.
+func (c *Catalog) Status(st platform.Status) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.connected, c.behind = st.Connected, st.Behind
+}
+
+// Directory takes a snapshot of the directory. Resources platform.Check leaves out are
+// not devices; a snapshot it refuses is not taken: the last one stays, the catalog is not
+// ready until a snapshot is taken, and the adapter is asked for one.
+func (c *Catalog) Directory(s platform.Snapshot) platform.Ack {
+	return c.take(s)
+}
+
+// Changed takes an update: applied to the last snapshot as the adapter sent it, it is
+// taken as that snapshot would be. An update that does not follow it, or any update
+// after a refusal, is not taken, and the adapter is asked for a snapshot.
+func (c *Catalog) Changed(u platform.Update) platform.Ack {
+	c.mu.Lock()
+	base, ok := c.sent, c.base
+	c.mu.Unlock()
+	if !ok {
+		return c.refuse(platform.ErrGap)
+	}
+	next, err := platform.Apply(base, u)
+	if err != nil {
+		return c.refuse(err)
+	}
+	return c.take(next)
+}
+
+// refuse keeps the last snapshot and makes the catalog not ready until a snapshot is
+// taken. err is logged by its kind, never with what the adapter sent.
+func (c *Catalog) refuse(err error) platform.Ack {
+	c.mu.Lock()
+	c.needFull, c.base = true, false
+	c.refreshing, c.pending, c.staged, c.hasStaged = false, nil, nil, false
+	c.mu.Unlock()
+	c.log.Error("directory refused, asking the adapter for a snapshot", "reason", refusal(err))
+	return platform.Ack{NeedFull: true}
+}
+
+// errPending: more state changes came during the fetch than can be kept.
+var errPending = errors.New("catalog: too many state changes during the fetch")
+
+// refusal names why a snapshot or update was refused.
+func refusal(err error) string {
+	for _, known := range []struct {
+		err  error
+		name string
+	}{
+		{platform.ErrDuplicateID, "duplicate id"}, {platform.ErrDuplicateIdentity, "duplicate identity"},
+		{platform.ErrAreas, "invalid areas"}, {platform.ErrNoTime, "no time"}, {platform.ErrTooLarge, "too large"},
+		{platform.ErrGap, "gap"}, {platform.ErrUpdate, "invalid update"}, {errPending, "too many state changes"},
+	} {
+		if errors.Is(err, known.err) {
+			return known.name
+		}
+	}
+	return "unknown"
+}
+
+// take checks s and puts it in force: the renames it brings first, then its resources and
+// areas with the states of the same fetch, if the adapter sent them. OnRefresh's function
+// runs afterwards, outside the lock.
+func (c *Catalog) take(s platform.Snapshot) platform.Ack {
+	checked, rejected, err := platform.Check(s, knownCategory)
+	if err != nil {
+		return c.refuse(err)
+	}
+	c.mu.Lock()
+	if !c.takeStatesLocked() {
+		c.mu.Unlock()
+		return c.refuse(errPending)
+	}
+	// Renames while the events were missed (an outage, a restart) are found by the
+	// identities, and take effect before the new IDs become visible.
+	if c.aliases != nil {
+		for _, rn := range c.aliases.Observe(checked.Resources) {
+			c.holdLocked(rn)
+		}
+	}
+	c.dir = make(map[string]platform.Resource, len(checked.Resources))
+	for _, r := range checked.Resources {
+		c.dir[r.ID] = r
+	}
+	c.setAreasLocked(checked.Areas)
+	c.devices = make(map[string]Device, len(c.dir))
+	for id := range c.dir {
+		c.deviceLocked(id)
+	}
+	c.has, c.needFull, c.rev, c.loaded = true, false, checked.Rev, checked.Started
+	c.sent, c.base = s, true
+	changed := !slices.Equal(c.rejected, rejected)
+	c.rejected = rejected
+	renames, fn := c.renames, c.onRefresh
+	c.renames = nil
+	c.mu.Unlock()
+	if changed && len(rejected) > 0 {
+		c.log.Warn("resources left out of the directory", "count", len(rejected),
+			"rejected", rejected[:min(len(rejected), maxLoggedRejections)])
+	}
+	if fn != nil {
+		fn(renames)
+	}
+	return platform.Ack{Rejected: rejected}
+}
+
+// setAreasLocked takes the areas of a checked snapshot, sorted by ID; the caller holds
+// the lock.
+func (c *Catalog) setAreasLocked(areas []platform.Area) {
+	byID := make(map[string]platform.Area, len(areas))
+	c.floors = make(map[string]bool, len(areas))
+	for _, a := range areas {
+		byID[a.ID] = a
+		if a.Floor {
+			c.floors[a.ID] = true
+		}
+	}
+	c.areas = make([]Area, 0, len(areas))
+	for _, a := range areas {
+		out := Area{ID: a.ID, Name: a.Name, Floor: a.Floor}
+		// The floor is the nearest floor above; Check made sure the parents end.
+		for p := a.Parent; p != "" && !a.Floor; p = byID[p].Parent {
+			if byID[p].Floor {
+				out.FloorID = p
+				break
+			}
+		}
+		c.areas = append(c.areas, out)
+	}
+}

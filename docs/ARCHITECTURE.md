@@ -44,9 +44,9 @@ without restructuring.
 |---|---|
 | `cmd/home-mandate` | Entry point, configuration, starting the services |
 | `internal/config` | Reads `/data/options.json` (app mode) or environment variables (container mode) |
-| `internal/hass` | Client for the HA WebSocket API: states, entity/device/area registry, service calls, notifications, event subscriptions. The Home Assistant adapter: the rest of the gateway is cut loose from it step by step (#238, [Boundaries](#boundaries)) |
-| `platform` | The contract between the gateway's core and its platform adapters: neutral types and interfaces, standard library only. So far the directory: an adapter reports every resource and area as a snapshot, then what changed as an update with revision numbers; `Check` and `Apply` are the rules both sides use. `platform/fake` is an adapter for tests, also a hostile one, that passes every message through JSON. The core does not use it yet |
-| `internal/catalog` | The resource directory: maps HA entities to the mandate vocabulary (category, set of areas with the floor, permitted actions), keeps the household's critical marks, reports renamed entities and devices that changed their areas |
+| `internal/hass` | Client for the HA WebSocket API: states, entity/device/area registry, service calls, notifications, event subscriptions. The Home Assistant adapter: the rest of the gateway is cut loose from it step by step (#238, [Boundaries](#boundaries)). Its directory adapter (`hass.Directory`) maps entities, areas and floors to `platform` snapshots (category from domain and `device_class`, registry ID as identity, `floor:` areas), counts the changes it learns of from events and the connection, and runs the refresh loop; the states go to the catalog directly until they move to `platform` as well |
+| `platform` | The contract between the gateway's core and its platform adapters: neutral types and interfaces, standard library only. So far the directory: an adapter reports every resource and area as a snapshot, then what changed as an update with revision numbers; `Check` and `Apply` are the rules both sides use. `platform/fake` is an adapter for tests, also a hostile one, that passes every message through JSON. The catalog is the core's host of the directory |
+| `internal/catalog` | The resource directory as the PEP sees it: takes the directory from an adapter as a `platform.Host` (checked with `platform.Check`, refused snapshots keep the last one and the catalog not ready), joins it with the states of Home Assistant, keeps the household's critical marks, reports renamed entities (by their identity) and devices that changed their areas |
 | `internal/mandate` | Storing, versioning and validating mandates; issues every version with issuer and version (SPEC-v0 section 3.5); returns the candidates for the selection. The **evaluation** comes from the reference library `home-mandate/spec/evaluator` (Go module, pinned version) |
 | `internal/pdp` | Selects the mandate (SPEC-v0 section 4.3) and evaluates; AuthZEN endpoint `POST /access/v1/evaluation`, bound to loopback only |
 | `internal/mcp` | MCP server (Streamable HTTP), own tools, calls the PDP before every action |
@@ -162,16 +162,33 @@ tells no more than the grant. Its parameters are checked as for any other device
 ### Resource directory
 
 The evaluation is only as good as the directory it gets category, area and the critical
-mark from (SPEC-v0 sections 3.4 and 4). The catalog builds it from Home Assistant's
-states and registries and keeps it current through `state_changed` and the
-`*_registry_updated` events; until the first load, and after a lost connection until the
-next one, it is empty and every request is denied. A registry event says that the
-directory has changed but not how: from the event until the refresh that follows it has
-succeeded (0.5 s later, retried at growing intervals up to every 5 s while it fails),
-nothing is decided and every request is refused as `unavailable`; a rename in the event
-takes effect at once all the same. The registries are also read anew every 10 minutes,
-and a directory older than 30 minutes is not decided on: events cannot tell that none
-was missed.
+mark from (SPEC-v0 sections 3.4 and 4). The Home Assistant adapter (`hass.Directory`)
+reads Home Assistant's states and registries and sends them to the catalog as a whole
+`platform` snapshot; the catalog checks it (`platform.Check`): a resource that breaks the
+rules is left out and logged, a snapshot that names an ID or identity twice, has invalid
+areas or no time is refused as a whole, the last one stays and nothing is decided until a
+valid snapshot arrives. The states themselves still come from Home Assistant directly: a
+device is a resource that has a state, and `state_changed` events keep the states current,
+also while a fetch reads (they are put on top of what it read). Until the first load, and
+after a lost connection until a fetch after the next one, the catalog is not ready and
+every request is denied.
+
+Home Assistant has no revisions, so the adapter counts the changes it learns of and
+reports them as its status: every `*_registry_updated` event, a lost and a new connection,
+a malformed `state_changed` event, and a `state_changed` event that changes the category
+(`device_class`) of an entity the directory has. Only these may change a decision. A
+`state_changed` event for an entity the directory does not have yet, or one that removes
+an entity, does not count: the new entity is no device before the next snapshot, and a
+removed one has no state and is denied anyway; both only request a fetch. A removed entity
+stays in the adapter's view until that fetch, so if it comes back with another category
+first, that counts. A snapshot carries the count from when its fetch started; while the
+count is ahead of it, nothing is decided and every request is refused as `unavailable`.
+Each change requests a fetch (0.5 s later, retried at
+growing intervals up to every 5 s while it fails, up to every minute while the catalog
+refuses it; a request in between waits for the current interval). The adapter fetches once
+when it starts. The registries
+are also read anew every 10 minutes, and a directory older than 30 minutes is not decided
+on: events cannot tell that none was missed.
 
 - **Category** comes from the domain and, for covers, the `device_class`: a cover that
   may close an entrance is `gate`, whose `open` is critical (`garage`, `gate`, `door`, and
@@ -185,11 +202,13 @@ was missed.
   category. Home-Mandate proposes candidates (names with door, gate, garage; covers of the
   class window) but marks nothing by itself. Every change is an
   audit entry (`directory.changed`), written in the same transaction as the change.
-- **Renames.** Rules and marks name entities by their ID. Home-Mandate finds a rename by
-  the event (`entity_registry_updated` with `old_entity_id`) and, also after an outage or
-  a restart, by comparing the registry IDs of Home Assistant with the entity IDs it last
-  saw for them (`entity_registry_ids`). A rename takes effect in memory before the new ID
-  can be decided on and is stored after the refresh (`entity_renames`). Until a human
+- **Renames.** Rules and marks name entities by their ID. Home-Mandate finds a rename,
+  also after an outage or a restart, by comparing the identity of every resource in a
+  snapshot (for Home Assistant the registry ID; an entity without one is identified by its
+  entity ID and cannot be renamed) with the entity ID it last saw for it
+  (`entity_registry_ids`). After the registry event of a rename nothing is decided until
+  the snapshot arrives; the rename takes effect in memory before the new ID can be decided
+  on and is stored after the snapshot (`entity_renames`). Until a human
   resolves it, a rule on the former ID keeps applying to the renamed entity: for a
   mandate that names the former ID, a request is evaluated with both IDs and the stricter
   decision wins (deny over ask over allow), so a `deny` or `ask` rule keeps protecting the
@@ -212,8 +231,14 @@ was missed.
   the UI shows a notice and the approvers get a notification, at most once an hour.
 - **Areas.** A device has a set of areas (SPEC-v0 section 3.4, Home Assistant profile): the
   area of the entity, otherwise of its device, and `floor:` with the floor ID if that area
-  is on a floor, always prefixed, as area and floor IDs come from separate registries. A
-  floor ID too long for an area keeps its beginning and ends in a hash of the whole ID. A
+  is on a floor, always prefixed, as area and floor IDs come from separate registries. An
+  area or floor ID that is no area identifier (SPEC-v0 section 3.4: too long, or with
+  characters other than printable ASCII) is never left out: it keeps its printable ASCII
+  beginning, cut so that it fits, and ends in `~` and 16 hex digits of the SHA-256 of the
+  whole ID, the same in every fetch; the log counts them per fetch, without the IDs. An area
+  and a floor (or two such IDs) that end up the same are not told apart: the snapshot is
+  refused. An area an entity names that the area registry does not list still counts,
+  named by its ID. A
   rule names one area or one floor and covers the devices that are in it now. A removed area
   is reported like a renamed device; a device moved out of an area leaves the area's rules,
   which the editor points out at every `deny` or `ask` rule that names only an area. Every

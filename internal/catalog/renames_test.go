@@ -10,7 +10,7 @@ import (
 	"testing"
 
 	"github.com/home-mandate/ha-home-mandate/internal/catalog"
-	"github.com/home-mandate/ha-home-mandate/internal/hass"
+	"github.com/home-mandate/ha-home-mandate/platform"
 )
 
 func newRenames(t *testing.T) (*catalog.Renames, func() *catalog.Renames) {
@@ -89,15 +89,15 @@ func TestResolveStoresWhatWasOnlyHeld(t *testing.T) {
 	}
 }
 
-// The same entity (same registry ID) getting its former ID back undoes the rename.
+// The same entity (same identity) getting its former ID back undoes the rename.
 func TestRenameBackUndoesTheRename(t *testing.T) {
 	r, reload := newRenames(t)
 	ctx := context.Background()
-	r.Hold(catalog.Rename{Old: "lock.a", New: "lock.b", Registry: "reg-1"})
+	r.Hold(catalog.Rename{Old: "lock.a", New: "lock.b", Identity: "reg-1"})
 	if err := r.Store(ctx); err != nil {
 		t.Fatal(err)
 	}
-	r.Hold(catalog.Rename{Old: "lock.b", New: "lock.a", Registry: "reg-1"})
+	r.Hold(catalog.Rename{Old: "lock.b", New: "lock.a", Identity: "reg-1"})
 	if got := r.Formers("lock.a"); len(got) != 0 {
 		t.Errorf("Formers after renaming back = %v", got)
 	}
@@ -113,8 +113,8 @@ func TestRenameBackUndoesTheRename(t *testing.T) {
 // ID, never cancelled against each other.
 func TestSwappedIDsAreTwoRenames(t *testing.T) {
 	r, _ := newRenames(t)
-	r.Observe([]hass.EntityEntry{{ID: "reg-1", EntityID: "lock.front"}, {ID: "reg-2", EntityID: "lock.back"}})
-	found := r.Observe([]hass.EntityEntry{{ID: "reg-1", EntityID: "lock.back"}, {ID: "reg-2", EntityID: "lock.front"}})
+	r.Observe([]platform.Resource{{Identity: "reg-1", ID: "lock.front"}, {Identity: "reg-2", ID: "lock.back"}})
+	found := r.Observe([]platform.Resource{{Identity: "reg-1", ID: "lock.back"}, {Identity: "reg-2", ID: "lock.front"}})
 	for _, f := range found {
 		r.Hold(f)
 	}
@@ -183,7 +183,7 @@ func TestCyclesStayVisible(t *testing.T) {
 
 func TestRegistryIDsFindRenamesAfterAnOutage(t *testing.T) {
 	r, reload := newRenames(t)
-	entries := []hass.EntityEntry{{ID: "reg-1", EntityID: "lock.cellar"}, {ID: "reg-2", EntityID: "light.kitchen"}, {EntityID: "sensor.no_unique_id"}}
+	entries := []platform.Resource{{Identity: "reg-1", ID: "lock.cellar"}, {Identity: "reg-2", ID: "light.kitchen"}, {ID: "sensor.no_unique_id"}}
 	if found := r.Observe(entries); len(found) != 0 {
 		t.Fatalf("first observation found %v", found)
 	}
@@ -195,16 +195,16 @@ func TestRegistryIDsFindRenamesAfterAnOutage(t *testing.T) {
 	if found := later.Observe(entries[:1]); len(found) != 0 {
 		t.Fatalf("a missing entry = %v", found)
 	}
-	entries[0].EntityID, entries[1].EntityID = "lock.cellar_door", "light.kitchen_ceiling"
+	entries[0].ID, entries[1].ID = "lock.cellar_door", "light.kitchen_ceiling"
 	found := later.Observe(entries)
-	want := []catalog.Rename{{Old: "lock.cellar", New: "lock.cellar_door", Registry: "reg-1"}, {Old: "light.kitchen", New: "light.kitchen_ceiling", Registry: "reg-2"}}
+	want := []catalog.Rename{{Old: "lock.cellar", New: "lock.cellar_door", Identity: "reg-1"}, {Old: "light.kitchen", New: "light.kitchen_ceiling", Identity: "reg-2"}}
 	if !slices.Equal(found, want) {
 		t.Errorf("Observe = %v", found)
 	}
 	if again := later.Observe(entries); len(again) != 0 {
 		t.Errorf("the same registry again = %v", again)
 	}
-	if found := later.Observe([]hass.EntityEntry{{ID: "reg-1", EntityID: "lock. bad"}}); len(found) != 0 {
+	if found := later.Observe([]platform.Resource{{Identity: "reg-1", ID: "lock. bad"}}); len(found) != 0 {
 		t.Errorf("invalid ID = %v", found)
 	}
 	if later.Hold(rn("lock.a", "lock.a")) || later.Hold(rn("lock.a", "lock. b")) {
@@ -220,7 +220,7 @@ func TestRenamesThatCannotBeStoredStayHeld(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	r.Observe([]hass.EntityEntry{{ID: "reg-1", EntityID: "lock.a"}})
+	r.Observe([]platform.Resource{{Identity: "reg-1", ID: "lock.a"}})
 	r.Hold(rn("lock.a", "lock.b"))
 	_ = s.Close()
 	if err := r.Store(ctx); err == nil {
@@ -281,5 +281,37 @@ func TestRenamesHeldWhileStoringFailsAreBounded(t *testing.T) {
 	_ = s.Close()
 	if err := r.Store(ctx); err == nil || r.FailingSince().IsZero() {
 		t.Errorf("a failed store is not reported: %v", err)
+	}
+}
+
+// A rename held without its identity (stored before a restart) learns it when it is found
+// again; one that has an identity keeps it. Only the same identity undoes a rename.
+func TestARenameLearnsItsIdentityOnce(t *testing.T) {
+	r, _ := newRenames(t)
+	r.Hold(rn("lock.a", "lock.b"))
+	r.Hold(catalog.Rename{Old: "lock.a", New: "lock.b", Identity: "id-1"})
+	r.Hold(catalog.Rename{Old: "lock.a", New: "lock.b", Identity: "id-2"})
+	r.Hold(catalog.Rename{Old: "lock.b", New: "lock.a", Identity: "id-2"})
+	if got := r.Formers("lock.a"); !slices.Equal(got, []string{"lock.b"}) {
+		t.Errorf("another identity undid the rename: formers of lock.a %v", got)
+	}
+	r2, _ := newRenames(t)
+	r2.Hold(rn("lock.a", "lock.b"))
+	r2.Hold(catalog.Rename{Old: "lock.a", New: "lock.b", Identity: "id-1"})
+	r2.Hold(catalog.Rename{Old: "lock.b", New: "lock.a", Identity: "id-1"})
+	if got, back := r2.Formers("lock.a"), r2.Formers("lock.b"); len(got) != 0 || len(back) != 0 {
+		t.Errorf("the rename back was not an undo: formers %v, %v", got, back)
+	}
+}
+
+// Edges are sorted by old ID, then by new ID.
+func TestEdgesAreSorted(t *testing.T) {
+	r, _ := newRenames(t)
+	for _, x := range []catalog.Rename{rn("lock.b", "lock.d"), rn("lock.a", "lock.c"), rn("lock.b", "lock.c"), rn("lock.a", "lock.b")} {
+		r.Hold(x)
+	}
+	want := []catalog.Rename{rn("lock.a", "lock.b"), rn("lock.a", "lock.c"), rn("lock.b", "lock.c"), rn("lock.b", "lock.d")}
+	if got := r.Edges(); !slices.Equal(got, want) {
+		t.Errorf("Edges = %v", got)
 	}
 }

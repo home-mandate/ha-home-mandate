@@ -11,7 +11,7 @@ import (
 )
 
 // FuzzSnapshot: whatever an adapter sends as a snapshot, Check never panics, and what it
-// keeps is valid, sorted, every ID and identity once, and unchanged by a second Check;
+// keeps is valid, sorted, every ID and non-empty identity once, and unchanged by a second Check;
 // every resource is either kept or rejected.
 func FuzzSnapshot(f *testing.F) {
 	for _, s := range []Snapshot{
@@ -41,10 +41,12 @@ func FuzzSnapshot(f *testing.F) {
 		}
 		identities := map[string]bool{}
 		for i, r := range out.Resources {
-			if i > 0 && out.Resources[i-1].ID == r.ID || identities[r.Identity] {
+			if i > 0 && out.Resources[i-1].ID == r.ID || r.Identity != "" && identities[r.Identity] {
 				t.Fatalf("%q twice", r.ID)
 			}
-			identities[r.Identity] = true
+			if r.Identity != "" {
+				identities[r.Identity] = true
+			}
 			if code := checkResource(r, areaSet(out.Areas), known); code != "" {
 				t.Fatalf("kept %+v, invalid: %s", r, code)
 			}

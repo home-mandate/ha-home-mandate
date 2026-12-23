@@ -240,7 +240,9 @@ type gateway struct {
 	logger  *slog.Logger
 	client  *hass.Client
 	catalog *catalog.Catalog
-	api     *api.Server
+	// directory is the Home Assistant adapter that fills the catalog's directory.
+	directory *hass.Directory
+	api       *api.Server
 	// approvals asks humans; on shutdown its removals of notifications are waited for.
 	approvals *approval.Service
 	// mcp is the gateway for agents; on shutdown it settles what is under way first.
@@ -290,7 +292,10 @@ func newGateway(ctx context.Context, s *state, logger *slog.Logger) (*gateway, e
 		return nil, err
 	}
 	g.client = client
-	g.catalog = catalog.New(client, logger)
+	g.catalog = catalog.New(logger)
+	// The adapter reads the directory and the states; the states stay on the Home
+	// Assistant path into the catalog for now (#238).
+	g.directory = hass.NewDirectory(hass.DirectoryConfig{Source: client, States: g.catalog, Debounce: catalogDebounce, Logger: logger})
 	// The entities the household marked as critical are part of the resource directory.
 	marks, err := catalog.LoadMarks(ctx, s.store.DB())
 	if err != nil {
@@ -306,6 +311,7 @@ func newGateway(ctx context.Context, s *state, logger *slog.Logger) (*gateway, e
 		return nil, err
 	}
 	renames.SetRecorder(s.log)
+	renames.SetLogger(logger)
 	renames.SetRelevance(s.mandates.Named)
 	g.catalog.SetAliases(renames)
 	g.renames = renames
@@ -314,7 +320,7 @@ func newGateway(ctx context.Context, s *state, logger *slog.Logger) (*gateway, e
 		return nil, err
 	}
 	for _, event := range append([]string{hass.EventStateChanged}, registryEvents...) {
-		if _, err := client.SubscribeEvents(ctx, event, hass.Required, g.catalog.HandleEvent); err != nil {
+		if _, err := client.SubscribeEvents(ctx, event, hass.Required, g.directoryEvent); err != nil {
 			return nil, fmt.Errorf("subscribe %s: %w", event, err)
 		}
 	}
@@ -689,9 +695,17 @@ func writeTimeout(wait time.Duration) time.Duration {
 	return max(minWriteTimeout, wait+mcp.AnswerGrace+approvalSlack)
 }
 
+// directoryEvent passes a state or registry event to the directory adapter first, so that
+// a change of the directory makes the catalog not ready before the catalog applies the
+// new state, then to the catalog.
+func (g *gateway) directoryEvent(e hass.Event) {
+	g.directory.HandleEvent(e)
+	g.catalog.HandleEvent(e)
+}
+
 // onDisconnect stops decisions until the catalog and the time zone are reloaded.
 func (g *gateway) onDisconnect() {
-	g.catalog.Disconnected()
+	g.directory.Disconnected()
 	g.timeZone.Store("")
 	g.mu.Lock()
 	g.haSince = time.Now()
@@ -709,7 +723,7 @@ func (g *gateway) onConnect(ctx context.Context) {
 	g.mu.Lock()
 	g.haSince = time.Now()
 	g.mu.Unlock()
-	g.catalog.Reconnected()
+	g.directory.Reconnected()
 	defer func() {
 		if g.api != nil {
 			g.background.Go(g.api.SystemChanged)
@@ -834,7 +848,7 @@ func (g *gateway) run(ctx context.Context) int {
 	defer cancel()
 	var wg sync.WaitGroup
 	var serveFailed atomic.Bool
-	wg.Go(func() { g.catalog.Run(ctx, catalogDebounce) })
+	wg.Go(func() { _ = g.directory.Run(ctx, g.catalog) })
 	wg.Go(func() { g.retention(ctx) })
 	wg.Go(func() { g.expireProposals(ctx) })
 	// Checkpoints anchor the audit log; once a day their position goes to the approvers.

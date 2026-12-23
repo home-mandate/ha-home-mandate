@@ -10,7 +10,7 @@
 // draws the consequences (renames, moves, new resources). Check and Apply are the rules of
 // both sides: an invalid resource is left out, a snapshot that names an ID or an identity
 // twice is refused as a whole, an update that does not follow the last revision makes the
-// core ask for a snapshot.
+// core ask for a snapshot. A resource without an identity is identified by its ID.
 //
 // The rules the package keeps:
 //   - Neutral types only: resources, their state, commands and answers in the vocabulary of
