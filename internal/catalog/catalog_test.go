@@ -349,10 +349,11 @@ func TestStateChangedUpdatesStateOnly(t *testing.T) {
 	if d.State != "on" || d.Attributes["brightness"] != 200.0 || !slices.Equal(d.Areas, []string{"kitchen"}) || d.Category != "light" || !c.Ready() {
 		t.Errorf("after state_changed: %+v, ready %v", d, c.Ready())
 	}
-	// A removed entity (new_state null) disappears at once; the directory waits for the
-	// next snapshot.
+	// A removed entity (new_state null) disappears at once. Without a state it is
+	// denied anyway, so the catalog stays ready; the directory waits for the next
+	// snapshot.
 	r.handle(event(t, "state_changed", map[string]any{"entity_id": "light.kitchen", "new_state": nil}))
-	if _, ok := c.Lookup("light.kitchen"); ok || c.Ready() {
+	if _, ok := c.Lookup("light.kitchen"); ok || !c.Ready() {
 		t.Errorf("removed entity still found, or ready %v", c.Ready())
 	}
 	// A new entity is a device with the next snapshot, not before.

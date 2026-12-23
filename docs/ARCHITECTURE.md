@@ -175,10 +175,15 @@ every request is denied.
 
 Home Assistant has no revisions, so the adapter counts the changes it learns of and
 reports them as its status: every `*_registry_updated` event, a lost and a new connection,
-a malformed `state_changed` event, and a `state_changed` event that adds or removes an
-entity or changes its category (`device_class`). A snapshot carries the count from when
-its fetch started; while the count is ahead of it, nothing is decided and every request is
-refused as `unavailable`. Each such change requests a fetch (0.5 s later, retried at
+a malformed `state_changed` event, and a `state_changed` event that changes the category
+(`device_class`) of an entity the directory has. Only these may change a decision. A
+`state_changed` event for an entity the directory does not have yet, or one that removes
+an entity, does not count: the new entity is no device before the next snapshot, and a
+removed one has no state and is denied anyway; both only request a fetch. A removed entity
+stays in the adapter's view until that fetch, so if it comes back with another category
+first, that counts. A snapshot carries the count from when its fetch started; while the
+count is ahead of it, nothing is decided and every request is refused as `unavailable`.
+Each change requests a fetch (0.5 s later, retried at
 growing intervals up to every 5 s while it fails or the catalog refuses it). The registries
 are also read anew every 10 minutes, and a directory older than 30 minutes is not decided
 on: events cannot tell that none was missed.

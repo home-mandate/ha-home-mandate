@@ -31,8 +31,33 @@ func freshSyncDiff(tb testing.TB, r *rig, src hass.DirectorySource) (string, err
 	return catalogDiff(r.c, fresh.c), nil
 }
 
+// unseenDiff is freshSyncDiff, except that a device may be missing whose entity is not
+// in the catalog's directory yet: the adapter has asked for the fetch that brings it,
+// and until then it is denied. Everything the catalog offers must match.
+func unseenDiff(tb testing.TB, r *rig, src hass.DirectorySource) (string, error) {
+	r.c.mu.RLock()
+	marks, aliases := r.c.marks, r.c.aliases
+	seen := make(map[string]bool, len(r.c.dir))
+	for id := range r.c.dir {
+		seen[id] = true
+	}
+	r.c.mu.RUnlock()
+	fresh := connected(tb, src)
+	fresh.c.marks, fresh.c.aliases = marks, aliases
+	if err := fresh.refresh(); err != nil {
+		return "", err
+	}
+	return devicesDiff(r.c, fresh.c, func(id string) bool { return !seen[id] }), nil
+}
+
 // catalogDiff lists the devices and areas in which got differs from want.
 func catalogDiff(got, want *Catalog) string {
+	return devicesDiff(got, want, func(string) bool { return false })
+}
+
+// devicesDiff is catalogDiff, but a device of want for which mayMiss holds may be
+// missing in got.
+func devicesDiff(got, want *Catalog, mayMiss func(id string) bool) string {
 	gotDevices, wantDevices := devicesByID(got.All()), devicesByID(want.All())
 	ids := slices.Sorted(maps.Keys(gotDevices))
 	for id := range wantDevices {
@@ -46,6 +71,7 @@ func catalogDiff(got, want *Catalog) string {
 		g, gok := gotDevices[id]
 		w, wok := wantDevices[id]
 		switch {
+		case !gok && mayMiss(id):
 		case !gok:
 			diffs = append(diffs, fmt.Sprintf("%s missing, want %+v", id, w))
 		case !wok:
@@ -441,13 +467,14 @@ func TestAMalformedStateEventInvalidatesTheCatalog(t *testing.T) {
 }
 
 // new_state null removes the entity at once; the directory follows with the next
-// snapshot, and until then nothing is decided.
+// snapshot. The removal changes no decision (an entity without a state is denied), so
+// the catalog stays ready.
 func TestAStateEventWithNullNewStateRemovesTheEntity(t *testing.T) {
 	src := house()
 	r := loaded(t, src)
 	r.handle(stateRemoved(t, "light.kitchen"))
-	if d, ok := r.c.Lookup("light.kitchen"); ok || r.c.Ready() {
-		t.Errorf("light.kitchen = %+v, %v, ready %v; want removed, not ready", d, ok, r.c.Ready())
+	if d, ok := r.c.Lookup("light.kitchen"); ok || !r.c.Ready() {
+		t.Errorf("light.kitchen = %+v, %v, ready %v; want removed, ready", d, ok, r.c.Ready())
 	}
 	src.states = withoutState(src.states, "light.kitchen")
 	if err := r.refresh(); err != nil || !r.c.Ready() {
@@ -455,6 +482,26 @@ func TestAStateEventWithNullNewStateRemovesTheEntity(t *testing.T) {
 	}
 	if diff, err := freshSyncDiff(t, r, src); err != nil || diff != "" {
 		t.Errorf("catalog differs from a fresh sync: diff %q, err %v", diff, err)
+	}
+}
+
+// A removed entity that comes back with another category before the next snapshot
+// would be decided under its old category: that makes the catalog not ready.
+func TestARemovedEntityBackWithAnotherCategory(t *testing.T) {
+	src := house()
+	r := loaded(t, src)
+	r.handle(stateRemoved(t, "cover.garage_door"))
+	r.handle(stateChanged(t, state("cover.garage_door", "closed", map[string]any{"device_class": "blind"})))
+	if r.c.Ready() {
+		t.Error("ready while the directory has the old category")
+	}
+	src.states = withState(withoutState(src.states, "cover.garage_door"),
+		state("cover.garage_door", "closed", map[string]any{"device_class": "blind"}))
+	if err := r.refresh(); err != nil || !r.c.Ready() {
+		t.Fatalf("refresh: %v, ready %v", err, r.c.Ready())
+	}
+	if d, _ := r.c.Lookup("cover.garage_door"); d.Category == "gate" {
+		t.Errorf("still the old category: %+v", d)
 	}
 }
 

@@ -144,24 +144,27 @@ func (h *fuzzHouse) refresh() {
 	h.check()
 }
 
-// settle refreshes if the catalog is not ready, as Run does after a change of the
-// directory, and checks it.
+// settle checks the catalog, then performs the fetch the adapter asked for, as Run
+// does, and checks that the catalog then offers exactly what a fresh sync offers.
 func (h *fuzzHouse) settle() {
 	h.t.Helper()
-	if !h.c.Ready() {
-		h.refresh()
-	}
 	h.check()
+	h.refresh()
+	diff, err := freshSyncDiff(h.t, h.r, h.src)
+	if err != nil || diff != "" {
+		h.t.Fatalf("after the fetch: diff %q, err %v", diff, err)
+	}
 }
 
 // check: whenever the catalog is ready, it offers what a fresh full sync of the model
-// offers, and Lookup finds exactly the listed devices.
+// offers, except devices whose entity the directory has not seen yet (the adapter asked
+// for their fetch), and Lookup finds exactly the listed devices.
 func (h *fuzzHouse) check() {
 	h.t.Helper()
 	if !h.c.Ready() {
 		return
 	}
-	diff, err := freshSyncDiff(h.t, h.r, h.src)
+	diff, err := unseenDiff(h.t, h.r, h.src)
 	if err != nil {
 		h.t.Fatal(err)
 	}

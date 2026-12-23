@@ -160,9 +160,9 @@ func (d *Directory) Reconnected() {
 	d.RequestRefresh()
 }
 
-// HandleEvent counts registry events and the state events that change the directory,
-// and requests a fetch after each. It runs on Home Assistant's read loop and never
-// blocks on a fetch.
+// HandleEvent counts registry events and the state events that may change a decision on
+// the directory, and requests a fetch after each, also after a state event that adds or
+// removes an entity. It runs on Home Assistant's read loop and never blocks on a fetch.
 func (d *Directory) HandleEvent(e Event) {
 	switch {
 	case strings.HasSuffix(e.EventType, "_registry_updated"):
@@ -175,7 +175,13 @@ func (d *Directory) HandleEvent(e Event) {
 			d.learn(func() bool { return true })
 			break
 		}
-		if !d.learn(func() bool { return d.stateChangesLocked(id, state) }) {
+		fetch := false
+		d.learn(func() bool {
+			count, again := d.stateChangesLocked(id, state)
+			fetch = count || again
+			return count
+		})
+		if !fetch {
 			return
 		}
 	default:
@@ -184,53 +190,58 @@ func (d *Directory) HandleEvent(e Event) {
 	d.RequestRefresh()
 }
 
-// stateChangesLocked reports whether a state event changes the directory: it adds or
-// removes a resource, or changes its category. The caller holds mu.
-func (d *Directory) stateChangesLocked(id string, state *State) bool {
+// stateChangesLocked tells what a state event means for the directory. count: an entity
+// of the adapter's view changes its category, so the catalog would decide on the old one
+// until the next snapshot. fetch: the event adds an entity the view does not have, or
+// removes one it has; the catalog decides on neither until a snapshot (an entity it has no
+// resource for is no device, a removed state removes the device), so the directory only
+// needs another fetch. A removed entity stays in the view: if it comes back with another
+// category before the next fetch, that counts. The caller holds mu.
+func (d *Directory) stateChangesLocked(id string, state *State) (count, fetch bool) {
 	if d.disabled[id] {
-		return false
+		return false, false
 	}
 	before, had := d.known[id]
 	if state == nil {
-		delete(d.known, id)
 		if d.during != nil {
 			d.during[id] = ""
 		}
-		return had
+		return false, had
 	}
 	category := categoryOf(*state)
 	if d.during != nil {
 		d.during[id] = category
 	}
-	if d.known == nil {
-		d.known = map[string]string{}
+	if !had {
+		return false, true
 	}
 	d.known[id] = category
-	return !had || before != category
+	return before != category, false
 }
 
-// takeLocked makes what a fetch read the adapter's view, with the state events during the
-// fetch on top: the read may be older than they are. It reports whether one of them
-// differs from the read, so that the snapshot does not count as current: an event that
-// was counted could otherwise be undone by one that the older read hides. The caller
-// holds mu.
-func (d *Directory) takeLocked(known map[string]string, disabled map[string]bool) bool {
-	stale := false
+// takeLocked makes what a fetch read the adapter's view, with the categories that state
+// events during the fetch gave entities of the read on top: the read may be older than
+// they are. It reports stale if one of them differs from the read, so that the snapshot
+// does not count as current (an event that was counted could otherwise be undone by one
+// that the older read hides), and fetch if an event meanwhile added an entity the read
+// does not have or removed one it has. The view is updated before the host answers; a snapshot the host
+// refuses is fetched again. The caller holds mu.
+func (d *Directory) takeLocked(known map[string]string, disabled map[string]bool) (stale, fetch bool) {
 	for id, category := range d.during {
 		if disabled[id] {
 			continue
 		}
 		read, has := known[id]
-		if category == "" {
-			delete(known, id)
-			stale = stale || has
-			continue
+		switch {
+		case category == "" || !has:
+			fetch = fetch || has || category != ""
+		case read != category:
+			known[id] = category
+			stale = true
 		}
-		known[id] = category
-		stale = stale || !has || read != category
 	}
 	d.known, d.disabled, d.during = known, disabled, nil
-	return stale
+	return stale, fetch
 }
 
 // RequestRefresh schedules a fetch by Run; it never blocks.
@@ -285,7 +296,13 @@ func (d *Directory) Refresh(ctx context.Context) error {
 		return fmt.Errorf("hass: floor registry: %w", err)
 	}
 	areas, resources, known, disabled := directoryOf(states, entities, devices, areaList, floorList)
-	if d.learn(func() bool { return d.takeLocked(known, disabled) }) {
+	again := false
+	d.learn(func() bool {
+		stale, fetch := d.takeLocked(known, disabled)
+		again = stale || fetch
+		return stale
+	})
+	if again {
 		d.RequestRefresh()
 	}
 	if d.sink != nil {

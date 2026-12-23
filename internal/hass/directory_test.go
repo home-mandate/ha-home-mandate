@@ -496,40 +496,49 @@ func TestEventsThatChangeTheDirectory(t *testing.T) {
 		name    string
 		event   func(t *testing.T) Event
 		changes bool
+		fetch   bool
 	}
 	steps := []step{
-		{"a plain state change", func(t *testing.T) Event { return stateEvent(t, "light.kitchen", st("light.kitchen", "on", nil)) }, false},
-		{"an entity appears", func(t *testing.T) Event { return stateEvent(t, "light.new", st("light.new", "on", nil)) }, true},
-		{"it changes its state", func(t *testing.T) Event { return stateEvent(t, "light.new", st("light.new", "off", nil)) }, false},
+		{"a plain state change", func(t *testing.T) Event { return stateEvent(t, "light.kitchen", st("light.kitchen", "on", nil)) }, false, false},
+		// Not in the view: no decision can change, so it only asks for a fetch.
+		{"an entity appears", func(t *testing.T) Event { return stateEvent(t, "light.new", st("light.new", "on", nil)) }, false, true},
+		{"it changes its state", func(t *testing.T) Event { return stateEvent(t, "light.new", st("light.new", "off", nil)) }, false, true},
 		{"a cover changes its class", func(t *testing.T) Event {
 			return stateEvent(t, "cover.blinds", st("cover.blinds", "open", map[string]any{"device_class": "garage"}))
-		}, true},
+		}, true, true},
 		{"and back", func(t *testing.T) Event {
 			return stateEvent(t, "cover.blinds", st("cover.blinds", "open", map[string]any{"device_class": "blind"}))
-		}, true},
+		}, true, true},
 		{"a class within the category", func(t *testing.T) Event {
 			return stateEvent(t, "cover.blinds", st("cover.blinds", "open", map[string]any{"device_class": "shutter"}))
-		}, false},
-		{"an entity is removed", func(t *testing.T) Event { return stateEvent(t, "light.kitchen", nil) }, true},
-		{"removed again", func(t *testing.T) Event { return stateEvent(t, "light.kitchen", nil) }, false},
-		{"an unknown entity is removed", func(t *testing.T) Event { return stateEvent(t, "light.ghost", nil) }, false},
-		{"a disabled entity", func(t *testing.T) Event { return stateEvent(t, "switch.disabled", st("switch.disabled", "on", nil)) }, false},
-		{"a disabled entity is removed", func(t *testing.T) Event { return stateEvent(t, "switch.disabled", nil) }, false},
-		{"another event type", func(*testing.T) Event { return Event{EventType: "call_service", Data: json.RawMessage(`{}`)} }, false},
-		{"no type", func(*testing.T) Event { return Event{Data: json.RawMessage(`{`)} }, false},
-		{"a registry", func(*testing.T) Event { return Event{EventType: "entity_registry_updated", Data: json.RawMessage(`{`)} }, true},
-		{"a device", func(*testing.T) Event { return Event{EventType: "device_registry_updated"} }, true},
-		{"an area", func(*testing.T) Event { return Event{EventType: "area_registry_updated"} }, true},
-		{"a floor", func(*testing.T) Event { return Event{EventType: "floor_registry_updated"} }, true},
-		{"label", func(*testing.T) Event { return Event{EventType: "label_registry_updated"} }, true},
-		{"registry not at the end", func(*testing.T) Event { return Event{EventType: "entity_registry_updated_x"} }, false},
+		}, false, false},
+		// A removal denies on its own (no state), so it only asks for a fetch.
+		{"an entity is removed", func(t *testing.T) Event { return stateEvent(t, "light.kitchen", nil) }, false, true},
+		{"removed again", func(t *testing.T) Event { return stateEvent(t, "light.kitchen", nil) }, false, true},
+		// The removed entity stays in the view: back with another category, it counts.
+		{"a cover is removed", func(t *testing.T) Event { return stateEvent(t, "cover.blinds", nil) }, false, true},
+		{"back with another category", func(t *testing.T) Event {
+			return stateEvent(t, "cover.blinds", st("cover.blinds", "open", map[string]any{"device_class": "garage"}))
+		}, true, true},
+		{"back with its category", func(t *testing.T) Event { return stateEvent(t, "light.kitchen", st("light.kitchen", "on", nil)) }, false, false},
+		{"an unknown entity is removed", func(t *testing.T) Event { return stateEvent(t, "light.ghost", nil) }, false, false},
+		{"a disabled entity", func(t *testing.T) Event { return stateEvent(t, "switch.disabled", st("switch.disabled", "on", nil)) }, false, false},
+		{"a disabled entity is removed", func(t *testing.T) Event { return stateEvent(t, "switch.disabled", nil) }, false, false},
+		{"another event type", func(*testing.T) Event { return Event{EventType: "call_service", Data: json.RawMessage(`{}`)} }, false, false},
+		{"no type", func(*testing.T) Event { return Event{Data: json.RawMessage(`{`)} }, false, false},
+		{"a registry", func(*testing.T) Event { return Event{EventType: "entity_registry_updated", Data: json.RawMessage(`{`)} }, true, true},
+		{"a device", func(*testing.T) Event { return Event{EventType: "device_registry_updated"} }, true, true},
+		{"an area", func(*testing.T) Event { return Event{EventType: "area_registry_updated"} }, true, true},
+		{"a floor", func(*testing.T) Event { return Event{EventType: "floor_registry_updated"} }, true, true},
+		{"label", func(*testing.T) Event { return Event{EventType: "label_registry_updated"} }, true, true},
+		{"registry not at the end", func(*testing.T) Event { return Event{EventType: "entity_registry_updated_x"} }, false, false},
 	}
 	for _, data := range []string{`{`, `[]`, `null`, `{"entity_id":"light.kitchen"}`, `{"entity_id":7,"new_state":null}`,
 		`{"entity_id":"light.kitchen","new_state":"on"}`, `{"entity_id":"light.kitchen","new_state":{"entity_id":"light.kitchen","state":5}}`,
 		`{"entity_id":"light.kitchen","new_state":{"entity_id":"light.other","state":"on"}}`} {
 		steps = append(steps, step{"malformed " + data, func(*testing.T) Event {
 			return Event{EventType: EventStateChanged, Data: json.RawMessage(data)}
-		}, true})
+		}, true, true})
 	}
 	d, r := newDir(t, dirHouse())
 	if err := d.Refresh(context.Background()); err != nil {
@@ -545,18 +554,19 @@ func TestEventsThatChangeTheDirectory(t *testing.T) {
 		if s.changes && (after != statuses+1 || got.Behind != before.Behind+1 || !got.Connected || !asked) {
 			t.Errorf("%s: status %+v after %+v, refresh requested %v; want one more change and a fetch", s.name, got, before, asked)
 		}
-		if !s.changes && (after != statuses || asked) {
-			t.Errorf("%s: %d statuses after %d, refresh requested %v; want none", s.name, after, statuses, asked)
+		if !s.changes && (after != statuses || asked != s.fetch) {
+			t.Errorf("%s: %d statuses after %d, refresh requested %v; want no status, fetch %v", s.name, after, statuses, asked, s.fetch)
 		}
 	}
 }
 
-// Before the first fetch every entity is unknown: each state event counts.
-func TestStateEventsBeforeTheFirstFetchCount(t *testing.T) {
+// Before the first fetch the view is empty: a state event changes no
+// decision there, it only asks for the fetch.
+func TestStateEventsBeforeTheFirstFetchAskForIt(t *testing.T) {
 	d, r := newDir(t, dirHouse())
 	d.HandleEvent(stateEvent(t, "light.kitchen", st("light.kitchen", "on", nil)))
-	if r.lastStatus().Behind != 2 {
-		t.Errorf("status %+v", r.lastStatus())
+	if r.lastStatus().Behind != 1 || !requested(d) {
+		t.Errorf("status %+v, fetch requested %v", r.lastStatus(), requested(d))
 	}
 }
 
@@ -748,8 +758,9 @@ func TestAnEntityRemovedOrAddedDuringAFetch(t *testing.T) {
 			if err := d.Refresh(context.Background()); err != nil {
 				t.Fatal(err)
 			}
-			if got, rev := r.lastStatus().Behind, r.lastSnapshot().Rev; got != rev+2 {
-				t.Errorf("behind %d after a snapshot of %d", got, rev)
+			// No decision changes: the snapshot stays current, another fetch is asked for.
+			if got, rev := r.lastStatus().Behind, r.lastSnapshot().Rev; got != rev || !requested(d) {
+				t.Errorf("behind %d after a snapshot of %d, fetch requested %v", got, rev, requested(d))
 			}
 			// The next fetch reads what the event said: current.
 			src.set(func(f *dirSource) {
@@ -762,8 +773,8 @@ func TestAnEntityRemovedOrAddedDuringAFetch(t *testing.T) {
 			if err := d.Refresh(context.Background()); err != nil {
 				t.Fatal(err)
 			}
-			if got, rev := r.lastStatus().Behind, r.lastSnapshot().Rev; got != rev {
-				t.Errorf("after the next fetch: behind %d, snapshot %d", got, rev)
+			if got, rev := r.lastStatus().Behind, r.lastSnapshot().Rev; got != rev || requested(d) {
+				t.Errorf("after the next fetch: behind %d, snapshot %d, fetch requested %v", got, rev, requested(d))
 			}
 		})
 	}
