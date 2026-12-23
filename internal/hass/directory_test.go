@@ -97,7 +97,6 @@ type recorder struct {
 	log       []string
 	statuses  []platform.Status
 	snapshots []platform.Snapshot
-	states    [][]State
 	updates   []platform.StateUpdate
 	// needFull: the answer to every snapshot.
 	needFull bool
@@ -168,15 +167,6 @@ func (r *recorder) logLength() int {
 	return len(r.log)
 }
 
-func (r *recorder) Fetching() { r.note("fetching") }
-
-func (r *recorder) Fetched(s []State) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	r.log = append(r.log, "states")
-	r.states = append(r.states, s)
-}
-
 func (r *recorder) lastStatus() platform.Status {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -236,7 +226,7 @@ func dirHouse() *dirSource {
 func newDir(t *testing.T, src DirectorySource) (*Directory, *recorder) {
 	t.Helper()
 	r := &recorder{}
-	d := NewDirectory(DirectoryConfig{Source: src, States: r})
+	d := NewDirectory(DirectoryConfig{Source: src})
 	d.Attach(r)
 	d.Reconnected()
 	<-d.refresh
@@ -407,7 +397,7 @@ func TestTheSnapshotKeepsTheLimits(t *testing.T) {
 	}
 	var logs bytes.Buffer
 	r := &recorder{}
-	d := NewDirectory(DirectoryConfig{Source: src, States: r, Logger: slog.New(slog.NewTextHandler(&logs, nil))})
+	d := NewDirectory(DirectoryConfig{Source: src, Logger: slog.New(slog.NewTextHandler(&logs, nil))})
 	d.Attach(r)
 	d.Reconnected()
 	if err := d.Refresh(context.Background()); err != nil {
@@ -544,21 +534,17 @@ func TestTheSnapshotCarriesTheChangesBeforeTheFetch(t *testing.T) {
 	}
 }
 
-// The states go to the sink: Fetching before anything is read, Fetched with what was read
-// right before the snapshot of the same fetch.
-func TestStatesGoToTheSinkWithTheSnapshot(t *testing.T) {
+// A fetch reads, then sends the snapshot; nothing else goes to the host.
+func TestAFetchSendsTheSnapshotAfterTheRead(t *testing.T) {
 	src := dirHouse()
 	d, r := newDir(t, src)
 	src.during = func() { r.note("read") }
 	if err := d.Refresh(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	want := []string{"status", "status", "fetching", "read", "states", "directory"}
+	want := []string{"status", "status", "read", "directory"}
 	if !slices.Equal(r.log, want) {
 		t.Errorf("order %v, want %v", r.log, want)
-	}
-	if len(r.states) != 1 || len(r.states[0]) != len(src.states) {
-		t.Errorf("states %v", r.states)
 	}
 }
 
@@ -572,7 +558,7 @@ func TestAFailedFetchSendsNothing(t *testing.T) {
 			if err := d.Refresh(context.Background()); !errors.Is(err, errDown) {
 				t.Errorf("err %v", err)
 			}
-			if !slices.Equal(r.log, []string{"status", "status", "fetching"}) {
+			if !slices.Equal(r.log, []string{"status", "status"}) {
 				t.Errorf("sent %v", r.log)
 			}
 		})
@@ -739,7 +725,7 @@ func TestDecodeStateChanged(t *testing.T) {
 func TestRunFetchesOnRequest(t *testing.T) {
 	src := dirHouse()
 	r := &recorder{}
-	d := NewDirectory(DirectoryConfig{Source: src, States: r, Debounce: 5 * time.Millisecond})
+	d := NewDirectory(DirectoryConfig{Source: src, Debounce: 5 * time.Millisecond})
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
 	go func() { done <- d.Run(ctx, r) }()
@@ -769,7 +755,7 @@ func TestRunRetriesWithBackoff(t *testing.T) {
 		if !refused {
 			src.fail = "all"
 		}
-		d := NewDirectory(DirectoryConfig{Source: src, States: r, Debounce: time.Millisecond})
+		d := NewDirectory(DirectoryConfig{Source: src, Debounce: time.Millisecond})
 		ctx, cancel := context.WithCancel(context.Background())
 		done := make(chan error, 1)
 		go func() { done <- d.Run(ctx, r) }()
@@ -786,7 +772,7 @@ func TestRunRetriesWithBackoff(t *testing.T) {
 	src := dirHouse()
 	src.fail = "all"
 	r := &recorder{}
-	d := NewDirectory(DirectoryConfig{Source: src, States: r, Debounce: time.Millisecond})
+	d := NewDirectory(DirectoryConfig{Source: src, Debounce: time.Millisecond})
 	if maxRetryDelay != 5*time.Second {
 		t.Errorf("maxRetryDelay %v", maxRetryDelay)
 	}
@@ -803,7 +789,7 @@ func TestRunRetriesWithBackoff(t *testing.T) {
 func TestRunFetchesAtTheStart(t *testing.T) {
 	src := dirHouse()
 	r := &recorder{}
-	d := NewDirectory(DirectoryConfig{Source: src, States: r, Debounce: time.Millisecond})
+	d := NewDirectory(DirectoryConfig{Source: src, Debounce: time.Millisecond})
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
 	go func() { done <- d.Run(ctx, r) }()
@@ -821,7 +807,7 @@ func TestRunFetchesAtTheStart(t *testing.T) {
 func TestARequestDoesNotCutTheBackoffShort(t *testing.T) {
 	src := dirHouse()
 	r := &recorder{needFull: true}
-	d := NewDirectory(DirectoryConfig{Source: src, States: r, Debounce: 50 * time.Millisecond})
+	d := NewDirectory(DirectoryConfig{Source: src, Debounce: 50 * time.Millisecond})
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
 	go func() { done <- d.Run(ctx, r) }()
@@ -880,7 +866,7 @@ func TestRunFetchesPeriodically(t *testing.T) {
 	}
 	src := dirHouse()
 	r := &recorder{}
-	d := NewDirectory(DirectoryConfig{Source: src, States: r, Debounce: time.Millisecond})
+	d := NewDirectory(DirectoryConfig{Source: src, Debounce: time.Millisecond})
 	d.resync = 10 * time.Millisecond
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
@@ -1114,7 +1100,7 @@ func TestStateEventsInEachWindowOfAFetch(t *testing.T) {
 		t.Fatal(err)
 	}
 	d.HandleEvent(stateEvent(t, "switch.pool_pump", st("switch.pool_pump", "on", nil)))
-	want := []string{"update lock.front_door=unlocked", "fetching", "update light.kitchen=on", "update -camera.porch", "states",
+	want := []string{"update lock.front_door=unlocked", "update light.kitchen=on", "update -camera.porch",
 		"directory", "update light.kitchen=off switch.pool_pump=off -lock.front_door", "update switch.pool_pump=on"}
 	if got := r.logged(n); !slices.Equal(got, want) {
 		t.Errorf("sent\n%v\nwant\n%v", got, want)
@@ -1150,7 +1136,7 @@ func TestStateEventsOfAFailedFetch(t *testing.T) {
 		t.Fatal(err)
 	}
 	d.HandleEvent(stateEvent(t, "light.kitchen", st("light.kitchen", "off", kitchen)))
-	want := []string{"fetching", "update light.kitchen=on", "update light.kitchen=off"}
+	want := []string{"update light.kitchen=on", "update light.kitchen=off"}
 	if got := r.logged(n); !slices.Equal(got, want) {
 		t.Errorf("sent %v, want %v", got, want)
 	}

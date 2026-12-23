@@ -34,7 +34,6 @@ var stillImportTheAdapter = []string{
 	"internal/approval/reconnect.go",
 	"internal/approval/resend.go",
 	"internal/approval/resend_test.go",
-	"internal/catalog/catalog.go",
 	"internal/catalog/catalog_test.go",
 	"internal/catalog/fuzz_test.go",
 	"internal/catalog/replay_test.go",

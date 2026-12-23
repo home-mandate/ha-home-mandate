@@ -9,7 +9,6 @@ import (
 
 	"github.com/home-mandate/ha-home-mandate/internal/approval"
 	"github.com/home-mandate/ha-home-mandate/internal/audit"
-	"github.com/home-mandate/ha-home-mandate/internal/catalog"
 	"github.com/home-mandate/ha-home-mandate/internal/hass"
 )
 
@@ -290,7 +289,7 @@ func goldenAuditCases() []goldenAuditCase {
 			return goldenPerform(h, map[string]any{"entity_id": "camera.porch", "action": "snapshot"})
 		}},
 		{"failed/not_supported_by_the_device", plainHarness(nil), func(_ *testing.T, h *harness) any {
-			h.catalog.put(catalog.Device{EntityID: "light.kitchen", Category: "light", Areas: []string{"kitchen", "floor:ground"}, State: "off",
+			h.catalog.put(haDevice{EntityID: "light.kitchen", Category: "light", Areas: []string{"kitchen", "floor:ground"}, State: "off",
 				Attributes: map[string]any{"friendly_name": "Kitchen", "supported_color_modes": []any{"onoff"}}})
 			return goldenPerform(h, map[string]any{"entity_id": "light.kitchen", "action": "set", "params": map[string]any{"brightness_pct": 40}})
 		}},

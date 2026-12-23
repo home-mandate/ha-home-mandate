@@ -5,8 +5,6 @@ package mcp
 import (
 	"testing"
 	"time"
-
-	"github.com/home-mandate/ha-home-mandate/internal/catalog"
 )
 
 // Tests of a device that changes between the request, the confirmation and the execution
@@ -33,7 +31,7 @@ func (h *harness) removeDevice(entityID string) {
 }
 
 // changeDevice edits the device entityID in the directory.
-func (h *harness) changeDevice(entityID string, edit func(*catalog.Device)) {
+func (h *harness) changeDevice(entityID string, edit func(*haDevice)) {
 	h.catalog.mu.Lock()
 	defer h.catalog.mu.Unlock()
 	dev := h.catalog.devices[entityID]
@@ -76,17 +74,17 @@ func kitchenLightAsk(d map[string]any) {
 }
 
 // criticalKitchenLight is the kitchen light, marked critical by the household.
-var criticalKitchenLight = catalog.Device{EntityID: "light.kitchen", Category: "light", Areas: []string{"kitchen", "floor:ground"},
+var criticalKitchenLight = haDevice{EntityID: "light.kitchen", Category: "light", Areas: []string{"kitchen", "floor:ground"},
 	State: "off", Critical: true, Attributes: map[string]any{"friendly_name": "Kitchen"}}
 
 // porchShutter is a cover whose device class makes it the category cover, not gate.
-var porchShutter = catalog.Device{EntityID: "cover.porch", Category: "cover", Areas: []string{"porch"}, State: "closed",
+var porchShutter = haDevice{EntityID: "cover.porch", Category: "cover", Areas: []string{"porch"}, State: "closed",
 	Attributes: map[string]any{"device_class": "shutter", "supported_features": 15}}
 
 // becomesGarageDoor is what the directory makes of porchShutter after a state_changed
 // event with the device class garage (hass.Category): the critical category gate.
 func becomesGarageDoor(h *harness) {
-	h.changeDevice("cover.porch", func(d *catalog.Device) {
+	h.changeDevice("cover.porch", func(d *haDevice) {
 		d.Category = "gate"
 		d.Attributes = map[string]any{"device_class": "garage", "supported_features": 15}
 	})
@@ -98,7 +96,7 @@ func becomesGarageDoor(h *harness) {
 func TestDeviceChangesWhileTheHumanDecides(t *testing.T) {
 	for name, tc := range map[string]struct {
 		edit     func(map[string]any) // the mandate
-		device   *catalog.Device      // added before the request
+		device   *haDevice            // added before the request
 		entityID string
 		action   string
 		during   func(h *harness)
@@ -121,7 +119,7 @@ func TestDeviceChangesWhileTheHumanDecides(t *testing.T) {
 		// names the old ID, which the directory no longer has.
 		"device renamed": {entityID: "lock.front_door", action: "unlock",
 			during: func(h *harness) {
-				dev, _ := h.catalog.Lookup("lock.front_door")
+				dev := h.catalog.raw("lock.front_door")
 				h.removeDevice("lock.front_door")
 				dev.EntityID, dev.Formers = "lock.entrance", []string{"lock.front_door"}
 				h.addDevice(dev)
@@ -149,13 +147,13 @@ func TestDeviceChangesWhileTheHumanDecides(t *testing.T) {
 		// A device the household marks critical while the human decides: the request went
 		// out as non-critical, to devices without critical requests too.
 		"device becomes critical while the rule stays ask": {edit: kitchenLightAsk, entityID: "light.kitchen", action: "turn_on",
-			during: func(h *harness) { h.changeDevice("light.kitchen", func(d *catalog.Device) { d.Critical = true }) },
+			during: func(h *harness) { h.changeDevice("light.kitchen", func(d *haDevice) { d.Critical = true }) },
 			agent:  "denied: approval_stale", journal: "denied: approval_stale",
 			status: "denied", deniedBy: "approval", errCode: "approval_stale"},
 		// The mark removed while the human decides: the request was critical, more than
 		// needed now; executed.
 		"device becomes less critical": {edit: kitchenLightAsk, device: &criticalKitchenLight, entityID: "light.kitchen", action: "turn_on",
-			during: func(h *harness) { h.changeDevice("light.kitchen", func(d *catalog.Device) { d.Critical = false }) },
+			during: func(h *harness) { h.changeDevice("light.kitchen", func(d *haDevice) { d.Critical = false }) },
 			calls:  1, agent: "executed", journal: "executed", status: "executed", critical: true},
 		// A registry change is pending: the directory is not current, nothing is executed.
 		"catalog not ready": {entityID: "lock.front_door", action: "unlock",
@@ -168,7 +166,7 @@ func TestDeviceChangesWhileTheHumanDecides(t *testing.T) {
 				"actions": []any{"unlock"}, "decision": "deny"}}, d["rules"].([]any)...)
 		}, entityID: "lock.front_door", action: "unlock",
 			during: func(h *harness) {
-				h.changeDevice("lock.front_door", func(d *catalog.Device) { d.Areas = []string{"garden"} })
+				h.changeDevice("lock.front_door", func(d *haDevice) { d.Areas = []string{"garden"} })
 			},
 			agent: "denied: mandate_changed", journal: "denied: mandate_changed",
 			status: "denied", deniedBy: "mandate", critical: true},
@@ -178,7 +176,7 @@ func TestDeviceChangesWhileTheHumanDecides(t *testing.T) {
 			if tc.device != nil {
 				h.addDevice(*tc.device)
 			}
-			before, _ := h.catalog.Lookup(tc.entityID)
+			before := h.catalog.raw(tc.entityID)
 			f.during = func() { tc.during(h) }
 			out, errText := h.call(h.session(), "perform_action", map[string]any{"entity_id": tc.entityID, "action": tc.action})
 			if errText != "" || out["status"] != statusPending {
@@ -216,7 +214,7 @@ func TestDeviceChangesWhileTheHumanDecides(t *testing.T) {
 
 // markOf is the critical member of an entry's resource for dev: true if marked, else
 // absent.
-func markOf(dev catalog.Device) any {
+func markOf(dev haDevice) any {
 	if dev.Critical {
 		return true
 	}
@@ -236,7 +234,7 @@ func statusText(out map[string]any, errText string) string {
 // what the device is now, a critical request.
 func TestAStaleRequestAskedAgainIsCritical(t *testing.T) {
 	h, f := heldHarness(t, kitchenLightAsk)
-	f.during = func() { h.changeDevice("light.kitchen", func(d *catalog.Device) { d.Critical = true }) }
+	f.during = func() { h.changeDevice("light.kitchen", func(d *haDevice) { d.Critical = true }) }
 	args := map[string]any{"entity_id": "light.kitchen", "action": "turn_on"}
 	first, errText := h.call(h.session(), "perform_action", args)
 	if errText != "" || first["status"] != statusPending {

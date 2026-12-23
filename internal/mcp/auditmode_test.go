@@ -13,7 +13,6 @@ import (
 
 	"github.com/home-mandate/ha-home-mandate/internal/approval"
 	"github.com/home-mandate/ha-home-mandate/internal/audit"
-	"github.com/home-mandate/ha-home-mandate/internal/catalog"
 	"github.com/home-mandate/ha-home-mandate/internal/mandate"
 )
 
@@ -171,7 +170,7 @@ func TestAuditModeAsksBeforeADenyThatAnAskRuleMatches(t *testing.T) {
 	checkConfirmEntry(t, h, "approved", map[string]any{"status": "executed"})
 
 	// Outside the kitchen no deny rule matches: a plain ask, unchanged.
-	h.addDevice(catalog.Device{EntityID: "light.hall", Category: "light", Areas: []string{"hallway"}, State: "off"})
+	h.addDevice(haDevice{EntityID: "light.hall", Category: "light", Areas: []string{"hallway"}, State: "off"})
 	if out, errText := h.call(s, "perform_action", map[string]any{"entity_id": "light.hall", "action": "turn_on"}); errText != "" || out["status"] != "executed" {
 		t.Fatalf("plain ask = %v %q", out, errText)
 	}
@@ -232,9 +231,7 @@ func TestAuditModeConfirmationWithoutApprovals(t *testing.T) {
 func TestAuditModeEvaluatedAgainAfterTheConfirmation(t *testing.T) {
 	approved := approval.Result{Outcome: approval.OutcomeApproved, By: approverID, At: answeredAt}
 	move := func(h *harness, entityID string, areas []string, critical bool) {
-		dev, _ := h.catalog.Lookup(entityID)
-		dev.Areas, dev.Critical = areas, critical
-		h.addDevice(dev)
+		h.changeDevice(entityID, func(dev *haDevice) { dev.Areas, dev.Critical = areas, critical })
 	}
 	for name, tc := range map[string]struct {
 		entityID string
@@ -258,7 +255,7 @@ func TestAuditModeEvaluatedAgainAfterTheConfirmation(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			f := &fakeApprover{result: approved}
 			h := trialAskHarness(t, f)
-			h.addDevice(catalog.Device{EntityID: "light.hall", Category: "light", Areas: []string{"hallway"}, State: "off"})
+			h.addDevice(haDevice{EntityID: "light.hall", Category: "light", Areas: []string{"hallway"}, State: "off"})
 			f.during = func() { tc.during(h) }
 			_, errText := h.call(h.session(), "perform_action", map[string]any{"entity_id": tc.entityID, "action": "turn_on"})
 			if errText != tc.errText {

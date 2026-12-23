@@ -49,23 +49,40 @@ var admin = audit.Actor{Kind: audit.ActorUser, ID: "user-1"}
 
 type fakeCatalog struct {
 	mu      sync.Mutex
-	devices map[string]catalog.Device
+	devices map[string]haDevice
 	areas   []catalog.Area
 	ready   bool
 }
 
+// Lookup returns the device as the catalog would hold it: its state of Home Assistant
+// as the adapter maps it, checked by the platform.
 func (f *fakeCatalog) Lookup(id string) (catalog.Device, bool) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	d, ok := f.devices[id]
-	if ok {
-		attrs := map[string]any{}
-		for k, v := range d.Attributes {
-			attrs[k] = v
-		}
-		d.Attributes = attrs
+	if !ok {
+		return catalog.Device{}, false
 	}
-	return d, ok
+	return d.device(), true
+}
+
+// raw returns the device id as the test gave it.
+func (f *fakeCatalog) raw(id string) haDevice {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.devices[id]
+}
+
+// Room is the first area that is no floor of the areas.
+func (f *fakeCatalog) Room(areas []string) string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for _, a := range areas {
+		if !slices.ContainsFunc(f.areas, func(x catalog.Area) bool { return x.ID == a && x.Floor }) {
+			return a
+		}
+	}
+	return ""
 }
 
 func (f *fakeCatalog) All() []catalog.Device {
@@ -275,7 +292,7 @@ func newHarness(t testing.TB, edit func(map[string]any)) *harness {
 		ha: &fakeHA{connected: true}, journal: approval.NewJournal(st.DB(), nil), intents: intent.New(st.DB(), nil),
 		catalog: &fakeCatalog{ready: true, areas: []catalog.Area{{ID: "garden", Name: "Garden"}, {ID: "hallway", Name: "Hallway"}, {ID: "kitchen", Name: "Kitchen", FloorID: "floor:ground"}, {ID: "porch", Name: "Porch"},
 			{ID: "floor:ground", Name: "Ground floor", Floor: true}},
-			devices: map[string]catalog.Device{
+			devices: map[string]haDevice{
 				"light.kitchen":            {EntityID: "light.kitchen", Category: "light", Areas: []string{"kitchen", "floor:ground"}, State: "off", Attributes: map[string]any{"friendly_name": "Kitchen"}},
 				"lock.front_door":          {EntityID: "lock.front_door", Category: "lock", Areas: []string{"hallway", "floor:ground"}, State: "locked"},
 				"lock.back_door":           {EntityID: "lock.back_door", Category: "lock", Areas: []string{"garden"}, State: "locked"},
@@ -1032,7 +1049,7 @@ func (h *harness) setUnit(unit string) {
 	h.unit = unit
 }
 
-func (h *harness) addDevice(d catalog.Device) {
+func (h *harness) addDevice(d haDevice) {
 	h.catalog.mu.Lock()
 	defer h.catalog.mu.Unlock()
 	h.catalog.devices[d.EntityID] = d
@@ -1052,8 +1069,8 @@ func TestParameterValuesTheUnitCannotExpress(t *testing.T) {
 			map[string]any{"id": "r-heating", "resource": map[string]any{"category": "climate"}, "actions": []any{"set_temperature"}, "decision": "allow"},
 		}
 	})
-	h.addDevice(catalog.Device{EntityID: "media_player.kitchen", Category: "media", State: "playing"})
-	h.addDevice(catalog.Device{EntityID: "media_player.bedroom", Category: "media", State: "idle"})
+	h.addDevice(haDevice{EntityID: "media_player.kitchen", Category: "media", State: "playing"})
+	h.addDevice(haDevice{EntityID: "media_player.bedroom", Category: "media", State: "idle"})
 	s := h.session()
 	tests := []struct {
 		name     string
@@ -1134,7 +1151,7 @@ func TestConstraintsLimitTheVolume(t *testing.T) {
 			map[string]any{"id": "r-read", "resource": map[string]any{"any": true}, "actions": []any{"read"}, "decision": "allow"},
 		}
 	})
-	h.addDevice(catalog.Device{EntityID: "media_player.kitchen", Category: "media", State: "playing"})
+	h.addDevice(haDevice{EntityID: "media_player.kitchen", Category: "media", State: "playing"})
 	s := h.session()
 	set := func(value float64) string {
 		_, errText := h.call(s, "perform_action", map[string]any{"entity_id": "media_player.kitchen", "action": "set_volume",

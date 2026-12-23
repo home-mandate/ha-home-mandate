@@ -114,17 +114,17 @@ func (g *Gateway) askHuman(ctx context.Context, a agent.Agent, token string, d p
 	}
 
 	ref := newAgentRef()
-	req := approval.Request{ClientID: a.ClientID, Agent: a.DisplayName, EntityID: d.Resource.EntityID, Area: catalog.Room(d.Resource.Areas),
+	req := approval.Request{ClientID: a.ClientID, Agent: a.DisplayName, EntityID: d.Resource.EntityID, Area: g.cfg.Catalog.Room(d.Resource.Areas),
 		Device: d.Resource.EntityID, Action: d.Action, Reason: reason, Params: shownParams(d, call), Critical: criticalRequest(d),
 		Record: &approval.Record{Entry: g.entry(a, d, true, audit.Result{}), ParamsDigest: digest, AgentRef: ref, IdempotencyKey: key}}
 	if dev, ok := g.cfg.Catalog.Lookup(d.Resource.EntityID); ok {
-		if name, _ := dev.Attributes["friendly_name"].(string); name != "" {
-			req.Device = name
+		if dev.Name != "" {
+			req.Device = dev.Name
 		}
 		// A read neither shows the state nor keeps it in the journal: it is what the
 		// human is asked to give away (issue #46).
 		if d.Action != "read" {
-			req.State = shownState(dev.Category, dev.State)
+			req.State = shownState(dev.Category, deviceState(dev))
 		}
 	}
 	if ap := d.Result.Approval; ap != nil {
@@ -439,7 +439,7 @@ func (g *Gateway) readConfirmed(ctx context.Context, a agent.Agent, d pdp.Decisi
 	}
 	state, attrs := readView(dev)
 	return nil, actionOut{Status: statusExecuted, Read: &readOut{EntityID: dev.EntityID, State: state, Attributes: attrs,
-		TemperatureUnit: g.temperatureUnitOf(dev.Category)}}, nil
+		TemperatureUnit: g.temperatureUnitOf(dev)}}, nil
 }
 
 // approvalValidity is how long a confirmation stays valid: the timeout of the request,

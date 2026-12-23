@@ -5,7 +5,9 @@ package catalog
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"log/slog"
+	"maps"
 	"runtime"
 	"slices"
 	"strings"
@@ -18,7 +20,8 @@ import (
 )
 
 // hostHouse is a directory as any adapter may send it: a room on a floor, a zone on that
-// floor with a room in it, a lock without areas and a sensor that has no state.
+// floor with a room in it, a light that is on, a lock without areas and a sensor that has
+// no state.
 func hostHouse() platform.Snapshot {
 	return platform.Snapshot{Rev: 1, Started: time.Now(),
 		Areas: []platform.Area{{ID: "r1", Name: "Room", Parent: "f1"}, {ID: "f1", Name: "Floor", Floor: true},
@@ -27,15 +30,14 @@ func hostHouse() platform.Snapshot {
 			{ID: "light.a", Identity: "i-light", Name: "A", Category: "light", Areas: []string{"f1", "r1"}},
 			{ID: "lock.b", Identity: "i-lock", Category: "lock"},
 			{ID: "sensor.c", Identity: "i-sensor", Category: "sensor", Areas: []string{"r2"}},
-		}}
+		},
+		States: []platform.State{on("light.a", "on"), on("lock.b", "locked")}}
 }
 
-// hostCatalog returns a connected catalog with the states of hostHouse but sensor.c, and
-// the host an adapter sees: every message through JSON.
+// hostCatalog returns a connected catalog and the host an adapter sees: every message
+// through JSON.
 func hostCatalog(t testing.TB) (*Catalog, platform.Host) {
 	c := New(nil)
-	setStates(c, state("light.a", "on", map[string]any{"friendly_name": "A"}), state("lock.b", "locked", nil),
-		state("cover.d", "open", nil))
 	h := fake.JSON(t, c)
 	h.Status(platform.Status{Connected: true, Behind: 1})
 	return c, h
@@ -56,7 +58,7 @@ func TestDirectoryTakesASnapshot(t *testing.T) {
 	if len(devices) != 2 {
 		t.Errorf("devices %v; want light.a and lock.b, which have states", devices)
 	}
-	if d := devices["light.a"]; d.Category != "light" || d.State != "on" || !slices.Equal(d.Areas, []string{"r1", "f1"}) || d.Name() != "A" {
+	if d := devices["light.a"]; d.Category != "light" || stateText(d) != "on" || !slices.Equal(d.Areas, []string{"r1", "f1"}) || d.Name != "A" {
 		t.Errorf("light.a = %+v", d)
 	}
 	if d := devices["lock.b"]; d.Areas != nil || d.Category != "lock" {
@@ -68,7 +70,7 @@ func TestDirectoryTakesASnapshot(t *testing.T) {
 		t.Errorf("Areas = %+v\nwant %+v", got, want)
 	}
 	// The sensor gets a state: it is a device at once, with its resource.
-	c.HandleEvent(stateChanged(t, state("sensor.c", "1", nil)))
+	h.States(platform.StateUpdate{States: []platform.State{on("sensor.c", "1")}})
 	if d, ok := c.Lookup("sensor.c"); !ok || !slices.Equal(d.Areas, []string{"r2"}) || d.Category != "sensor" {
 		t.Errorf("sensor.c = %+v, %v", d, ok)
 	}
@@ -171,7 +173,7 @@ func TestRefusedSnapshotsKeepTheLast(t *testing.T) {
 			if c.Ready() || reported != 0 {
 				t.Errorf("ready %v, reported %d after a refused snapshot", c.Ready(), reported)
 			}
-			if got := devicesOf(c); len(got) != len(before) || got["light.a"].State != "on" {
+			if got := devicesOf(c); len(got) != len(before) || stateText(got["light.a"]) != "on" {
 				t.Errorf("devices %v, want the last snapshot's", got)
 			}
 			if !strings.Contains(buf.String(), "reason=\""+tt.reason+"\"") || strings.Contains(buf.String(), "light.secret") ||
@@ -190,7 +192,7 @@ func TestRefusal(t *testing.T) {
 	if got := refusal(context.Canceled); got != "unknown" {
 		t.Errorf("refusal = %q", got)
 	}
-	for err, want := range map[error]string{platform.ErrGap: "gap", platform.ErrUpdate: "invalid update", errPending: "too many state changes"} {
+	for err, want := range map[error]string{platform.ErrGap: "gap", platform.ErrUpdate: "invalid update", platform.ErrDuplicateState: "duplicate state"} {
 		if got := refusal(err); got != want {
 			t.Errorf("refusal(%v) = %q", err, got)
 		}
@@ -304,68 +306,27 @@ func TestReadyConditions(t *testing.T) {
 	}
 }
 
-// More state changes during a fetch than can be kept: its states and snapshot are not
-// taken, the adapter is asked again; the changes themselves are in force.
-func TestTooManyChangesDuringAFetch(t *testing.T) {
+// A snapshot brings all states: a resource without one in it is no device until a state
+// comes, also if it had one before.
+func TestASnapshotReplacesAllStates(t *testing.T) {
 	c, h := hostCatalog(t)
 	h.Directory(hostHouse())
-	c.Fetching()
-	on, off := state("light.a", "on", nil), state("light.a", "off", nil)
-	for i := range maxPending + 1 {
-		s := on
-		if i%2 == 0 {
-			s = off
-		}
-		c.HandleEvent(stateChanged(t, s))
-	}
-	c.mu.RLock()
-	kept := len(c.pending)
-	c.mu.RUnlock()
-	if kept != maxPending {
-		t.Errorf("%d changes kept, want at most %d", kept, maxPending)
-	}
-	c.Fetched(nil)
+	h.States(platform.StateUpdate{States: []platform.State{on("sensor.c", "1")}})
 	s := hostHouse()
-	s.Rev = 2
-	h.Status(platform.Status{Connected: true, Behind: 2})
-	if ack := h.Directory(s); !ack.NeedFull || c.Ready() {
-		t.Errorf("ack %+v, ready %v", ack, c.Ready())
+	s.States = []platform.State{on("lock.b", "unlocked")}
+	h.Directory(s)
+	if got := slices.Sorted(maps.Keys(devicesOf(c))); !slices.Equal(got, []string{"lock.b"}) {
+		t.Errorf("devices %v, want only lock.b", got)
 	}
-	if d, _ := c.Lookup("light.a"); d.State != "off" {
-		t.Errorf("light.a = %+v; want the last event in force", d)
+	if d, _ := c.Lookup("lock.b"); stateText(d) != "unlocked" {
+		t.Errorf("lock.b = %+v", d)
 	}
-	// One fewer is kept.
-	c.Fetching()
-	for range maxPending - 1 {
-		c.HandleEvent(stateChanged(t, on))
-	}
-	c.Fetched(nil)
-	if ack := h.Directory(s); ack.NeedFull || !c.Ready() {
-		t.Errorf("ack %+v, ready %v", ack, c.Ready())
-	}
-	if d, _ := c.Lookup("light.a"); d.State != "on" {
-		t.Errorf("light.a = %+v; want the events on top of the fetch", d)
-	}
-}
-
-// A snapshot that comes without states (an adapter that is not Home Assistant's) keeps
-// the states the catalog has.
-func TestASnapshotWithoutStatesKeepsTheStates(t *testing.T) {
-	c, h := hostCatalog(t)
-	h.Directory(hostHouse())
-	h.Directory(hostHouse())
-	if d, ok := c.Lookup("light.a"); !ok || d.State != "on" {
-		t.Errorf("light.a = %+v, %v", d, ok)
-	}
-	// A refused snapshot drops the states of its fetch.
-	c.Fetching()
-	c.Fetched(nil)
+	// A refused snapshot changes no state.
 	bad := hostHouse()
 	bad.Started = time.Time{}
 	h.Directory(bad)
-	h.Directory(hostHouse())
-	if d, ok := c.Lookup("light.a"); !ok || d.State != "on" {
-		t.Errorf("after a refused fetch: light.a = %+v, %v", d, ok)
+	if d, ok := c.Lookup("lock.b"); !ok || stateText(d) != "unlocked" {
+		t.Errorf("after a refused snapshot: lock.b = %+v, %v", d, ok)
 	}
 }
 
@@ -384,9 +345,9 @@ func TestRenamesAreFoundByIdentity(t *testing.T) {
 		reports = append(reports, r)
 	})
 	h.Directory(hostHouse())
-	c.HandleEvent(stateChanged(t, state("light.renamed", "on", nil)))
 	s := hostHouse()
 	s.Resources[0].ID = "light.renamed"
+	s.States[0].ID = "light.renamed"
 	s.Resources[1].Identity = "i-lock-2" // a new device under the old ID: no rename
 	h.Directory(s)
 	d, ok := c.Lookup("light.renamed")
@@ -459,35 +420,127 @@ func TestHostileAdapters(t *testing.T) {
 	}
 }
 
-// Until #238 step 2b the states come over the Home Assistant path: a state update and the
-// states in a snapshot change nothing. A state update is checked as the contract says and
-// logged as a warning, since no adapter sends one yet.
-func TestPlatformStatesAreNotTakenYet(t *testing.T) {
+// A state update replaces the states it brings and removes those gone; a state the checks
+// leave out as a whole removes the state of its resource, which is no device then.
+// Readings and caps the checks leave out are dropped alone. Rejections are logged.
+func TestStatesTakesStateUpdates(t *testing.T) {
 	c, h := hostCatalog(t)
+	h.Directory(hostHouse())
 	var buf bytes.Buffer
 	logged(c, &buf)
-	off := platform.State{ID: "light.a", Available: true, Readings: map[string]platform.Reading{
-		"state": {Value: platform.Value{Kind: platform.KindText, Text: "off"}, Quality: platform.QualityReported}}}
-	s := hostHouse()
-	s.States = []platform.State{off}
-	if ack := h.Directory(s); ack.NeedFull || len(ack.Rejected) != 0 {
-		t.Fatalf("ack %+v", ack)
+	off := on("light.a", "off")
+	off.Readings["volume"] = text("x")
+	off.Caps = map[string]platform.ActionCap{"explode": {}}
+	tooMany := on("lock.b", "locked")
+	for i := range platform.MaxReadings {
+		tooMany.Readings[fmt.Sprintf("r%d", i)] = text("x")
 	}
-	want := []platform.Rejection{{ID: "light.x", Code: platform.RejectState}}
-	if ack := h.States(platform.StateUpdate{States: []platform.State{off, {ID: "light.x"}}}); ack.NeedFull || !slices.Equal(ack.Rejected, want) {
+	want := []platform.Rejection{{ID: "light.a", Code: platform.RejectCaps}, {ID: "light.a", Code: platform.RejectReading},
+		{ID: "light.x", Code: platform.RejectState}, {ID: "lock.b", Code: platform.RejectState}}
+	ack := h.States(platform.StateUpdate{States: []platform.State{off, {ID: "light.x"}, tooMany, on("sensor.c", "2")}})
+	if ack.NeedFull || !slices.Equal(ack.Rejected, want) {
 		t.Errorf("ack %+v, want %v rejected", ack, want)
 	}
+	devices := devicesOf(c)
+	if d := devices["light.a"]; stateText(d) != "off" || len(d.Readings) != 1 || d.Caps != nil {
+		t.Errorf("light.a = %+v", d)
+	}
+	if _, ok := devices["lock.b"]; ok {
+		t.Error("lock.b keeps a state its update could not give")
+	}
+	if d := devices["sensor.c"]; stateText(d) != "2" {
+		t.Errorf("sensor.c = %+v", d)
+	}
+	if !strings.Contains(buf.String(), "level=WARN msg=\"states or parts of them left out\" count=4") {
+		t.Errorf("log = %q", buf.String())
+	}
+	buf.Reset()
+	if ack := h.States(platform.StateUpdate{Gone: []string{"sensor.c", "light.x"}}); ack.NeedFull || len(ack.Rejected) != 1 {
+		t.Errorf("gone: ack %+v", ack)
+	}
+	if _, ok := c.Lookup("sensor.c"); ok || !c.Ready() {
+		t.Errorf("sensor.c still a device, or not ready %v", c.Ready())
+	}
+	if ack := h.States(platform.StateUpdate{States: []platform.State{on("light.a", "on")}}); ack.NeedFull || len(ack.Rejected) != 0 {
+		t.Errorf("ack %+v", ack)
+	}
+	if buf.String() != "" && !strings.Contains(buf.String(), "count=1") {
+		t.Errorf("log = %q", buf.String())
+	}
+}
+
+// A state update refused as a whole changes nothing and asks for a snapshot; until it
+// comes the catalog is not ready.
+func TestARefusedStateUpdateAsksForASnapshot(t *testing.T) {
+	c, h := hostCatalog(t)
+	h.Directory(hostHouse())
+	var buf bytes.Buffer
+	logged(c, &buf)
+	off := on("light.a", "off")
 	if ack := h.States(platform.StateUpdate{States: []platform.State{off, off}}); !ack.NeedFull || c.Ready() {
 		t.Errorf("a state twice: ack %+v, ready %v; want a snapshot asked for, not ready", ack, c.Ready())
 	}
 	if !strings.Contains(buf.String(), "duplicate state") {
 		t.Errorf("log = %q; want the reason of the refusal", buf.String())
 	}
-	if d, _ := c.Lookup("light.a"); d.State != "on" {
-		t.Errorf("light.a = %+v; want the state of Home Assistant", d)
+	if d, _ := c.Lookup("light.a"); stateText(d) != "on" {
+		t.Errorf("light.a = %+v", d)
 	}
-	if !strings.Contains(buf.String(), "level=WARN msg=\"state update not applied") || !strings.Contains(buf.String(), "states=2") {
-		t.Errorf("log = %q", buf.String())
+	h.Directory(hostHouse())
+	if !c.Ready() {
+		t.Error("not ready after the snapshot")
+	}
+}
+
+// An update applies to the last snapshot with the states of the state updates since.
+func TestChangedKeepsTheStatesOfStateUpdates(t *testing.T) {
+	c, h := hostCatalog(t)
+	h.Directory(hostHouse())
+	h.States(platform.StateUpdate{States: []platform.State{on("sensor.c", "3"), on("light.x", "on")}, Gone: []string{"lock.b"}})
+	s := hostHouse()
+	ack := h.Changed(platform.Update{From: s.Rev, To: s.Rev + 1, Started: time.Now(),
+		Changed: []platform.Resource{{ID: "light.x", Category: "light"}}})
+	if ack.NeedFull {
+		t.Fatalf("ack %+v", ack)
+	}
+	devices := devicesOf(c)
+	if got := slices.Sorted(maps.Keys(devices)); !slices.Equal(got, []string{"light.a", "sensor.c"}) || stateText(devices["sensor.c"]) != "3" {
+		t.Errorf("devices %v", devices)
+	}
+}
+
+// Every hostile script of states leaves the catalog with only what the checks keep.
+func TestHostileStates(t *testing.T) {
+	for name, script := range fake.HostileStates(hostHouse()) {
+		t.Run(name, func(t *testing.T) {
+			c := New(nil)
+			c.Status(platform.Status{Connected: true, Behind: 1})
+			a := &fake.Adapter{Script: script}
+			ctx, cancel := context.WithCancel(context.Background())
+			done := make(chan error, 1)
+			go func() { done <- a.Run(ctx, c) }()
+			waitWithin(t, hostileScriptLimit, "the script", func() bool { return len(a.Acks()) == len(script) })
+			cancel()
+			<-done
+			for _, d := range c.All() {
+				for n, r := range d.Readings {
+					if kind, ok := platform.ReadingKind(d.Category, n); !ok || r.Quality != platform.QualityUnknown && r.Value.Kind != kind {
+						t.Errorf("%s keeps reading %s %+v", d.EntityID, n, r)
+					}
+				}
+				if len(d.Readings) > platform.MaxReadings {
+					t.Errorf("%s keeps %d readings", d.EntityID, len(d.Readings))
+				}
+				for action := range d.Caps {
+					if !vocabularyV0().Action(d.Category, action) {
+						t.Errorf("%s keeps caps for %s", d.EntityID, action)
+					}
+				}
+			}
+			if d, ok := c.Lookup("light.a"); ok && name == "too many readings" {
+				t.Errorf("light.a keeps a state with too many readings: %+v", d)
+			}
+		})
 	}
 }
 

@@ -17,7 +17,6 @@ import (
 	"github.com/home-mandate/ha-home-mandate/internal/agent"
 	"github.com/home-mandate/ha-home-mandate/internal/approval"
 	"github.com/home-mandate/ha-home-mandate/internal/audit"
-	"github.com/home-mandate/ha-home-mandate/internal/catalog"
 	"github.com/home-mandate/ha-home-mandate/internal/hass"
 	"github.com/home-mandate/ha-home-mandate/internal/intent"
 	"github.com/home-mandate/ha-home-mandate/internal/pdp"
@@ -688,9 +687,9 @@ func TestAConfirmationWaitingForItsTurnSeesTheDeviceChange(t *testing.T) {
 		deniedBy any
 		errCode  any
 	}{
-		"marked critical": {change: func(h *harness) { h.changeDevice("light.kitchen", func(d *catalog.Device) { d.Critical = true }) },
+		"marked critical": {change: func(h *harness) { h.changeDevice("light.kitchen", func(d *haDevice) { d.Critical = true }) },
 			answer: "denied: approval_stale", status: "denied", deniedBy: "approval", errCode: errApprovalStale},
-		"another category": {change: func(h *harness) { h.changeDevice("light.kitchen", func(d *catalog.Device) { d.Category = "switch" }) },
+		"another category": {change: func(h *harness) { h.changeDevice("light.kitchen", func(d *haDevice) { d.Category = "switch" }) },
 			answer: "denied: approval_stale", status: "denied", deniedBy: "approval", errCode: errApprovalStale},
 		"removed": {change: func(h *harness) { h.removeDevice("light.kitchen") },
 			answer: "failed: not_found", status: "failed", errCode: codeNotFound},
@@ -758,7 +757,7 @@ func TestAStaleConfirmationIsRefusedBeforeTheDevicesTurn(t *testing.T) {
 	if errText != "" || out["status"] != statusPending {
 		t.Fatalf("perform_action = %v, %q", out, errText)
 	}
-	h.changeDevice("light.kitchen", func(d *catalog.Device) { d.Critical = true }) // while the human decides
+	h.changeDevice("light.kitchen", func(d *haDevice) { d.Critical = true }) // while the human decides
 	f.end(f.heldIDs()[0], approvedNow(h))
 	got, errText := settledStatus(t, h, out["approval_id"])
 	if answer := statusText(got, errText); answer != "denied: "+errApprovalStale {
@@ -919,7 +918,7 @@ func TestNoDeviceOracleFromAStaleConfirmation(t *testing.T) {
 		answer string
 		code   string
 	}{
-		"marked critical": {change: func(h *harness) { h.changeDevice("light.kitchen", func(d *catalog.Device) { d.Critical = true }) },
+		"marked critical": {change: func(h *harness) { h.changeDevice("light.kitchen", func(d *haDevice) { d.Critical = true }) },
 			answer: codeFailed + ": " + errNotExecuted, code: errApprovalStale},
 		"removed": {change: func(h *harness) { h.removeDevice("light.kitchen") },
 			answer: codeFailed + ": " + codeNotFound, code: codeNotFound},

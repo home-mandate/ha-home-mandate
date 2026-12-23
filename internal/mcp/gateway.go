@@ -106,6 +106,8 @@ type (
 		// All returns the devices sorted by entity ID; the lists page along that order.
 		All() []catalog.Device
 		Areas() []catalog.Area
+		// Room is the area of areas that is no floor; empty if none is.
+		Room(areas []string) string
 		Ready() bool
 	}
 	Executor interface {
@@ -658,7 +660,7 @@ func (g *Gateway) getState(ctx context.Context, req *sdk.CallToolRequest, in ent
 		return nil, stateOut{}, errors.New(codeUnavailable)
 	}
 	state, attrs := readView(dev)
-	return nil, stateOut{EntityID: dev.EntityID, State: state, Attributes: attrs, TemperatureUnit: g.temperatureUnitOf(dev.Category)}, nil
+	return nil, stateOut{EntityID: dev.EntityID, State: state, Attributes: attrs, TemperatureUnit: g.temperatureUnitOf(dev)}, nil
 }
 
 // temperatureUnit is the unit of temperatures in service calls; empty if unknown.
@@ -716,7 +718,7 @@ func (g *Gateway) performAction(ctx context.Context, req *sdk.CallToolRequest, i
 		}
 		return nil, actionOut{}, errors.New(code)
 	}
-	if known && !canDo(dev.Category, in.Action, call, dev.Attributes) {
+	if known && !canDo(dev.Category, in.Action, call, dev.Caps) {
 		return g.refuseUnsupported(ctx, a, d, dev, call)
 	}
 	if ask {
@@ -740,11 +742,11 @@ func (g *Gateway) refuseUnsupported(ctx context.Context, a agent.Agent, d pdp.De
 		return nil, actionOut{}, errors.New(codeNotSupported)
 	}
 	unit := g.temperatureUnit()
-	can := slices.DeleteFunc(actionsItCanDo(dev.Category, dev.Attributes), func(action string) bool {
+	can := slices.DeleteFunc(actionsItCanDo(dev.Category, dev.Caps), func(action string) bool {
 		return action == "read" || effective(snap.Decide(dev.EntityID, action, probeParameters(dev.Category, action, unit)).Result) == evaluator.Deny
 	})
 	for i, action := range can {
-		can[i] = supportedForm(dev.Category, action, dev.Attributes)
+		can[i] = supportedForm(dev.Category, action, dev.Caps)
 	}
 	return nil, actionOut{}, errors.New(codeNotSupported + ": " + dev.EntityID + " cannot " + requestedForm(dev.Category, d.Action, call) + "; it can: " + strings.Join(can, ", "))
 }
@@ -1336,11 +1338,15 @@ func stateOf(out actionOut) stateOut {
 		PollAgain: out.PollAgain, RetryAfter: out.RetryAfter, RetryAt: out.RetryAt}
 }
 
-// temperatureUnitOf is the unit of the temperatures of a device of the category: the
-// household's unit for climate devices, "" for every other category.
-func (g *Gateway) temperatureUnitOf(category string) string {
-	if category != "climate" {
+// temperatureUnitOf is the unit of the temperatures of dev: for a climate device the unit
+// of its temperature readings, or the household's unit if they have none; "" for every
+// other category.
+func (g *Gateway) temperatureUnitOf(dev catalog.Device) string {
+	if dev.Category != "climate" {
 		return ""
+	}
+	if unit := deviceTemperatureUnit(dev); unit != "" {
+		return unit
 	}
 	return g.temperatureUnit()
 }

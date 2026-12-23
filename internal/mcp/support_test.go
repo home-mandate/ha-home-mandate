@@ -3,12 +3,20 @@
 package mcp
 
 import (
+	"encoding/json"
+	"fmt"
 	"maps"
+	"math"
 	"slices"
+	"strings"
 	"testing"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
+	"github.com/home-mandate/ha-home-mandate/internal/catalog"
 	"github.com/home-mandate/ha-home-mandate/internal/hass"
+	"github.com/home-mandate/ha-home-mandate/platform"
 )
 
 // Issue #89: what an entity can do, from Home Assistant's supported_features and
@@ -64,7 +72,7 @@ func TestCanDo(t *testing.T) {
 		{"switch needs nothing", "switch", "turn_on", hass.ServiceCall{}, map[string]any{"supported_features": float64(0)}, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := canDo(tc.category, tc.action, tc.call, tc.attrs); got != tc.want {
+			if got := canDo(tc.category, tc.action, tc.call, capsFor(tc.category, tc.attrs)); got != tc.want {
 				t.Errorf("canDo = %v, want %v", got, tc.want)
 			}
 		})
@@ -92,7 +100,7 @@ func TestActionsItCanDo(t *testing.T) {
 		{"media player that only plays", "media", map[string]any{"supported_features": float64(1 | 16384)}, []string{"pause", "play", "read"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := actionsItCanDo(tc.category, tc.attrs); !slices.Equal(got, tc.want) {
+			if got := actionsItCanDo(tc.category, capsFor(tc.category, tc.attrs)); !slices.Equal(got, tc.want) {
 				t.Errorf("actionsItCanDo = %v, want %v", got, tc.want)
 			}
 		})
@@ -218,4 +226,683 @@ func TestWhatTheDeviceCanDoLeavesOutWhatTheMandateDenies(t *testing.T) {
 	if errText != "not_supported: lock.front_door cannot open; it can: lock" {
 		t.Errorf("error = %q", errText)
 	}
+}
+
+// The oracle of #238 step 2b: readView, the state check and what an entity can do as
+// they were on main 7ecc359, before the states came through the platform contract,
+// copied unchanged but for the names (old…) and the device (haDevice, the state of Home
+// Assistant as the catalog held it). The equivalence tests below compare
+// them with the core on the states the adapter sends. Do not change them to make a test
+// pass: a difference is either a bug or one the PR names and accepts.
+
+// oldReadAttributes are the attributes read returns per category: exactly the list of the
+// Home Assistant profile (SPEC-v0 section 11.8). Every other attribute stays with Home
+// Assistant; entity_picture, access_token, code_format and changed_by in particular.
+var oldReadAttributes = map[string][]string{
+	"light":   {"brightness", "color_mode", "color_temp_kelvin", "supported_color_modes"},
+	"switch":  nil,
+	"climate": {"hvac_action", "current_temperature", "temperature", "target_temp_low", "target_temp_high", "hvac_modes", "min_temp", "max_temp"},
+	"cover":   {"current_position"},
+	"gate":    {"current_position"},
+	"lock":    nil,
+	"alarm":   nil,
+	"camera":  nil,
+	"media":   {"volume_level", "is_volume_muted"},
+	"sensor":  {"unit_of_measurement", "device_class"},
+	"scene":   nil,
+	"script":  nil,
+}
+
+// readOtherDomains are the domains of category other whose state read returns; for every
+// other domain (text, person, device_tracker, update, ...) it returns nothing.
+var oldReadOtherDomains = map[string]bool{
+	"fan": true, "vacuum": true, "valve": true, "humidifier": true, "water_heater": true, "siren": true,
+	"input_boolean": true, "input_number": true, "input_select": true, "number": true, "select": true,
+}
+
+// readView is what read gives an agent of a device: the state and the attributes the
+// profile lists for its category, nothing else. Beyond the profile, which leaves out only
+// sensor states with "://" or more than 64 characters, it leaves out in every category a
+// state or string that looks like an address, credentials or a key (see plainText), and
+// keeps attribute values only as short scalars or short lists of them. An empty state means
+// that read returns none. The device is not modified.
+func oldReadView(dev haDevice) (string, map[string]any) {
+	keys, ok := oldReadAttributes[dev.Category]
+	if dev.Category == "other" {
+		domain, _, _ := strings.Cut(dev.EntityID, ".")
+		ok = oldReadOtherDomains[domain]
+	}
+	if !ok {
+		return "", nil
+	}
+	var attrs map[string]any
+	for _, k := range keys {
+		v, present := dev.Attributes[k]
+		if !present || !plainValue(v) {
+			continue
+		}
+		if attrs == nil {
+			attrs = make(map[string]any, len(keys))
+		}
+		attrs[k] = v
+	}
+	return oldReadState(dev.State), attrs
+}
+
+// readState is the state as read returns it: empty if it is long or not plain text.
+func oldReadState(state string) string {
+	if utf8.RuneCountInString(state) > maxReadState || !plainText(state) {
+		return ""
+	}
+	return state
+}
+
+// A stateRule says when an action has reached its target: by the state (targets) or by
+// an attribute equal to the requested value (attr, param). Actions without a rule have
+// no state check: they act on every call (script, scene, lock open, cover stop), or
+// their value cannot be compared reliably (a light's brightness and colour temperature
+// are converted and rounded by Home Assistant).
+type oldStateRule struct {
+	targets []string
+	attr    string // attribute holding the value set
+	param   string // parameter with the requested value
+}
+
+// targetStates is the table of ARCHITECTURE section 7, per category and action.
+var oldTargetStates = map[string]map[string]oldStateRule{
+	"light":   {"turn_on": {targets: []string{"on"}}, "turn_off": {targets: []string{"off"}}},
+	"switch":  {"turn_on": {targets: []string{"on"}}, "turn_off": {targets: []string{"off"}}},
+	"climate": {"set_mode": {param: "hvac_mode"}, "set_temperature": {attr: "temperature", param: "temperature"}},
+	"cover": {"open": {targets: []string{"open", "opening"}}, "close": {targets: []string{"closed", "closing"}},
+		"set_position": {attr: "current_position", param: "position"}},
+	"gate":  {"open": {targets: []string{"open", "opening"}}, "close": {targets: []string{"closed", "closing"}}},
+	"lock":  {"lock": {targets: []string{"locked", "locking"}}, "unlock": {targets: []string{"unlocked", "unlocking"}}},
+	"alarm": {"arm": {}, "disarm": {targets: []string{"disarmed"}}},
+	"media": {"turn_on": {targets: []string{"on", "idle", "playing", "paused", "buffering"}}, "turn_off": {targets: []string{"off"}},
+		"play": {targets: []string{"playing"}}, "pause": {targets: []string{"paused"}},
+		"set_volume": {attr: "volume_level", param: "volume_level"}},
+}
+
+// knownStates are the states of each category that are recorded and shown with a
+// request; anything else (unknown, unavailable, a timestamp, text from an integration) is
+// neither shown nor checked.
+var oldKnownStates = map[string][]string{
+	"light":   {"on", "off"},
+	"switch":  {"on", "off"},
+	"climate": {"off", "heat", "cool", "heat_cool", "auto", "dry", "fan_only"},
+	"cover":   {"open", "opening", "closed", "closing", "stopped"},
+	"gate":    {"open", "opening", "closed", "closing", "stopped"},
+	"lock":    {"locked", "unlocked", "locking", "unlocking", "jammed", "open", "opening"},
+	"alarm": {"disarmed", "armed_home", "armed_away", "armed_night", "armed_vacation", "armed_custom_bypass", "arming",
+		"disarming", "pending", "triggered"},
+	"media": {"off", "on", "idle", "standby", "playing", "paused", "buffering"},
+}
+
+// shownState is the state recorded and shown with a request for a device of category;
+// empty when it is not one of the known states, and then the request has no state check.
+func oldShownState(category, state string) string {
+	if slices.Contains(oldKnownStates[category], state) {
+		return state
+	}
+	return ""
+}
+
+// stateCheck compares the device now (exists: found in the directory) with the state
+// recorded when the request was made; empty if the action may be executed.
+func oldStateCheck(category, action string, call hass.ServiceCall, recorded string, now haDevice, exists bool) string {
+	rule, ok := oldTargetStates[category][action]
+	if !ok || recorded == "" || !oldApplies(rule, call) {
+		return ""
+	}
+	if !exists {
+		return errStateChanged
+	}
+	if oldReached(category, action, rule, call, now) {
+		if repeatable(category) {
+			return ""
+		}
+		return errAlreadyInState
+	}
+	if now.State != recorded {
+		return errStateChanged
+	}
+	return ""
+}
+
+// reached tells whether the device is in the state the action leads to.
+func oldReached(category, action string, rule oldStateRule, call hass.ServiceCall, dev haDevice) bool {
+	switch {
+	case category == "alarm" && action == "arm":
+		return dev.State == "armed_"+strings.TrimPrefix(call.Service, vocabulary["alarm"]["arm"].service)
+	case category == "climate" && action == "set_temperature" && isRange(call):
+		// Both ends of the range are reached (attributes target_temp_low and target_temp_high).
+		return oldAttributeEquals(dev, "target_temp_low", call.Data["target_temp_low"]) &&
+			oldAttributeEquals(dev, "target_temp_high", call.Data["target_temp_high"])
+	case rule.attr != "":
+		want, ok1 := oldNumber(call.Data[rule.param])
+		have, ok2 := oldNumber(dev.Attributes[rule.attr])
+		return ok1 && ok2 && math.Abs(want-have) < valueTolerance
+	case rule.param != "":
+		want, _ := call.Data[rule.param].(string)
+		return want != "" && dev.State == want
+	case category == "cover" && action == "open":
+		// A cover stopped half way is "open" too; open_cover would open it fully.
+		if pos, ok := oldNumber(dev.Attributes["current_position"]); ok && pos < 100 {
+			return dev.State == "opening"
+		}
+	}
+	return slices.Contains(rule.targets, dev.State)
+}
+
+// attributeEquals tells whether the numeric attribute attr of dev is the requested value.
+func oldAttributeEquals(dev haDevice, attr string, requested any) bool {
+	want, ok1 := oldNumber(requested)
+	have, ok2 := oldNumber(dev.Attributes[attr])
+	return ok1 && ok2 && math.Abs(want-have) < valueTolerance
+}
+
+// hasStateCheck tells whether the action has a state check (a row of targetStates).
+func oldHasStateCheck(category, action string, call hass.ServiceCall) bool {
+	rule, ok := oldTargetStates[category][action]
+	return ok && oldApplies(rule, call)
+}
+
+// reachedNow tells whether the device is in the state the call leads to now; false for
+// actions without a state check.
+func oldReachedNow(category, action string, call hass.ServiceCall, dev haDevice) bool {
+	rule, ok := oldTargetStates[category][action]
+	return ok && oldApplies(rule, call) && oldShownState(category, dev.State) != "" && oldReached(category, action, rule, call, dev)
+}
+
+// number reads a numeric value as JSON or Home Assistant delivers it.
+func oldNumber(v any) (float64, bool) {
+	switch n := v.(type) {
+	case float64:
+		return n, true
+	case int:
+		return float64(n), true
+	case int64:
+		return float64(n), true
+	}
+	return 0, false
+}
+
+// featureBits are the bits of supported_features an action needs, per category; the
+// values of Home Assistant's LockEntityFeature, CoverEntityFeature, ClimateEntityFeature,
+// MediaPlayerEntityFeature and AlarmControlPanelEntityFeature.
+var oldFeatureBits = map[string]map[string]uint64{
+	"lock":  {"open": 1},
+	"cover": {"open": 1, "close": 2, "set_position": 4, "stop": 8},
+	"gate":  {"open": 1, "close": 2},
+	"media": {"pause": 1, "set_volume": 4, "turn_on": 128, "turn_off": 256, "play": 16384},
+}
+
+// armBits are the features of the alarm's arm modes, by the suffix of the service
+// (AlarmControlPanelEntityFeature; 8 is TRIGGER).
+var oldArmBits = map[string]uint64{"home": 1, "away": 2, "night": 4, "custom_bypass": 16, "vacation": 32}
+
+// ClimateEntityFeature: a single target temperature, and a range of two.
+const (
+	oldTargetTemperature      uint64 = 1
+	oldTargetTemperatureRange uint64 = 2
+)
+
+// brightnessModes are the color modes of a light that have a brightness.
+var oldBrightnessModes = []string{"brightness", "color_temp", "hs", "xy", "rgb", "rgbw", "rgbww", "white"}
+
+// canDo tells whether the entity with attrs can carry out the call of action; true when
+// it reports nothing that says otherwise.
+func oldCanDo(category, action string, call hass.ServiceCall, attrs map[string]any) bool {
+	switch {
+	case category == "light" && action == "set":
+		modes, known := oldStringList(attrs["supported_color_modes"])
+		if !known {
+			return true
+		}
+		if _, ok := call.Data["color_temp_kelvin"]; ok && !slices.Contains(modes, "color_temp") {
+			return false
+		}
+		if _, ok := call.Data["brightness_pct"]; ok && !slices.ContainsFunc(modes, func(m string) bool { return slices.Contains(oldBrightnessModes, m) }) {
+			return false
+		}
+		return true
+	case category == "climate" && action == "set_mode":
+		modes, known := oldStringList(attrs["hvac_modes"])
+		mode, _ := call.Data["hvac_mode"].(string)
+		return !known || slices.Contains(modes, mode)
+	case category == "alarm" && action == "arm":
+		bit, ok := oldArmBits[strings.TrimPrefix(call.Service, "alarm_arm_")]
+		return !ok || oldHas(attrs, bit)
+	case category == "climate" && action == "set_temperature":
+		// A range setpoint needs the range feature, a single one the other (spec #84).
+		if isRange(call) {
+			return oldHas(attrs, oldTargetTemperatureRange)
+		}
+		return oldHas(attrs, oldTargetTemperature)
+	}
+	bit, ok := oldFeatureBits[category][action]
+	return !ok || oldHas(attrs, bit)
+}
+
+// actionsItCanDo is the vocabulary of the category less the actions the entity cannot
+// carry out with any parameters, in the vocabulary's order.
+func oldActionsItCanDo(category string, attrs map[string]any) []string {
+	return slices.DeleteFunc(actionsOf(category), func(action string) bool { return !oldCanDoSome(category, action, attrs) })
+}
+
+// canDoSome tells whether the entity can carry out action with some parameters.
+func oldCanDoSome(category, action string, attrs map[string]any) bool {
+	switch {
+	case category == "light" && action == "set":
+		return oldCanDo(category, action, hass.ServiceCall{Data: map[string]any{"brightness_pct": 0}}, attrs) ||
+			oldCanDo(category, action, hass.ServiceCall{Data: map[string]any{"color_temp_kelvin": 0}}, attrs)
+	case category == "climate" && action == "set_mode":
+		modes, known := oldStringList(attrs["hvac_modes"])
+		return !known || len(modes) > 0
+	case category == "climate" && action == "set_temperature":
+		return oldHas(attrs, oldTargetTemperature) || oldHas(attrs, oldTargetTemperatureRange)
+	case category == "alarm" && action == "arm":
+		for mode := range oldArmBits {
+			if oldCanDo(category, action, hass.ServiceCall{Service: "alarm_arm_" + mode}, attrs) {
+				return true
+			}
+		}
+		return false
+	}
+	return oldCanDo(category, action, hass.ServiceCall{}, attrs)
+}
+
+// supportedForm names the action an entity can carry out: for set_temperature the one
+// form of the setpoint the thermostat takes, or the bare action when it takes both.
+func oldSupportedForm(category, action string, attrs map[string]any) string {
+	if category != "climate" || action != "set_temperature" {
+		return action
+	}
+	single, ranged := oldHas(attrs, oldTargetTemperature), oldHas(attrs, oldTargetTemperatureRange)
+	switch {
+	case single && !ranged:
+		return singleSetpoint
+	case ranged && !single:
+		return rangeSetpoint
+	}
+	return action
+}
+
+// has tells whether supported_features has bit; true when it is missing or no whole
+// number, which tells nothing.
+func oldHas(attrs map[string]any, bit uint64) bool {
+	n, ok := oldNumber(attrs["supported_features"])
+	if !ok || n < 0 || n > math.MaxUint32 || n != math.Trunc(n) {
+		return true
+	}
+	return uint64(n)&bit != 0
+}
+
+// stringList reads a list of strings from an attribute; known when it is a list, also an
+// empty one (a climate entity without modes has none to set).
+func oldStringList(v any) ([]string, bool) {
+	list, ok := v.([]any)
+	if !ok {
+		return nil, false
+	}
+	out := make([]string, 0, len(list))
+	for _, e := range list {
+		if s, ok := e.(string); ok {
+			out = append(out, s)
+		}
+	}
+	return out, true
+}
+
+// applies tells whether a rule says anything about call: a rule by the state alone does
+// not for a call with data, whose effect goes beyond the state (a light turned on at
+// another brightness).
+func oldApplies(rule oldStateRule, call hass.ServiceCall) bool {
+	return rule.attr != "" || rule.param != "" || len(call.Data) == 0
+}
+
+// haDevice is a device as the catalog held it before #238 step 2b: the state and the
+// attributes of Home Assistant.
+type haDevice struct {
+	EntityID   string
+	Category   string
+	Areas      []string
+	Critical   bool
+	Formers    []string
+	State      string
+	Attributes map[string]any
+}
+
+// device is d as the catalog holds it since #238 step 2b: the adapter maps the state of
+// Home Assistant (hass.StateOf, with the temperature unit of the tests), the platform
+// checks it.
+func (d haDevice) device() catalog.Device {
+	name, _ := d.Attributes["friendly_name"].(string)
+	st := checkedState(d.EntityID, d.Category, hass.State{EntityID: d.EntityID, State: d.State, Attributes: d.Attributes})
+	return catalog.Device{EntityID: d.EntityID, Name: name, Category: d.Category, Areas: slices.Clone(d.Areas), Critical: d.Critical,
+		Formers: slices.Clone(d.Formers), Available: st.Available, Readings: st.Readings, Caps: st.Caps}
+}
+
+// checkedState is the state s of the entity of category as the adapter sends it, with
+// the temperature unit of the tests, and as the catalog keeps it after platform's checks.
+func checkedState(id, category string, s hass.State) platform.State {
+	sent := hass.StateOf(s, category, testUnit)
+	out, _, err := platform.CheckStates(platform.StateUpdate{States: []platform.State{sent}},
+		func(string) (string, bool) { return category, true }, testVocabulary{})
+	if err != nil || len(out.States) != 1 {
+		return platform.State{ID: id}
+	}
+	return out.States[0]
+}
+
+// testUnit is the temperature unit of the household in the tests.
+const testUnit = "°C"
+
+// testVocabulary is the vocabulary of the gateway (vocabulary) as the platform checks
+// with it.
+type testVocabulary struct{}
+
+func (testVocabulary) Category(category string) bool { _, ok := vocabulary[category]; return ok }
+
+func (testVocabulary) Action(category, action string) bool {
+	_, ok := vocabulary[category][action]
+	return ok
+}
+
+// capsFor is what an entity of category with the attributes attrs can do, as the adapter
+// sends it and the catalog keeps it.
+func capsFor(category string, attrs map[string]any) map[string]platform.ActionCap {
+	return checkedState("test.device", category, hass.State{EntityID: "test.device", State: "on", Attributes: attrs}).Caps
+}
+
+// The equivalence of #238 step 2b: for every category, action and form of a call, the
+// core on the state the adapter sends (hass.StateOf, through platform.CheckStates) answers
+// as the oracle above on the state of Home Assistant. differences lists where they part.
+func differences(dev haDevice, values []float64) []string {
+	now := dev.device()
+	var out []string
+	oldState, oldAttrs := oldReadView(dev)
+	newState, newAttrs := readView(now)
+	if oldState != newState || mustJSON(oldAttrs) != mustJSON(newAttrs) {
+		out = append(out, fmt.Sprintf("read: %q %s, want %q %s", newState, mustJSON(newAttrs), oldState, mustJSON(oldAttrs)))
+	}
+	if got, want := shownState(dev.Category, deviceState(now)), oldShownState(dev.Category, dev.State); got != want {
+		out = append(out, fmt.Sprintf("shown state: %q, want %q", got, want))
+	}
+	if got, want := actionsItCanDo(dev.Category, now.Caps), oldActionsItCanDo(dev.Category, dev.Attributes); !slices.Equal(got, want) {
+		out = append(out, fmt.Sprintf("actions: %v, want %v", got, want))
+	}
+	for _, action := range actionsOf(dev.Category) {
+		if got, want := canDoSome(dev.Category, action, now.Caps), oldCanDoSome(dev.Category, action, dev.Attributes); got != want {
+			out = append(out, fmt.Sprintf("%s: can do some = %v, want %v", action, got, want))
+		}
+		if got, want := supportedForm(dev.Category, action, now.Caps), oldSupportedForm(dev.Category, action, dev.Attributes); got != want {
+			out = append(out, fmt.Sprintf("%s: supported form = %q, want %q", action, got, want))
+		}
+		for _, call := range callForms(dev, action, values) {
+			out = append(out, callDifferences(dev, now, action, call)...)
+		}
+	}
+	return out
+}
+
+// callDifferences compares what the core decides about one call: whether the entity can
+// carry it out, and the state check at the execution from each state recorded.
+func callDifferences(dev haDevice, now catalog.Device, action string, call hass.ServiceCall) []string {
+	var out []string
+	if got, want := canDo(dev.Category, action, call, now.Caps), oldCanDo(dev.Category, action, call, dev.Attributes); got != want {
+		out = append(out, fmt.Sprintf("%s %v: can do = %v, want %v", action, call, got, want))
+	}
+	if got, want := hasStateCheck(dev.Category, action, call), oldHasStateCheck(dev.Category, action, call); got != want {
+		out = append(out, fmt.Sprintf("%s %v: has a state check = %v, want %v", action, call, got, want))
+	}
+	if got, want := reachedNow(dev.Category, action, call, now), oldReachedNow(dev.Category, action, call, dev); got != want {
+		out = append(out, fmt.Sprintf("%s %v: reached now = %v, want %v", action, call, got, want))
+	}
+	for _, recorded := range recordedStates(dev) {
+		if got, want := stateCheck(dev.Category, action, call, recorded, now, true), oldStateCheck(dev.Category, action, call, recorded, dev, true); got != want {
+			out = append(out, fmt.Sprintf("%s %v from %q: state check = %q, want %q", action, call, recorded, got, want))
+		}
+	}
+	return out
+}
+
+// recordedStates are the states a request may have recorded: none, the one the device is
+// in now and the known states of its category.
+func recordedStates(dev haDevice) []string {
+	return append([]string{"", oldShownState(dev.Category, dev.State)}, oldKnownStates[dev.Category]...)
+}
+
+// callForms are the calls of action the agent can make (vocabulary), with the values of
+// the attributes of dev and values as numbers.
+func callForms(dev haDevice, action string, values []float64) []hass.ServiceCall {
+	spec := vocabulary[dev.Category][action]
+	if action == "read" || spec.service == "" {
+		return []hass.ServiceCall{{Service: spec.service}}
+	}
+	for _, v := range dev.Attributes {
+		if n, ok := oldNumber(v); ok {
+			values = append(values, n)
+		}
+	}
+	values = append(values, 0, 21.5, 50, 100)
+	var out []hass.ServiceCall
+	with := func(data map[string]any) { out = append(out, hass.ServiceCall{Service: spec.service, Data: data}) }
+	switch {
+	case dev.Category == "alarm" && action == "arm":
+		for _, m := range armModes {
+			out = append(out, hass.ServiceCall{Service: spec.service + m})
+		}
+	case dev.Category == "climate" && action == "set_mode":
+		for _, m := range spec.params["hvac_mode"].values {
+			with(map[string]any{"hvac_mode": m})
+		}
+	case len(spec.params) == 0:
+		with(nil)
+	default:
+		for _, v := range values {
+			for _, data := range []map[string]any{
+				{"brightness_pct": v}, {"color_temp_kelvin": v}, {"brightness_pct": v, "color_temp_kelvin": v},
+				{"temperature": v}, {"target_temp_low": v, "target_temp_high": v}, {"target_temp_low": v, "target_temp_high": v + 1},
+				{"target_temp_low": v - 1, "target_temp_high": v}, {"position": v}, {"volume_level": v},
+			} {
+				if keysIn(data, spec.params) {
+					with(data)
+				}
+			}
+		}
+	}
+	return out
+}
+
+// keysIn tells whether every key of data is a parameter of the action.
+func keysIn(data map[string]any, params map[string]param) bool {
+	for k := range data {
+		if _, ok := params[k]; !ok {
+			return false
+		}
+	}
+	return true
+}
+
+// Devices of every category as Home Assistant reports them, with their features, lists of
+// modes and values; the edge cases of the oracle included.
+var equivalenceDevices = []haDevice{
+	{EntityID: "light.kitchen", Category: "light", State: "on", Attributes: map[string]any{"friendly_name": "Küche", "brightness": 128.0,
+		"color_mode": "color_temp", "color_temp_kelvin": 3000.0, "supported_color_modes": []any{"color_temp", "hs"}}},
+	{EntityID: "light.onoff", Category: "light", State: "off", Attributes: map[string]any{"supported_color_modes": []any{"onoff"}, "brightness": nil}},
+	{EntityID: "light.dimmer", Category: "light", State: "on", Attributes: map[string]any{"supported_color_modes": []any{"brightness"}, "supported_features": 0.0}},
+	{EntityID: "light.bare", Category: "light", State: "on", Attributes: map[string]any{}},
+	{EntityID: "light.features", Category: "light", State: "on", Attributes: map[string]any{"supported_features": 44.0}},
+	{EntityID: "light.empty", Category: "light", State: "on", Attributes: map[string]any{"supported_color_modes": []any{}}},
+	{EntityID: "light.gone", Category: "light", State: "unavailable"},
+	{EntityID: "light.unknown", Category: "light", State: "unknown", Attributes: map[string]any{"supported_color_modes": []any{"hs"}}},
+	{EntityID: "switch.pump", Category: "switch", State: "on"},
+	{EntityID: "switch.relay", Category: "switch", State: "off", Attributes: map[string]any{"assumed_state": true}},
+	{EntityID: "climate.living", Category: "climate", State: "heat", Attributes: map[string]any{"hvac_action": "heating",
+		"current_temperature": 20.5, "temperature": 21.5, "min_temp": 7.0, "max_temp": 35.0, "supported_features": 1.0,
+		"hvac_modes": []any{"off", "heat"}}},
+	{EntityID: "climate.range", Category: "climate", State: "heat_cool", Attributes: map[string]any{"target_temp_low": 18.0,
+		"target_temp_high": 22.0, "supported_features": 2.0, "hvac_modes": []any{"off", "heat_cool", "auto"}}},
+	{EntityID: "climate.both", Category: "climate", State: "auto", Attributes: map[string]any{"temperature": 20.0,
+		"target_temp_low": 18.0, "target_temp_high": 22.0, "supported_features": 3.0, "hvac_modes": []any{"auto"}}},
+	{EntityID: "climate.none", Category: "climate", State: "off", Attributes: map[string]any{"supported_features": 128.0, "hvac_modes": []any{}}},
+	{EntityID: "climate.bare", Category: "climate", State: "cool", Attributes: map[string]any{"temperature": nil}},
+	{EntityID: "climate.modes", Category: "climate", State: "dry", Attributes: map[string]any{"hvac_modes": []any{"dry", "fan_only"}}},
+	{EntityID: "cover.garage", Category: "cover", State: "closed", Attributes: map[string]any{"current_position": 0.0, "supported_features": 15.0}},
+	{EntityID: "cover.half", Category: "cover", State: "open", Attributes: map[string]any{"current_position": 50.0, "supported_features": 3.0}},
+	{EntityID: "cover.full", Category: "cover", State: "open", Attributes: map[string]any{"current_position": 100.0}},
+	{EntityID: "cover.moving", Category: "cover", State: "opening"},
+	{EntityID: "cover.gate", Category: "gate", State: "closing", Attributes: map[string]any{"supported_features": 3.0}},
+	{EntityID: "lock.front", Category: "lock", State: "locked", Attributes: map[string]any{"supported_features": 0.0}},
+	{EntityID: "lock.back", Category: "lock", State: "jammed", Attributes: map[string]any{"supported_features": 1.0}},
+	{EntityID: "lock.bare", Category: "lock", State: "unlocking"},
+	{EntityID: "alarm_control_panel.home", Category: "alarm", State: "armed_night", Attributes: map[string]any{"supported_features": 63.0}},
+	{EntityID: "alarm_control_panel.few", Category: "alarm", State: "disarmed", Attributes: map[string]any{"supported_features": 32.0}},
+	{EntityID: "alarm_control_panel.none", Category: "alarm", State: "pending", Attributes: map[string]any{"supported_features": 0.0}},
+	{EntityID: "alarm_control_panel.bare", Category: "alarm", State: "triggered"},
+	{EntityID: "camera.door", Category: "camera", State: "idle", Attributes: map[string]any{"access_token": "secret", "entity_picture": "/api/x"}},
+	{EntityID: "media_player.tv", Category: "media", State: "playing", Attributes: map[string]any{"volume_level": 0.5,
+		"is_volume_muted": false, "supported_features": 21437.0}},
+	{EntityID: "media_player.radio", Category: "media", State: "off", Attributes: map[string]any{"supported_features": float64(1 | 16384)}},
+	{EntityID: "media_player.bare", Category: "media", State: "idle", Attributes: map[string]any{"volume_level": 1.0}},
+	{EntityID: "sensor.outside", Category: "sensor", State: "12.5", Attributes: map[string]any{"unit_of_measurement": "°C", "device_class": "temperature"}},
+	{EntityID: "sensor.door", Category: "sensor", State: "unavailable", Attributes: map[string]any{"unit_of_measurement": "%"}},
+	{EntityID: "binary_sensor.window", Category: "sensor", State: "on", Attributes: map[string]any{"device_class": "window"}},
+	{EntityID: "scene.evening", Category: "scene", State: "2026-10-10T12:00:00"},
+	{EntityID: "script.morning", Category: "script", State: "off"},
+	{EntityID: "number.wallbox", Category: "other", State: "16"},
+	{EntityID: "input_boolean.guest", Category: "other", State: "on"},
+	{EntityID: "device_tracker.phone", Category: "other", State: "home", Attributes: map[string]any{"latitude": 52.5}},
+	{EntityID: "light.future", Category: "future", State: "on"},
+	{EntityID: "lock.negative", Category: "lock", State: "locked", Attributes: map[string]any{"supported_features": -1.0}},
+	{EntityID: "lock.fraction", Category: "lock", State: "locked", Attributes: map[string]any{"supported_features": 1.5}},
+	{EntityID: "alarm_control_panel.huge", Category: "alarm", State: "disarmed", Attributes: map[string]any{"supported_features": 1e12}},
+	{EntityID: "climate.unknown", Category: "climate", State: "unknown", Attributes: map[string]any{"temperature": 20.0, "hvac_modes": []any{"heat"}}},
+	{EntityID: "cover.assumed", Category: "cover", State: "closed", Attributes: map[string]any{"assumed_state": true, "current_position": nil}},
+}
+
+// Every device of the table is decided alike by the oracle and the core.
+func TestStateEquivalence(t *testing.T) {
+	for _, dev := range equivalenceDevices {
+		t.Run(dev.EntityID, func(t *testing.T) {
+			for _, d := range differences(dev, nil) {
+				t.Error(d)
+			}
+		})
+	}
+}
+
+// The categories an entity can fall in, for the fuzz target.
+var equivalenceCategories = []string{"light", "switch", "climate", "cover", "gate", "lock", "alarm", "camera", "media",
+	"sensor", "scene", "script", "other"}
+
+// FuzzStateEquivalence decides any state of Home Assistant by the oracle and by the core
+// on the state the adapter sends, and wants the same answer.
+func FuzzStateEquivalence(f *testing.F) {
+	for _, dev := range equivalenceDevices {
+		attrs, err := json.Marshal(dev.Attributes)
+		if err != nil {
+			f.Fatal(err)
+		}
+		domain, _, _ := strings.Cut(dev.EntityID, ".")
+		f.Add(uint8(slices.Index(equivalenceCategories, dev.Category)), domain, dev.State, attrs, 21.5)
+	}
+	f.Fuzz(func(t *testing.T, category uint8, domain, state string, attrs []byte, value float64) {
+		var attributes map[string]any
+		if json.Unmarshal(attrs, &attributes) != nil || !validDomain(domain) {
+			return
+		}
+		dev := haDevice{EntityID: domain + ".fuzz", Category: equivalenceCategories[int(category)%len(equivalenceCategories)],
+			State: state, Attributes: attributes}
+		diffs := differences(dev, []float64{value})
+		if acceptedDifference(dev) != "" {
+			return // the core decides, also where it parts from the oracle on purpose
+		}
+		for _, d := range diffs {
+			t.Error(d)
+		}
+	})
+}
+
+// validDomain tells whether domain is one Home Assistant gives an entity: lower-case
+// letters, digits and underscores.
+func validDomain(domain string) bool {
+	if domain == "" || len(domain) > 64 {
+		return false
+	}
+	return strings.Trim(domain, "abcdefghijklmnopqrstuvwxyz0123456789_") == ""
+}
+
+// Attributes of Home Assistant the core gets, by their JSON type.
+var (
+	numberAttributes = []string{"brightness", "color_temp_kelvin", "current_temperature", "temperature", "target_temp_low",
+		"target_temp_high", "min_temp", "max_temp", "current_position", "volume_level", "supported_features"}
+	textAttributes = []string{"color_mode", "hvac_action", "device_class", "unit_of_measurement"}
+	boolAttributes = []string{"is_volume_muted", "assumed_state"}
+	listAttributes = []string{"supported_color_modes", "hvac_modes"}
+)
+
+// acceptedDifference names why the core may decide on the state of dev otherwise than the
+// oracle; empty where it must decide alike. These are the differences #238 step 2b
+// accepts: the platform contract has types and limits the attributes of Home Assistant
+// had not, and Home Assistant never sends such states.
+func acceptedDifference(dev haDevice) string {
+	if !textFits(dev.State) {
+		return "the state is no text a reading takes (platform.MaxTextBytes, printable)"
+	}
+	if unit, ok := dev.Attributes["unit_of_measurement"]; ok && (unit == nil || unit == "") {
+		return "unit_of_measurement says no unit: the reading has none"
+	}
+	for _, k := range numberAttributes {
+		if v, ok := dev.Attributes[k]; ok && v != nil {
+			if _, isNumber := v.(float64); !isNumber {
+				return k + " is no number: no reading"
+			}
+		}
+	}
+	for _, k := range textAttributes {
+		if v, ok := dev.Attributes[k]; ok && v != nil {
+			if text, isText := v.(string); !isText || !textFits(text) || (k == "unit_of_measurement" && len(text) > platform.MaxUnitBytes) {
+				return k + " is no text a reading takes"
+			}
+		}
+	}
+	for _, k := range boolAttributes {
+		if v, ok := dev.Attributes[k]; ok && v != nil {
+			if _, isBool := v.(bool); !isBool {
+				return k + " is no boolean: no reading"
+			}
+		}
+	}
+	for _, k := range listAttributes {
+		if v, ok := dev.Attributes[k]; ok && !modesFit(v) {
+			return k + " is no list of modes the caps take (platform.MaxModes, identifiers, each once)"
+		}
+	}
+	return ""
+}
+
+// textFits tells whether s is text a reading takes.
+func textFits(s string) bool {
+	return len(s) <= platform.MaxTextBytes && utf8.ValidString(s) && !strings.ContainsFunc(s, func(r rune) bool {
+		return unicode.In(r, unicode.Cc, unicode.Cf, unicode.Zl, unicode.Zp)
+	})
+}
+
+// modesFit tells whether v is a list of modes the caps take as they are.
+func modesFit(v any) bool {
+	list, ok := v.([]any)
+	if !ok || len(list) > platform.MaxModes {
+		return false
+	}
+	seen := map[string]bool{}
+	for _, m := range list {
+		s, ok := m.(string)
+		if !ok || seen[s] || s == "" || len(s) > platform.MaxTermLength || strings.ContainsFunc(s, func(r rune) bool { return r < 0x21 || r > 0x7e }) {
+			return false
+		}
+		seen[s] = true
+	}
+	return true
 }

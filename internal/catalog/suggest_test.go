@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/home-mandate/ha-home-mandate/internal/catalog"
+	"github.com/home-mandate/ha-home-mandate/platform"
 )
 
 func TestSuggestCritical(t *testing.T) {
@@ -25,14 +26,11 @@ func TestSuggestCritical(t *testing.T) {
 		return "other"
 	}
 	dev := func(id, name, class string) catalog.Device {
-		attrs := map[string]any{}
-		if name != "" {
-			attrs["friendly_name"] = name
-		}
+		readings := map[string]platform.Reading{}
 		if class != "" {
-			attrs["device_class"] = class
+			readings["class"] = platform.Reading{Value: platform.Value{Kind: platform.KindText, Text: class}, Quality: platform.QualityReported}
 		}
-		return catalog.Device{EntityID: id, Category: category(id, class), Attributes: attrs}
+		return catalog.Device{EntityID: id, Name: name, Category: category(id, class), Available: true, Readings: readings}
 	}
 	for name, tt := range map[string]struct {
 		device catalog.Device

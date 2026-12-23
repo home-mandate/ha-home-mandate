@@ -5,21 +5,19 @@
 // never from the agent.
 //
 // The directory comes from an adapter as a platform.Host (host.go): snapshots and updates
-// of resources and areas, checked with platform.Check, and the adapter's status. The
-// states of the entities still come from Home Assistant directly (StateSink, HandleEvent)
-// until they move to the platform as well (#238). A device is a resource that has a state.
-// Until the first snapshot is taken the catalog is empty, so every request is denied.
+// of resources and areas, checked with platform.Check, the states of the resources in the
+// snapshots and in state updates, checked with platform.CheckStates, and the adapter's
+// status. A device is a resource that has a state. Until the first snapshot is taken the
+// catalog is empty, so every request is denied.
 package catalog
 
 import (
 	"log/slog"
 	"maps"
 	"slices"
-	"strings"
 	"sync"
 	"time"
 
-	"github.com/home-mandate/ha-home-mandate/internal/hass"
 	"github.com/home-mandate/ha-home-mandate/platform"
 )
 
@@ -34,20 +32,25 @@ type Area struct {
 	FloorID string
 }
 
-// Room is the area in a set of areas that is no floor, as Home Assistant marks floors
-// (hass.FloorPrefix); empty if there is none.
-func Room(areas []string) string {
+// Room is the area in a set of areas that is no floor of the last snapshot; empty if
+// there is none.
+func (c *Catalog) Room(areas []string) string {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
 	for _, a := range areas {
-		if !strings.HasPrefix(a, hass.FloorPrefix) {
+		if !c.floors[a] {
 			return a
 		}
 	}
 	return ""
 }
 
-// Device is an entity as the PEP sees it.
+// Device is an entity as the PEP sees it: a resource of the directory with its state.
 type Device struct {
 	EntityID string
+	// Name is the platform's name for it (platform.Resource), untrusted; empty if it has
+	// none.
+	Name     string
 	Category string
 	// Areas is the set of areas (SPEC-v0 section 3.4): its room, then its floor; nil if
 	// it has none.
@@ -57,13 +60,16 @@ type Device struct {
 	Critical bool
 	// Formers are former IDs of a renamed entity that a human has not resolved yet: rules
 	// on them keep applying to it, the stricter evaluation wins.
-	Formers    []string
-	State      string
-	Attributes map[string]any
+	Formers []string
+	// Available is false while the platform cannot reach the device; Readings and Caps
+	// are those of its state (platform.State), checked.
+	Available bool
+	Readings  map[string]platform.Reading
+	Caps      map[string]platform.ActionCap
 }
 
-// Catalog is the household's devices: the directory from the adapter with the states
-// from Home Assistant, kept current by events.
+// Catalog is the household's devices: the directory from the adapter with the states of
+// its resources.
 type Catalog struct {
 	log *slog.Logger
 
@@ -80,6 +86,7 @@ type Catalog struct {
 	// update; base is false once an update or a snapshot was refused, so that only a
 	// snapshot makes the catalog current again (needFull).
 	sent     platform.Snapshot
+	sentIDs  map[string]bool // the IDs of sent's resources
 	base     bool
 	needFull bool
 	// rejected are the resources the last snapshot left out, logged when they change.
@@ -90,17 +97,12 @@ type Catalog struct {
 	connected bool
 	behind    uint64
 
-	// states are the states of the entities, devices the resources that have one.
-	states  map[string]hass.State
+	// states are the checked states of the resources, devices the resources that have
+	// one.
+	states  map[string]platform.State
 	devices map[string]Device
 	// marks are the entities the household marked as critical; nil: none.
 	marks interface{ Critical(entityID string) bool }
-	// While a fetch reads, state changes are also kept here and applied on top of the
-	// states it read (staged), so that an older read never overwrites a newer event.
-	refreshing bool
-	pending    []stateChange
-	staged     []hass.State
-	hasStaged  bool
 	// renames are the renames found since the last snapshot was reported.
 	renames []Rename
 	// aliases keeps renames until a human resolves them; nil: renames are only reported.
@@ -145,7 +147,7 @@ func New(log *slog.Logger) *Catalog {
 	if log == nil {
 		log = slog.New(slog.DiscardHandler)
 	}
-	return &Catalog{log: log, devices: map[string]Device{}, states: map[string]hass.State{}, now: time.Now}
+	return &Catalog{log: log, devices: map[string]Device{}, states: map[string]platform.State{}, now: time.Now}
 }
 
 // Ready reports whether decisions can be made on the catalog: a snapshot was taken and
@@ -221,94 +223,25 @@ func (c *Catalog) Areas() []Area {
 	return slices.Clone(c.areas)
 }
 
-// Name is the device's friendly_name from Home Assistant, untrusted; empty if it has none.
-func (d Device) Name() string {
-	name, _ := d.Attributes["friendly_name"].(string)
-	return name
-}
-
+// clone returns a copy of d that shares no map or slice with it.
 func clone(d Device) Device {
-	d.Attributes = maps.Clone(d.Attributes)
 	d.Areas = slices.Clone(d.Areas)
+	d.Readings = maps.Clone(d.Readings)
+	d.Caps = cloneCaps(d.Caps)
 	return d
 }
 
-type stateChange struct {
-	entityID string
-	state    *hass.State // nil: removed
-}
-
-// maxPending bounds the events kept during one fetch.
-const maxPending = 10000
-
-// Fetching is called before the adapter's fetch reads anything (hass.StateSink): state
-// changes from now on are applied on top of the states it read. If the fetch fails,
-// Fetched is never called: refreshing stays set and events keep being collected until the
-// next Fetching starts over, at most maxPending of them.
-func (c *Catalog) Fetching() {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	c.refreshing, c.pending, c.staged, c.hasStaged = true, nil, nil, false
-}
-
-// Fetched takes the states the fetch read (hass.StateSink); the snapshot of the same fetch
-// that follows puts them in force.
-func (c *Catalog) Fetched(states []hass.State) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	c.staged, c.hasStaged = states, true
-}
-
-// takeStatesLocked puts the staged states in force with the changes during their fetch
-// on top; false if too many changes came to keep them all. The caller holds the lock.
-func (c *Catalog) takeStatesLocked() bool {
-	staged, has, overflow := c.staged, c.hasStaged, len(c.pending) >= maxPending
-	pending := c.pending
-	c.refreshing, c.pending, c.staged, c.hasStaged = false, nil, nil, false
-	if !has {
-		return true
+// cloneCaps returns a copy of caps that shares no map or slice with it; nil stays nil,
+// and so do nil lists.
+func cloneCaps(caps map[string]platform.ActionCap) map[string]platform.ActionCap {
+	if caps == nil {
+		return nil
 	}
-	if overflow {
-		return false
+	out := make(map[string]platform.ActionCap, len(caps))
+	for a, c := range caps {
+		out[a] = platform.ActionCap{Modes: slices.Clone(c.Modes), Params: slices.Clone(c.Params)}
 	}
-	c.states = make(map[string]hass.State, len(staged))
-	for _, s := range staged {
-		c.states[s.EntityID] = s
-	}
-	for _, ch := range pending {
-		c.setStateLocked(ch)
-	}
-	return true
-}
-
-// HandleEvent applies a state_changed event; events of other types and malformed ones
-// are left to the adapter, which counts them as changes of the directory. It runs on the
-// Home Assistant read loop and never blocks.
-func (c *Catalog) HandleEvent(e hass.Event) {
-	if e.EventType != hass.EventStateChanged {
-		return
-	}
-	id, state, err := hass.DecodeStateChanged(e.Data)
-	if err != nil {
-		return
-	}
-	ch := stateChange{entityID: id, state: state}
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if c.refreshing && len(c.pending) < maxPending {
-		c.pending = append(c.pending, ch)
-	}
-	c.setStateLocked(ch)
-	c.deviceLocked(id)
-}
-
-// setStateLocked keeps a state change; the caller holds the lock.
-func (c *Catalog) setStateLocked(ch stateChange) {
-	if ch.state == nil {
-		delete(c.states, ch.entityID)
-		return
-	}
-	c.states[ch.entityID] = *ch.state
+	return out
 }
 
 // deviceLocked brings the device of id in line with its resource and state; the caller
@@ -320,8 +253,8 @@ func (c *Catalog) deviceLocked(id string) {
 		delete(c.devices, id)
 		return
 	}
-	c.devices[id] = Device{EntityID: id, Category: r.Category, Areas: c.roomFirst(r.Areas), State: s.State,
-		Attributes: maps.Clone(s.Attributes)}
+	c.devices[id] = clone(Device{EntityID: id, Name: r.Name, Category: r.Category, Areas: c.roomFirst(r.Areas),
+		Available: s.Available, Readings: s.Readings, Caps: s.Caps})
 }
 
 // roomFirst returns areas with the areas that are no floor first, then the floors, each

@@ -22,6 +22,7 @@ import (
 	"github.com/home-mandate/ha-home-mandate/internal/catalog"
 	"github.com/home-mandate/ha-home-mandate/internal/mandate"
 	"github.com/home-mandate/ha-home-mandate/internal/oauth"
+	"github.com/home-mandate/ha-home-mandate/platform"
 )
 
 func decisionAt(clientID, name string, withEvaluation bool) audit.Entry {
@@ -168,8 +169,8 @@ func TestDevices(t *testing.T) {
 	}
 	// The whole vocabulary also for a lock without OPEN and an on/off light (issue #89):
 	// the editor's warnings must cover what a rule permits once the device can do it.
-	h.cat.devices[1].Attributes = map[string]any{"friendly_name": "Haustür", "supported_features": float64(0)}
-	h.cat.devices[0].Attributes = map[string]any{"friendly_name": "Küchenlicht", "supported_color_modes": []any{"onoff"}}
+	h.cat.devices[1].Caps = map[string]platform.ActionCap{"read": {}, "lock": {}, "unlock": {}}
+	h.cat.devices[0].Caps = map[string]platform.ActionCap{"read": {}, "turn_on": {}, "turn_off": {}, "set": {Modes: []string{"onoff"}}}
 	h.ok(http.MethodGet, "/api/devices", nil, &c)
 	for _, d := range c.Devices {
 		byID[d.EntityID] = d
@@ -387,8 +388,8 @@ func TestMarkDeviceCritical(t *testing.T) {
 	}
 	h.cat.devices[slices.IndexFunc(h.cat.devices, func(d catalog.Device) bool { return d.EntityID == "light.kitchen" })].Critical = true
 	h.cat.devices = append(h.cat.devices,
-		catalog.Device{EntityID: "switch.garage", Category: "switch", Attributes: map[string]any{"friendly_name": "Garage"}},
-		catalog.Device{EntityID: "switch.door", Category: "switch", Critical: true, Attributes: map[string]any{"friendly_name": "Tür"}})
+		catalog.Device{EntityID: "switch.garage", Category: "switch", Name: "Garage"},
+		catalog.Device{EntityID: "switch.door", Category: "switch", Critical: true, Name: "Tür"})
 	var c wireDeviceCatalog
 	h.ok(http.MethodGet, "/api/devices", nil, &c)
 	for _, d := range c.Devices {

@@ -319,8 +319,8 @@ func known(set []string, value, fallback string) string {
 
 // deviceName is the device's name in the catalog now, else its entity ID.
 func (s *Server) deviceName(entityID string) string {
-	if d, ok := s.cfg.Catalog.Lookup(entityID); ok && d.Name() != "" {
-		return d.Name()
+	if d, ok := s.cfg.Catalog.Lookup(entityID); ok && d.Name != "" {
+		return d.Name
 	}
 	return entityID
 }

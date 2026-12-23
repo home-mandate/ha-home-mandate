@@ -3,6 +3,7 @@
 package catalog
 
 import (
+	"slices"
 	"testing"
 	"time"
 
@@ -29,13 +30,12 @@ const (
 	dirOps
 )
 
-// dirModel is what the catalog must hold: the states, the adapter's last status and the
-// last snapshot it took, as sent.
+// dirModel is what the catalog must hold: the adapter's last status and the last
+// snapshot it took, as sent, with the states of the state updates since.
 type dirModel struct {
 	t         *testing.T
 	in        []byte
 	start     time.Time
-	states    map[string]string
 	connected bool
 	behind    uint64
 	taken     *platform.Snapshot
@@ -86,6 +86,44 @@ func (m *dirModel) resources() []platform.Resource {
 	return out
 }
 
+// states returns a state for some of resources, in their order: a resource named twice
+// may get two.
+func (m *dirModel) states(resources []platform.Resource) []platform.State {
+	var out []platform.State
+	for _, r := range resources {
+		if m.next()%3 != 0 {
+			out = append(out, m.state(r.ID))
+		}
+	}
+	return out
+}
+
+// state returns a state of id: available or not, now and then with a reading the
+// category may not have.
+func (m *dirModel) state(id string) platform.State {
+	b := m.next()
+	st := on(id, m.pick(dirValues))
+	st.Available = b&1 == 0
+	if b&2 != 0 {
+		st.Readings["brightness"] = platform.Reading{Value: platform.Value{Kind: platform.KindNumber, Number: 1}, Quality: platform.QualityReported}
+	}
+	return st
+}
+
+// setState is what a state update with st, or with id gone (st nil), does to the
+// model: the state of a resource of the snapshot taken is replaced or removed.
+func (m *dirModel) setState(id string, st *platform.State) {
+	if m.taken == nil || !slices.ContainsFunc(m.taken.Resources, func(r platform.Resource) bool { return r.ID == id }) {
+		return
+	}
+	s := *m.taken
+	s.States = slices.DeleteFunc(slices.Clone(s.States), func(x platform.State) bool { return x.ID == id })
+	if st != nil {
+		s.States = append(s.States, *st)
+	}
+	m.taken = &s
+}
+
 func (m *dirModel) started() time.Time {
 	if m.next()%8 == 0 {
 		return time.Time{}
@@ -102,13 +140,10 @@ func (m *dirModel) take(s platform.Snapshot) {
 	m.taken, m.refused = &s, false
 }
 
-// fresh returns a catalog that was given only the model's states, status and last
-// snapshot taken.
+// fresh returns a catalog that was given only the model's status and last snapshot taken,
+// with the states of the model.
 func (m *dirModel) fresh() *Catalog {
 	c := New(nil)
-	for id, v := range m.states {
-		setStates(c, state(id, v, nil))
-	}
 	c.Status(platform.Status{Connected: m.connected, Behind: m.behind})
 	if m.taken != nil {
 		c.Directory(*m.taken)
@@ -116,11 +151,11 @@ func (m *dirModel) fresh() *Catalog {
 	return c
 }
 
-// FuzzDirectory: whatever snapshots, updates and statuses an adapter sends, valid or
-// not, and whatever states come between, the catalog never panics, answers as the rules
-// of platform say, offers what a fresh catalog given only the last snapshot it took
-// offers, and is ready exactly when that snapshot covers the status and nothing was
-// refused since.
+// FuzzDirectory: whatever snapshots with states, updates, state updates and statuses an
+// adapter sends, valid or not, the catalog never panics, answers as the rules of platform
+// say, offers what a fresh catalog given only the last snapshot it took offers, with the
+// states of the state updates since, and is ready exactly when that snapshot covers the
+// status and nothing was refused since.
 func FuzzDirectory(f *testing.F) {
 	for _, seed := range [][]byte{
 		{},
@@ -135,15 +170,13 @@ func FuzzDirectory(f *testing.F) {
 	f.Fuzz(func(t *testing.T, in []byte) {
 		c := New(nil)
 		h := fake.JSON(t, c)
-		m := &dirModel{t: t, in: in, start: time.Now(), states: map[string]string{"light.a": "on", "lock.b": "off"}, connected: true}
-		for id, v := range m.states {
-			setStates(c, state(id, v, nil))
-		}
+		m := &dirModel{t: t, in: in, start: time.Now(), connected: true}
 		h.Status(platform.Status{Connected: true})
 		for n := 0; len(m.in) > 0 && n < maxFuzzOps; n++ {
 			switch m.next() % dirOps {
 			case dirOpSnapshot:
 				s := platform.Snapshot{Rev: uint64(m.next() % 4), Started: m.started(), Areas: m.areas(), Resources: m.resources()}
+				s.States = m.states(s.Resources)
 				ack := h.Directory(s)
 				m.take(s)
 				if ack.NeedFull != m.refused {
@@ -173,13 +206,18 @@ func FuzzDirectory(f *testing.F) {
 				m.connected, m.behind = b&1 != 0, uint64(b>>1)%5
 				h.Status(platform.Status{Connected: m.connected, Behind: m.behind})
 			default:
-				id, v := m.pick(dirIDs), m.pick(dirValues)
+				id := m.pick(dirIDs)
+				var u platform.StateUpdate
 				if m.next()%3 == 0 {
-					delete(m.states, id)
-					c.HandleEvent(stateRemoved(t, id))
+					u.Gone = []string{id}
+					m.setState(id, nil)
 				} else {
-					m.states[id] = v
-					c.HandleEvent(stateChanged(t, state(id, v, nil)))
+					st := m.state(id)
+					u.States = []platform.State{st}
+					m.setState(id, &st)
+				}
+				if ack := h.States(u); ack.NeedFull {
+					t.Fatalf("state update %+v: ack %+v", u, ack)
 				}
 			}
 			fresh := m.fresh()

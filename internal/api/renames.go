@@ -104,8 +104,8 @@ func (s *Server) getRenames(r *request) (any, error) {
 			continue
 		}
 		name := id
-		if d.Name() != "" {
-			name = d.Name()
+		if d.Name != "" {
+			name = d.Name
 		}
 		w := wireRename{EntityID: id, Name: name, Formers: open[id], FormersInUse: s.formersInUse(open[id]), Mandates: []wireRenamedMandate{}}
 		for _, a := range list {

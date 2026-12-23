@@ -24,58 +24,30 @@ const (
 	minBareKey = 24
 )
 
-// readAttributes are the attributes read returns per category: exactly the list of the
-// Home Assistant profile (SPEC-v0 section 11.8). Every other attribute stays with Home
-// Assistant; entity_picture, access_token, code_format and changed_by in particular.
-var readAttributes = map[string][]string{
-	"light":   {"brightness", "color_mode", "color_temp_kelvin", "supported_color_modes"},
-	"switch":  nil,
-	"climate": {"hvac_action", "current_temperature", "temperature", "target_temp_low", "target_temp_high", "hvac_modes", "min_temp", "max_temp"},
-	"cover":   {"current_position"},
-	"gate":    {"current_position"},
-	"lock":    nil,
-	"alarm":   nil,
-	"camera":  nil,
-	"media":   {"volume_level", "is_volume_muted"},
-	"sensor":  {"unit_of_measurement", "device_class"},
-	"scene":   nil,
-	"script":  nil,
-}
-
-// readOtherDomains are the domains of category other whose state read returns; for every
-// other domain (text, person, device_tracker, update, ...) it returns nothing.
-var readOtherDomains = map[string]bool{
-	"fan": true, "vacuum": true, "valve": true, "humidifier": true, "water_heater": true, "siren": true,
-	"input_boolean": true, "input_number": true, "input_select": true, "number": true, "select": true,
-}
-
 // readView is what read gives an agent of a device: the state and the attributes the
-// profile lists for its category, nothing else. Beyond the profile, which leaves out only
-// sensor states with "://" or more than 64 characters, it leaves out in every category a
-// state or string that looks like an address, credentials or a key (see plainText), and
-// keeps attribute values only as short scalars or short lists of them. An empty state means
-// that read returns none. The device is not modified.
+// profile lists for its category, nothing else (agentnames.go). Beyond the profile, which
+// leaves out only sensor states with "://" or more than 64 characters, it leaves out in
+// every category a state or string that looks like an address, credentials or a key (see
+// plainText), and keeps attribute values only as short scalars or short lists of them. An
+// empty state means that read returns none: the adapter sends no state for what read must
+// not return. The device is not modified.
 func readView(dev catalog.Device) (string, map[string]any) {
-	keys, ok := readAttributes[dev.Category]
-	if dev.Category == "other" {
-		domain, _, _ := strings.Cut(dev.EntityID, ".")
-		ok = readOtherDomains[domain]
-	}
-	if !ok {
+	r, ok := dev.Readings["state"]
+	if _, known := agentAttributes[dev.Category]; !known || !ok {
 		return "", nil
 	}
 	var attrs map[string]any
-	for _, k := range keys {
-		v, present := dev.Attributes[k]
+	for _, a := range agentAttributes[dev.Category] {
+		v, present := a.value(dev)
 		if !present || !plainValue(v) {
 			continue
 		}
 		if attrs == nil {
-			attrs = make(map[string]any, len(keys))
+			attrs = make(map[string]any, len(agentAttributes[dev.Category]))
 		}
-		attrs[k] = v
+		attrs[a.name] = v
 	}
-	return readState(dev.State), attrs
+	return readState(agentState(dev, r)), attrs
 }
 
 // readState is the state as read returns it: empty if it is long or not plain text.

@@ -25,20 +25,9 @@ type DirectorySource interface {
 	ListFloors(ctx context.Context) ([]Floor, error)
 }
 
-// StateSink takes the states a fetch of the directory read. The states of entities stay
-// on the Home Assistant path for now (#238): Fetching runs before a fetch reads anything,
-// so that state changes from then on can be put on top of what it read, and Fetched
-// right before the snapshot of the same fetch is sent. A fetch that fails sends neither.
-type StateSink interface {
-	Fetching()
-	Fetched([]State)
-}
-
 // DirectoryConfig configures NewDirectory.
 type DirectoryConfig struct {
 	Source DirectorySource
-	// States takes the states every fetch read; nil: nobody.
-	States StateSink
 	// TemperatureUnit returns Home Assistant's temperature unit, "" while it is not known;
 	// the temperatures of the states carry it. nil: none.
 	TemperatureUnit func() string
@@ -85,7 +74,6 @@ var errNoHost = errors.New("hass: no host attached to the directory")
 // after a state event that adds or removes an entity or renames one.
 type Directory struct {
 	src      DirectorySource
-	sink     StateSink
 	unit     func() string
 	log      *slog.Logger
 	debounce time.Duration
@@ -138,7 +126,7 @@ func NewDirectory(cfg DirectoryConfig) *Directory {
 	if unit == nil {
 		unit = func() string { return "" }
 	}
-	return &Directory{src: cfg.Source, sink: cfg.States, unit: unit, log: log, debounce: cfg.Debounce, refresh: make(chan struct{}, 1),
+	return &Directory{src: cfg.Source, unit: unit, log: log, debounce: cfg.Debounce, refresh: make(chan struct{}, 1),
 		now: time.Now, resync: directoryResync}
 }
 
@@ -381,9 +369,6 @@ func (d *Directory) Refresh(ctx context.Context) error {
 	}
 	defer d.finish(h)
 	started := d.now()
-	if d.sink != nil {
-		d.sink.Fetching()
-	}
 	states, err := d.src.GetStates(ctx)
 	if err != nil {
 		return fmt.Errorf("hass: states: %w", err)
@@ -420,9 +405,6 @@ func (d *Directory) Refresh(ctx context.Context) error {
 	})
 	if again {
 		d.RequestRefresh()
-	}
-	if d.sink != nil {
-		d.sink.Fetched(states)
 	}
 	s := platform.Snapshot{Rev: rev, Started: started, Areas: areas, Resources: resources, States: snapshotStates}
 	if ack := h.Directory(s); ack.NeedFull {
