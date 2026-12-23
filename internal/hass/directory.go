@@ -68,13 +68,14 @@ var ErrNeedFull = errors.New("hass: the core asks for a whole snapshot")
 var errNoHost = errors.New("hass: no host attached to the directory")
 
 // Directory is the Home Assistant adapter of the directory (platform.Adapter): it reads
-// the states, the four registries and the registry classes of the covers, sends them to the core as a whole snapshot with
-// the states of its resources, sends every later state of a resource as a state update,
-// and tells the core with a status when what it sent is outdated. Home Assistant has no
-// revisions; the adapter counts the changes it learns of (registry events, a lost or new
-// connection, state events that change the category of an entity, malformed state events,
-// and more state events during a fetch than it keeps) and fetches again after each, and
-// after a state event that adds or removes an entity or renames one.
+// the states, the four registries and the registry classes of the covers, sends them to
+// the core as a whole snapshot with the states of its resources, sends every later state
+// of a resource as a state update, and tells the core with a status when what it sent is
+// outdated. Home Assistant has no revisions; the adapter counts the changes it learns of
+// (registry events, a lost or new connection, state events that change the category of an
+// entity, malformed state events, and more state events during a fetch than it keeps) and
+// fetches again after each, and after a state event that adds or removes an entity or
+// renames one.
 type Directory struct {
 	src      DirectorySource
 	unit     func() string
@@ -337,8 +338,8 @@ func (d *Directory) stateChangesLocked(id string, state *State) (count, fetch bo
 // takeLocked makes what a fetch read the adapter's view, with the categories that state
 // events during the fetch gave entities of the read on top: the read may be older than
 // they are. Those of covers were given with the classes of the view before: a class the
-// registry changed meanwhile makes them differ. It reports stale if one of them differs from the read, so that the snapshot
-// does not count as current (an event that was counted could otherwise be undone by one
+// registry changed meanwhile makes them differ. It reports stale if one of them differs
+// from the read, so that the snapshot does not count as current (an event that was counted could otherwise be undone by one
 // that the older read hides), and fetch if an event meanwhile added an entity the read
 // does not have or removed one it has. The view is updated before the host answers; a snapshot the host
 // refuses is fetched again. The caller holds mu.
