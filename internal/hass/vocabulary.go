@@ -61,20 +61,33 @@ func categoryOf(s State) string {
 // profile): area and floor IDs come from separate registries and can be equal.
 const FloorPrefix = "floor:"
 
-// floorHashLength is the number of hex digits of the hash suffix of a shortened floor ID.
-const floorHashLength = 16
+// hashLength is the number of hex digits of the hash that ends a reshaped area ID.
+const hashLength = 16
 
-// FloorArea is the area identifier of a floor: floor: followed by its ID. A floor ID too
-// long for the 64 characters of an area keeps its beginning and ends in a hash of the
-// whole ID, so that it is the same in every refresh and differs from every other floor.
+// FloorArea is the area identifier of a floor: floor: followed by its ID, reshaped by
+// areaIdentifier if that is no area identifier.
 func FloorArea(floorID string) string {
-	id := FloorPrefix + floorID
-	if len(id) <= platform.MaxAreaLength {
-		return id
+	id, _ := areaIdentifier(FloorPrefix, floorID)
+	return id
+}
+
+// areaIdentifier returns prefix and raw as an area identifier. If prefix+raw is none (too
+// long, or with characters other than printable ASCII), it keeps the printable ASCII
+// beginning of raw that fits and ends in "~" and a hash of the whole of raw, so that it
+// is the same in every fetch and differs from that of every other raw ID; reshaped is
+// true then. Nothing is lost: an area is never left out for its ID.
+func areaIdentifier(prefix, raw string) (id string, reshaped bool) {
+	id = prefix + raw
+	if identifier(id, platform.MaxAreaLength) {
+		return id, false
 	}
-	sum := sha256.Sum256([]byte(floorID))
-	keep := platform.MaxAreaLength - len(FloorPrefix) - 1 - floorHashLength
-	return FloorPrefix + floorID[:keep] + "~" + hex.EncodeToString(sum[:])[:floorHashLength]
+	keep := 0
+	for keep < len(raw) && raw[keep] >= 0x21 && raw[keep] <= 0x7e {
+		keep++
+	}
+	keep = min(keep, platform.MaxAreaLength-len(prefix)-1-hashLength)
+	sum := sha256.Sum256([]byte(raw))
+	return prefix + raw[:keep] + "~" + hex.EncodeToString(sum[:])[:hashLength], true
 }
 
 // identifier reports whether s is 1 to limit printable ASCII characters without space,
@@ -127,9 +140,10 @@ func DecodeStateChanged(data json.RawMessage) (entityID string, state *State, er
 
 // directoryOf maps what a fetch read to the directory: every entity that has a state
 // and is not disabled is a resource. It also returns the category of every resource and
-// the disabled entities, which tell later state events apart.
+// the disabled entities, which tell later state events apart, and how many area and
+// floor IDs it had to reshape.
 func directoryOf(states []State, entities []EntityEntry, devices []Device, areaList []Area, floorList []Floor) (
-	areas []platform.Area, resources []platform.Resource, known map[string]string, disabled map[string]bool) {
+	areas []platform.Area, resources []platform.Resource, known map[string]string, disabled map[string]bool, reshaped int) {
 	deviceArea := make(map[string]string, len(devices))
 	for _, d := range devices {
 		deviceArea[d.ID] = d.AreaID
@@ -165,81 +179,105 @@ func directoryOf(states []State, entities []EntityEntry, devices []Device, areaL
 		resources = append(resources, platform.Resource{ID: s.EntityID, Identity: identity, Name: shown(name),
 			Category: known[s.EntityID], Areas: dir.of(area)})
 	}
-	return dir.list(), resources, known, disabled
+	return dir.list(), resources, known, disabled, len(dir.reshaped)
 }
 
 // areaDirectory holds the areas and floors of Home Assistant as areas of the directory.
 type areaDirectory struct {
 	areas map[string]platform.Area
+	// source is what each area came from: "area:" or "floor:" and the raw ID.
+	source map[string]string
+	// clashes are areas whose ID another source already has. They go into the list as
+	// well, so that platform.Check refuses the snapshot: which one is meant cannot be told.
+	clashes []platform.Area
+	clashed map[string]bool
+	// reshaped are the sources whose ID areaIdentifier had to reshape.
+	reshaped map[string]bool
 }
 
-// newAreaDirectory returns the areas and floors. An area or floor whose ID is no area
-// identifier is left out, and so is a floor whose ID an area has; an area named twice
-// counts once. A floor the floor registry does not list still counts: its ID decides,
-// and it is named by it.
-func newAreaDirectory(areaList []Area, floorList []Floor) areaDirectory {
+// newAreaDirectory returns the areas and floors. Every area and floor counts: an ID that
+// is no area identifier is reshaped (areaIdentifier), an area named twice counts once. A
+// floor the floor registry does not list still counts: its ID decides, and it is named by
+// it. An area and a floor (or two reshaped IDs) that end up with the same ID are both
+// kept, so that the snapshot is refused.
+func newAreaDirectory(areaList []Area, floorList []Floor) *areaDirectory {
 	floorName := make(map[string]string, len(floorList))
 	for _, f := range floorList {
 		if f.FloorID != "" {
 			floorName[f.FloorID] = f.Name
 		}
 	}
-	d := areaDirectory{areas: make(map[string]platform.Area, len(areaList))}
+	d := &areaDirectory{areas: make(map[string]platform.Area, len(areaList)), source: map[string]string{},
+		clashed: map[string]bool{}, reshaped: map[string]bool{}}
 	for _, a := range areaList {
-		if _, twice := d.areas[a.AreaID]; !twice && identifier(a.AreaID, platform.MaxAreaLength) {
-			d.areas[a.AreaID] = platform.Area{ID: a.AreaID, Name: shown(a.Name)}
+		if a.AreaID != "" {
+			d.add("area:", "", a.AreaID, a.Name)
 		}
 	}
-	floors := map[string]platform.Area{}
+	floors := map[string]string{}
 	for _, a := range areaList {
-		area, ok := d.areas[a.AreaID]
-		if !ok || a.FloorID == "" || area.Parent != "" {
+		if a.AreaID == "" || a.FloorID == "" {
 			continue
 		}
-		id := FloorArea(a.FloorID)
-		if _, clash := d.areas[id]; clash || !identifier(id, platform.MaxAreaLength) {
+		id, _ := areaIdentifier("", a.AreaID)
+		area := d.areas[id]
+		if area.Parent != "" || d.source[id] != "area:"+a.AreaID {
 			continue
 		}
-		name, ok := floorName[a.FloorID]
-		if !ok {
-			name = a.FloorID
+		floor, seen := floors[a.FloorID]
+		if !seen {
+			name, ok := floorName[a.FloorID]
+			if !ok {
+				name = a.FloorID
+			}
+			floor = d.add("floor:", FloorPrefix, a.FloorID, name)
+			floors[a.FloorID] = floor
 		}
-		floors[id] = platform.Area{ID: id, Name: shown(name), Floor: true}
-		area.Parent = id
-		d.areas[a.AreaID] = area
-	}
-	for id, f := range floors {
-		d.areas[id] = f
+		area.Parent = floor
+		d.areas[id] = area
 	}
 	return d
 }
 
-// of returns the set of areas of an entity in area: the area and its floor. An area
-// the area registry does not list is still the entity's area, named by its ID; one that
-// is no area identifier is left out.
-func (d areaDirectory) of(area string) []string {
-	if area == "" || !identifier(area, platform.MaxAreaLength) {
-		return nil
+// add adds the area or floor raw (kind "area:" or "floor:") under its area identifier
+// and returns that.
+func (d *areaDirectory) add(kind, prefix, raw, name string) string {
+	id, reshaped := areaIdentifier(prefix, raw)
+	if reshaped {
+		d.reshaped[kind+raw] = true
 	}
-	a, ok := d.areas[area]
-	switch {
+	area := platform.Area{ID: id, Name: shown(name), Floor: kind == "floor:"}
+	switch from, ok := d.source[id]; {
 	case !ok:
-		d.areas[area] = platform.Area{ID: area, Name: area}
-		return []string{area}
-	case a.Floor:
-		return []string{area}
-	case a.Parent != "":
-		return []string{area, a.Parent}
+		d.areas[id], d.source[id] = area, kind+raw
+	case from != kind+raw && !d.clashed[kind+raw]:
+		d.clashed[kind+raw] = true
+		d.clashes = append(d.clashes, area)
 	}
-	return []string{area}
+	return id
 }
 
-// list returns the areas sorted by ID.
-func (d areaDirectory) list() []platform.Area {
-	out := make([]platform.Area, 0, len(d.areas))
+// of returns the set of areas of an entity in area: the area and its floor. An area
+// the area registry does not list is still the entity's area, named by its ID.
+func (d *areaDirectory) of(area string) []string {
+	if area == "" {
+		return nil
+	}
+	id := d.add("area:", "", area, area)
+	a := d.areas[id]
+	if a.Parent != "" && d.source[id] == "area:"+area {
+		return []string{id, a.Parent}
+	}
+	return []string{id}
+}
+
+// list returns the areas sorted by ID, with the clashes.
+func (d *areaDirectory) list() []platform.Area {
+	out := make([]platform.Area, 0, len(d.areas)+len(d.clashes))
 	for _, a := range d.areas {
 		out = append(out, a)
 	}
+	out = append(out, d.clashes...)
 	slices.SortFunc(out, func(a, b platform.Area) int { return strings.Compare(a.ID, b.ID) })
 	return out
 }

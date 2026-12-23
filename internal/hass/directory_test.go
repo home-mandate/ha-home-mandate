@@ -3,9 +3,11 @@
 package hass
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"slices"
 	"strings"
 	"sync"
@@ -311,7 +313,7 @@ func TestTheSnapshotMapsHomeAssistant(t *testing.T) {
 		"cover.blinds":      {ID: "cover.blinds", Category: "cover", Areas: []string{"attic"}},
 		"lock.front_door":   {ID: "lock.front_door", Identity: "reg-lock", Category: "lock", Areas: []string{"hallway", "floor:upstairs"}},
 		"camera.porch":      {ID: "camera.porch", Identity: "reg-cam", Category: "camera", Areas: []string{"porch"}},
-		"sensor.nowhere":    {ID: "sensor.nowhere", Category: "sensor"},
+		"sensor.nowhere":    {ID: "sensor.nowhere", Category: "sensor", Areas: []string{"not~a462496f8c03ac49"}},
 	}
 	got := byID(s)
 	if len(got) != len(want) || len(s.Resources) != len(want) {
@@ -322,10 +324,11 @@ func TestTheSnapshotMapsHomeAssistant(t *testing.T) {
 			t.Errorf("%s = %+v\nwant %+v", id, g, w)
 		}
 	}
-	wantAreas := []platform.Area{{ID: "attic", Name: "attic"}, {ID: "floor:ground", Name: "Erdgeschoss", Floor: true},
-		{ID: "floor:upstairs", Name: "upstairs", Floor: true}, {ID: "garden", Name: "Garten"},
+	wantAreas := []platform.Area{{ID: "attic", Name: "attic"}, {ID: "floor:bad~65bec748f8f17cb2", Name: "bad floor", Floor: true},
+		{ID: "floor:ground", Name: "Erdgeschoss", Floor: true},
+		{ID: "floor:upstairs", Name: "upstairs", Floor: true}, {ID: "garden", Name: "Garten", Parent: "floor:bad~65bec748f8f17cb2"},
 		{ID: "hallway", Name: "Flur", Parent: "floor:upstairs"}, {ID: "kitchen", Name: "Küche", Parent: "floor:ground"},
-		{ID: "porch", Name: "Veranda"}}
+		{ID: "not~a462496f8c03ac49", Name: "not an area"}, {ID: "porch", Name: "Veranda"}}
 	if !slices.Equal(s.Areas, wantAreas) {
 		t.Errorf("areas = %+v\nwant %+v", s.Areas, wantAreas)
 	}
@@ -335,18 +338,26 @@ func TestTheSnapshotMapsHomeAssistant(t *testing.T) {
 }
 
 // The limits of the directory are kept by the adapter where Home Assistant does not:
-// names are cut, areas that are no identifier are left out, a floor whose area ID an
-// area of Home Assistant has as well is left out.
+// names are cut, and area and floor IDs that are no area identifier are reshaped, never
+// left out: every entity keeps its area and its floor. The log counts them, without IDs.
 func TestTheSnapshotKeepsTheLimits(t *testing.T) {
 	long := strings.Repeat("ä", platform.MaxNameBytes)
+	tooLong, spaced, german := strings.Repeat("a", 65), "living room", "küche"
 	src := &dirSource{
-		states: []State{st("light.a", "on", map[string]any{"friendly_name": long}), st("light.b", "on", nil), st("light.c", "on", nil)},
-		entities: []EntityEntry{{ID: "r-a", EntityID: "light.a", AreaID: "x"}, {ID: "r-b", EntityID: "light.b", AreaID: "floor:y"},
-			{ID: "r-c", EntityID: "light.c", AreaID: strings.Repeat("a", 65)}},
-		areas:  []Area{{AreaID: "x", Name: long, FloorID: "y"}, {AreaID: "floor:y", Name: "clash"}, {AreaID: strings.Repeat("a", 65)}},
-		floors: []Floor{{FloorID: "y", Name: long}, {FloorID: "", Name: "no id"}},
+		states: []State{st("light.a", "on", map[string]any{"friendly_name": long}), st("light.b", "on", nil),
+			st("light.c", "on", nil), st("light.d", "on", nil), st("light.e", "on", nil)},
+		entities: []EntityEntry{{ID: "r-a", EntityID: "light.a", AreaID: "x"}, {ID: "r-b", EntityID: "light.b", AreaID: german},
+			{ID: "r-c", EntityID: "light.c", AreaID: tooLong}, {ID: "r-d", EntityID: "light.d", AreaID: spaced},
+			{ID: "r-e", EntityID: "light.e", AreaID: "unlisted ä"}},
+		areas: []Area{{AreaID: "x", Name: long, FloorID: "y"}, {AreaID: german, Name: "Küche", FloorID: "erdgeschoß"},
+			{AreaID: tooLong, FloorID: "y"}, {AreaID: spaced, FloorID: "y"}, {AreaID: "", Name: "no id"}},
+		floors: []Floor{{FloorID: "y", Name: long}, {FloorID: "erdgeschoß", Name: "EG"}, {FloorID: "", Name: "no id"}},
 	}
-	d, r := newDir(t, src)
+	var logs bytes.Buffer
+	r := &recorder{}
+	d := NewDirectory(DirectoryConfig{Source: src, States: r, Logger: slog.New(slog.NewTextHandler(&logs, nil))})
+	d.Attach(r)
+	d.Reconnected()
 	if err := d.Refresh(context.Background()); err != nil {
 		t.Fatal(err)
 	}
@@ -354,29 +365,109 @@ func TestTheSnapshotKeepsTheLimits(t *testing.T) {
 	if _, rejected, err := platform.Check(s, everything); err != nil || len(rejected) != 0 {
 		t.Fatalf("Check: %v, %v", rejected, err)
 	}
-	got := byID(s)
-	if a := got["light.a"]; len(a.Name) > platform.MaxNameBytes || !slices.Equal(a.Areas, []string{"x"}) {
-		t.Errorf("light.a = %d bytes, areas %v", len(a.Name), a.Areas)
+	kitchen, _ := areaIdentifier("", german)
+	ground := FloorArea("erdgeschoß")
+	room, _ := areaIdentifier("", spaced)
+	unlisted, _ := areaIdentifier("", "unlisted ä")
+	shortened, _ := areaIdentifier("", tooLong)
+	for id, want := range map[string][]string{
+		"light.a": {"x", "floor:y"}, "light.b": {kitchen, ground}, "light.c": {shortened, "floor:y"},
+		"light.d": {room, "floor:y"}, "light.e": {unlisted},
+	} {
+		if got := byID(s)[id]; !slices.Equal(got.Areas, want) {
+			t.Errorf("%s areas %v, want %v", id, got.Areas, want)
+		}
 	}
-	if b := got["light.b"]; !slices.Equal(b.Areas, []string{"floor:y"}) {
-		t.Errorf("light.b areas %v", b.Areas)
+	if a := byID(s)["light.a"]; len(a.Name) > platform.MaxNameBytes {
+		t.Errorf("light.a name %d bytes", len(a.Name))
 	}
-	if c := got["light.c"]; c.Areas != nil {
-		t.Errorf("light.c areas %v", c.Areas)
+	for _, want := range []string{"k~", "living~", "unlisted~", "floor:erdgescho~"} {
+		if !slices.ContainsFunc(s.Areas, func(a platform.Area) bool { return strings.HasPrefix(a.ID, want) }) {
+			t.Errorf("no area %s…: %+v", want, s.Areas)
+		}
 	}
-	if len(s.Areas) != 2 || s.Areas[0] != (platform.Area{ID: "floor:y", Name: "clash"}) || s.Areas[1].ID != "x" || s.Areas[1].Parent != "" ||
-		len(s.Areas[1].Name) > platform.MaxNameBytes {
-		t.Errorf("areas = %+v", s.Areas)
+	if len(s.Areas) != 7 {
+		t.Errorf("%d areas, want 7: %+v", len(s.Areas), s.Areas)
+	}
+	// Reshaped: küche, the long one, living room, erdgeschoß and the unlisted area.
+	if out := logs.String(); !strings.Contains(out, "count=5") || strings.Contains(out, "living") || strings.Contains(out, "erdgesch") {
+		t.Errorf("log: %s", out)
+	}
+	// Valid IDs only: nothing to log.
+	logs.Reset()
+	src.set(func(f *dirSource) { f.areas, f.floors, f.entities = f.areas[:1], f.floors[:1], f.entities[:1] })
+	if err := d.Refresh(context.Background()); err != nil || logs.Len() != 0 {
+		t.Errorf("refresh %v, log %q", err, logs.String())
 	}
 }
 
-// An area whose floor is a floor area in its own right is that area only.
-func TestAnEntityInAFloorArea(t *testing.T) {
-	dir := areaDirectory{areas: map[string]platform.Area{"floor:a": {ID: "floor:a", Floor: true}}}
-	if got := dir.of("floor:a"); !slices.Equal(got, []string{"floor:a"}) {
-		t.Errorf("of = %v", got)
+func TestAreaIdentifiers(t *testing.T) {
+	for _, tc := range []struct{ prefix, raw, want string }{
+		{"", "kitchen", "kitchen"},
+		{FloorPrefix, "ground", "floor:ground"},
+		{"", "küche", "k~"},
+		{"", "living room", "living~"},
+		{"", " x", "~"},
+		{"", strings.Repeat("a", 64), strings.Repeat("a", 64)},
+		{"", strings.Repeat("a", 65), strings.Repeat("a", 47) + "~"},
+		{FloorPrefix, "erdgeschoß", "floor:erdgescho~"},
+	} {
+		got, reshaped := areaIdentifier(tc.prefix, tc.raw)
+		if !strings.HasPrefix(got, tc.want) || !identifier(got, platform.MaxAreaLength) || reshaped != (got != tc.prefix+tc.raw) {
+			t.Errorf("areaIdentifier(%q, %q) = %q, %v", tc.prefix, tc.raw, got, reshaped)
+		}
+		if reshaped && len(got) != len(tc.want)+hashLength {
+			t.Errorf("areaIdentifier(%q, %q) = %q: not prefix and hash", tc.prefix, tc.raw, got)
+		}
+		if again, _ := areaIdentifier(tc.prefix, tc.raw); again != got {
+			t.Errorf("not stable: %q, %q", got, again)
+		}
 	}
-	if got := dir.of(""); got != nil {
+	a, _ := areaIdentifier("", "living room")
+	b, _ := areaIdentifier("", "living  room")
+	if a == b {
+		t.Error("two IDs reshaped alike")
+	}
+}
+
+// An area and a floor with the same ID, or an entity's unlisted area with the ID of a
+// floor, are not told apart by dropping one: the snapshot names the area twice and is
+// refused (fail closed).
+func TestClashingAreasRefuseTheSnapshot(t *testing.T) {
+	for name, src := range map[string]*dirSource{
+		"an area with a floor's ID": {states: []State{st("light.a", "on", nil)},
+			entities: []EntityEntry{{ID: "r-a", EntityID: "light.a", AreaID: "x"}},
+			areas:    []Area{{AreaID: "x", FloorID: "y"}, {AreaID: "floor:y", Name: "clash"}}},
+		"an unlisted area with a floor's ID": {states: []State{st("light.a", "on", nil), st("light.b", "on", nil)},
+			entities: []EntityEntry{{ID: "r-a", EntityID: "light.a", AreaID: "x"}, {ID: "r-b", EntityID: "light.b", AreaID: "floor:y"}},
+			areas:    []Area{{AreaID: "x", FloorID: "y"}}},
+		"a valid area with a reshaped area's ID": {states: []State{st("light.a", "on", nil)},
+			entities: []EntityEntry{{ID: "r-a", EntityID: "light.a", AreaID: "x"}},
+			areas:    []Area{{AreaID: "küche"}, {AreaID: func() string { id, _ := areaIdentifier("", "küche"); return id }()}}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			d, r := newDir(t, src)
+			if err := d.Refresh(context.Background()); err != nil {
+				t.Fatal(err)
+			}
+			if _, _, err := platform.Check(r.lastSnapshot(), everything); !errors.Is(err, platform.ErrAreas) {
+				t.Errorf("Check: %v, want ErrAreas", err)
+			}
+		})
+	}
+	// The same area listed twice, and many entities in a clashing area, name it once more
+	// only.
+	src := &dirSource{states: []State{st("light.a", "on", nil), st("light.b", "on", nil), st("light.c", "on", nil)},
+		entities: []EntityEntry{{EntityID: "light.a", AreaID: "x"}, {EntityID: "light.b", AreaID: "floor:y"}, {EntityID: "light.c", AreaID: "floor:y"}},
+		areas:    []Area{{AreaID: "x", FloorID: "y"}, {AreaID: "x", Name: "again", FloorID: "z"}}}
+	d, r := newDir(t, src)
+	if err := d.Refresh(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if got := r.lastSnapshot().Areas; len(got) != 3 || got[0].ID != "floor:y" || got[1].ID != "floor:y" || got[2].Parent != "floor:y" {
+		t.Errorf("areas %+v", got)
+	}
+	if got := newAreaDirectory(nil, nil).of(""); got != nil {
 		t.Errorf("of no area = %v", got)
 	}
 }

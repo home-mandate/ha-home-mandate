@@ -295,7 +295,10 @@ func (d *Directory) Refresh(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("hass: floor registry: %w", err)
 	}
-	areas, resources, known, disabled := directoryOf(states, entities, devices, areaList, floorList)
+	areas, resources, known, disabled, reshaped := directoryOf(states, entities, devices, areaList, floorList)
+	if reshaped > 0 {
+		d.log.Warn("area or floor IDs that are no area identifiers reshaped", "count", reshaped)
+	}
 	again := false
 	d.learn(func() bool {
 		stale, fetch := d.takeLocked(known, disabled)

@@ -229,10 +229,14 @@ on: events cannot tell that none was missed.
   the UI shows a notice and the approvers get a notification, at most once an hour.
 - **Areas.** A device has a set of areas (SPEC-v0 section 3.4, Home Assistant profile): the
   area of the entity, otherwise of its device, and `floor:` with the floor ID if that area
-  is on a floor, always prefixed, as area and floor IDs come from separate registries. A
-  floor ID too long for an area keeps its beginning and ends in a hash of the whole ID. An
-  area or floor whose ID is no area identifier (SPEC-v0 section 3.4) is left out; an area an
-  entity names that the area registry does not list still counts, named by its ID. A
+  is on a floor, always prefixed, as area and floor IDs come from separate registries. An
+  area or floor ID that is no area identifier (SPEC-v0 section 3.4: too long, or with
+  characters other than printable ASCII) is never left out: it keeps its printable ASCII
+  beginning, cut so that it fits, and ends in `~` and 16 hex digits of the SHA-256 of the
+  whole ID, the same in every fetch; the log counts them per fetch, without the IDs. An area
+  and a floor (or two such IDs) that end up the same are not told apart: the snapshot is
+  refused. An area an entity names that the area registry does not list still counts,
+  named by its ID. A
   rule names one area or one floor and covers the devices that are in it now. A removed area
   is reported like a renamed device; a device moved out of an area leaves the area's rules,
   which the editor points out at every `deny` or `ask` rule that names only an area. Every
