@@ -184,7 +184,9 @@ stays in the adapter's view until that fetch, so if it comes back with another c
 first, that counts. A snapshot carries the count from when its fetch started; while the
 count is ahead of it, nothing is decided and every request is refused as `unavailable`.
 Each change requests a fetch (0.5 s later, retried at
-growing intervals up to every 5 s while it fails or the catalog refuses it). The registries
+growing intervals up to every 5 s while it fails, up to every minute while the catalog
+refuses it; a request in between waits for the current interval). The adapter fetches once
+when it starts. The registries
 are also read anew every 10 minutes, and a directory older than 30 minutes is not decided
 on: events cannot tell that none was missed.
 

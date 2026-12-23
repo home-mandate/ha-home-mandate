@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"slices"
 	"strings"
@@ -683,9 +684,9 @@ func TestRunFetchesOnRequest(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
 	go func() { done <- d.Run(ctx, r) }()
-	eventually(t, "attached", func() bool { n, _ := r.count(); return n == 1 })
+	eventually(t, "attached", func() bool { n, _ := r.count(); return n >= 1 })
 	d.Reconnected()
-	eventually(t, "first fetch", func() bool { _, n := r.count(); return n == 1 })
+	eventually(t, "first fetch", func() bool { _, n := r.count(); return n >= 1 && r.lastSnapshot().Rev == 1 })
 	before := src.fetches()
 	for range 5 {
 		d.HandleEvent(Event{EventType: "entity_registry_updated"})
@@ -737,6 +738,79 @@ func TestRunRetriesWithBackoff(t *testing.T) {
 	eventually(t, "a failed attempt", func() bool { return src.fetches() >= 1 })
 	src.set(func(f *dirSource) { f.fail = "" })
 	eventually(t, "the retry", func() bool { _, n := r.count(); return n >= 1 })
+}
+
+// Run fetches once on its own when it starts: nobody needs to ask for the first fetch.
+func TestRunFetchesAtTheStart(t *testing.T) {
+	src := dirHouse()
+	r := &recorder{}
+	d := NewDirectory(DirectoryConfig{Source: src, States: r, Debounce: time.Millisecond})
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- d.Run(ctx, r) }()
+	eventually(t, "the first fetch", func() bool { _, n := r.count(); return n == 1 })
+	time.Sleep(20 * time.Millisecond)
+	if _, n := r.count(); n != 1 || src.fetches() != 1 {
+		t.Errorf("%d snapshots, %d fetches without a request; want 1", n, src.fetches())
+	}
+	cancel()
+	<-done
+}
+
+// A registry event while Run backs off after a refusal is served by the next attempt,
+// after the current delay, not at once.
+func TestARequestDoesNotCutTheBackoffShort(t *testing.T) {
+	src := dirHouse()
+	r := &recorder{needFull: true}
+	d := NewDirectory(DirectoryConfig{Source: src, States: r, Debounce: 50 * time.Millisecond})
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- d.Run(ctx, r) }()
+	eventually(t, "the first attempt", func() bool { return src.fetches() == 1 })
+	first := time.Now()
+	d.HandleEvent(Event{EventType: "entity_registry_updated"})
+	// The delay after the first refusal is 100 ms.
+	for time.Since(first) < 80*time.Millisecond {
+		if n := src.fetches(); n != 1 {
+			t.Fatalf("attempt %d after %v", n, time.Since(first))
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	eventually(t, "the next attempt", func() bool { return src.fetches() >= 2 })
+	if got := r.lastSnapshot().Rev; got != 1 {
+		t.Errorf("the next attempt has Rev %d, want the registry change", got)
+	}
+	cancel()
+	<-done
+}
+
+// A refused snapshot backs off up to a minute, a failed fetch up to 5 s; the debounce is
+// the least wait.
+func TestRetryDelay(t *testing.T) {
+	failed, refused := errors.New("hass: read: broken"), fmt.Errorf("x: %w", ErrNeedFull)
+	if maxRefusedDelay != time.Minute || maxRetryDelay != 5*time.Second {
+		t.Errorf("limits %v, %v", maxRefusedDelay, maxRetryDelay)
+	}
+	for _, tc := range []struct {
+		delay, debounce time.Duration
+		err             error
+		want            time.Duration
+	}{
+		{time.Second, 0, failed, 2 * time.Second},
+		{time.Second, 0, refused, 2 * time.Second},
+		{4 * time.Second, 0, failed, 5 * time.Second},
+		{4 * time.Second, 0, refused, 8 * time.Second},
+		{40 * time.Second, 0, refused, time.Minute},
+		{time.Minute, 0, refused, time.Minute},
+		{time.Minute, 0, failed, 5 * time.Second}, // a fetch error after refusals
+		{time.Millisecond, 10 * time.Millisecond, failed, 10 * time.Millisecond},
+		{time.Second, 10 * time.Second, failed, 10 * time.Second},
+		{time.Minute, 2 * time.Minute, refused, 2 * time.Minute},
+	} {
+		if got := retryDelay(tc.delay, tc.debounce, tc.err); got != tc.want {
+			t.Errorf("retryDelay(%v, %v, %v) = %v, want %v", tc.delay, tc.debounce, tc.err, got, tc.want)
+		}
+	}
 }
 
 // Run fetches on its own, often enough that a failure or two do not let the snapshot get

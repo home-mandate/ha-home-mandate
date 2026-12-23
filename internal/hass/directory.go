@@ -49,6 +49,10 @@ const (
 	directoryResync = 10 * time.Minute
 	// maxRetryDelay bounds the wait between attempts of a fetch that keeps failing.
 	maxRetryDelay = 5 * time.Second
+	// maxRefusedDelay bounds the wait between attempts while the host keeps refusing the
+	// snapshots: fetching the same again quickly would not help, and each refusal is
+	// logged.
+	maxRefusedDelay = time.Minute
 )
 
 // ErrNeedFull: the host refused the snapshot or asked for another one.
@@ -253,7 +257,9 @@ func (d *Directory) RequestRefresh() {
 }
 
 // Refresh fetches the states and registries and sends them to the attached host as a
-// snapshot. On failure nothing is sent. ErrNeedFull: the host did not take it.
+// snapshot. On failure nothing is sent. ErrNeedFull: the host did not take it. Fetches
+// run one at a time: the host's Directory runs with the fetch lock held and must not
+// call Refresh or Run.
 func (d *Directory) Refresh(ctx context.Context) error {
 	d.fetchMu.Lock()
 	defer d.fetchMu.Unlock()
@@ -317,11 +323,13 @@ func (d *Directory) Refresh(ctx context.Context) error {
 	return nil
 }
 
-// Run attaches h and fetches on request until ctx ends, and once every resync. It waits
-// the debounce after a request, and retries a fetch that failed or that the host did not
-// take, waiting twice as long after every failure up to maxRetryDelay.
+// Run attaches h, fetches once, and then fetches on request until ctx ends, and once
+// every resync. It waits the debounce after a request, and retries a fetch that failed or
+// that the host did not take, waiting twice as long after every failure (retryDelay). A
+// request during that time is served by the next attempt, after the current delay.
 func (d *Directory) Run(ctx context.Context, h platform.Host) error {
 	d.Attach(h)
+	d.RequestRefresh()
 	delay := d.debounce
 	for {
 		if !d.wait(ctx, delay) {
@@ -335,12 +343,24 @@ func (d *Directory) Run(ctx context.Context, h platform.Host) error {
 			if ctx.Err() == nil {
 				d.log.Warn("directory refresh failed, retrying", "error", err)
 				d.RequestRefresh()
-				delay = min(2*delay, max(maxRetryDelay, d.debounce))
+				delay = retryDelay(delay, d.debounce, err)
 			}
 			continue
 		}
 		delay = d.debounce
 	}
+}
+
+// retryDelay is the wait before the next attempt after one that took delay failed with
+// err: twice as long, up to maxRefusedDelay if the host refused the snapshot
+// (ErrNeedFull) and up to maxRetryDelay if the fetch failed, but never shorter than the
+// debounce.
+func retryDelay(delay, debounce time.Duration, err error) time.Duration {
+	limit := maxRetryDelay
+	if errors.Is(err, ErrNeedFull) {
+		limit = maxRefusedDelay
+	}
+	return max(min(2*delay, limit), debounce)
 }
 
 // wait waits for a requested fetch and then delay, or for the periodic one; false once
