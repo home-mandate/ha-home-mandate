@@ -625,6 +625,20 @@ func TestRenamesAreReportedAfterTheRefresh(t *testing.T) {
 	}
 }
 
+// A rename is reported once; renames that share only their old or new ID are two.
+func TestRenamesAreReportedOnce(t *testing.T) {
+	c := New(nil)
+	c.mu.Lock()
+	for _, rn := range []Rename{{Old: "a.a", New: "a.b"}, {Old: "a.a", New: "a.b"}, {Old: "a.a", New: "a.c"}, {Old: "a.d", New: "a.b"}} {
+		c.holdLocked(rn)
+	}
+	got := slices.Clone(c.renames)
+	c.mu.Unlock()
+	if want := []Rename{{Old: "a.a", New: "a.b"}, {Old: "a.a", New: "a.c"}, {Old: "a.d", New: "a.b"}}; !slices.Equal(got, want) {
+		t.Errorf("renames %v", got)
+	}
+}
+
 func TestRenamesAreBounded(t *testing.T) {
 	c := New(nil)
 	c.mu.Lock()

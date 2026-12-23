@@ -310,12 +310,18 @@ func TestTooManyChangesDuringAFetch(t *testing.T) {
 	h.Directory(hostHouse())
 	c.Fetching()
 	on, off := state("light.a", "on", nil), state("light.a", "off", nil)
-	for i := range maxPending {
+	for i := range maxPending + 1 {
 		s := on
-		if i%2 == 1 {
+		if i%2 == 0 {
 			s = off
 		}
 		c.HandleEvent(stateChanged(t, s))
+	}
+	c.mu.RLock()
+	kept := len(c.pending)
+	c.mu.RUnlock()
+	if kept != maxPending {
+		t.Errorf("%d changes kept, want at most %d", kept, maxPending)
 	}
 	c.States(nil)
 	s := hostHouse()

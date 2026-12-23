@@ -283,3 +283,35 @@ func TestRenamesHeldWhileStoringFailsAreBounded(t *testing.T) {
 		t.Errorf("a failed store is not reported: %v", err)
 	}
 }
+
+// A rename held without its identity (stored before a restart) learns it when it is found
+// again; one that has an identity keeps it. Only the same identity undoes a rename.
+func TestARenameLearnsItsIdentityOnce(t *testing.T) {
+	r, _ := newRenames(t)
+	r.Hold(rn("lock.a", "lock.b"))
+	r.Hold(catalog.Rename{Old: "lock.a", New: "lock.b", Identity: "id-1"})
+	r.Hold(catalog.Rename{Old: "lock.a", New: "lock.b", Identity: "id-2"})
+	r.Hold(catalog.Rename{Old: "lock.b", New: "lock.a", Identity: "id-2"})
+	if got := r.Formers("lock.a"); !slices.Equal(got, []string{"lock.b"}) {
+		t.Errorf("another identity undid the rename: formers of lock.a %v", got)
+	}
+	r2, _ := newRenames(t)
+	r2.Hold(rn("lock.a", "lock.b"))
+	r2.Hold(catalog.Rename{Old: "lock.a", New: "lock.b", Identity: "id-1"})
+	r2.Hold(catalog.Rename{Old: "lock.b", New: "lock.a", Identity: "id-1"})
+	if got, back := r2.Formers("lock.a"), r2.Formers("lock.b"); len(got) != 0 || len(back) != 0 {
+		t.Errorf("the rename back was not an undo: formers %v, %v", got, back)
+	}
+}
+
+// Edges are sorted by old ID, then by new ID.
+func TestEdgesAreSorted(t *testing.T) {
+	r, _ := newRenames(t)
+	for _, x := range []catalog.Rename{rn("lock.b", "lock.d"), rn("lock.a", "lock.c"), rn("lock.b", "lock.c"), rn("lock.a", "lock.b")} {
+		r.Hold(x)
+	}
+	want := []catalog.Rename{rn("lock.a", "lock.b"), rn("lock.a", "lock.c"), rn("lock.b", "lock.c"), rn("lock.b", "lock.d")}
+	if got := r.Edges(); !slices.Equal(got, want) {
+		t.Errorf("Edges = %v", got)
+	}
+}
