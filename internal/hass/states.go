@@ -59,8 +59,8 @@ var temperatureReadings = map[string]bool{
 // available state; assumed_state marks the state as assumed. A sensor's
 // unit_of_measurement is the unit of its state. The reading "class" of a cover (category
 // cover or gate) is registryClass, none if that is "", as its category comes from it
-// (#276); in every other category it is the attribute device_class. An attribute of the wrong JSON type gives no reading, a null one a
-// reading nobody knows. Caps: capsOf.
+// (#276); in every other category it is the attribute device_class. An attribute of the
+// wrong JSON type gives no reading, a null one a reading nobody knows. Caps: capsOf.
 func StateOf(s State, category, registryClass, unit string) platform.State {
 	out := platform.State{ID: s.EntityID, Available: s.State != stateUnavailable, Readings: map[string]platform.Reading{}}
 	if r, ok := stateReading(s, category); ok {
