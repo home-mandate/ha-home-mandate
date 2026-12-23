@@ -3,7 +3,6 @@
 package catalog
 
 import (
-	"context"
 	"encoding/json"
 	"fmt"
 	"maps"
@@ -15,21 +14,21 @@ import (
 	"github.com/home-mandate/ha-home-mandate/internal/hass"
 )
 
-// freshSyncDiff describes how c differs from a catalog that loads src in one full sync;
-// empty if not at all. Critical marks and unresolved renames are not in Home Assistant,
-// so a fresh catalog could not know them: it reads them from c's marks and aliases, and
-// the rest of every device is compared as well. Call it after c's refresh has taken the
-// renames a fakeAliases was scripted to observe, or the fresh catalog takes them.
-func freshSyncDiff(c *Catalog, src Source) (string, error) {
-	c.mu.RLock()
-	marks, aliases := c.marks, c.aliases
-	c.mu.RUnlock()
-	fresh := connected(src)
-	fresh.marks, fresh.aliases = marks, aliases
-	if err := fresh.Refresh(context.Background()); err != nil {
+// freshSyncDiff describes how r's catalog differs from a catalog that loads src in one
+// full sync through the adapter; empty if not at all. Critical marks and unresolved
+// renames are not in Home Assistant, so a fresh catalog could not know them: it reads
+// them from the catalog's marks and aliases, and the rest of every device is compared as
+// well.
+func freshSyncDiff(tb testing.TB, r *rig, src hass.DirectorySource) (string, error) {
+	r.c.mu.RLock()
+	marks, aliases := r.c.marks, r.c.aliases
+	r.c.mu.RUnlock()
+	fresh := connected(tb, src)
+	fresh.c.marks, fresh.c.aliases = marks, aliases
+	if err := fresh.refresh(); err != nil {
 		return "", err
 	}
-	return catalogDiff(c, fresh), nil
+	return catalogDiff(r.c, fresh.c), nil
 }
 
 // catalogDiff lists the devices and areas in which got differs from want.
@@ -118,12 +117,12 @@ func withDeviceArea(devices []hass.Device, id, area string) []hass.Device {
 	return out
 }
 
-func stateChanged(t *testing.T, s hass.State) hass.Event {
+func stateChanged(t testing.TB, s hass.State) hass.Event {
 	t.Helper()
 	return event(t, "state_changed", map[string]any{"entity_id": s.EntityID, "new_state": s})
 }
 
-func stateRemoved(t *testing.T, id string) hass.Event {
+func stateRemoved(t testing.TB, id string) hass.Event {
 	t.Helper()
 	return event(t, "state_changed", map[string]any{"entity_id": id, "new_state": nil})
 }
@@ -143,9 +142,9 @@ func registeredHouse() *fakeSource {
 
 // How the gateway brings the catalog up to date after a step of Home Assistant.
 const (
-	eventsOnly       = iota // state events apply at once
-	refreshAfterward        // a registry event requests a refresh, Run performs it
-	reconnect               // the connection was lost: Invalidate, and a refresh on connect
+	eventsOnly       = iota // the events apply; a change of the directory among them is fetched
+	refreshAfterward        // a registry event requests a fetch, Run performs it
+	reconnect               // the connection was lost and made again: a fetch on connect
 )
 
 // A catalog kept current by events must offer what a fresh full sync of the same Home
@@ -153,11 +152,10 @@ const (
 // history of events instead of on the household as it is.
 func TestReplayedEventsMatchAFreshSync(t *testing.T) {
 	src := registeredHouse()
-	c := connected(src)
-	aliases := &fakeAliases{}
-	c.SetAliases(aliases)
-	c.SetMarks(holdingMarks{"lock.front_door": true})
-	if err := c.Refresh(context.Background()); err != nil {
+	r := connected(t, src)
+	r.c.SetAliases(newTestAliases())
+	r.c.SetMarks(holdingMarks{"lock.front_door": true})
+	if err := r.refresh(); err != nil {
 		t.Fatal(err)
 	}
 	steps := []struct {
@@ -284,39 +282,36 @@ func TestReplayedEventsMatchAFreshSync(t *testing.T) {
 			s, _ := stateOf(f.states, "lock.front_door_main")
 			s.EntityID = "lock.entrance"
 			f.states = withState(withoutState(f.states, "lock.front_door_main"), s)
-			// What Renames.Observe finds by the registry ID.
-			aliases.mu.Lock()
-			aliases.observe = []Rename{{Old: "lock.front_door_main", New: "lock.entrance", Registry: "reg-lock.front_door"}}
-			aliases.mu.Unlock()
 		},
 		events: func(*testing.T) []hass.Event { return nil },
 		sync:   reconnect,
 	}}
 	for _, step := range steps {
-		src.set(step.change)
-		for _, e := range step.events(t) {
-			c.HandleEvent(e)
+		if step.sync == reconnect {
+			r.dir.Disconnected()
 		}
+		src.set(step.change)
+		r.handle(step.events(t)...)
 		switch step.sync {
 		case refreshAfterward:
-			if c.Ready() {
+			if r.c.Ready() {
 				t.Fatalf("%s: ready before the refresh of a registry change", step.name)
 			}
 		case reconnect:
-			c.Invalidate()
-			if c.Ready() {
-				t.Fatalf("%s: ready after Invalidate", step.name)
+			r.dir.Reconnected()
+			if r.c.Ready() {
+				t.Fatalf("%s: ready after a reconnect", step.name)
 			}
 		}
-		if step.sync != eventsOnly {
-			if err := c.Refresh(context.Background()); err != nil {
+		if !r.c.Ready() { // Run performs the refresh that was requested
+			if err := r.refresh(); err != nil {
 				t.Fatalf("%s: %v", step.name, err)
 			}
 		}
-		if !c.Ready() {
+		if !r.c.Ready() {
 			t.Fatalf("%s: not ready", step.name)
 		}
-		diff, err := freshSyncDiff(c, src)
+		diff, err := freshSyncDiff(t, r, src)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -326,6 +321,7 @@ func TestReplayedEventsMatchAFreshSync(t *testing.T) {
 	}
 
 	// The comparison is not vacuous: the end state is the one the steps describe.
+	c := r.c
 	if d, ok := c.Lookup("lock.entrance"); !ok || !d.Critical || !slices.Contains(d.Formers, "lock.front_door_main") ||
 		!slices.Equal(d.Areas, []string{"garden", "floor:upstairs"}) {
 		t.Errorf("lock.entrance = %+v, %v; want critical, renamed from lock.front_door_main, in the garden upstairs", d, ok)
@@ -343,90 +339,70 @@ func TestReplayedEventsMatchAFreshSync(t *testing.T) {
 	}
 }
 
+// refreshDuring runs a refresh of r on src and calls during while it fetches: the states
+// are read, the registries are not yet.
+func refreshDuring(r *rig, src blockingSource, during func()) error {
+	done := make(chan error, 1)
+	go func() { done <- r.refresh() }()
+	<-src.entered
+	during()
+	src.release <- struct{}{}
+	return <-done
+}
+
 // Events that arrive while the refresh of a registry change fetches must not be lost or
 // overwritten by the older snapshot, and a registry change among them needs one more
 // refresh: afterwards the catalog is what a fresh sync gives.
 func TestEventsDuringARegistryRefreshMatchAFreshSync(t *testing.T) {
 	src := blockingSource{fakeSource: registeredHouse(), entered: make(chan struct{}), release: make(chan struct{})}
-	c := connected(src)
-	refreshDuring := func(during func()) error {
-		done := make(chan error, 1)
-		go func() { done <- c.Refresh(context.Background()) }()
-		<-src.entered // the states are fetched, the registries are not yet
-		during()
-		src.release <- struct{}{}
-		return <-done
-	}
-	if err := refreshDuring(func() {}); err != nil {
+	r := connected(t, src)
+	if err := refreshDuring(r, src, func() {}); err != nil {
 		t.Fatal(err)
 	}
 
 	src.set(func(f *fakeSource) { f.devices = withDeviceArea(f.devices, "d-lock", "garden") })
-	c.HandleEvent(event(t, "device_registry_updated", map[string]any{"action": "update", "device_id": "d-lock"}))
-	err := refreshDuring(func() {
+	r.handle(event(t, "device_registry_updated", map[string]any{"action": "update", "device_id": "d-lock"}))
+	err := refreshDuring(r, src, func() {
 		on := state("light.kitchen", "on", map[string]any{"friendly_name": "Kitchen"})
 		fan := state("fan.attic", "on", nil)
 		src.set(func(f *fakeSource) {
 			f.states = withoutState(withState(withState(f.states, on), fan), "switch.pool_pump")
 			f.entities = withEntry(f.entities, "light.kitchen", func(e *hass.EntityEntry) { e.AreaID = "hallway" })
 		})
-		c.HandleEvent(stateChanged(t, on))
-		c.HandleEvent(stateChanged(t, fan))
-		c.HandleEvent(stateRemoved(t, "switch.pool_pump"))
-		c.HandleEvent(event(t, "entity_registry_updated", map[string]any{"action": "update", "entity_id": "light.kitchen"}))
+		r.handle(stateChanged(t, on), stateChanged(t, fan), stateRemoved(t, "switch.pool_pump"),
+			event(t, "entity_registry_updated", map[string]any{"action": "update", "entity_id": "light.kitchen"}))
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if c.Ready() {
+	if r.c.Ready() {
 		t.Fatal("ready although the registry changed during the refresh")
 	}
-	if err := refreshDuring(func() {}); err != nil || !c.Ready() {
-		t.Fatalf("after the next refresh: err %v, ready %v", err, c.Ready())
+	if d, _ := r.c.Lookup("light.kitchen"); d.State != "on" {
+		t.Errorf("light.kitchen = %+v; want the event on top of the older read", d)
 	}
-	diff, err := freshSyncDiff(c, src.fakeSource)
+	if err := refreshDuring(r, src, func() {}); err != nil || !r.c.Ready() {
+		t.Fatalf("after the next refresh: err %v, ready %v", err, r.c.Ready())
+	}
+	diff, err := freshSyncDiff(t, r, src.fakeSource)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if diff != "" {
 		t.Errorf("catalog differs from a fresh sync:\n%s", diff)
 	}
-	if d, _ := c.Lookup("light.kitchen"); d.State != "on" || !slices.Equal(d.Areas, []string{"hallway", "floor:ground"}) {
+	if d, _ := r.c.Lookup("light.kitchen"); d.State != "on" || !slices.Equal(d.Areas, []string{"hallway", "floor:ground"}) {
 		t.Errorf("light.kitchen = %+v; want on, in the hallway", d)
 	}
 }
 
-// Home Assistant always sends new_state, null for a removed entity; an event without it
-// is malformed. It is dropped, and since it may stand for a change the catalog missed, the
-// catalog is not ready until a refresh it requests has read Home Assistant again.
-func TestAStateEventWithoutNewStateInvalidatesTheCatalog(t *testing.T) {
-	src := house()
-	c := loaded(t, src)
-	c.HandleEvent(event(t, "state_changed", map[string]any{"entity_id": "light.kitchen"}))
-	if d, ok := c.Lookup("light.kitchen"); !ok || d.State != "off" {
-		t.Errorf("light.kitchen = %+v, %v; want it unchanged", d, ok)
-	}
-	if c.Ready() {
-		t.Error("ready after a state event without new_state")
-	}
-	if len(c.refresh) != 1 {
-		t.Error("no refresh requested")
-	}
-	if err := c.Refresh(context.Background()); err != nil || !c.Ready() {
-		t.Fatalf("after the refresh: err %v, ready %v", err, c.Ready())
-	}
-	if diff, err := freshSyncDiff(c, src); err != nil || diff != "" {
-		t.Errorf("catalog differs from a fresh sync: diff %q, err %v", diff, err)
-	}
-}
-
-// A state_changed event that does not decode, even if its new_state does, or whose
-// new_state is for another entity, is
-// as malformed as one without new_state and may stand for a change the catalog missed: it
-// is dropped, and the catalog is not ready until a refresh it requests has read Home
-// Assistant again.
+// A state_changed event that does not decode, even if its new_state does, whose
+// new_state is missing or for another entity, is malformed and may stand for a change the
+// catalog missed: it is dropped, and the catalog is not ready until a refresh has read
+// Home Assistant again.
 func TestAMalformedStateEventInvalidatesTheCatalog(t *testing.T) {
 	for name, data := range map[string]string{
+		"no new_state":        `{"entity_id":"light.kitchen"}`,
 		"unparseable":         `{`,
 		"not an object":       `[]`,
 		"entity_id no string": `{"entity_id":7,"new_state":null}`,
@@ -437,102 +413,90 @@ func TestAMalformedStateEventInvalidatesTheCatalog(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			src := house()
-			c := loaded(t, src)
-			if !c.Ready() {
+			r := loaded(t, src)
+			if !r.c.Ready() {
 				t.Fatal("not ready after loading")
 			}
-			c.HandleEvent(hass.Event{EventType: hass.EventStateChanged, Data: json.RawMessage(data)})
-			if d, ok := c.Lookup("light.kitchen"); !ok || d.State != "off" {
+			r.handle(hass.Event{EventType: hass.EventStateChanged, Data: json.RawMessage(data)})
+			if d, ok := r.c.Lookup("light.kitchen"); !ok || d.State != "off" {
 				t.Errorf("light.kitchen = %+v, %v; want it unchanged", d, ok)
 			}
-			if _, ok := c.Lookup("light.hallway"); ok {
+			if _, ok := r.c.Lookup("light.hallway"); ok {
 				t.Error("the event for another entity was applied")
 			}
-			if _, ok := c.Lookup(""); ok {
+			if _, ok := r.c.Lookup(""); ok {
 				t.Error("the new_state of an event that does not decode was applied")
 			}
-			if c.Ready() {
+			if r.c.Ready() {
 				t.Error("ready after a malformed state event")
 			}
-			if len(c.refresh) != 1 {
-				t.Error("no refresh requested")
+			if err := r.refresh(); err != nil || !r.c.Ready() {
+				t.Fatalf("after the refresh: err %v, ready %v", err, r.c.Ready())
 			}
-			if err := c.Refresh(context.Background()); err != nil || !c.Ready() {
-				t.Fatalf("after the refresh: err %v, ready %v", err, c.Ready())
-			}
-			if diff, err := freshSyncDiff(c, src); err != nil || diff != "" {
+			if diff, err := freshSyncDiff(t, r, src); err != nil || diff != "" {
 				t.Errorf("catalog differs from a fresh sync: diff %q, err %v", diff, err)
 			}
 		})
 	}
 }
 
-// new_state null removes the entity; the catalog stays ready.
+// new_state null removes the entity at once; the directory follows with the next
+// snapshot, and until then nothing is decided.
 func TestAStateEventWithNullNewStateRemovesTheEntity(t *testing.T) {
 	src := house()
-	c := loaded(t, src)
-	c.HandleEvent(stateRemoved(t, "light.kitchen"))
-	if d, ok := c.Lookup("light.kitchen"); ok || !c.Ready() || len(c.refresh) != 0 {
-		t.Errorf("light.kitchen = %+v, %v, ready %v, refresh requested %v; want removed and ready", d, ok, c.Ready(), len(c.refresh) != 0)
+	r := loaded(t, src)
+	r.handle(stateRemoved(t, "light.kitchen"))
+	if d, ok := r.c.Lookup("light.kitchen"); ok || r.c.Ready() {
+		t.Errorf("light.kitchen = %+v, %v, ready %v; want removed, not ready", d, ok, r.c.Ready())
 	}
 	src.states = withoutState(src.states, "light.kitchen")
-	if diff, err := freshSyncDiff(c, src); err != nil || diff != "" {
+	if err := r.refresh(); err != nil || !r.c.Ready() {
+		t.Fatalf("refresh: %v", err)
+	}
+	if diff, err := freshSyncDiff(t, r, src); err != nil || diff != "" {
 		t.Errorf("catalog differs from a fresh sync: diff %q, err %v", diff, err)
 	}
 }
 
 // After a lost connection, events may be missing: the catalog must not be ready until a
-// refresh has read Home Assistant after it. An Invalidate while a refresh fetches counts
-// like a registry change: that refresh no longer makes the catalog ready, the next one does.
-func TestAnInvalidateDuringARefreshKeepsTheCatalogNotReady(t *testing.T) {
+// refresh has read Home Assistant after it. A connection lost while a refresh fetches
+// counts like a registry change: that refresh no longer makes the catalog ready, the next
+// one after the reconnect does.
+func TestADisconnectDuringARefreshKeepsTheCatalogNotReady(t *testing.T) {
 	src := blockingSource{fakeSource: house(), entered: make(chan struct{}), release: make(chan struct{})}
-	c := connected(src)
-	done := make(chan error, 1)
-	go func() { done <- c.Refresh(context.Background()) }()
-	<-src.entered // the states are fetched with the kitchen light off
-	c.Invalidate()
-	// While disconnected the light turns on; the event is lost.
-	src.set(func(f *fakeSource) { f.states = withState(f.states, state("light.kitchen", "on", nil)) })
-	src.release <- struct{}{}
-	if err := <-done; err != nil {
+	r := connected(t, src)
+	err := refreshDuring(r, src, func() {
+		r.dir.Disconnected()
+		// While disconnected the light turns on; the event is lost.
+		src.set(func(f *fakeSource) { f.states = withState(f.states, state("light.kitchen", "on", nil)) })
+		r.dir.Reconnected()
+	})
+	if err != nil {
 		t.Fatal(err)
 	}
-	if c.Ready() {
-		t.Error("ready on the states fetched before the Invalidate")
+	if r.c.Ready() {
+		t.Error("ready on the states fetched before the disconnect")
 	}
-	go func() { done <- c.Refresh(context.Background()) }()
-	<-src.entered
-	src.release <- struct{}{}
-	if err := <-done; err != nil {
+	if err := refreshDuring(r, src, func() {}); err != nil {
 		t.Fatal(err)
 	}
-	if d, _ := c.Lookup("light.kitchen"); !c.Ready() || d.State != "on" {
-		t.Errorf("after the next refresh: ready %v, light.kitchen %q; want ready, on", c.Ready(), d.State)
+	if d, _ := r.c.Lookup("light.kitchen"); !r.c.Ready() || d.State != "on" {
+		t.Errorf("after the next refresh: ready %v, light.kitchen %q; want ready, on", r.c.Ready(), d.State)
 	}
 }
 
 // Reconnected runs once the subscriptions of a new connection are confirmed. A refresh
 // that started before that (a retry or the periodic one, right after the connection came
 // up) may have fetched states without the events that follow: it must not make the
-// catalog ready, and a new refresh is requested.
-func TestReconnectedDuringARefreshKeepsTheCatalogNotReadyAndAsksForARefresh(t *testing.T) {
+// catalog ready.
+func TestReconnectedDuringARefreshKeepsTheCatalogNotReady(t *testing.T) {
 	src := blockingSource{fakeSource: house(), entered: make(chan struct{}), release: make(chan struct{})}
-	c := connected(src)
-	done := make(chan error, 1)
-	go func() { done <- c.Refresh(context.Background()) }()
-	<-src.entered
-	c.Reconnected()
-	src.release <- struct{}{}
-	if err := <-done; err != nil {
+	r := connected(t, src)
+	if err := refreshDuring(r, src, func() { r.dir.Reconnected() }); err != nil {
 		t.Fatal(err)
 	}
-	if c.Ready() {
+	if r.c.Ready() {
 		t.Error("ready on states fetched before the subscriptions were confirmed")
-	}
-	select {
-	case <-c.refresh:
-	default:
-		t.Error("no refresh requested")
 	}
 }
 
@@ -540,31 +504,26 @@ func TestReconnectedDuringARefreshKeepsTheCatalogNotReadyAndAsksForARefresh(t *t
 // makes the catalog ready: a retry or the periodic refresh that starts in between reads
 // Home Assistant while events are still missing. After Reconnected the next refresh does.
 func TestNoRefreshBetweenDisconnectedAndReconnectedMakesTheCatalogReady(t *testing.T) {
-	c := connected(house())
-	if err := c.Refresh(context.Background()); err != nil || !c.Ready() {
-		t.Fatalf("first refresh: ready %v, %v", c.Ready(), err)
+	r := loaded(t, house())
+	if !r.c.Ready() {
+		t.Fatal("not ready")
 	}
-	c.Disconnected()
-	if c.Ready() {
+	r.dir.Disconnected()
+	if r.c.Ready() {
 		t.Error("ready after Disconnected")
 	}
-	if err := c.Refresh(context.Background()); err != nil {
+	if err := r.refresh(); err != nil {
 		t.Fatal(err)
 	}
-	if c.Ready() {
+	if r.c.Ready() {
 		t.Error("a refresh between Disconnected and Reconnected made the catalog ready")
 	}
-	c.Reconnected()
-	if c.Ready() {
+	r.dir.Reconnected()
+	if r.c.Ready() {
 		t.Error("ready after Reconnected before a refresh")
 	}
-	select {
-	case <-c.refresh:
-	default:
-		t.Error("Reconnected requested no refresh")
-	}
-	if err := c.Refresh(context.Background()); err != nil || !c.Ready() {
-		t.Errorf("refresh after Reconnected: ready %v, %v", c.Ready(), err)
+	if err := r.refresh(); err != nil || !r.c.Ready() {
+		t.Errorf("refresh after Reconnected: ready %v, %v", r.c.Ready(), err)
 	}
 }
 
@@ -572,35 +531,32 @@ func TestNoRefreshBetweenDisconnectedAndReconnectedMakesTheCatalogReady(t *testi
 // the first Reconnected (one triggered by an early registry event, say) does not make it
 // ready, the first refresh after it does.
 func TestANewCatalogIsNotReadyBeforeItsFirstConnection(t *testing.T) {
-	c := New(house(), nil)
-	if err := c.Refresh(context.Background()); err != nil {
+	r := newRig(t, house())
+	if err := r.refresh(); err != nil {
 		t.Fatal(err)
 	}
-	if c.Ready() {
+	if r.c.Ready() {
 		t.Error("ready before the first connection's subscriptions were confirmed")
 	}
-	c.Reconnected()
-	if c.Ready() {
+	r.dir.Reconnected()
+	if r.c.Ready() {
 		t.Error("ready after Reconnected before a refresh")
 	}
-	if err := c.Refresh(context.Background()); err != nil || !c.Ready() {
-		t.Errorf("refresh after Reconnected: ready %v, %v", c.Ready(), err)
+	if err := r.refresh(); err != nil || !r.c.Ready() {
+		t.Errorf("refresh after Reconnected: ready %v, %v", r.c.Ready(), err)
 	}
 }
 
 // A connection lost and made again without a refresh in between leaves the catalog not
 // ready: events may be missing from the snapshot read before the loss.
 func TestAReconnectRightAfterADisconnectNeedsARefresh(t *testing.T) {
-	c := connected(house())
-	if err := c.Refresh(context.Background()); err != nil || !c.Ready() {
-		t.Fatalf("first refresh: ready %v, %v", c.Ready(), err)
-	}
-	c.Disconnected()
-	c.Reconnected()
-	if c.Ready() {
+	r := loaded(t, house())
+	r.dir.Disconnected()
+	r.dir.Reconnected()
+	if r.c.Ready() {
 		t.Error("ready on the snapshot read before the connection was lost")
 	}
-	if err := c.Refresh(context.Background()); err != nil || !c.Ready() {
-		t.Errorf("refresh after Reconnected: ready %v, %v", c.Ready(), err)
+	if err := r.refresh(); err != nil || !r.c.Ready() {
+		t.Errorf("refresh after Reconnected: ready %v, %v", r.c.Ready(), err)
 	}
 }

@@ -3,12 +3,27 @@
 package catalog_test
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/home-mandate/ha-home-mandate/internal/catalog"
 )
 
 func TestSuggestCritical(t *testing.T) {
+	// category is that of Home Assistant (hass.Category) for the classes used here.
+	category := func(id, class string) string {
+		domain, _, _ := strings.Cut(id, ".")
+		if domain == "cover" {
+			if map[string]bool{"garage": true, "gate": true, "door": true, "": true}[class] {
+				return "gate"
+			}
+			return "cover"
+		}
+		if c, ok := map[string]string{"switch": "switch", "script": "script", "light": "light", "lock": "lock", "binary_sensor": "sensor"}[domain]; ok {
+			return c
+		}
+		return "other"
+	}
 	dev := func(id, name, class string) catalog.Device {
 		attrs := map[string]any{}
 		if name != "" {
@@ -17,7 +32,7 @@ func TestSuggestCritical(t *testing.T) {
 		if class != "" {
 			attrs["device_class"] = class
 		}
-		return catalog.Device{EntityID: id, Category: catalog.Category(id, class), Attributes: attrs}
+		return catalog.Device{EntityID: id, Category: category(id, class), Attributes: attrs}
 	}
 	for name, tt := range map[string]struct {
 		device catalog.Device

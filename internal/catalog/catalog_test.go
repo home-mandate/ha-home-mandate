@@ -7,13 +7,15 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
-	"strings"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/home-mandate/ha-home-mandate/internal/hass"
+	"github.com/home-mandate/ha-home-mandate/platform"
+	"github.com/home-mandate/ha-home-mandate/platform/fake"
 )
 
 // fakeSource is a scriptable Home Assistant.
@@ -113,20 +115,86 @@ func house() *fakeSource {
 			{ID: "d-lock", AreaID: "hallway"},
 			{ID: "d-cam", AreaID: "garden"},
 		},
+		areas: []hass.Area{{AreaID: "kitchen"}, {AreaID: "hallway"}, {AreaID: "porch"}, {AreaID: "garden"}},
 	}
 }
 
-func loaded(t *testing.T, src *fakeSource) *Catalog {
+// rig is a catalog that the Home Assistant adapter fills from src, as in the gateway:
+// every message of the directory passes through JSON (fake.JSON), the states go to the
+// catalog directly, and events go to the adapter first, then to the catalog. The adapter
+// fetches only when the test says so (refresh).
+type rig struct {
+	tb  testing.TB
+	src hass.DirectorySource
+	dir *hass.Directory
+	c   *Catalog
+}
+
+// newRig returns the rig of a new catalog, without a confirmed connection.
+func newRig(tb testing.TB, src hass.DirectorySource) *rig {
+	c := New(nil)
+	dir := hass.NewDirectory(hass.DirectoryConfig{Source: src, States: c})
+	dir.Attach(fake.JSON(tb, c))
+	return &rig{tb: tb, src: src, dir: dir, c: c}
+}
+
+// connected is newRig with the subscriptions of its first connection confirmed
+// (Reconnected), as Home-Mandate's onConnect does.
+func connected(tb testing.TB, src hass.DirectorySource) *rig {
+	r := newRig(tb, src)
+	r.dir.Reconnected()
+	return r
+}
+
+// loaded is connected and refreshed.
+func loaded(t *testing.T, src hass.DirectorySource) *rig {
 	t.Helper()
-	c := connected(src)
-	if err := c.Refresh(context.Background()); err != nil {
+	r := connected(t, src)
+	if err := r.refresh(); err != nil {
 		t.Fatal(err)
 	}
-	return c
+	return r
+}
+
+func (r *rig) refresh() error { return r.dir.Refresh(context.Background()) }
+
+// handle delivers events as the gateway does.
+func (r *rig) handle(events ...hass.Event) {
+	for _, e := range events {
+		r.dir.HandleEvent(e)
+		r.c.HandleEvent(e)
+	}
+}
+
+// run runs the adapter until the test ends.
+func (r *rig) run(t *testing.T, debounce time.Duration) {
+	t.Helper()
+	dir := hass.NewDirectory(hass.DirectoryConfig{Source: r.src, States: r.c, Debounce: debounce})
+	r.dir = dir
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() {
+		_ = dir.Run(ctx, fake.JSON(t, r.c))
+		close(done)
+	}()
+	t.Cleanup(func() {
+		cancel()
+		<-done
+	})
+}
+
+// setStates puts states in force on c, for tests that drive the directory without Home
+// Assistant; the next snapshot makes devices of them.
+func setStates(c *Catalog, states ...hass.State) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for _, s := range states {
+		c.states[s.EntityID] = s
+	}
 }
 
 func TestCategoriesFollowTheVocabulary(t *testing.T) {
-	c := loaded(t, house())
+	c := loaded(t, house()).c
 	want := map[string]string{
 		"light.kitchen":            "light",
 		"switch.pool_pump":         "switch",
@@ -160,26 +228,8 @@ func TestCategoriesFollowTheVocabulary(t *testing.T) {
 	}
 }
 
-// Covers that may close an entrance are gates: garage doors, gates, doors, and covers
-// without a class, which Home Assistant gives cover groups and many templates. Only the
-// classes that shade or close a window stay covers (decision of the owner).
-func TestCoversThatMayBeAnEntranceAreGates(t *testing.T) {
-	for class, want := range map[string]string{
-		"garage": "gate", "gate": "gate", "door": "gate", "": "gate",
-		"awning": "cover", "blind": "cover", "curtain": "cover", "damper": "cover",
-		"shade": "cover", "shutter": "cover", "window": "cover",
-	} {
-		if got := Category("cover.x", class); got != want {
-			t.Errorf("Category(cover, %q) = %s, want %s", class, got, want)
-		}
-	}
-	if got := Category("switch.door", "door"); got != "switch" {
-		t.Errorf("a switch is no cover: %s", got)
-	}
-}
-
 func TestAreaComesFromEntityThenDevice(t *testing.T) {
-	c := loaded(t, house())
+	c := loaded(t, house()).c
 	for id, areas := range map[string][]string{
 		"light.kitchen":    {"kitchen"}, // entity area
 		"lock.front_door":  {"hallway"}, // device area
@@ -193,13 +243,13 @@ func TestAreaComesFromEntityThenDevice(t *testing.T) {
 }
 
 // The Home Assistant profile: the set holds the area and, if it has a floor, floor:<id>,
-// always prefixed, also where an area of the same name exists.
+// always prefixed, also where an area of the same name exists; the room comes first.
 func TestAreasIncludeTheFloorOfTheArea(t *testing.T) {
 	src := house()
 	src.areas = []hass.Area{{AreaID: "kitchen", Name: "Küche", FloorID: "ground_floor"}, {AreaID: "hallway", Name: "Flur"},
 		{AreaID: "porch", Name: "Veranda", FloorID: "porch"}}
 	src.floors = []hass.Floor{{FloorID: "ground_floor", Name: "Erdgeschoss"}, {FloorID: "porch", Name: "Außen"}}
-	c := loaded(t, src)
+	c := loaded(t, src).c
 	for id, areas := range map[string][]string{
 		"light.kitchen":   {"kitchen", "floor:ground_floor"},
 		"lock.front_door": {"hallway"},
@@ -221,35 +271,22 @@ func TestAreasIncludeTheFloorOfTheArea(t *testing.T) {
 func TestFloorWithoutRegistryEntryStillCounts(t *testing.T) {
 	src := house()
 	src.areas = []hass.Area{{AreaID: "kitchen", FloorID: "attic"}}
-	c := loaded(t, src)
+	c := loaded(t, src).c
 	if d, _ := c.Lookup("light.kitchen"); !slices.Equal(d.Areas, []string{"kitchen", "floor:attic"}) {
 		t.Errorf("areas %q", d.Areas)
 	}
-	if got := c.Areas(); len(got) != 2 || got[0] != (Area{ID: "floor:attic", Name: "attic", Floor: true}) {
+	if got := c.Areas(); len(got) < 2 || got[0] != (Area{ID: "floor:attic", Name: "attic", Floor: true}) {
 		t.Errorf("Areas = %+v", got)
 	}
 }
 
-func TestLongFloorIDsAreShortenedStably(t *testing.T) {
-	fits := strings.Repeat("f", 58)
-	if got := FloorArea(fits); got != "floor:"+fits {
-		t.Errorf("58 characters: %q", got)
-	}
-	long := strings.Repeat("f", 59)
-	got := FloorArea(long)
-	if len(got) != 64 || !strings.HasPrefix(got, "floor:") || got != FloorArea(long) {
-		t.Errorf("59 characters: %q (%d)", got, len(got))
-	}
-	other := strings.Repeat("f", 58) + "g"
-	if FloorArea(other) == got {
-		t.Error("two long floor IDs share an area")
-	}
-	if FloorArea(fits) == got {
-		t.Error("a long floor ID collides with its prefix")
-	}
-	for _, r := range got {
-		if r < 0x21 || r > 0x7e {
-			t.Fatalf("shortened ID %q has character %q", got, r)
+func TestRoom(t *testing.T) {
+	for _, tt := range []struct {
+		areas []string
+		want  string
+	}{{nil, ""}, {[]string{"floor:a"}, ""}, {[]string{"floor:a", "kitchen"}, "kitchen"}, {[]string{"kitchen", "floor:a"}, "kitchen"}} {
+		if got := Room(tt.areas); got != tt.want {
+			t.Errorf("Room(%q) = %q, want %q", tt.areas, got, tt.want)
 		}
 	}
 }
@@ -257,7 +294,7 @@ func TestLongFloorIDsAreShortenedStably(t *testing.T) {
 func TestDisabledAndUnknownEntitiesAreNotFound(t *testing.T) {
 	src := house()
 	src.states = append(src.states, state("switch.disabled", "off", nil))
-	c := loaded(t, src)
+	c := loaded(t, src).c
 	for _, id := range []string{"switch.disabled", "light.nowhere", "", "LIGHT.KITCHEN"} {
 		if d, ok := c.Lookup(id); ok {
 			t.Errorf("Lookup(%q) = %+v", id, d)
@@ -267,32 +304,32 @@ func TestDisabledAndUnknownEntitiesAreNotFound(t *testing.T) {
 
 func TestNotReadyBeforeTheFirstRefresh(t *testing.T) {
 	src := house()
-	c := connected(src)
-	if c.Ready() {
+	r := connected(t, src)
+	if r.c.Ready() {
 		t.Error("ready before refresh")
 	}
-	if _, ok := c.Lookup("light.kitchen"); ok {
+	if _, ok := r.c.Lookup("light.kitchen"); ok {
 		t.Error("lookup succeeded before refresh")
 	}
 	src.set(func(f *fakeSource) { f.err = errors.New("not connected") })
-	if err := c.Refresh(context.Background()); err == nil || c.Ready() {
-		t.Errorf("failed refresh: err %v, ready %v", err, c.Ready())
+	if err := r.refresh(); err == nil || r.c.Ready() {
+		t.Errorf("failed refresh: err %v, ready %v", err, r.c.Ready())
 	}
 }
 
 func TestFailedRefreshKeepsTheLastSnapshot(t *testing.T) {
 	src := house()
-	c := loaded(t, src)
+	r := loaded(t, src)
 	src.set(func(f *fakeSource) { f.err = errors.New("not connected") })
-	if err := c.Refresh(context.Background()); err == nil {
+	if err := r.refresh(); err == nil {
 		t.Fatal("refresh succeeded")
 	}
-	if _, ok := c.Lookup("light.kitchen"); !ok {
+	if _, ok := r.c.Lookup("light.kitchen"); !ok || !r.c.Ready() {
 		t.Error("snapshot lost after a failed refresh")
 	}
 }
 
-func event(t *testing.T, typ string, data any) hass.Event {
+func event(t testing.TB, typ string, data any) hass.Event {
 	t.Helper()
 	raw, err := json.Marshal(data)
 	if err != nil {
@@ -302,100 +339,118 @@ func event(t *testing.T, typ string, data any) hass.Event {
 }
 
 func TestStateChangedUpdatesStateOnly(t *testing.T) {
-	c := loaded(t, house())
-	c.HandleEvent(event(t, "state_changed", map[string]any{
+	r := loaded(t, house())
+	c := r.c
+	r.handle(event(t, "state_changed", map[string]any{
 		"entity_id": "light.kitchen",
 		"new_state": map[string]any{"entity_id": "light.kitchen", "state": "on", "attributes": map[string]any{"brightness": 200}},
 	}))
 	d, _ := c.Lookup("light.kitchen")
-	if d.State != "on" || d.Attributes["brightness"] != 200.0 || !slices.Equal(d.Areas, []string{"kitchen"}) || d.Category != "light" {
-		t.Errorf("after state_changed: %+v", d)
+	if d.State != "on" || d.Attributes["brightness"] != 200.0 || !slices.Equal(d.Areas, []string{"kitchen"}) || d.Category != "light" || !c.Ready() {
+		t.Errorf("after state_changed: %+v, ready %v", d, c.Ready())
 	}
-	// A removed entity (new_state null) disappears.
-	c.HandleEvent(event(t, "state_changed", map[string]any{"entity_id": "light.kitchen", "new_state": nil}))
-	if _, ok := c.Lookup("light.kitchen"); ok {
-		t.Error("removed entity still found")
+	// A removed entity (new_state null) disappears at once; the directory waits for the
+	// next snapshot.
+	r.handle(event(t, "state_changed", map[string]any{"entity_id": "light.kitchen", "new_state": nil}))
+	if _, ok := c.Lookup("light.kitchen"); ok || c.Ready() {
+		t.Errorf("removed entity still found, or ready %v", c.Ready())
 	}
-	// A new entity appears with its category.
-	c.HandleEvent(event(t, "state_changed", map[string]any{
+	// A new entity is a device with the next snapshot, not before.
+	r.handle(event(t, "state_changed", map[string]any{
 		"entity_id": "lock.back_door",
 		"new_state": map[string]any{"entity_id": "lock.back_door", "state": "locked"},
 	}))
+	if d, ok := c.Lookup("lock.back_door"); ok {
+		t.Errorf("new entity before the snapshot: %+v", d)
+	}
+	r.src.(*fakeSource).set(func(f *fakeSource) {
+		f.states = withState(withoutState(f.states, "light.kitchen"), state("lock.back_door", "locked", nil))
+	})
+	if err := r.refresh(); err != nil || !c.Ready() {
+		t.Fatalf("refresh: %v, ready %v", err, c.Ready())
+	}
 	if d, ok := c.Lookup("lock.back_door"); !ok || d.Category != "lock" {
 		t.Errorf("new entity: %+v, %v", d, ok)
 	}
 	// Malformed events and events for disabled entities change nothing.
-	c.HandleEvent(hass.Event{EventType: "state_changed", Data: json.RawMessage(`{`)})
-	c.HandleEvent(event(t, "state_changed", map[string]any{"entity_id": "x", "new_state": map[string]any{"entity_id": "other.y", "state": "1"}}))
+	r.c.HandleEvent(hass.Event{EventType: "state_changed", Data: json.RawMessage(`{`)})
+	r.c.HandleEvent(event(t, "state_changed", map[string]any{"entity_id": "x", "new_state": map[string]any{"entity_id": "other.y", "state": "1"}}))
 	if _, ok := c.Lookup("other.y"); ok {
 		t.Error("event with mismatching entity_id was applied")
 	}
-	c.HandleEvent(event(t, "state_changed", map[string]any{
+	r.handle(event(t, "state_changed", map[string]any{
 		"entity_id": "switch.disabled", "new_state": map[string]any{"entity_id": "switch.disabled", "state": "on"},
 	}))
-	if _, ok := c.Lookup("switch.disabled"); ok {
-		t.Error("disabled entity appeared through an event")
+	if _, ok := c.Lookup("switch.disabled"); ok || !c.Ready() {
+		t.Errorf("disabled entity appeared through an event, or ready %v", c.Ready())
+	}
+	// Events of other types are the adapter's.
+	r.c.HandleEvent(event(t, "call_service", map[string]any{"entity_id": "lock.back_door", "new_state": nil}))
+	if _, ok := c.Lookup("lock.back_door"); !ok {
+		t.Error("an event of another type was applied")
+	}
+}
+
+// A cover that changes its class to one of another category is not decided on until the
+// snapshot brings the new category.
+func TestACategoryChangeWaitsForTheSnapshot(t *testing.T) {
+	src := house()
+	r := loaded(t, src)
+	garage := state("cover.living_room_blinds", "open", map[string]any{"device_class": "garage"})
+	r.handle(stateChanged(t, garage))
+	if r.c.Ready() {
+		t.Error("ready with the category changed")
+	}
+	src.set(func(f *fakeSource) { f.states = withState(f.states, garage) })
+	if err := r.refresh(); err != nil || !r.c.Ready() {
+		t.Fatalf("refresh: %v", err)
+	}
+	if d, _ := r.c.Lookup("cover.living_room_blinds"); d.Category != "gate" {
+		t.Errorf("category %s", d.Category)
 	}
 }
 
 func TestRegistryUpdatesTriggerARefresh(t *testing.T) {
 	src := house()
-	c := connected(src)
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	done := make(chan struct{})
-	go func() {
-		c.Run(ctx, 5*time.Millisecond)
-		close(done)
-	}()
-	c.RequestRefresh()
-	waitFor(t, "first refresh", func() bool { return c.Ready() })
+	r := newRig(t, src)
+	r.run(t, 5*time.Millisecond)
+	r.dir.Reconnected()
+	waitFor(t, "first refresh", func() bool { return r.c.Ready() })
 
 	src.set(func(f *fakeSource) {
 		f.entities = append(f.entities, hass.EntityEntry{EntityID: "switch.pool_pump", AreaID: "garden"})
 	})
 	before := src.refreshes()
 	for range 5 { // a burst is coalesced into few refreshes
-		c.HandleEvent(event(t, "entity_registry_updated", map[string]any{"action": "update", "entity_id": "switch.pool_pump"}))
+		r.handle(event(t, "entity_registry_updated", map[string]any{"action": "update", "entity_id": "switch.pool_pump"}))
 	}
 	waitFor(t, "refresh after registry update", func() bool {
-		d, _ := c.Lookup("switch.pool_pump")
-		return slices.Equal(d.Areas, []string{"garden"})
+		d, _ := r.c.Lookup("switch.pool_pump")
+		return slices.Equal(d.Areas, []string{"garden"}) && r.c.Ready()
 	})
 	if n := src.refreshes() - before; n > 2 {
 		t.Errorf("%d refreshes for one burst, want at most 2", n)
 	}
-	cancel()
-	<-done
-}
-
-func TestRetriesAFailedRefresh(t *testing.T) {
-	src := house()
-	src.err = errors.New("not connected")
-	c := connected(src)
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	go c.Run(ctx, 5*time.Millisecond)
-	c.RequestRefresh()
-	waitFor(t, "a failed attempt", func() bool { return src.refreshes() >= 1 })
-	src.set(func(f *fakeSource) { f.err = nil })
-	waitFor(t, "retry", func() bool { return c.Ready() })
 }
 
 func TestConcurrentLookupsAndEvents(t *testing.T) {
-	c := loaded(t, house())
+	r := loaded(t, house())
 	var wg sync.WaitGroup
 	for i := range 8 {
 		wg.Go(func() {
 			for range 200 {
-				if i%2 == 0 {
-					c.HandleEvent(event(t, "state_changed", map[string]any{
+				switch i % 3 {
+				case 0:
+					r.handle(event(t, "state_changed", map[string]any{
 						"entity_id": "light.kitchen",
 						"new_state": map[string]any{"entity_id": "light.kitchen", "state": "on"},
 					}))
-				} else {
-					_, _ = c.Lookup("light.kitchen")
-					_ = c.All()
+				case 1:
+					_, _ = r.c.Lookup("light.kitchen")
+					_ = r.c.All()
+					_ = r.c.Ready()
+				default:
+					_ = r.refresh()
 				}
 			}
 		})
@@ -404,12 +459,19 @@ func TestConcurrentLookupsAndEvents(t *testing.T) {
 }
 
 func TestReturnedDevicesAreCopies(t *testing.T) {
-	c := loaded(t, house())
+	c := loaded(t, house()).c
 	d, _ := c.Lookup("light.kitchen")
 	d.Attributes["friendly_name"] = "changed"
+	d.Areas[0] = "changed"
 	again, _ := c.Lookup("light.kitchen")
-	if again.Attributes["friendly_name"] != "Kitchen" {
-		t.Error("caller changed the catalog through a returned map")
+	if again.Attributes["friendly_name"] != "Kitchen" || again.Areas[0] != "kitchen" {
+		t.Error("caller changed the catalog through a returned map or slice")
+	}
+	all := c.All()
+	i := slices.IndexFunc(all, func(d Device) bool { return d.EntityID == "light.kitchen" })
+	all[i].Attributes["friendly_name"] = "changed"
+	if again, _ := c.Lookup("light.kitchen"); again.Attributes["friendly_name"] != "Kitchen" {
+		t.Error("All returned the catalog's own map")
 	}
 }
 
@@ -439,11 +501,11 @@ func (b blockingSource) GetStates(ctx context.Context) ([]hass.State, error) {
 
 func TestEventsDuringARefreshAreNotLost(t *testing.T) {
 	src := blockingSource{fakeSource: house(), entered: make(chan struct{}), release: make(chan struct{})}
-	c := connected(src)
+	r := connected(t, src)
 	done := make(chan error, 1)
-	go func() { done <- c.Refresh(context.Background()) }()
+	go func() { done <- r.refresh() }()
 	<-src.entered // the snapshot (kitchen light "off") is fetched; now the light turns on
-	c.HandleEvent(event(t, "state_changed", map[string]any{
+	r.handle(event(t, "state_changed", map[string]any{
 		"entity_id": "light.kitchen",
 		"new_state": map[string]any{"entity_id": "light.kitchen", "state": "on"},
 	}))
@@ -451,41 +513,33 @@ func TestEventsDuringARefreshAreNotLost(t *testing.T) {
 	if err := <-done; err != nil {
 		t.Fatal(err)
 	}
-	if d, _ := c.Lookup("light.kitchen"); d.State != "on" {
+	if d, _ := r.c.Lookup("light.kitchen"); d.State != "on" {
 		t.Errorf("light.kitchen is %q after the refresh, want the newer state on", d.State)
 	}
 }
 
-func TestInvalidateUntilTheNextRefresh(t *testing.T) {
-	c := loaded(t, house())
-	c.Invalidate()
-	if c.Ready() {
-		t.Error("ready after Invalidate")
+// A malformed state event and a registry change each keep the catalog not ready, in
+// either order: neither cancels the other.
+func TestUnknownChangesAndARegistryChangeAddUp(t *testing.T) {
+	registry := func(t *testing.T, r *rig) {
+		r.handle(event(t, "area_registry_updated", map[string]any{"action": "update", "area_id": "kitchen"}))
 	}
-	if err := c.Refresh(context.Background()); err != nil || !c.Ready() {
-		t.Errorf("not ready after a refresh: %v", err)
+	malformed := func(_ *testing.T, r *rig) {
+		r.handle(hass.Event{EventType: hass.EventStateChanged, Data: json.RawMessage(`{`)})
 	}
-}
-
-// An Invalidate and a registry change each keep the catalog not ready, in either order:
-// neither cancels the other.
-func TestInvalidateAndARegistryChangeAddUp(t *testing.T) {
-	registry := func(t *testing.T, c *Catalog) {
-		c.HandleEvent(event(t, "area_registry_updated", map[string]any{"action": "update", "area_id": "kitchen"}))
-	}
-	for name, steps := range map[string][]func(*testing.T, *Catalog){
-		"invalidate first": {func(_ *testing.T, c *Catalog) { c.Invalidate() }, registry},
-		"registry first":   {registry, func(_ *testing.T, c *Catalog) { c.Invalidate() }},
+	for name, steps := range map[string][]func(*testing.T, *rig){
+		"malformed first": {malformed, registry},
+		"registry first":  {registry, malformed},
 	} {
 		t.Run(name, func(t *testing.T) {
-			c := loaded(t, house())
+			r := loaded(t, house())
 			for _, step := range steps {
-				step(t, c)
-				if c.Ready() {
-					t.Fatal("ready with an Invalidate or a registry change pending")
+				step(t, r)
+				if r.c.Ready() {
+					t.Fatal("ready with a change pending")
 				}
 			}
-			if err := c.Refresh(context.Background()); err != nil || !c.Ready() {
+			if err := r.refresh(); err != nil || !r.c.Ready() {
 				t.Errorf("not ready after a refresh: %v", err)
 			}
 		})
@@ -495,96 +549,93 @@ func TestInvalidateAndARegistryChangeAddUp(t *testing.T) {
 func TestAreasAndNames(t *testing.T) {
 	src := house()
 	src.areas = []hass.Area{{AreaID: "living_room", Name: "Wohnzimmer"}, {AreaID: "kitchen", Name: "Küche"}, {AreaID: "", Name: "broken"}}
-	c := connected(src)
-	if err := c.Refresh(context.Background()); err != nil {
-		t.Fatal(err)
-	}
-	areas := c.Areas()
+	src.entities = src.entities[:1]
+	r := loaded(t, src)
+	areas := r.c.Areas()
 	if len(areas) != 2 || areas[0] != (Area{ID: "kitchen", Name: "Küche"}) || areas[1].ID != "living_room" {
 		t.Errorf("areas = %+v", areas)
 	}
 	areas[0].Name = "changed"
-	if c.Areas()[0].Name != "Küche" {
+	if r.c.Areas()[0].Name != "Küche" {
 		t.Error("Areas returned the catalog's own slice")
 	}
-	if d, _ := c.Lookup("light.kitchen"); d.Name() != "Kitchen" {
+	if d, _ := r.c.Lookup("light.kitchen"); d.Name() != "Kitchen" {
 		t.Errorf("Name = %q", d.Name())
 	}
-	if d, _ := c.Lookup("switch.pool_pump"); d.Name() != "" {
+	if d, _ := r.c.Lookup("switch.pool_pump"); d.Name() != "" {
 		t.Errorf("Name without friendly_name = %q", d.Name())
 	}
 	src.set(func(f *fakeSource) { f.areaErr = errors.New("area registry down") })
-	if err := c.Refresh(context.Background()); err == nil {
+	if err := r.refresh(); err == nil {
 		t.Error("Refresh succeeded without the area registry")
 	}
-	if len(c.Areas()) != 2 {
+	if len(r.c.Areas()) != 2 {
 		t.Error("a failed refresh dropped the areas")
 	}
 }
 
+// registered gives the entities of src registry IDs, so that renames keep them.
+func registered(src *fakeSource) *fakeSource {
+	src.entities = slices.Clone(src.entities)
+	for i := range src.entities {
+		src.entities[i].ID = "reg-" + src.entities[i].EntityID
+	}
+	return src
+}
+
+// renameEntity renames old to renamed in src, keeping its registry ID and state.
+func renameEntity(src *fakeSource, old, renamed string) {
+	src.set(func(f *fakeSource) {
+		f.entities = withEntry(f.entities, old, func(e *hass.EntityEntry) { e.EntityID = renamed })
+		s, ok := stateOf(f.states, old)
+		if ok {
+			s.EntityID = renamed
+			f.states = withState(withoutState(f.states, old), s)
+		}
+	})
+}
+
 func TestRenamesAreReportedAfterTheRefresh(t *testing.T) {
-	src := house()
-	c := connected(src)
+	src := registered(house())
+	r := newRig(t, src)
+	r.c.SetAliases(newTestAliases())
 	reports := make(chan []Rename, 4)
-	c.OnRefresh(func(renames []Rename) { reports <- renames })
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	go c.Run(ctx, 5*time.Millisecond)
-	c.RequestRefresh()
+	r.c.OnRefresh(func(renames []Rename) { reports <- renames })
+	r.run(t, 5*time.Millisecond)
+	r.dir.Reconnected()
 	if got := <-reports; len(got) != 0 {
 		t.Fatalf("first refresh reported renames %v", got)
 	}
 
-	src.set(func(f *fakeSource) { f.states[0].EntityID = "light.kitchen_ceiling" })
-	c.HandleEvent(event(t, "entity_registry_updated", map[string]any{"action": "update",
+	renameEntity(src, "light.kitchen", "light.kitchen_ceiling")
+	r.handle(event(t, "entity_registry_updated", map[string]any{"action": "update",
 		"entity_id": "light.kitchen_ceiling", "old_entity_id": "light.kitchen", "changes": map[string]any{"entity_id": "light.kitchen"}}))
 	got := <-reports
-	if len(got) != 1 || got[0] != (Rename{Old: "light.kitchen", New: "light.kitchen_ceiling"}) {
+	if len(got) != 1 || got[0] != (Rename{Old: "light.kitchen", New: "light.kitchen_ceiling", Identity: "reg-light.kitchen"}) {
 		t.Fatalf("renames = %v", got)
 	}
-	if _, ok := c.Lookup("light.kitchen_ceiling"); !ok {
+	if _, ok := r.c.Lookup("light.kitchen_ceiling"); !ok {
 		t.Error("the hook ran before the new snapshot")
 	}
 
 	// A registry change without a rename reports an empty list: the directory changed.
-	c.HandleEvent(event(t, "area_registry_updated", map[string]any{"action": "remove", "area_id": "garden"}))
+	r.handle(event(t, "area_registry_updated", map[string]any{"action": "remove", "area_id": "garden"}))
 	if got := <-reports; len(got) != 0 {
 		t.Errorf("area change reported renames %v", got)
 	}
 }
 
-func TestMalformedRenamesAreIgnored(t *testing.T) {
-	for name, data := range map[string]map[string]any{
-		"same id":          {"action": "update", "entity_id": "light.a", "old_entity_id": "light.a"},
-		"no new id":        {"action": "update", "old_entity_id": "light.a"},
-		"create":           {"action": "create", "entity_id": "light.b", "old_entity_id": "light.a"},
-		"space":            {"action": "update", "entity_id": "light.b", "old_entity_id": "light. a"},
-		"control":          {"action": "update", "entity_id": "light.b\n", "old_entity_id": "light.a"},
-		"not a string":     {"action": "update", "entity_id": 7, "old_entity_id": "light.a"},
-		"oversized new id": {"action": "update", "entity_id": "light." + strings.Repeat("a", 300), "old_entity_id": "light.a"},
-	} {
-		t.Run(name, func(t *testing.T) {
-			c := connected(house())
-			c.HandleEvent(event(t, "entity_registry_updated", data))
-			c.mu.Lock()
-			defer c.mu.Unlock()
-			if len(c.renames) != 0 {
-				t.Errorf("kept %v", c.renames)
-			}
-		})
-	}
-}
-
 func TestRenamesAreBounded(t *testing.T) {
-	c := connected(house())
-	for i := range maxRenames + 10 {
-		c.HandleEvent(event(t, "entity_registry_updated", map[string]any{"action": "update",
-			"entity_id": fmt.Sprintf("light.new_%d", i), "old_entity_id": fmt.Sprintf("light.old_%d", i)}))
-	}
+	c := New(nil)
 	c.mu.Lock()
-	defer c.mu.Unlock()
-	if len(c.renames) != maxRenames {
-		t.Errorf("kept %d renames, want %d", len(c.renames), maxRenames)
+	for i := range maxRenames + 10 {
+		c.holdLocked(Rename{Old: fmt.Sprintf("light.old_%d", i), New: fmt.Sprintf("light.new_%d", i)})
+	}
+	c.holdLocked(Rename{Old: "light.old_0", New: "light.new_0"})
+	n := len(c.renames)
+	c.mu.Unlock()
+	if n != maxRenames {
+		t.Errorf("kept %d renames, want %d", n, maxRenames)
 	}
 }
 
@@ -599,110 +650,84 @@ func (h holdingMarks) Hold(oldID, newID string) bool {
 	return true
 }
 
-// The renamed entity is never decided on without its mark: the mark moves when the event
-// arrives, before the refresh that brings the new ID.
-func TestRenameMovesTheMarkBeforeTheRefresh(t *testing.T) {
-	src := house()
-	c := loaded(t, src)
+// newTestAliases returns renames held in memory only, as Renames without a database.
+func newTestAliases() *Renames { return &Renames{open: map[edge]string{}} }
+
+// The renamed entity is never decided on without its mark or its former ID: both move
+// with the snapshot that brings the new ID, before it can be looked up.
+func TestRenameMovesTheMarkWithTheSnapshot(t *testing.T) {
+	src := registered(house())
+	r := loaded(t, src)
 	marks := holdingMarks{"light.kitchen": true}
-	c.SetMarks(marks)
-	c.HandleEvent(event(t, "entity_registry_updated", map[string]any{"action": "update",
+	r.c.SetMarks(marks)
+	aliases := newTestAliases()
+	r.c.SetAliases(aliases)
+	if err := r.refresh(); err != nil {
+		t.Fatal(err)
+	}
+	renameEntity(src, "light.kitchen", "light.kitchen_ceiling")
+	r.handle(event(t, "entity_registry_updated", map[string]any{"action": "update",
 		"entity_id": "light.kitchen_ceiling", "old_entity_id": "light.kitchen"}))
-	// The state of the new ID may arrive before any refresh.
-	c.HandleEvent(event(t, "state_changed", map[string]any{"entity_id": "light.kitchen_ceiling",
+	// The state of the new ID may arrive before the snapshot.
+	r.handle(event(t, "state_changed", map[string]any{"entity_id": "light.kitchen_ceiling",
 		"new_state": map[string]any{"entity_id": "light.kitchen_ceiling", "state": "on"}}))
-	if d, ok := c.Lookup("light.kitchen_ceiling"); !ok || !d.Critical {
-		t.Errorf("renamed entity = %+v, %v; want it critical at once", d, ok)
+	if d, ok := r.c.Lookup("light.kitchen_ceiling"); ok || r.c.Ready() {
+		t.Errorf("renamed entity before the snapshot: %+v, ready %v", d, r.c.Ready())
+	}
+	if err := r.refresh(); err != nil || !r.c.Ready() {
+		t.Fatalf("refresh: %v", err)
+	}
+	if d, ok := r.c.Lookup("light.kitchen_ceiling"); !ok || !d.Critical || !slices.Equal(d.Formers, []string{"light.kitchen"}) {
+		t.Errorf("renamed entity = %+v, %v; want it critical, with its former ID", d, ok)
 	}
 }
 
-type fakeAliases struct {
-	overflow bool
-	mu       sync.Mutex
-	held     []Rename
-	observe  []Rename
-}
-
-func (f *fakeAliases) Hold(rn Rename) bool {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	f.held = append(f.held, rn)
-	return true
-}
-
-func (f *fakeAliases) Observe([]hass.EntityEntry) []Rename {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	found := f.observe
-	f.observe = nil
-	return found
-}
-
-func (f *fakeAliases) Overflowing() bool { return f.overflow }
-
-func (f *fakeAliases) Formers(id string) []string {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	var out []string
-	for _, rn := range f.held {
-		if rn.New == id {
-			out = append(out, rn.Old)
-		}
+// Renames found while Home-Mandate was away take effect with the first snapshot after.
+func TestRenamesWhileAwayTakeEffect(t *testing.T) {
+	src := registered(house())
+	r := loaded(t, src)
+	aliases := newTestAliases()
+	r.c.SetAliases(aliases)
+	if err := r.refresh(); err != nil {
+		t.Fatal(err)
 	}
-	return out
-}
-
-// A rename found by the event or by the registry IDs takes effect before the new ID can
-// be decided on: the device carries its former ID.
-func TestRenamesTakeEffectAtOnce(t *testing.T) {
-	src := house()
-	c := loaded(t, src)
-	aliases := &fakeAliases{}
-	c.SetAliases(aliases)
-	c.HandleEvent(event(t, "entity_registry_updated", map[string]any{"action": "update",
-		"entity_id": "light.kitchen_ceiling", "old_entity_id": "light.kitchen"}))
-	c.HandleEvent(event(t, "state_changed", map[string]any{"entity_id": "light.kitchen_ceiling",
-		"new_state": map[string]any{"entity_id": "light.kitchen_ceiling", "state": "on"}}))
-	if d, ok := c.Lookup("light.kitchen_ceiling"); !ok || len(d.Formers) != 1 || d.Formers[0] != "light.kitchen" {
-		t.Errorf("after the event: %+v, %v", d, ok)
-	}
-
-	// While Home-Mandate was away, the pool pump became the garden pump.
-	aliases.mu.Lock()
-	aliases.observe = []Rename{{Old: "switch.pool_pump", New: "switch.garden_pump"}}
-	aliases.mu.Unlock()
-	src.set(func(f *fakeSource) {
-		for i := range f.states {
-			if f.states[i].EntityID == "switch.pool_pump" {
-				f.states[i].EntityID = "switch.garden_pump"
-			}
-		}
-	})
+	r.dir.Disconnected()
+	renameEntity(src, "light.kitchen", "light.kitchen_ceiling")
+	renameEntity(src, "lock.front_door", "lock.entrance")
+	r.dir.Reconnected()
 	reports := make(chan []Rename, 1)
-	c.OnRefresh(func(r []Rename) { reports <- r })
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	go c.Run(ctx, time.Millisecond)
-	c.RequestRefresh()
+	r.c.OnRefresh(func(r []Rename) { reports <- r })
+	if err := r.refresh(); err != nil || !r.c.Ready() {
+		t.Fatalf("refresh: %v", err)
+	}
 	got := <-reports
-	if !slices.Contains(got, Rename{Old: "switch.pool_pump", New: "switch.garden_pump"}) || !slices.Contains(got, Rename{Old: "light.kitchen", New: "light.kitchen_ceiling"}) {
+	want := []Rename{{Old: "light.kitchen", New: "light.kitchen_ceiling", Identity: "reg-light.kitchen"},
+		{Old: "lock.front_door", New: "lock.entrance", Identity: "reg-lock.front_door"}}
+	if !slices.Equal(got, want) {
 		t.Errorf("reported = %v", got)
 	}
-	if d, ok := c.Lookup("switch.garden_pump"); !ok || len(d.Formers) != 1 {
+	if d, ok := r.c.Lookup("lock.entrance"); !ok || !slices.Equal(d.Formers, []string{"lock.front_door"}) {
 		t.Errorf("after the refresh: %+v, %v", d, ok)
 	}
 }
 
+type overflowAliases struct {
+	*Renames
+	overflow bool
+}
+
+func (o *overflowAliases) Overflowing() bool { return o.overflow }
+
 // Renames that can no longer be held would be forgotten: the catalog is not ready then.
 func TestNotReadyWhileRenamesOverflow(t *testing.T) {
-	c := loaded(t, house())
-	aliases := &fakeAliases{}
-	c.SetAliases(aliases)
-	if !c.Ready() {
+	r := loaded(t, house())
+	aliases := &overflowAliases{Renames: newTestAliases()}
+	r.c.SetAliases(aliases)
+	if !r.c.Ready() {
 		t.Fatal("not ready")
 	}
 	aliases.overflow = true
-	if c.Ready() {
+	if r.c.Ready() {
 		t.Error("ready while renames overflow")
 	}
 }
@@ -710,19 +735,19 @@ func TestNotReadyWhileRenamesOverflow(t *testing.T) {
 // A registry change makes the snapshot outdated: nothing is decided on it until the
 // refresh that follows has succeeded, also when that refresh keeps failing.
 func TestNotReadyWhileARegistryChangeIsPending(t *testing.T) {
-	for _, typ := range []string{"entity_registry_updated", "device_registry_updated", "area_registry_updated"} {
+	for _, typ := range []string{"entity_registry_updated", "device_registry_updated", "area_registry_updated", "floor_registry_updated"} {
 		src := house()
-		c := loaded(t, src)
-		c.HandleEvent(event(t, typ, map[string]any{"action": "update"}))
-		if c.Ready() {
+		r := loaded(t, src)
+		r.handle(event(t, typ, map[string]any{"action": "update"}))
+		if r.c.Ready() {
 			t.Errorf("%s: ready with a pending registry change", typ)
 		}
 		src.set(func(f *fakeSource) { f.err = errors.New("not connected") })
-		if err := c.Refresh(context.Background()); err == nil || c.Ready() {
-			t.Errorf("%s: failed refresh: err %v, ready %v", typ, err, c.Ready())
+		if err := r.refresh(); err == nil || r.c.Ready() {
+			t.Errorf("%s: failed refresh: err %v, ready %v", typ, err, r.c.Ready())
 		}
 		src.set(func(f *fakeSource) { f.err = nil })
-		if err := c.Refresh(context.Background()); err != nil || !c.Ready() {
+		if err := r.refresh(); err != nil || !r.c.Ready() {
 			t.Errorf("%s: not ready after a refresh: %v", typ, err)
 		}
 	}
@@ -732,108 +757,59 @@ func TestNotReadyWhileARegistryChangeIsPending(t *testing.T) {
 // the next one makes the catalog ready.
 func TestRegistryChangeDuringARefreshNeedsAnother(t *testing.T) {
 	src := blockingSource{fakeSource: house(), entered: make(chan struct{}), release: make(chan struct{})}
-	c := connected(src)
+	r := connected(t, src)
 	done := make(chan error, 1)
-	go func() { done <- c.Refresh(context.Background()) }()
+	go func() { done <- r.refresh() }()
 	<-src.entered
-	c.HandleEvent(event(t, "device_registry_updated", map[string]any{"action": "update"}))
+	r.handle(event(t, "device_registry_updated", map[string]any{"action": "update"}))
 	close(src.release)
 	if err := <-done; err != nil {
 		t.Fatal(err)
 	}
-	if c.Ready() {
+	if r.c.Ready() {
 		t.Error("ready although the registry changed during the refresh")
 	}
 	go func() { <-src.entered }() // released already
-	if err := c.Refresh(context.Background()); err != nil || !c.Ready() {
+	if err := r.refresh(); err != nil || !r.c.Ready() {
 		t.Errorf("not ready after the next refresh: %v", err)
-	}
-}
-
-// A rename keeps taking effect at once while the catalog waits for its refresh.
-func TestRenameIsHeldWhileARefreshIsPending(t *testing.T) {
-	c := loaded(t, house())
-	aliases := &fakeAliases{}
-	c.SetAliases(aliases)
-	c.HandleEvent(event(t, "entity_registry_updated", map[string]any{"action": "update",
-		"entity_id": "light.kitchen_ceiling", "old_entity_id": "light.kitchen"}))
-	if c.Ready() || len(aliases.Formers("light.kitchen_ceiling")) != 1 {
-		t.Errorf("ready %v, formers %v", c.Ready(), aliases.Formers("light.kitchen_ceiling"))
 	}
 }
 
 // A snapshot older than MaxAge is not decided on: events alone cannot tell that none
 // was missed.
 func TestNotReadyWhenTheSnapshotIsTooOld(t *testing.T) {
-	now := time.Date(2026, 10, 9, 12, 0, 0, 0, time.UTC)
-	c := connected(house())
-	c.now = func() time.Time { return now }
-	if err := c.Refresh(context.Background()); err != nil || !c.Ready() {
-		t.Fatalf("not ready: %v", err)
-	}
-	now = now.Add(MaxAge)
-	if !c.Ready() {
+	r := loaded(t, house())
+	r.c.mu.RLock()
+	loadedAt := r.c.loaded
+	r.c.mu.RUnlock()
+	now := loadedAt.Add(MaxAge)
+	r.c.now = func() time.Time { return now }
+	if !r.c.Ready() {
 		t.Error("not ready at MaxAge")
 	}
 	now = now.Add(time.Second)
-	if c.Ready() {
+	if r.c.Ready() {
 		t.Error("ready with a snapshot older than MaxAge")
 	}
-	if err := c.Refresh(context.Background()); err != nil || !c.Ready() {
+	now = time.Now()
+	if err := r.refresh(); err != nil || !r.c.Ready() {
 		t.Errorf("not ready after a refresh: %v", err)
 	}
 }
 
-// Run refreshes on its own, often enough that a failure or two do not let the snapshot
-// get too old.
-func TestRunRefreshesPeriodically(t *testing.T) {
-	if 3*resyncEvery > MaxAge {
-		t.Errorf("a refresh every %v leaves fewer than three attempts within %v", resyncEvery, MaxAge)
+// devicesOf returns the devices of c by ID, for comparisons.
+func devicesOf(c *Catalog) map[string]Device {
+	out := map[string]Device{}
+	for _, d := range c.All() {
+		out[d.EntityID] = d
 	}
-	src := house()
-	c := connected(src)
-	c.resync = 10 * time.Millisecond
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	done := make(chan struct{})
-	go func() {
-		c.Run(ctx, time.Millisecond)
-		close(done)
-	}()
-	waitFor(t, "periodic refreshes", func() bool { return src.refreshes() >= 3 && c.Ready() })
-	cancel()
-	<-done
+	return out
 }
 
-// A refresh that keeps failing, e.g. while Home Assistant is away, is retried less and
-// less often, up to every maxRetryDelay.
-func TestFailedRefreshesBackOff(t *testing.T) {
-	src := house()
-	src.err = errors.New("not connected")
-	c := connected(src)
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	done := make(chan struct{})
-	go func() {
-		c.Run(ctx, time.Millisecond)
-		close(done)
-	}()
-	c.RequestRefresh()
-	time.Sleep(200 * time.Millisecond)
-	cancel()
-	<-done
-	// Doubling from 1 ms gives about 8 attempts in 200 ms; a fixed delay about 200.
-	if n := src.refreshes(); n < 2 || n > 20 {
-		t.Errorf("%d attempts in 200 ms", n)
-	}
+// sameCatalog reports whether a and b offer the same devices and areas.
+func sameCatalog(a, b *Catalog) bool {
+	return maps.EqualFunc(devicesOf(a), devicesOf(b), func(x, y Device) bool { return fmt.Sprint(x) == fmt.Sprint(y) }) &&
+		slices.Equal(a.Areas(), b.Areas())
 }
 
-// connected is New with the subscriptions of its first connection confirmed (Reconnected),
-// as Home-Mandate's onConnect does; the refresh Reconnected requests is taken, so that the
-// test decides when the catalog refreshes.
-func connected(src Source) *Catalog {
-	c := New(src, nil)
-	c.Reconnected()
-	<-c.refresh
-	return c
-}
+var _ platform.Host = (*Catalog)(nil)

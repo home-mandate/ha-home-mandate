@@ -86,8 +86,8 @@ type fuzzHouse struct {
 	in      []byte
 	src     *fakeSource
 	hooked  *hookSource
+	r       *rig
 	c       *Catalog
-	aliases *fakeAliases
 	nextReg int
 	burst   bool
 }
@@ -123,9 +123,10 @@ func newFuzzHouse(t *testing.T, in []byte) *fuzzHouse {
 			{AreaID: "a2", Name: "Garden"}},
 		floors: []hass.Floor{{FloorID: fuzzFloors[1], Name: "Ground"}, {FloorID: fuzzFloors[2], Name: "Long"}},
 	}
-	h := &fuzzHouse{t: t, in: in, src: src, hooked: &hookSource{fakeSource: src}, aliases: &fakeAliases{}}
-	h.c = connected(h.hooked)
-	h.c.SetAliases(h.aliases)
+	h := &fuzzHouse{t: t, in: in, src: src, hooked: &hookSource{fakeSource: src}}
+	h.r = connected(t, h.hooked)
+	h.c = h.r.c
+	h.c.SetAliases(newTestAliases())
 	h.c.SetMarks(holdingMarks{"lock.a": true})
 	h.refresh()
 	return h
@@ -134,11 +135,21 @@ func newFuzzHouse(t *testing.T, in []byte) *fuzzHouse {
 // refresh refreshes as Run does and expects it to succeed.
 func (h *fuzzHouse) refresh() {
 	h.t.Helper()
-	if err := h.c.Refresh(context.Background()); err != nil {
+	if err := h.r.refresh(); err != nil {
 		h.t.Fatalf("refresh: %v", err)
 	}
 	if !h.c.Ready() {
 		h.t.Fatal("not ready after a refresh")
+	}
+	h.check()
+}
+
+// settle refreshes if the catalog is not ready, as Run does after a change of the
+// directory, and checks it.
+func (h *fuzzHouse) settle() {
+	h.t.Helper()
+	if !h.c.Ready() {
+		h.refresh()
 	}
 	h.check()
 }
@@ -150,7 +161,7 @@ func (h *fuzzHouse) check() {
 	if !h.c.Ready() {
 		return
 	}
-	diff, err := freshSyncDiff(h.c, h.src)
+	diff, err := freshSyncDiff(h.t, h.r, h.src)
 	if err != nil {
 		h.t.Fatal(err)
 	}
@@ -174,9 +185,7 @@ func (h *fuzzHouse) check() {
 }
 
 func (h *fuzzHouse) handle(events ...hass.Event) {
-	for _, e := range events {
-		h.c.HandleEvent(e)
-	}
+	h.r.handle(events...)
 }
 
 // registryChange changes the registries as Home Assistant does: the registry and its
@@ -196,9 +205,7 @@ func (h *fuzzHouse) registryChange(early bool, registry func() []hass.Event, sta
 		h.handle(states()...)
 		h.check()
 	}
-	if !early {
-		h.refresh()
-	}
+	h.settle()
 }
 
 func (h *fuzzHouse) entryIndex(b byte) int {
@@ -369,8 +376,9 @@ func (h *fuzzHouse) floor() {
 }
 
 // reconnect changes Home Assistant while the connection is lost, without events, then
-// reconnects as the gateway does: Invalidate, and a refresh on connect.
+// reconnects as the gateway does: Disconnected, Reconnected, and a refresh on connect.
 func (h *fuzzHouse) reconnect() {
+	h.r.dir.Disconnected()
 	for range h.next() % 4 {
 		switch b := h.next(); b % 4 {
 		case 0:
@@ -393,9 +401,6 @@ func (h *fuzzHouse) reconnect() {
 				s.EntityID = renamed
 				h.src.states = withState(withoutState(h.src.states, entry.EntityID), s)
 			}
-			h.aliases.mu.Lock()
-			h.aliases.observe = append(h.aliases.observe, Rename{Old: entry.EntityID, New: renamed, Registry: entry.ID})
-			h.aliases.mu.Unlock()
 		default:
 			if i := h.entryIndex(h.next()); i >= 0 {
 				h.src.entities = withEntry(h.src.entities, h.src.entities[i].EntityID, func(e *hass.EntityEntry) {
@@ -404,9 +409,9 @@ func (h *fuzzHouse) reconnect() {
 			}
 		}
 	}
-	h.c.Invalidate()
+	h.r.dir.Reconnected()
 	if h.c.Ready() {
-		h.t.Fatal("ready after Invalidate")
+		h.t.Fatal("ready after a reconnect")
 	}
 	h.refresh()
 }
@@ -462,7 +467,7 @@ func (h *fuzzHouse) malformed() {
 }
 
 // refreshAfterUnknownChange follows a malformed state event: the catalog is not ready
-// until Run performs the refresh the event requested.
+// until Run performs the refresh the adapter requested.
 func (h *fuzzHouse) refreshAfterUnknownChange() {
 	if h.c.Ready() {
 		h.t.Fatal("ready after a malformed state event")
@@ -482,7 +487,7 @@ func (h *fuzzHouse) mismatch() {
 }
 
 // duringRefresh changes states, and maybe a registry, while a refresh fetches, and maybe
-// loses the connection then: a state changes without its event, and Invalidate. With flags 0xFF, once per input, it delivers
+// loses the connection then: a state changes without its event. With flags 0xFF, once per input, it delivers
 // more than maxPending events in that time instead.
 func (h *fuzzHouse) duringRefresh() {
 	b, flags := h.next(), h.next()
@@ -506,8 +511,9 @@ func (h *fuzzHouse) duringRefresh() {
 			}
 		}
 		if invalidate { // the connection is lost: a change without its event
+			h.r.dir.Disconnected()
 			h.src.states = withState(h.src.states, state(fuzzID(h.next()), fuzzValues[int(h.next())%len(fuzzValues)], nil))
-			h.c.Invalidate()
+			h.r.dir.Reconnected()
 		}
 		if burst {
 			h.burst = true
@@ -519,7 +525,7 @@ func (h *fuzzHouse) duringRefresh() {
 			h.src.states = withState(h.src.states, []hass.State{on, off}[maxPending%2])
 		}
 	}
-	err := h.c.Refresh(context.Background())
+	err := h.r.refresh()
 	switch {
 	case burst && err == nil:
 		h.t.Fatal("a refresh with more than maxPending events during it succeeded")
@@ -528,7 +534,7 @@ func (h *fuzzHouse) duringRefresh() {
 	case registry && h.c.Ready():
 		h.t.Fatal("ready although a registry changed during the refresh")
 	case invalidate && h.c.Ready():
-		h.t.Fatal("ready although Invalidate ran during the refresh")
+		h.t.Fatal("ready although the connection was lost during the refresh")
 	}
 	h.check()
 	if !h.c.Ready() || burst {
@@ -568,10 +574,10 @@ func FuzzEvents(f *testing.F) {
 			switch h.next() % fuzzOps {
 			case opSetState:
 				h.setState()
-				h.check()
+				h.settle()
 			case opRemoveState:
 				h.removeState()
-				h.check()
+				h.settle()
 			case opNewEntity:
 				h.newEntity()
 			case opRename:

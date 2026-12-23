@@ -358,7 +358,7 @@ func TestTheSnapshotKeepsTheLimits(t *testing.T) {
 		states: []State{st("light.a", "on", map[string]any{"friendly_name": long}), st("light.b", "on", nil), st("light.c", "on", nil)},
 		entities: []EntityEntry{{ID: "r-a", EntityID: "light.a", AreaID: "x"}, {ID: "r-b", EntityID: "light.b", AreaID: "floor:y"},
 			{ID: "r-c", EntityID: "light.c", AreaID: strings.Repeat("a", 65)}},
-		areas: []Area{{AreaID: "x", Name: long, FloorID: "y"}, {AreaID: "floor:y", Name: "clash"}, {AreaID: strings.Repeat("a", 65)}},
+		areas:  []Area{{AreaID: "x", Name: long, FloorID: "y"}, {AreaID: "floor:y", Name: "clash"}, {AreaID: strings.Repeat("a", 65)}},
 		floors: []Floor{{FloorID: "y", Name: long}, {FloorID: "", Name: "no id"}},
 	}
 	d, r := newDir(t, src)

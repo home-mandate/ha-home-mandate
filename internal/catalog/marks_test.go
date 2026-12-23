@@ -9,7 +9,7 @@ type fixedMarks map[string]bool
 func (m fixedMarks) Critical(id string) bool { return m[id] }
 
 func TestCatalogReportsTheMarks(t *testing.T) {
-	c := loaded(t, house())
+	c := loaded(t, house()).c
 	all := c.All()
 	if len(all) == 0 {
 		t.Fatal("the test catalog is empty")

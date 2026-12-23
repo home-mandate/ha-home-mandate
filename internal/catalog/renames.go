@@ -14,7 +14,7 @@ import (
 	"time"
 
 	"github.com/home-mandate/ha-home-mandate/internal/audit"
-	"github.com/home-mandate/ha-home-mandate/internal/hass"
+	"github.com/home-mandate/ha-home-mandate/platform"
 )
 
 // Resolutions of a rename.
@@ -44,9 +44,9 @@ type held struct {
 
 // Renames keeps the entity IDs Home Assistant renamed until a human resolves them. Rules
 // name entities by ID; until then a rule on a former ID keeps applying to the renamed
-// entity, and the stricter evaluation wins (fail closed). Renames are found by the
-// rename event and, also after an outage, by comparing the registry IDs of Home
-// Assistant with the entity IDs last seen for them.
+// entity, and the stricter evaluation wins (fail closed). Renames are found, also
+// after an outage, by comparing the identities of the resources in the directory with the
+// entity IDs last seen for them.
 //
 // The renames form a graph: an entity can have several former IDs (renamed twice, or
 // two entities merged into one ID), IDs can be swapped, and a chain can lead back to
@@ -61,11 +61,11 @@ type Renames struct {
 	storeMu sync.Mutex
 
 	mu sync.RWMutex
-	// open are the unresolved renames, with the registry ID they were found by ("" for
-	// one from the rename event).
+	// open are the unresolved renames, with the identity they were found by ("" for one
+	// stored before a restart).
 	open map[edge]string
-	// registry is the entity ID last seen per registry ID; nil until the first refresh
-	// on a household that has none stored.
+	// registry is the entity ID last seen per identity (the registry ID of Home
+	// Assistant); nil until the first snapshot on a household that has none stored.
 	registry      map[string]string
 	registryDirty bool
 	unsaved       []held
@@ -192,8 +192,8 @@ func (r *Renames) Hold(rn Rename) bool {
 	defer r.mu.Unlock()
 	e := edge{rn.Old, rn.New}
 	if registry, ok := r.open[e]; ok {
-		if registry == "" && rn.Registry != "" {
-			r.open[e] = rn.Registry
+		if registry == "" && rn.Identity != "" {
+			r.open[e] = rn.Identity
 		}
 		return false
 	}
@@ -204,15 +204,15 @@ func (r *Renames) Hold(rn Rename) bool {
 	now := time.Now()
 	r.pruneLocked(now)
 	r.recent = append(r.recent, now)
-	// The same entity (same registry ID) gets its former ID back: the rename is undone.
+	// The same entity (same identity) gets its former ID back: the rename is undone.
 	// Two entities that swap their IDs are two renames, never an undo.
 	back := edge{rn.New, rn.Old}
-	if registry, ok := r.open[back]; ok && rn.Registry != "" && registry == rn.Registry {
+	if registry, ok := r.open[back]; ok && rn.Identity != "" && registry == rn.Identity {
 		delete(r.open, back)
 		r.unsaved = append(r.unsaved, held{rn, true})
 		return true
 	}
-	r.open[e] = rn.Registry
+	r.open[e] = rn.Identity
 	r.unsaved = append(r.unsaved, held{Rename: rn})
 	return true
 }
@@ -280,12 +280,12 @@ func (r *Renames) Open() map[string][]string {
 	return out
 }
 
-// Observe compares the entity registry with the entity IDs last seen per registry ID and
-// returns the renames it finds, each with its registry ID. The first observation of a
-// household only remembers. A registry ID missing from one listing is kept, so that a
-// rename across that gap is still found. Entries without a registry ID (entities
-// without a unique ID cannot be renamed) are skipped.
-func (r *Renames) Observe(entries []hass.EntityEntry) []Rename {
+// Observe compares the identities of resources with the entity IDs last seen for them
+// and returns the renames it finds, each with its identity. The first observation of a
+// household only remembers. An identity missing from one directory is kept, so that a
+// rename across that gap is still found. Resources whose identity or ID is no resource
+// identifier are skipped.
+func (r *Renames) Observe(resources []platform.Resource) []Rename {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	first := r.registry == nil
@@ -294,16 +294,16 @@ func (r *Renames) Observe(entries []hass.EntityEntry) []Rename {
 		next = map[string]string{}
 	}
 	var found []Rename
-	for _, e := range entries {
-		if e.ID == "" || !opaque(e.ID) || !opaque(e.EntityID) {
+	for _, res := range resources {
+		if !opaque(res.Identity) || !opaque(res.ID) {
 			continue
 		}
-		if before, ok := next[e.ID]; ok && !first && before != e.EntityID {
-			found = append(found, Rename{Old: before, New: e.EntityID, Registry: e.ID})
+		if before, ok := next[res.Identity]; ok && !first && before != res.ID {
+			found = append(found, Rename{Old: before, New: res.ID, Identity: res.Identity})
 		}
-		next[e.ID] = e.EntityID
+		next[res.Identity] = res.ID
 	}
-	slices.SortFunc(found, func(a, b Rename) int { return strings.Compare(a.Registry, b.Registry) })
+	slices.SortFunc(found, func(a, b Rename) int { return strings.Compare(a.Identity, b.Identity) })
 	if !maps.Equal(r.registry, next) {
 		r.registry, r.registryDirty = next, true
 	}

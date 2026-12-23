@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-// Package ha is the client for the Home Assistant WebSocket API.
+// Package hass is the Home Assistant adapter: the client for the Home Assistant WebSocket
+// API, and the adapter of the directory (Directory), which sends the entities and areas of
+// Home Assistant to the core as platform snapshots. It imports no package of the core,
+// only platform (docs/ARCHITECTURE.md, "Boundaries").
 //
 // Only commands on a fixed allowlist (docs/ARCHITECTURE.md section 11.2) are ever sent.
 // Requests never wait for a connection: while disconnected they fail with
