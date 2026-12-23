@@ -776,7 +776,7 @@ func TestARequestDoesNotCutTheBackoffShort(t *testing.T) {
 		}
 		time.Sleep(5 * time.Millisecond)
 	}
-	eventually(t, "the next attempt", func() bool { return src.fetches() >= 2 })
+	eventually(t, "the next attempt", func() bool { _, n := r.count(); return n >= 2 })
 	if got := r.lastSnapshot().Rev; got != 1 {
 		t.Errorf("the next attempt has Rev %d, want the registry change", got)
 	}
