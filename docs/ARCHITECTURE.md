@@ -194,15 +194,13 @@ every request is denied.
 
 Home Assistant has no revisions, so the adapter counts the changes it learns of and
 reports them as its status: every `*_registry_updated` event, a lost and a new connection,
-a malformed `state_changed` event, and a `state_changed` event that changes the category
-of an entity the directory has. Only these may change a decision. The category comes from
-the domain and the entity registry only, so the last happens only when the registry
-changed a cover's class while a fetch read: the event was mapped with the old class. A
-`state_changed` event for an entity the directory does not have yet, or one that removes
-an entity, does not count: the new entity is no device before the next snapshot, and a
-removed one has no state and is denied anyway; both only request a fetch. A removed entity
-stays in the adapter's view until that fetch, so if it comes back with another category
-first, that counts. A snapshot carries the count from when its fetch started; while the
+a malformed `state_changed` event, and more state events during a fetch than the adapter
+keeps. Only these may change a decision. A category comes from the domain and the entity
+registry only, so a `state_changed` event never changes it: a cover's new class comes
+with `entity_registry_updated`, which counts. A `state_changed` event for an entity the
+directory does not have yet, or one that removes an entity, does not count: the new
+entity is no device before the next snapshot, and a removed one has no state and is
+denied anyway; both only request a fetch, as a new name does. A snapshot carries the count from when its fetch started; while the
 count is ahead of it, nothing is decided and every request is refused as `unavailable`.
 Each change requests a fetch (0.5 s later, retried at
 growing intervals up to every 5 s while it fails, up to every minute while the catalog
@@ -228,6 +226,15 @@ on: events cannot tell that none was missed.
   comes from the registry as well. A new class comes with `entity_registry_updated` and
   the fetch after it. Whoever can change the registry in Home Assistant can still move a
   cover between `cover` and `gate`; Home Assistant administrators are trusted.
+
+  The entity registry is the trust anchor for the class, but it cannot be relied on
+  blindly: integrations set `original_device_class`, MQTT discovery among them, so
+  whoever can publish a discovery message can name a garage door a shutter. The user's
+  setting (`device_class`) wins over it. A household that has devices like these marks
+  the critical ones explicitly (critical marks, below), which holds whatever the class.
+  The gateway logs which covers are gates without a gate class and why, and every change
+  of a cover's category between two fetches (`covers counted as gates`,
+  `cover category changed`, at Info).
 - **Critical marks.** The household marks entities as critical in the settings
   (`critical_entities`): every action on them except `read` is critical, whatever their
   category. Home-Mandate proposes candidates (names with door, gate, garage; covers of the

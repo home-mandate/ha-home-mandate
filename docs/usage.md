@@ -75,13 +75,28 @@ door, and one of a class Home-Mandate does not know, or written in another case.
 that allows "Blinds" never lets an agent open the garage.
 
 Home-Mandate takes a cover's class from Home Assistant's entity registry: the class you set
-for the entity in the Home Assistant UI (Settings → Entities → the entity → Show as), else
+for the entity in the Home Assistant UI (Settings => Entities => the entity => Show as), else
 the one its integration gives it. It ignores the `device_class` in the cover's state, as
 anything that can write states (an integration, MQTT discovery, a template, the REST API)
 can set it. A cover without an entry in the entity registry (a YAML or template cover
 without `unique_id`) therefore has no class and is a gate. To manage a blind as a blind,
 give it a `unique_id` if it has none, and its class (for example `blind`) in Home
 Assistant.
+
+The gateway's log tells which covers became gates and why. After a directory fetch in
+which they changed, an Info line `covers counted as gates` gives their number and up to 20
+of them as `entity ID=reason`, among the covers that are gates without the class garage,
+gate or door: `no_registry_entry` (no entry in the entity registry), `no_class` (an entry
+without a class) or `unknown_class:` with the class. A cover whose category a fetch
+changes is logged as `cover category changed`, with the old and new category and its
+class.
+
+Home-Mandate reads the classes with the WebSocket command
+`config/entity_registry/get_entries`. If Home Assistant does not offer it, or refuses it
+for Home-Mandate's token, every directory fetch fails as long as there are covers in the
+entity registry: the log shows `directory refresh failed, retrying` with the error
+`hass: entity registry classes: …`, the directory is not loaded or gets stale, and
+requests are refused as unavailable until a fetch succeeds.
 
 In this version, camera snapshots and `set` on devices of the category Other are evaluated
 and logged but not executed.
