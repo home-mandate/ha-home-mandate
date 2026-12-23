@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/home-mandate/ha-home-mandate/internal/approval"
+	"github.com/home-mandate/ha-home-mandate/internal/catalog"
 )
 
 // put adds or replaces a device of the fake directory.
@@ -208,5 +209,30 @@ func TestListDevicesShowsOnlyTheProfileState(t *testing.T) {
 	}
 	if !strings.Contains(s, `"state":"16"`) {
 		t.Errorf("list_devices lost the state of a listed domain: %s", s)
+	}
+}
+
+// Defence in depth: read gives the state of a device of category other only for the
+// domains the profile lists, also if an adapter sends a state for another domain.
+func TestReadOfOtherKeepsToTheListedDomains(t *testing.T) {
+	stateOf := func(id, state string) catalog.Device {
+		return catalog.Device{EntityID: id, Category: "other", Available: true, Readings: map[string]platform.Reading{
+			"state": {Value: platform.Value{Kind: platform.KindText, Text: state}, Quality: platform.QualityReported}}}
+	}
+	for _, tc := range []struct {
+		dev  catalog.Device
+		want string
+	}{
+		{stateOf("person.x", "home"), ""},
+		{stateOf("device_tracker.x", "not_home"), ""},
+		{stateOf("text.x", "the code is 1234"), ""},
+		{stateOf("update.x", "on"), ""},
+		{stateOf("nodomain", "on"), ""},
+		{stateOf("input_boolean.guest", "on"), "on"},
+		{stateOf("number.wallbox", "16"), "16"},
+	} {
+		if state, attrs := readView(tc.dev); state != tc.want || attrs != nil {
+			t.Errorf("%s: read %q %v, want %q", tc.dev.EntityID, state, attrs, tc.want)
+		}
 	}
 }

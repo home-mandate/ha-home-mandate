@@ -33,7 +33,7 @@ const (
 // not return. The device is not modified.
 func readView(dev catalog.Device) (string, map[string]any) {
 	r, ok := dev.Readings["state"]
-	if _, known := agentAttributes[dev.Category]; !known || !ok {
+	if _, known := agentAttributes[dev.Category]; !known || !ok || !readsOther(dev) {
 		return "", nil
 	}
 	var attrs map[string]any
@@ -48,6 +48,25 @@ func readView(dev catalog.Device) (string, map[string]any) {
 		attrs[a.name] = v
 	}
 	return readState(agentState(dev, r)), attrs
+}
+
+// readOtherDomains are the domains of category other whose state read returns (Home
+// Assistant profile). The adapter sends no state for any other domain; the core keeps to
+// the list as well, so that an adapter that does cannot hand out a person's whereabouts
+// or a text entity. Defence in depth until #238 step 4 gives other neutral kinds.
+var readOtherDomains = map[string]bool{
+	"fan": true, "vacuum": true, "valve": true, "humidifier": true, "water_heater": true, "siren": true,
+	"input_boolean": true, "input_number": true, "input_select": true, "number": true, "select": true,
+}
+
+// readsOther tells whether read may return the state of dev: always, but for category
+// other only in the domains of readOtherDomains.
+func readsOther(dev catalog.Device) bool {
+	if dev.Category != "other" {
+		return true
+	}
+	domain, _, found := strings.Cut(dev.EntityID, ".")
+	return found && readOtherDomains[domain]
 }
 
 // readState is the state as read returns it: empty if it is long or not plain text.
