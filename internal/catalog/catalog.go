@@ -129,7 +129,10 @@ const maxRenames = 1000
 
 // OnRefresh sets fn to run after every snapshot or update taken, with the renames it
 // brought (possibly none: the directory may have changed in other ways). fn runs on the
-// adapter's goroutine and may block it; call OnRefresh before the adapter runs.
+// adapter's goroutine and may block it; call OnRefresh before the adapter runs. For the
+// Home Assistant adapter fn runs while its fetch lock is held (inside
+// hass.Directory.Refresh): it must not call Refresh or Run of the adapter, which would
+// deadlock. Status updates and events do not wait for that lock.
 func (c *Catalog) OnRefresh(fn func(renames []Rename)) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -239,7 +242,9 @@ type stateChange struct {
 const maxPending = 10000
 
 // Fetching is called before the adapter's fetch reads anything (hass.StateSink): state
-// changes from now on are applied on top of the states it read.
+// changes from now on are applied on top of the states it read. If the fetch fails,
+// States is never called: refreshing stays set and events keep being collected until the
+// next Fetching starts over, at most maxPending of them.
 func (c *Catalog) Fetching() {
 	c.mu.Lock()
 	defer c.mu.Unlock()
