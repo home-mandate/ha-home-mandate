@@ -126,9 +126,13 @@ func (r *recorder) Changed(platform.Update) platform.Ack {
 	panic("the Home Assistant adapter sends no updates")
 }
 
+func (r *recorder) States(platform.StateUpdate) platform.Ack {
+	panic("the Home Assistant adapter sends no states yet")
+}
+
 func (r *recorder) Fetching() { r.note("fetching") }
 
-func (r *recorder) States(s []State) {
+func (r *recorder) Fetched(s []State) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.log = append(r.log, "states")
@@ -207,7 +211,13 @@ func requested(d *Directory) bool {
 	}
 }
 
-func everything(string) bool { return true }
+// anything is a vocabulary with every category and every action.
+type anything struct{}
+
+func (anything) Category(string) bool       { return true }
+func (anything) Action(string, string) bool { return true }
+
+var everything anything
 
 func byID(s platform.Snapshot) map[string]platform.Resource {
 	out := map[string]platform.Resource{}
@@ -493,7 +503,7 @@ func TestTheSnapshotCarriesTheChangesBeforeTheFetch(t *testing.T) {
 	}
 }
 
-// The states go to the sink: Fetching before anything is read, States with what was read
+// The states go to the sink: Fetching before anything is read, Fetched with what was read
 // right before the snapshot of the same fetch.
 func TestStatesGoToTheSinkWithTheSnapshot(t *testing.T) {
 	src := dirHouse()

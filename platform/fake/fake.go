@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 // Package fake is an adapter for tests: it sends a script of messages to the core, can be
-// hostile on purpose (Hostile), and passes every message through JSON on the way (JSON),
+// hostile on purpose (Hostile, HostileStates), and passes every message through JSON on the way (JSON),
 // as the wire to an adapter in another process will.
 package fake
 
@@ -19,6 +19,7 @@ type Step struct {
 	Status   *platform.Status
 	Snapshot *platform.Snapshot
 	Update   *platform.Update
+	States   *platform.StateUpdate
 }
 
 // Adapter sends Script to the host in order and then waits for the end of its context.
@@ -52,7 +53,7 @@ func (a *Adapter) Run(ctx context.Context, h platform.Host) error {
 
 func (a *Adapter) send(h platform.Host, s Step) error {
 	set := 0
-	for _, isSet := range []bool{s.Status != nil, s.Snapshot != nil, s.Update != nil} {
+	for _, isSet := range []bool{s.Status != nil, s.Snapshot != nil, s.Update != nil, s.States != nil} {
 		if isSet {
 			set++
 		}
@@ -65,6 +66,8 @@ func (a *Adapter) send(h platform.Host, s Step) error {
 		h.Status(*s.Status)
 	case s.Snapshot != nil:
 		a.keep(h.Directory(*s.Snapshot))
+	case s.States != nil:
+		a.keep(h.States(*s.States))
 	default:
 		a.keep(h.Changed(*s.Update))
 	}
@@ -77,7 +80,8 @@ func (a *Adapter) keep(ack platform.Ack) {
 	a.acks = append(a.acks, ack)
 }
 
-// Acks returns the host's answers to the snapshots and updates sent so far, in order.
+// Acks returns the host's answers to the snapshots, updates and state updates sent so far,
+// in order.
 func (a *Adapter) Acks() []platform.Ack {
 	a.mu.Lock()
 	defer a.mu.Unlock()

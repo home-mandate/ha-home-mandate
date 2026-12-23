@@ -324,7 +324,7 @@ func TestTooManyChangesDuringAFetch(t *testing.T) {
 	if kept != maxPending {
 		t.Errorf("%d changes kept, want at most %d", kept, maxPending)
 	}
-	c.States(nil)
+	c.Fetched(nil)
 	s := hostHouse()
 	s.Rev = 2
 	h.Status(platform.Status{Connected: true, Behind: 2})
@@ -339,7 +339,7 @@ func TestTooManyChangesDuringAFetch(t *testing.T) {
 	for range maxPending - 1 {
 		c.HandleEvent(stateChanged(t, on))
 	}
-	c.States(nil)
+	c.Fetched(nil)
 	if ack := h.Directory(s); ack.NeedFull || !c.Ready() {
 		t.Errorf("ack %+v, ready %v", ack, c.Ready())
 	}
@@ -359,7 +359,7 @@ func TestASnapshotWithoutStatesKeepsTheStates(t *testing.T) {
 	}
 	// A refused snapshot drops the states of its fetch.
 	c.Fetching()
-	c.States(nil)
+	c.Fetched(nil)
 	bad := hostHouse()
 	bad.Started = time.Time{}
 	h.Directory(bad)
@@ -456,5 +456,55 @@ func TestHostileAdapters(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// Until #238 step 2b the states come over the Home Assistant path: a state update and the
+// states in a snapshot change nothing. A state update is checked as the contract says and
+// logged as a warning, since no adapter sends one yet.
+func TestPlatformStatesAreNotTakenYet(t *testing.T) {
+	c, h := hostCatalog(t)
+	var buf bytes.Buffer
+	logged(c, &buf)
+	off := platform.State{ID: "light.a", Available: true, Readings: map[string]platform.Reading{
+		"state": {Value: platform.Value{Kind: platform.KindText, Text: "off"}, Quality: platform.QualityReported}}}
+	s := hostHouse()
+	s.States = []platform.State{off}
+	if ack := h.Directory(s); ack.NeedFull || len(ack.Rejected) != 0 {
+		t.Fatalf("ack %+v", ack)
+	}
+	want := []platform.Rejection{{ID: "light.x", Code: platform.RejectState}}
+	if ack := h.States(platform.StateUpdate{States: []platform.State{off, {ID: "light.x"}}}); ack.NeedFull || !slices.Equal(ack.Rejected, want) {
+		t.Errorf("ack %+v, want %v rejected", ack, want)
+	}
+	if ack := h.States(platform.StateUpdate{States: []platform.State{off, off}}); !ack.NeedFull || c.Ready() {
+		t.Errorf("a state twice: ack %+v, ready %v; want a snapshot asked for, not ready", ack, c.Ready())
+	}
+	if !strings.Contains(buf.String(), "duplicate state") {
+		t.Errorf("log = %q; want the reason of the refusal", buf.String())
+	}
+	if d, _ := c.Lookup("light.a"); d.State != "on" {
+		t.Errorf("light.a = %+v; want the state of Home Assistant", d)
+	}
+	if !strings.Contains(buf.String(), "level=WARN msg=\"state update not applied") || !strings.Contains(buf.String(), "states=2") {
+		t.Errorf("log = %q", buf.String())
+	}
+}
+
+// The vocabulary of the specification has its categories with their actions.
+func TestTheVocabularyHasCategoriesAndActions(t *testing.T) {
+	v := vocabularyV0()
+	for _, tc := range []struct {
+		category, action       string
+		hasCategory, hasAction bool
+	}{
+		{"light", "turn_on", true, true},
+		{"lock", "unlock", true, true},
+		{"light", "unlock", true, false},
+		{"toaster", "read", false, false},
+	} {
+		if v.Category(tc.category) != tc.hasCategory || v.Action(tc.category, tc.action) != tc.hasAction {
+			t.Errorf("%s/%s: category %v, action %v", tc.category, tc.action, v.Category(tc.category), v.Action(tc.category, tc.action))
+		}
 	}
 }

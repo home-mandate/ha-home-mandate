@@ -95,7 +95,7 @@ func (m *dirModel) started() time.Time {
 
 // take is what the catalog does with s, in the model.
 func (m *dirModel) take(s platform.Snapshot) {
-	if _, _, err := platform.Check(s, knownCategory); err != nil {
+	if _, _, err := platform.Check(s, vocabularyV0()); err != nil {
 		m.refused = true
 		return
 	}

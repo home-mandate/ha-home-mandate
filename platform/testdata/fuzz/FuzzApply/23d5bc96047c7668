@@ -1,0 +1,3 @@
+go test fuzz v1
+[]byte("{\"rev\":7,\"resourCes\":[{\"id\":\"light.a\"}],\"stAtes\":[{}]}")
+[]byte("{\"from\":7,\"to\":8,\"stArted\":\"0000-01-01T0:00:00Z\"}")

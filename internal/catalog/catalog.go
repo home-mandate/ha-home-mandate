@@ -243,7 +243,7 @@ const maxPending = 10000
 
 // Fetching is called before the adapter's fetch reads anything (hass.StateSink): state
 // changes from now on are applied on top of the states it read. If the fetch fails,
-// States is never called: refreshing stays set and events keep being collected until the
+// Fetched is never called: refreshing stays set and events keep being collected until the
 // next Fetching starts over, at most maxPending of them.
 func (c *Catalog) Fetching() {
 	c.mu.Lock()
@@ -251,9 +251,9 @@ func (c *Catalog) Fetching() {
 	c.refreshing, c.pending, c.staged, c.hasStaged = true, nil, nil, false
 }
 
-// States takes the states the fetch read (hass.StateSink); the snapshot of the same fetch
+// Fetched takes the states the fetch read (hass.StateSink); the snapshot of the same fetch
 // that follows puts them in force.
-func (c *Catalog) States(states []hass.State) {
+func (c *Catalog) Fetched(states []hass.State) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.staged, c.hasStaged = states, true

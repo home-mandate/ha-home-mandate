@@ -54,8 +54,9 @@ type Resource struct {
 	Areas []string `json:"areas"`
 }
 
-// Snapshot is the whole directory: every resource and area the adapter knows. Only a
-// snapshot tells the core that a resource it does not list is gone.
+// Snapshot is the whole directory: every resource and area the adapter knows, and the
+// states of its resources. Only a snapshot tells the core that a resource it does not
+// list is gone.
 type Snapshot struct {
 	// Rev numbers the adapter's knowledge: it grows with every change the adapter sees.
 	// A snapshot with Rev n contains every change up to n.
@@ -64,11 +65,15 @@ type Snapshot struct {
 	Started   time.Time  `json:"started"`
 	Areas     []Area     `json:"areas"`
 	Resources []Resource `json:"resources"`
+	// States are the states of the resources, each in full; a resource without one has
+	// no state the adapter knows of.
+	States []State `json:"states"`
 }
 
 // Update is what changed between the snapshot with Rev From and the one with Rev To:
 // resources added or changed, in full, and resources removed. With SetAreas, Areas
-// replaces every area; otherwise the areas stay.
+// replaces every area; otherwise the areas stay. States come apart from it (StateUpdate);
+// the state of a removed resource goes with it.
 type Update struct {
 	From     uint64     `json:"from"`
 	To       uint64     `json:"to"`
@@ -87,14 +92,16 @@ type Status struct {
 	Behind    uint64 `json:"behind"`
 }
 
-// Ack is the core's answer to a snapshot or an update. NeedFull asks for a whole snapshot,
-// after a gap or one that was refused. Rejected lists the resources left out.
+// Ack is the core's answer to a snapshot, an update or a state update. NeedFull asks for a
+// whole snapshot, after a gap or one that was refused. Rejected lists the resources, the
+// states and the parts of states left out.
 type Ack struct {
 	NeedFull bool        `json:"need_full"`
 	Rejected []Rejection `json:"rejected"`
 }
 
-// Rejection is a resource the core left out of the directory, and why (Reject…).
+// Rejection is a resource the core left out of the directory, or a state or part of one it
+// left out, and why (Reject…). There is at most one per ID and code of a state.
 type Rejection struct {
 	ID   string `json:"id"`
 	Code string `json:"code"`
@@ -121,12 +128,15 @@ var (
 )
 
 // Host is the core as an adapter sees it. Its methods may be called from any goroutine.
-// Directory and Changed come one at a time and in order; Status may come at any time, also
-// while one of them runs, and statuses come in order.
+// Directory, Changed and States come one at a time and in order; Status may come at any
+// time, also while one of them runs, and statuses come in order. States brings new states
+// of resources the directory has, as the last snapshot and updates made it; a state update
+// the host refuses as a whole makes it ask for a snapshot, which carries every state.
 type Host interface {
 	Status(Status)
 	Directory(Snapshot) Ack
 	Changed(Update) Ack
+	States(StateUpdate) Ack
 }
 
 // Adapter connects a platform to the core: Run reports to h until ctx ends.
@@ -134,13 +144,17 @@ type Adapter interface {
 	Run(ctx context.Context, h Host) error
 }
 
-// Check returns the valid part of s, sorted by ID, and the resources it left out. known
-// reports whether a category is in the vocabulary and must not be nil. A snapshot that
-// names an ID or a non-empty identity twice, has no start time, invalid areas or more
-// than the limits is refused as a whole: which of two twins is right cannot be told, and
-// this holds for twins that are invalid themselves. Resources without an identity are no
-// twins of each other. s is not changed.
-func Check(s Snapshot, known func(category string) bool) (Snapshot, []Rejection, error) {
+// Check returns the valid part of s, its resources and states sorted by ID, and what it
+// left out. v must not be nil. A snapshot that names an ID, a non-empty identity or the
+// state of a resource twice, has no start time, invalid areas or more than the limits is
+// refused as a whole: which of two twins is right cannot be told, and this holds for twins
+// that are invalid themselves. Resources without an identity are no twins of each other.
+//
+// A state is kept only for a resource Check keeps. Of a state, an invalid reading is left
+// out and the rest stays; invalid caps become nil as a whole; a state with more than
+// MaxReadings readings is left out. s is not changed, and the result shares no map or
+// slice of a state with it.
+func Check(s Snapshot, v Vocabulary) (Snapshot, []Rejection, error) {
 	if len(s.Resources) > MaxResources || len(s.Areas) > MaxAreas {
 		return Snapshot{}, nil, ErrTooLarge
 	}
@@ -151,31 +165,55 @@ func Check(s Snapshot, known func(category string) bool) (Snapshot, []Rejection,
 	if err != nil {
 		return Snapshot{}, nil, err
 	}
-	ids := make(map[string]bool, len(s.Resources))
-	identities := make(map[string]bool, len(s.Resources))
-	for _, r := range s.Resources {
-		if ids[r.ID] {
-			return Snapshot{}, nil, fmt.Errorf("%w: %q", ErrDuplicateID, r.ID)
-		}
-		if r.Identity != "" && identities[r.Identity] {
-			return Snapshot{}, nil, fmt.Errorf("%w: %q", ErrDuplicateIdentity, r.Identity)
-		}
-		ids[r.ID], identities[r.Identity] = true, true
+	if err := uniqueResources(s.Resources); err != nil {
+		return Snapshot{}, nil, err
+	}
+	if err := uniqueStates(s.States); err != nil {
+		return Snapshot{}, nil, err
 	}
 	out := Snapshot{Rev: s.Rev, Started: s.Started, Areas: areas, Resources: make([]Resource, 0, len(s.Resources))}
 	areaIDs := areaSet(areas)
+	categories := make(map[string]string, len(s.Resources))
 	var rejected []Rejection
+	refused := make(map[string]bool)
 	for _, r := range s.Resources {
-		if code := checkResource(r, areaIDs, known); code != "" {
+		if code := checkResource(r, areaIDs, v); code != "" {
 			rejected = append(rejected, Rejection{ID: echo(r.ID), Code: code})
+			refused[r.ID] = true
 			continue
 		}
 		r.Areas = slices.Sorted(slices.Values(r.Areas))
 		out.Resources = append(out.Resources, r)
+		categories[r.ID] = r.Category
 	}
 	slices.SortFunc(out.Resources, func(a, b Resource) int { return cmp.Compare(a.ID, b.ID) })
-	slices.SortFunc(rejected, func(a, b Rejection) int { return cmp.Compare(a.ID, b.ID) })
+	// The state of a resource left out goes with it, without a second rejection.
+	own := slices.DeleteFunc(slices.Clone(s.States), func(st State) bool { return refused[st.ID] })
+	states, stateRejected := checkStates(own, func(id string) (string, bool) {
+		c, ok := categories[id]
+		return c, ok
+	}, v)
+	out.States = states
+	rejected = append(rejected, stateRejected...)
+	slices.SortFunc(rejected, compareRejections)
 	return out, rejected, nil
+}
+
+// uniqueResources returns ErrDuplicateID or ErrDuplicateIdentity for an ID or a non-empty
+// identity named twice.
+func uniqueResources(resources []Resource) error {
+	ids := make(map[string]bool, len(resources))
+	identities := make(map[string]bool, len(resources))
+	for _, r := range resources {
+		if ids[r.ID] {
+			return fmt.Errorf("%w: %q", ErrDuplicateID, r.ID)
+		}
+		if r.Identity != "" && identities[r.Identity] {
+			return fmt.Errorf("%w: %q", ErrDuplicateIdentity, r.Identity)
+		}
+		ids[r.ID], identities[r.Identity] = true, true
+	}
+	return nil
 }
 
 // areaSet returns the IDs of areas, so a resource's areas are looked up in constant time.
@@ -188,13 +226,13 @@ func areaSet(areas []Area) map[string]bool {
 }
 
 // checkResource returns why r is left out, or "".
-func checkResource(r Resource, areas map[string]bool, known func(string) bool) string {
+func checkResource(r Resource, areas map[string]bool, v Vocabulary) string {
 	switch {
 	case !identifier(r.ID, MaxIDLength):
 		return RejectID
 	case r.Identity != "" && !identifier(r.Identity, MaxIDLength):
 		return RejectIdentity
-	case r.Category == "" || !known(r.Category):
+	case r.Category == "" || !v.Category(r.Category):
 		return RejectCategory
 	case !name(r.Name):
 		return RejectName
@@ -237,13 +275,16 @@ func checkAreas(in []Area) ([]Area, error) {
 }
 
 // Apply returns the snapshot that u makes of base: Rev u.To, the time u.Started, the
-// changed resources in full, the removed ones gone, and the areas of u if it sets them. It
-// refuses an update that does not follow base (ErrGap), names a resource twice or one base
-// does not have, or brings areas without setting them (ErrUpdate).
+// changed resources in full, the removed ones gone with their states, and the areas of u
+// if it sets them. A changed resource keeps its state unless it comes with another
+// identity or category: then it may be another device, and it has no state until the
+// adapter sends one. A state of a resource the result does not have is dropped. Apply refuses an update that does not follow base (ErrGap), names a resource twice
+// or one base does not have, or brings areas without setting them (ErrUpdate).
 //
-// base is the last snapshot as the adapter sent it, not what Check kept: the adapter may
-// remove or repair a resource that Check left out. The result still needs Check, which
-// also refuses it if it grew beyond the limits; base is not changed.
+// base is the last snapshot as the adapter sent it, not what Check kept, with the states
+// of the state updates since: the adapter may remove or repair a resource that Check left
+// out. The result still needs Check, which also refuses it if it grew beyond the limits;
+// base is not changed, and the result shares no slice or map with it.
 func Apply(base Snapshot, u Update) (Snapshot, error) {
 	if u.From != base.Rev || u.To <= u.From {
 		return Snapshot{}, fmt.Errorf("%w: %d => %d after %d", ErrGap, u.From, u.To, base.Rev)
@@ -262,21 +303,28 @@ func Apply(base Snapshot, u Update) (Snapshot, error) {
 		byID[r.ID] = r
 	}
 	touched := make(map[string]bool, len(u.Changed)+len(u.Removed))
+	// stale are the resources whose state in base is not theirs: removed, new, or back
+	// with another identity or category.
+	stale := make(map[string]bool, len(u.Removed))
 	for _, id := range u.Removed {
 		if _, ok := byID[id]; !ok || touched[id] {
 			return Snapshot{}, fmt.Errorf("%w: removes %q", ErrUpdate, id)
 		}
-		touched[id] = true
+		touched[id], stale[id] = true, true
 		delete(byID, id)
 	}
 	for _, r := range u.Changed {
 		if touched[r.ID] {
 			return Snapshot{}, fmt.Errorf("%w: names %q twice", ErrUpdate, r.ID)
 		}
+		if old, ok := byID[r.ID]; !ok || old.Identity != r.Identity || old.Category != r.Category {
+			stale[r.ID] = true
+		}
 		touched[r.ID] = true
 		byID[r.ID] = r
 	}
-	out := Snapshot{Rev: u.To, Started: u.Started, Areas: base.Areas, Resources: make([]Resource, 0, len(byID))}
+	out := Snapshot{Rev: u.To, Started: u.Started, Areas: base.Areas, Resources: make([]Resource, 0, len(byID)),
+		States: carryStates(base.States, byID, stale)}
 	if u.SetAreas {
 		out.Areas = u.Areas
 	}
@@ -287,6 +335,19 @@ func Apply(base Snapshot, u Update) (Snapshot, error) {
 	}
 	slices.SortFunc(out.Resources, func(a, b Resource) int { return cmp.Compare(a.ID, b.ID) })
 	return out, nil
+}
+
+// carryStates returns copies of the states of resources that stay and are not stale, in
+// their order; nil if none. A state of a resource base does not have is not carried: it
+// must not become the state of a resource that comes later under its ID.
+func carryStates(states []State, resources map[string]Resource, stale map[string]bool) []State {
+	var out []State
+	for _, st := range states {
+		if _, ok := resources[st.ID]; ok && !stale[st.ID] {
+			out = append(out, cloneState(st))
+		}
+	}
+	return out
 }
 
 // echo returns id fit to be reported back: valid UTF-8 and at most MaxIDLength bytes, so

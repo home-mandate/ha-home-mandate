@@ -16,24 +16,41 @@ import (
 // while a snapshot or an update is taken.
 var _ platform.Host = (*Catalog)(nil)
 
-// vocabularyCategories are the categories of the vocabulary (SPEC-v0 section 5). An
-// unreadable vocabulary is empty: every resource is left out then.
-var vocabularyCategories = sync.OnceValue(func() map[string]bool {
+// specVocabulary is the vocabulary of the specification (SPEC-v0 section 5): every
+// category with the set of its actions.
+type specVocabulary map[string]map[string]bool
+
+var _ platform.Vocabulary = specVocabulary(nil)
+
+// Category reports whether category is in the vocabulary.
+func (v specVocabulary) Category(category string) bool {
+	_, ok := v[category]
+	return ok
+}
+
+// Action reports whether category has action.
+func (v specVocabulary) Action(category, action string) bool { return v[category][action] }
+
+// vocabularyV0 is the vocabulary of SPEC-v0. An unreadable vocabulary is empty: every
+// resource is left out then.
+var vocabularyV0 = sync.OnceValue(func() specVocabulary {
 	var doc struct {
-		Categories map[string]json.RawMessage `json:"categories"`
+		Categories map[string]struct {
+			Actions map[string]json.RawMessage `json:"actions"`
+		} `json:"categories"`
 	}
 	if err := json.Unmarshal(vocabulary.V0(), &doc); err != nil {
 		return nil
 	}
-	out := make(map[string]bool, len(doc.Categories))
-	for c := range doc.Categories {
-		out[c] = true
+	out := make(specVocabulary, len(doc.Categories))
+	for c, def := range doc.Categories {
+		out[c] = make(map[string]bool, len(def.Actions))
+		for a := range def.Actions {
+			out[c][a] = true
+		}
 	}
 	return out
 })
-
-// knownCategory reports whether category is in the vocabulary.
-func knownCategory(category string) bool { return vocabularyCategories()[category] }
 
 // maxLoggedRejections bounds the rejected resources one log entry names.
 const maxLoggedRejections = 20
@@ -70,6 +87,27 @@ func (c *Catalog) Changed(u platform.Update) platform.Ack {
 	return c.take(next)
 }
 
+// States checks a state update but takes nothing yet: until #238 step 2b the states
+// still come over the Home Assistant path (Fetched, HandleEvent), and the states in a
+// snapshot are only checked as well. No adapter sends one before then, so one that comes
+// is logged as a warning. An update refused as a whole asks for a snapshot, as the
+// contract says.
+func (c *Catalog) States(u platform.StateUpdate) platform.Ack {
+	c.mu.RLock()
+	categoryOf := func(id string) (string, bool) {
+		r, ok := c.dir[id]
+		return r.Category, ok
+	}
+	_, rejected, err := platform.CheckStates(u, categoryOf, vocabularyV0())
+	c.mu.RUnlock()
+	if err != nil {
+		return c.refuse(err)
+	}
+	c.log.Warn("state update not applied: states still come from Home Assistant directly", "states", len(u.States),
+		"rejected", rejected[:min(len(rejected), maxLoggedRejections)])
+	return platform.Ack{Rejected: rejected}
+}
+
 // refuse keeps the last snapshot and makes the catalog not ready until a snapshot is
 // taken. err is logged by its kind, never with what the adapter sent.
 func (c *Catalog) refuse(err error) platform.Ack {
@@ -91,6 +129,7 @@ func refusal(err error) string {
 		name string
 	}{
 		{platform.ErrDuplicateID, "duplicate id"}, {platform.ErrDuplicateIdentity, "duplicate identity"},
+		{platform.ErrDuplicateState, "duplicate state"},
 		{platform.ErrAreas, "invalid areas"}, {platform.ErrNoTime, "no time"}, {platform.ErrTooLarge, "too large"},
 		{platform.ErrGap, "gap"}, {platform.ErrUpdate, "invalid update"}, {errPending, "too many state changes"},
 	} {
@@ -105,7 +144,7 @@ func refusal(err error) string {
 // areas with the states of the same fetch, if the adapter sent them. OnRefresh's function
 // runs afterwards, outside the lock.
 func (c *Catalog) take(s platform.Snapshot) platform.Ack {
-	checked, rejected, err := platform.Check(s, knownCategory)
+	checked, rejected, err := platform.Check(s, vocabularyV0())
 	if err != nil {
 		return c.refuse(err)
 	}
@@ -138,7 +177,7 @@ func (c *Catalog) take(s platform.Snapshot) platform.Ack {
 	c.renames = nil
 	c.mu.Unlock()
 	if changed && len(rejected) > 0 {
-		c.log.Warn("resources left out of the directory", "count", len(rejected),
+		c.log.Warn("resources or parts of their states left out of the directory", "count", len(rejected),
 			"rejected", rejected[:min(len(rejected), maxLoggedRejections)])
 	}
 	if fn != nil {

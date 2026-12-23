@@ -25,11 +25,11 @@ type DirectorySource interface {
 
 // StateSink takes the states a fetch of the directory read. The states of entities stay
 // on the Home Assistant path for now (#238): Fetching runs before a fetch reads anything,
-// so that state changes from then on can be put on top of what it read, and States
+// so that state changes from then on can be put on top of what it read, and Fetched
 // right before the snapshot of the same fetch is sent. A fetch that fails sends neither.
 type StateSink interface {
 	Fetching()
-	States([]State)
+	Fetched([]State)
 }
 
 // DirectoryConfig configures NewDirectory.
@@ -315,7 +315,7 @@ func (d *Directory) Refresh(ctx context.Context) error {
 		d.RequestRefresh()
 	}
 	if d.sink != nil {
-		d.sink.States(states)
+		d.sink.Fetched(states)
 	}
 	if ack := h.Directory(platform.Snapshot{Rev: rev, Started: started, Areas: areas, Resources: resources}); ack.NeedFull {
 		return ErrNeedFull

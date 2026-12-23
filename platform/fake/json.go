@@ -35,6 +35,10 @@ func (j jsonHost) Changed(u platform.Update) platform.Ack {
 	return trip(j.tb, j.h.Changed(trip(j.tb, u)))
 }
 
+func (j jsonHost) States(u platform.StateUpdate) platform.Ack {
+	return trip(j.tb, j.h.States(trip(j.tb, u)))
+}
+
 // trip encodes v and decodes it into a new value, refusing unknown fields.
 func trip[T any](tb testing.TB, v T) T {
 	tb.Helper()

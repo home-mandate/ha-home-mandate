@@ -5,6 +5,7 @@ package platform
 import (
 	"errors"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -12,9 +13,23 @@ import (
 
 var started = time.Date(2026, 12, 22, 10, 0, 0, 0, time.UTC)
 
+// vocab is a vocabulary for tests: its categories, each with its actions.
+type vocab map[string][]string
+
+func (v vocab) Category(category string) bool { _, ok := v[category]; return ok }
+
+func (v vocab) Action(category, action string) bool { return slices.Contains(v[category], action) }
+
 // known is the vocabulary of these tests.
-func known(category string) bool {
-	return category == "light" || category == "lock" || category == "other"
+var known = vocab{
+	"light":   {"read", "turn_on", "turn_off", "set"},
+	"lock":    {"read", "lock", "unlock", "open"},
+	"other":   {"read", "set"},
+	"climate": {"read", "set_temperature", "set_hvac_mode"},
+	"cover":   {"read", "open", "close", "set_position"},
+	"gate":    {"read", "open", "close"},
+	"media":   {"read", "turn_on", "set_volume"},
+	"switch":  {"read", "turn_on", "turn_off"},
 }
 
 func lamp(id string) Resource {
@@ -227,7 +242,7 @@ func TestRejectionsEchoAnIDFitToReport(t *testing.T) {
 // A resource without an identity is its ID: kept, and several of them are no twins.
 func TestCheckKeepsResourcesWithoutAnIdentity(t *testing.T) {
 	out, rejected, err := Check(snapshot(Resource{ID: "light.a", Category: "light"}, Resource{ID: "light.b", Category: "light"}, lamp("light.c")),
-		func(c string) bool { return c == "light" })
+		vocab{"light": nil})
 	if err != nil || len(rejected) != 0 || len(out.Resources) != 3 || out.Resources[0].Identity != "" || out.Resources[1].Identity != "" {
 		t.Errorf("Check = %+v, %v, %v", out.Resources, rejected, err)
 	}
