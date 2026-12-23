@@ -87,11 +87,25 @@ func (c *Catalog) Changed(u platform.Update) platform.Ack {
 	return c.take(next)
 }
 
-// States takes nothing yet: until #238 step 2b the states still come over the Home
-// Assistant path (Fetched, HandleEvent), and the states in a snapshot are only checked.
+// States checks a state update but takes nothing yet: until #238 step 2b the states
+// still come over the Home Assistant path (Fetched, HandleEvent), and the states in a
+// snapshot are only checked as well. No adapter sends one before then, so one that comes
+// is logged as a warning. An update refused as a whole asks for a snapshot, as the
+// contract says.
 func (c *Catalog) States(u platform.StateUpdate) platform.Ack {
-	c.log.Debug("state update ignored until the states move to the platform", "states", len(u.States))
-	return platform.Ack{}
+	c.mu.RLock()
+	categoryOf := func(id string) (string, bool) {
+		r, ok := c.dir[id]
+		return r.Category, ok
+	}
+	_, rejected, err := platform.CheckStates(u, categoryOf, vocabularyV0())
+	c.mu.RUnlock()
+	if err != nil {
+		return c.refuse(err)
+	}
+	c.log.Warn("state update not applied: states still come from Home Assistant directly", "states", len(u.States),
+		"rejected", rejected[:min(len(rejected), maxLoggedRejections)])
+	return platform.Ack{Rejected: rejected}
 }
 
 // refuse keeps the last snapshot and makes the catalog not ready until a snapshot is
@@ -115,6 +129,7 @@ func refusal(err error) string {
 		name string
 	}{
 		{platform.ErrDuplicateID, "duplicate id"}, {platform.ErrDuplicateIdentity, "duplicate identity"},
+		{platform.ErrDuplicateState, "duplicate state"},
 		{platform.ErrAreas, "invalid areas"}, {platform.ErrNoTime, "no time"}, {platform.ErrTooLarge, "too large"},
 		{platform.ErrGap, "gap"}, {platform.ErrUpdate, "invalid update"}, {errPending, "too many state changes"},
 	} {
@@ -162,7 +177,7 @@ func (c *Catalog) take(s platform.Snapshot) platform.Ack {
 	c.renames = nil
 	c.mu.Unlock()
 	if changed && len(rejected) > 0 {
-		c.log.Warn("resources left out of the directory", "count", len(rejected),
+		c.log.Warn("resources or parts of their states left out of the directory", "count", len(rejected),
 			"rejected", rejected[:min(len(rejected), maxLoggedRejections)])
 	}
 	if fn != nil {

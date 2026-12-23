@@ -174,8 +174,11 @@ for states is in place (`platform.State`, `Host.States`, `platform.CheckStates`)
 travel with the state, reading names are neutral and fixed per category, scales stay those
 of the platform with a unit, and each reading has a quality (reported, assumed, unknown)
 apart from availability; invalid caps are dropped as a whole, which is safe because they
-only keep people from being asked for what a device cannot do. The catalog ignores states
-from the contract until the Home Assistant adapter sends them (#238 step 2b). Until the first load, and
+only keep people from being asked for what a device cannot do. Text and units carry no
+control or format characters. A resource that comes back under its ID with another
+identity or category has no state until the adapter sends one. The catalog checks states
+from the contract but does not take them until the Home Assistant adapter sends them (#238
+step 2b); a state update that comes before then is logged as a warning. Until the first load, and
 after a lost connection until a fetch after the next one, the catalog is not ready and
 every request is denied.
 

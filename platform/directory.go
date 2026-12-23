@@ -175,9 +175,11 @@ func Check(s Snapshot, v Vocabulary) (Snapshot, []Rejection, error) {
 	areaIDs := areaSet(areas)
 	categories := make(map[string]string, len(s.Resources))
 	var rejected []Rejection
+	refused := make(map[string]bool)
 	for _, r := range s.Resources {
 		if code := checkResource(r, areaIDs, v); code != "" {
 			rejected = append(rejected, Rejection{ID: echo(r.ID), Code: code})
+			refused[r.ID] = true
 			continue
 		}
 		r.Areas = slices.Sorted(slices.Values(r.Areas))
@@ -185,7 +187,9 @@ func Check(s Snapshot, v Vocabulary) (Snapshot, []Rejection, error) {
 		categories[r.ID] = r.Category
 	}
 	slices.SortFunc(out.Resources, func(a, b Resource) int { return cmp.Compare(a.ID, b.ID) })
-	states, stateRejected := checkStates(s.States, func(id string) (string, bool) {
+	// The state of a resource left out goes with it, without a second rejection.
+	own := slices.DeleteFunc(slices.Clone(s.States), func(st State) bool { return refused[st.ID] })
+	states, stateRejected := checkStates(own, func(id string) (string, bool) {
 		c, ok := categories[id]
 		return c, ok
 	}, v)
@@ -273,8 +277,8 @@ func checkAreas(in []Area) ([]Area, error) {
 // Apply returns the snapshot that u makes of base: Rev u.To, the time u.Started, the
 // changed resources in full, the removed ones gone with their states, and the areas of u
 // if it sets them. A changed resource keeps its state unless it comes with another
-// identity: then it may be another device, and it has no state until the adapter sends
-// one. Apply refuses an update that does not follow base (ErrGap), names a resource twice
+// identity or category: then it may be another device, and it has no state until the
+// adapter sends one. A state of a resource the result does not have is dropped. Apply refuses an update that does not follow base (ErrGap), names a resource twice
 // or one base does not have, or brings areas without setting them (ErrUpdate).
 //
 // base is the last snapshot as the adapter sent it, not what Check kept, with the states
@@ -299,7 +303,8 @@ func Apply(base Snapshot, u Update) (Snapshot, error) {
 		byID[r.ID] = r
 	}
 	touched := make(map[string]bool, len(u.Changed)+len(u.Removed))
-	// stale are the resources whose state goes: removed, or back with another identity.
+	// stale are the resources whose state in base is not theirs: removed, new, or back
+	// with another identity or category.
 	stale := make(map[string]bool, len(u.Removed))
 	for _, id := range u.Removed {
 		if _, ok := byID[id]; !ok || touched[id] {
@@ -312,14 +317,14 @@ func Apply(base Snapshot, u Update) (Snapshot, error) {
 		if touched[r.ID] {
 			return Snapshot{}, fmt.Errorf("%w: names %q twice", ErrUpdate, r.ID)
 		}
-		if old, ok := byID[r.ID]; ok && old.Identity != r.Identity {
+		if old, ok := byID[r.ID]; !ok || old.Identity != r.Identity || old.Category != r.Category {
 			stale[r.ID] = true
 		}
 		touched[r.ID] = true
 		byID[r.ID] = r
 	}
 	out := Snapshot{Rev: u.To, Started: u.Started, Areas: base.Areas, Resources: make([]Resource, 0, len(byID)),
-		States: carryStates(base.States, stale)}
+		States: carryStates(base.States, byID, stale)}
 	if u.SetAreas {
 		out.Areas = u.Areas
 	}
@@ -332,11 +337,13 @@ func Apply(base Snapshot, u Update) (Snapshot, error) {
 	return out, nil
 }
 
-// carryStates returns copies of the states not stale, in their order; nil if none.
-func carryStates(states []State, stale map[string]bool) []State {
+// carryStates returns copies of the states of resources that stay and are not stale, in
+// their order; nil if none. A state of a resource base does not have is not carried: it
+// must not become the state of a resource that comes later under its ID.
+func carryStates(states []State, resources map[string]Resource, stale map[string]bool) []State {
 	var out []State
 	for _, st := range states {
-		if !stale[st.ID] {
+		if _, ok := resources[st.ID]; ok && !stale[st.ID] {
 			out = append(out, cloneState(st))
 		}
 	}

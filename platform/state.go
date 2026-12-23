@@ -17,10 +17,11 @@ import (
 const (
 	MaxReadings   = 32  // readings of one state
 	MaxTextBytes  = 256 // text value of a reading, UTF-8
-	MaxUnitBytes  = 32  // unit of a reading, UTF-8 without control characters
+	MaxUnitBytes  = 32  // unit of a reading, UTF-8 without control or format characters
 	MaxCapActions = 32  // actions in the caps of one state
 	MaxModes      = 32  // modes of one action
 	MaxParams     = 16  // parameters of one action
+	MaxCapTerms   = 64  // modes and parameters of all actions of one state together
 	MaxTermLength = 64  // name of a reading, an action, a mode or a parameter, printable ASCII without space
 )
 
@@ -255,20 +256,28 @@ func checkReading(category, name string, r Reading) (Reading, bool) {
 		return out, !math.IsNaN(r.Value.Number) && !math.IsInf(r.Value.Number, 0)
 	case KindText:
 		out.Value.Text = r.Value.Text
-		return out, len(r.Value.Text) <= MaxTextBytes && utf8.ValidString(r.Value.Text)
+		return out, len(r.Value.Text) <= MaxTextBytes && printable(r.Value.Text)
 	default:
 		out.Value.Bool = r.Value.Bool
 		return out, true
 	}
 }
 
-// unit reports whether s is UTF-8 of at most MaxUnitBytes without control characters.
+// unit reports whether s is printable UTF-8 of at most MaxUnitBytes.
 func unit(s string) bool {
-	if len(s) > MaxUnitBytes || !utf8.ValidString(s) {
+	return len(s) <= MaxUnitBytes && printable(s)
+}
+
+// printable reports whether s is UTF-8 without control characters, format characters
+// (bidirectional overrides, zero-width characters) and line or paragraph separators: text
+// of a reading may reach people and agents, and must not reorder, hide or break what
+// they see around it.
+func printable(s string) bool {
+	if !utf8.ValidString(s) {
 		return false
 	}
 	for _, r := range s {
-		if unicode.IsControl(r) {
+		if unicode.In(r, unicode.Cc, unicode.Cf, unicode.Zl, unicode.Zp) {
 			return false
 		}
 	}
@@ -276,8 +285,8 @@ func unit(s string) bool {
 }
 
 // checkCaps returns a copy of caps, or nil and false if anything in it is invalid: an
-// action category does not have, a mode or parameter that is no identifier, or a list
-// over its limit. Dropping all of them is safe: caps only keep people from being asked
+// action category does not have, a mode or parameter that is no identifier or named twice
+// in its list, a list over its limit, or more than MaxCapTerms modes and parameters in all. Dropping all of them is safe: caps only keep people from being asked
 // for what a device cannot do; whether an action is allowed the core decides regardless,
 // and without caps it asks as before.
 func checkCaps(caps map[string]ActionCap, category string, v Vocabulary) (map[string]ActionCap, bool) {
@@ -287,8 +296,10 @@ func checkCaps(caps map[string]ActionCap, category string, v Vocabulary) (map[st
 	if len(caps) > MaxCapActions {
 		return nil, false
 	}
+	terms := 0
 	for action, c := range caps {
-		if !identifier(action, MaxTermLength) || !v.Action(category, action) ||
+		terms += len(c.Modes) + len(c.Params)
+		if terms > MaxCapTerms || !identifier(action, MaxTermLength) || !v.Action(category, action) ||
 			!termList(c.Modes, MaxModes) || !termList(c.Params, MaxParams) {
 			return nil, false
 		}
@@ -296,15 +307,18 @@ func checkCaps(caps map[string]ActionCap, category string, v Vocabulary) (map[st
 	return cloneCaps(caps), true
 }
 
-// termList reports whether list holds at most limit identifiers of up to MaxTermLength.
+// termList reports whether list holds at most limit different identifiers of up to
+// MaxTermLength.
 func termList(list []string, limit int) bool {
 	if len(list) > limit {
 		return false
 	}
+	seen := make(map[string]bool, len(list))
 	for _, t := range list {
-		if !identifier(t, MaxTermLength) {
+		if seen[t] || !identifier(t, MaxTermLength) {
 			return false
 		}
+		seen[t] = true
 	}
 	return true
 }

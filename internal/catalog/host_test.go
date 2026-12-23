@@ -460,7 +460,8 @@ func TestHostileAdapters(t *testing.T) {
 }
 
 // Until #238 step 2b the states come over the Home Assistant path: a state update and the
-// states in a snapshot change nothing.
+// states in a snapshot change nothing. A state update is checked as the contract says and
+// logged as a warning, since no adapter sends one yet.
 func TestPlatformStatesAreNotTakenYet(t *testing.T) {
 	c, h := hostCatalog(t)
 	var buf bytes.Buffer
@@ -472,15 +473,20 @@ func TestPlatformStatesAreNotTakenYet(t *testing.T) {
 	if ack := h.Directory(s); ack.NeedFull || len(ack.Rejected) != 0 {
 		t.Fatalf("ack %+v", ack)
 	}
-	if ack := h.States(platform.StateUpdate{States: []platform.State{off, {ID: "light.x"}}}); ack.NeedFull || ack.Rejected != nil {
-		t.Errorf("ack %+v", ack)
+	want := []platform.Rejection{{ID: "light.x", Code: platform.RejectState}}
+	if ack := h.States(platform.StateUpdate{States: []platform.State{off, {ID: "light.x"}}}); ack.NeedFull || !slices.Equal(ack.Rejected, want) {
+		t.Errorf("ack %+v, want %v rejected", ack, want)
+	}
+	if ack := h.States(platform.StateUpdate{States: []platform.State{off, off}}); !ack.NeedFull || c.Ready() {
+		t.Errorf("a state twice: ack %+v, ready %v; want a snapshot asked for, not ready", ack, c.Ready())
+	}
+	if !strings.Contains(buf.String(), "duplicate state") {
+		t.Errorf("log = %q; want the reason of the refusal", buf.String())
 	}
 	if d, _ := c.Lookup("light.a"); d.State != "on" {
 		t.Errorf("light.a = %+v; want the state of Home Assistant", d)
 	}
-	c.log = slog.New(slog.NewTextHandler(&buf, &slog.HandlerOptions{Level: slog.LevelDebug}))
-	h.States(platform.StateUpdate{States: []platform.State{off}})
-	if !strings.Contains(buf.String(), "state update ignored") || !strings.Contains(buf.String(), "states=1") {
+	if !strings.Contains(buf.String(), "level=WARN msg=\"state update not applied") || !strings.Contains(buf.String(), "states=2") {
 		t.Errorf("log = %q", buf.String())
 	}
 }
