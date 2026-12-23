@@ -118,14 +118,26 @@ func FuzzApply(f *testing.F) {
 				}
 			}
 		}
+		// A state of base is carried for a resource base has that is neither removed nor
+		// changed into another identity or category.
+		before := map[string]Resource{}
+		for _, r := range b.Resources {
+			before[r.ID] = r
+		}
+		sent := map[string]Resource{}
+		for _, r := range u.Changed {
+			sent[r.ID] = r
+		}
 		var carried []State
 		for _, st := range b.States {
-			if !slices.Contains(u.Removed, st.ID) {
+			old, had := before[st.ID]
+			now, isChanged := sent[st.ID]
+			if had && !slices.Contains(u.Removed, st.ID) && (!isChanged || now.Identity == old.Identity && now.Category == old.Category) {
 				carried = append(carried, st)
 			}
 		}
 		if !reflect.DeepEqual(out.States, carried) {
-			t.Fatalf("states %+v, want those of base not removed %+v", out.States, carried)
+			t.Fatalf("states %+v, want those of base's resources that stay the same devices %+v", out.States, carried)
 		}
 	})
 }
