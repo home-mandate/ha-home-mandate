@@ -130,8 +130,9 @@ var (
 // Host is the core as an adapter sees it. Its methods may be called from any goroutine.
 // Directory, Changed and States come one at a time and in order; Status may come at any
 // time, also while one of them runs, and statuses come in order. States brings new states
-// of resources the directory has, as the last snapshot and updates made it; a state update
-// the host refuses as a whole makes it ask for a snapshot, which carries every state.
+// of resources the directory has, as the last snapshot and updates made it, and the
+// resources whose state is gone; a state update the host refuses as a whole makes it ask
+// for a snapshot, which carries every state.
 type Host interface {
 	Status(Status)
 	Directory(Snapshot) Ack

@@ -16,7 +16,7 @@ import (
 // light, or of its first resource if it has no light; number readings are brightness,
 // which only a light has. Each script starts with b and then sends the bad state inside
 // a snapshot and as a state update, or, for a removed resource, after the update that
-// removes it. The core must stay safe with each: refuse and ask for a snapshot, leave the
+// removes it; a bad Gone comes after a snapshot with the good state. The core must stay safe with each: refuse and ask for a snapshot, leave the
 // state or the reading out, or drop the caps. NaN and infinity have no JSON form: these
 // scripts do not go through JSON.
 func HostileStates(b platform.Snapshot) map[string][]Step {
@@ -55,6 +55,7 @@ func HostileStates(b platform.Snapshot) map[string][]Step {
 		tooMany.Readings[fmt.Sprintf("r%d", i)] = text("x")
 	}
 	removed := withStates(good())
+	gone := func(u platform.StateUpdate) []Step { return []Step{snap(withStates(good())), sts(u)} }
 	return map[string][]Step{
 		"unknown resource": both(platform.State{ID: "\x00unknown"}),
 		"state twice":      both(good(), good()),
@@ -73,6 +74,10 @@ func HostileStates(b platform.Snapshot) map[string][]Step {
 		"too many readings":    both(tooMany),
 		"caps unknown action":  caps(map[string]platform.ActionCap{"no_such_action": {}}),
 		"caps too many modes":  caps(map[string]platform.ActionCap{"read": {Modes: modes(platform.MaxModes + 1)}}),
+		"gone unknown":         gone(platform.StateUpdate{Gone: []string{"\x00unknown"}}),
+		"gone twice":           gone(platform.StateUpdate{Gone: []string{target.ID, target.ID}}),
+		"gone with its state":  gone(platform.StateUpdate{States: []platform.State{good()}, Gone: []string{target.ID}}),
+		"too many gone":        gone(platform.StateUpdate{Gone: manyIDs(platform.MaxResources + 1)}),
 		"state of removed one": {snap(removed), Step{Update: &platform.Update{From: b.Rev, To: b.Rev + 1, Started: b.Started.Add(time.Second), Removed: []string{target.ID}}}, sts(platform.StateUpdate{States: []platform.State{good()}})},
 	}
 }
@@ -92,6 +97,15 @@ func manyStates(n int) []platform.State {
 	out := make([]platform.State, n)
 	for i := range out {
 		out[i].ID = fmt.Sprintf("s%d", i)
+	}
+	return out
+}
+
+// manyIDs returns n distinct IDs.
+func manyIDs(n int) []string {
+	out := make([]string, n)
+	for i := range out {
+		out[i] = fmt.Sprintf("s%d", i)
 	}
 	return out
 }

@@ -147,7 +147,8 @@ func FuzzApply(f *testing.F) {
 // sorted; every kept reading has a known name, the kind of that name, a finite number,
 // text and unit within the limits, and a value exactly when its quality is not unknown;
 // kept caps hold only actions of the category within the limits; and a second Check keeps
-// it all.
+// it all. Gone of a state update keeps exactly the known resources, sorted, and an ID
+// named twice, also once in the states, refuses the whole update.
 func FuzzStates(f *testing.F) {
 	for _, s := range []Snapshot{
 		withStates(snapshot(lamp("light.a"), lamp("light.b")), lampState("light.a"), lampState("light.b")),
@@ -160,12 +161,16 @@ func FuzzStates(f *testing.F) {
 		seed, _ := json.Marshal(s)
 		f.Add(seed)
 	}
+	for _, gone := range [][]string{{"light.b", "light.x"}, {"light.a"}, {"light.b", "light.b"}} {
+		seed, _ := json.Marshal(fuzzStates{Snapshot: withStates(snapshot(lamp("light.a"), lamp("light.b")), lampState("light.a")), Gone: gone})
+		f.Add(seed)
+	}
 	f.Fuzz(func(t *testing.T, data []byte) {
-		var in Snapshot
+		var in fuzzStates
 		if json.Unmarshal(data, &in) != nil {
 			return
 		}
-		out, _, err := Check(in, known)
+		out, _, err := Check(in.Snapshot, known)
 		if err != nil {
 			return
 		}
@@ -178,14 +183,53 @@ func FuzzStates(f *testing.F) {
 		if err != nil || len(rejected) != 0 || !reflect.DeepEqual(again, out) {
 			t.Fatalf("second Check = %+v, %v, %v", again.States, rejected, err)
 		}
-		u, _, err := CheckStates(StateUpdate{States: in.States}, func(id string) (string, bool) {
+		categoryOf := func(id string) (string, bool) {
 			c, ok := category[id]
 			return c, ok
-		}, known)
+		}
+		u, _, err := CheckStates(StateUpdate{States: in.States}, categoryOf, known)
 		if err != nil || !reflect.DeepEqual(u.States, out.States) {
 			t.Fatalf("CheckStates = %+v, %v; Check kept %+v", u.States, err, out.States)
 		}
+		checkGone(t, StateUpdate{States: in.States, Gone: in.Gone}, categoryOf, out.States)
 	})
+}
+
+// fuzzStates is the input of FuzzStates: a snapshot, and the Gone of a state update with
+// its states.
+type fuzzStates struct {
+	Snapshot
+	Gone []string `json:"gone"`
+}
+
+// checkGone fails t unless CheckStates of u refuses it for an ID named twice or keeps
+// the states kept and exactly the known IDs of Gone, sorted.
+func checkGone(t *testing.T, u StateUpdate, categoryOf func(string) (string, bool), kept []State) {
+	t.Helper()
+	got, _, err := CheckStates(u, categoryOf, known)
+	named := map[string]bool{}
+	twice := false
+	for _, st := range u.States {
+		named[st.ID] = true
+	}
+	var want []string
+	for _, id := range u.Gone {
+		twice = twice || named[id]
+		named[id] = true
+		if _, ok := categoryOf(id); ok {
+			want = append(want, id)
+		}
+	}
+	if twice || len(u.Gone) > MaxResources {
+		if err == nil {
+			t.Fatalf("CheckStates took %v with an ID twice or too many", u.Gone)
+		}
+		return
+	}
+	slices.Sort(want)
+	if err != nil || !reflect.DeepEqual(got.States, kept) || len(got.Gone) != len(want) || !slices.Equal(got.Gone, want) {
+		t.Fatalf("CheckStates = %v, %v, %v; want gone %v", got.Gone, got.States, err, want)
+	}
 }
 
 // checkKeptStates fails t unless states hold the rules of Check for resources of the
