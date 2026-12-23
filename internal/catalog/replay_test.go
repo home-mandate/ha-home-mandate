@@ -52,11 +52,13 @@ func unseenDiff(tb testing.TB, r *rig, src hass.DirectorySource) (string, error)
 
 // catalogDiff lists the devices and areas in which got differs from want.
 func catalogDiff(got, want *Catalog) string {
-	return devicesDiff(got, want, func(string) bool { return false })
+	return devicesDiff(got, want, nil)
 }
 
-// devicesDiff is catalogDiff, but a device of want for which mayMiss holds may be
-// missing in got.
+// devicesDiff is catalogDiff, but with mayMiss set a device of want for which it holds
+// may be missing in got, and so may an area only such devices are in; got may also keep
+// an area no device of it is in (its devices were removed since the snapshot). The next
+// fetch brings both up to date.
 func devicesDiff(got, want *Catalog, mayMiss func(id string) bool) string {
 	gotDevices, wantDevices := devicesByID(got.All()), devicesByID(want.All())
 	ids := slices.Sorted(maps.Keys(gotDevices))
@@ -67,11 +69,26 @@ func devicesDiff(got, want *Catalog, mayMiss func(id string) bool) string {
 	}
 	slices.Sort(ids)
 	var diffs []string
+	// Areas that only missed devices are in (an area the registry does not list exists
+	// through its devices) may be missing as well.
+	onlyMissed := map[string]bool{}
+	for id, w := range wantDevices {
+		if _, gok := gotDevices[id]; !gok && mayMiss != nil && mayMiss(id) {
+			for _, a := range w.Areas {
+				onlyMissed[a] = true
+			}
+		}
+	}
+	for _, d := range got.All() {
+		for _, a := range d.Areas {
+			delete(onlyMissed, a)
+		}
+	}
 	for _, id := range ids {
 		g, gok := gotDevices[id]
 		w, wok := wantDevices[id]
 		switch {
-		case !gok && mayMiss(id):
+		case !gok && mayMiss != nil && mayMiss(id):
 		case !gok:
 			diffs = append(diffs, fmt.Sprintf("%s missing, want %+v", id, w))
 		case !wok:
@@ -80,7 +97,21 @@ func devicesDiff(got, want *Catalog, mayMiss func(id string) bool) string {
 			diffs = append(diffs, fmt.Sprintf("%s = %+v\n\twant %+v", id, g, w))
 		}
 	}
-	if g, w := got.Areas(), want.Areas(); !reflect.DeepEqual(g, w) {
+	gotAreas, wantAreas := got.Areas(), want.Areas()
+	if mayMiss != nil {
+		inGot := map[string]bool{}
+		for _, d := range got.All() {
+			for _, a := range d.Areas {
+				inGot[a] = true
+			}
+		}
+		has := func(areas []Area, id string) bool {
+			return slices.ContainsFunc(areas, func(a Area) bool { return a.ID == id })
+		}
+		wantAreas = slices.DeleteFunc(wantAreas, func(a Area) bool { return onlyMissed[a.ID] && !has(gotAreas, a.ID) })
+		gotAreas = slices.DeleteFunc(gotAreas, func(a Area) bool { return !inGot[a.ID] && !has(want.Areas(), a.ID) })
+	}
+	if g, w := gotAreas, wantAreas; !slices.Equal(g, w) {
 		diffs = append(diffs, fmt.Sprintf("areas = %+v\n\twant %+v", g, w))
 	}
 	return strings.Join(diffs, "\n")
