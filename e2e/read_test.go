@@ -17,6 +17,20 @@ import (
 // Assistant, as an integration would, and removes it when the test ends.
 func setHAState(t *testing.T, entityID, state string, attrs map[string]any) {
 	t.Helper()
+	postHAState(t, entityID, state, attrs)
+	t.Cleanup(func() {
+		req, _ := http.NewRequest(http.MethodDelete, env.haURL+"/api/states/"+entityID, nil)
+		req.Header.Set("Authorization", "Bearer "+env.haToken)
+		if resp, err := httpClient().Do(req); err == nil {
+			resp.Body.Close()
+		}
+	})
+}
+
+// postHAState writes the state of an entity through the REST API of Home Assistant, as
+// anything that writes states can, also over the state of an entity of an integration.
+func postHAState(t *testing.T, entityID, state string, attrs map[string]any) {
+	t.Helper()
 	body, _ := json.Marshal(map[string]any{"state": state, "attributes": attrs})
 	req, _ := http.NewRequest(http.MethodPost, env.haURL+"/api/states/"+entityID, bytes.NewReader(body))
 	req.Header.Set("Authorization", "Bearer "+env.haToken)
@@ -29,13 +43,6 @@ func setHAState(t *testing.T, entityID, state string, attrs map[string]any) {
 	if resp.StatusCode != http.StatusOK && resp.StatusCode != http.StatusCreated {
 		t.Fatalf("set state of %s: HTTP %d", entityID, resp.StatusCode)
 	}
-	t.Cleanup(func() {
-		req, _ := http.NewRequest(http.MethodDelete, env.haURL+"/api/states/"+entityID, nil)
-		req.Header.Set("Authorization", "Bearer "+env.haToken)
-		if resp, err := httpClient().Do(req); err == nil {
-			resp.Body.Close()
-		}
-	})
 }
 
 // readAnything lets the agent read every device and nothing else.
