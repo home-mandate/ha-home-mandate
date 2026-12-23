@@ -42,6 +42,8 @@ Fuzz targets (`FUZZ_TARGETS` in the Makefile; a new parser of input from outside
 | Target | Input from outside | Checked besides "no panic" |
 |---|---|---|
 | `internal/hass:FuzzDecodeMessage` | Messages of Home Assistant's WebSocket API | Only typed messages, results and events with an ID |
+| `platform:FuzzSnapshot` | A snapshot of the directory as an adapter sends it | What the core keeps is valid, sorted, every ID and identity once, and unchanged by a second check; every resource is kept or rejected |
+| `platform:FuzzApply` | An update of the directory after any snapshot | An update that is taken yields its revision, every changed resource as sent, none it removed, every other one of the snapshot, each ID once |
 | `internal/catalog:FuzzEvents` | State and registry events of Home Assistant, malformed events, events during a refresh and reconnects | Whenever the catalog is ready it equals a fresh full sync of the same house; every listed device can be looked up, no other |
 | `internal/mcp:FuzzGatewayRequest` | Any body posted to the MCP endpoint, with and without the agent's token | No 5xx; Home Assistant is called only for what the mandate allows, never without a token |
 | `internal/mcp:FuzzToolArguments` | Arguments of `perform_action` for every action of the vocabulary and temperature unit | Defined errors only; only declared parameters reach the call; the executed value is the evaluated value |
