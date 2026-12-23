@@ -75,8 +75,10 @@ choices of this implementation.
 - Critical actions (unlocking, opening a gate or garage door, disarming the alarm, running
   scripts, activating scenes, camera snapshots) need an approval even where a rule allows
   them, unless a rule explicitly allows them without approval
-- Covers that may close an entrance (garage, gate, door, and covers without a class) count
-  as gates; blinds, shades and windows stay covers
+- Covers count as gates unless Home Assistant's entity registry gives them a class that
+  cannot close an entrance (awning, blind, curtain, damper, shade, shutter, window); garage
+  doors, gates, doors, covers without a class and unknown classes are gates, and a cover's
+  state cannot change that
 - Approval requests on the approvers' phones (Companion app), optionally also in the
   Home-Mandate UI; cooldown after a refusal, at most two waiting requests per agent
 - Emergency stop for all agents at once, revoking single agents, both effective with the
