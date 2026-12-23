@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"math"
 	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/home-mandate/ha-home-mandate/platform"
@@ -83,6 +84,22 @@ func TestStateOfReadings(t *testing.T) {
 				"state": {Quality: platform.QualityUnknown, Unit: "W"}}}},
 		{"sensor: a unit that is no string is none", State{EntityID: "sensor.t", State: "1", Attributes: map[string]any{"unit_of_measurement": 5.0}},
 			"sensor", platform.State{ID: "sensor.t", Available: true, Readings: map[string]platform.Reading{"state": text("1")}}},
+		{"sensor: a unit too long for the contract is none, the state stays", State{EntityID: "sensor.t", State: "1",
+			Attributes: map[string]any{"unit_of_measurement": strings.Repeat("u", platform.MaxUnitBytes+1)}},
+			"sensor", platform.State{ID: "sensor.t", Available: true, Readings: map[string]platform.Reading{"state": text("1")}}},
+		{"sensor: a unit with a control character is none", State{EntityID: "sensor.t", State: "1",
+			Attributes: map[string]any{"unit_of_measurement": "k\u0007W"}},
+			"sensor", platform.State{ID: "sensor.t", Available: true, Readings: map[string]platform.Reading{"state": text("1")}}},
+		{"sensor: a unit with a bidirectional override is none", State{EntityID: "sensor.t", State: "1",
+			Attributes: map[string]any{"unit_of_measurement": "\u202ekW"}},
+			"sensor", platform.State{ID: "sensor.t", Available: true, Readings: map[string]platform.Reading{"state": text("1")}}},
+		{"sensor: a unit of invalid UTF-8 is none", State{EntityID: "sensor.t", State: "1",
+			Attributes: map[string]any{"unit_of_measurement": "k\xffW"}},
+			"sensor", platform.State{ID: "sensor.t", Available: true, Readings: map[string]platform.Reading{"state": text("1")}}},
+		{"sensor: a unit as long as the contract allows stays", State{EntityID: "sensor.t", State: "1",
+			Attributes: map[string]any{"unit_of_measurement": strings.Repeat("u", platform.MaxUnitBytes)}},
+			"sensor", platform.State{ID: "sensor.t", Available: true, Readings: map[string]platform.Reading{
+				"state": {Value: platform.Value{Kind: platform.KindText, Text: "1"}, Quality: platform.QualityReported, Unit: strings.Repeat("u", platform.MaxUnitBytes)}}}},
 		{"switch unavailable", State{EntityID: "switch.pump", State: "unavailable"},
 			"switch", platform.State{ID: "switch.pump", Readings: map[string]platform.Reading{"state": unknown}}},
 		{"switch unknown", State{EntityID: "switch.pump", State: "unknown"},

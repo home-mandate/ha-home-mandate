@@ -620,6 +620,7 @@ func capsFor(category string, attrs map[string]any) map[string]platform.ActionCa
 // as the oracle above on the state of Home Assistant. differences lists where they part.
 func differences(dev haDevice, values []float64) []string {
 	now := dev.device()
+	dev = withoutRefusedUnit(dev)
 	var out []string
 	oldState, oldAttrs := oldReadView(dev)
 	newState, newAttrs := readView(now)
@@ -863,7 +864,8 @@ func acceptedDifference(dev haDevice) string {
 	}
 	for _, k := range textAttributes {
 		if v, ok := dev.Attributes[k]; ok && v != nil {
-			if text, isText := v.(string); !isText || !textFits(text) || (k == "unit_of_measurement" && len(text) > platform.MaxUnitBytes) {
+			// A unit the contract refuses is dropped (withoutRefusedUnit), not accepted here.
+			if text, isText := v.(string); !isText || k != "unit_of_measurement" && !textFits(text) {
 				return k + " is no text a reading takes"
 			}
 		}
@@ -905,4 +907,37 @@ func modesFit(v any) bool {
 		seen[s] = true
 	}
 	return true
+}
+
+// withoutRefusedUnit is dev as the oracle sees it, the one difference #238 step 2b makes on
+// purpose in a unit: a unit_of_measurement the contract refuses (longer than
+// platform.MaxUnitBytes, not printable) is dropped and the state stays, so the core
+// answers as the oracle does on the state without that unit. Before, read showed such a
+// unit if it had at most 32 characters and no address or key in it.
+func withoutRefusedUnit(dev haDevice) haDevice {
+	unit, ok := dev.Attributes["unit_of_measurement"].(string)
+	if !ok || len(unit) <= platform.MaxUnitBytes && textFits(unit) {
+		return dev
+	}
+	dev.Attributes = maps.Clone(dev.Attributes)
+	delete(dev.Attributes, "unit_of_measurement")
+	return dev
+}
+
+// A unit the contract refuses is dropped, and the state stays: the core answers as the
+// oracle on the state without the unit, and differently from the oracle on the state with
+// it only in the unit read shows.
+func TestARefusedUnitIsDroppedAndTheStateStays(t *testing.T) {
+	for _, unit := range []string{strings.Repeat("u", platform.MaxUnitBytes+1), "k\u0007W", "\u202ekW", "k\xffW",
+		strings.Repeat("ä", platform.MaxUnitBytes/2+1)} {
+		dev := haDevice{EntityID: "sensor.power", Category: "sensor", State: "12",
+			Attributes: map[string]any{"unit_of_measurement": unit, "device_class": "power"}}
+		for _, d := range differences(dev, nil) {
+			t.Errorf("%q: %s", unit, d)
+		}
+		state, attrs := readView(dev.device())
+		if _, shown := attrs["unit_of_measurement"]; state != "12" || shown || attrs["device_class"] != "power" {
+			t.Errorf("%q: read %q %v; want the state and the class without the unit", unit, state, attrs)
+		}
+	}
 }

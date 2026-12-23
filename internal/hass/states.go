@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"math"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/home-mandate/ha-home-mandate/platform"
 )
@@ -71,7 +73,7 @@ func StateOf(s State, category, unit string) platform.State {
 			continue
 		}
 		if temperatureReadings[m.reading] {
-			r.Unit = unit
+			r.Unit = unitOf(unit)
 		}
 		out.Readings[m.reading] = r
 	}
@@ -87,7 +89,7 @@ func stateReading(s State, category string) (platform.Reading, bool) {
 	}
 	var r platform.Reading
 	if category == "sensor" {
-		r.Unit, _ = s.Attributes["unit_of_measurement"].(string)
+		r.Unit = unitOf(s.Attributes["unit_of_measurement"])
 	}
 	switch s.State {
 	case stateUnavailable, stateUnknown:
@@ -100,6 +102,19 @@ func stateReading(s State, category string) (platform.Reading, bool) {
 	}
 	r.Value = platform.Value{Kind: platform.KindText, Text: s.State}
 	return r, true
+}
+
+// unitOf returns unit_of_measurement as the unit of a reading: empty if it is no string,
+// or one the contract refuses (longer than platform.MaxUnitBytes, invalid UTF-8, control
+// or format characters, line or paragraph separators). The reading stays then, without a
+// unit, as read showed the state and left such a unit out.
+func unitOf(v any) string {
+	unit, _ := v.(string)
+	if len(unit) > platform.MaxUnitBytes || !utf8.ValidString(unit) ||
+		strings.ContainsFunc(unit, func(r rune) bool { return unicode.In(r, unicode.Cc, unicode.Cf, unicode.Zl, unicode.Zp) }) {
+		return ""
+	}
+	return unit
 }
 
 // attributeReading returns the attribute of attrs as the reading name of category, and
