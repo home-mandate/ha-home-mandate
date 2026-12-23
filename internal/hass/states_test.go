@@ -64,9 +64,10 @@ func TestStateOfReadings(t *testing.T) {
 		}}, "climate", platform.State{ID: "climate.x", Available: true, Readings: map[string]platform.Reading{
 			"state": text("off"), "setpoint": {Quality: platform.QualityUnknown, Unit: "°C"}, "action": unknown,
 		}}},
-		{"cover", State{EntityID: "cover.blinds", State: "open", Attributes: map[string]any{"current_position": 60.0, "current_tilt_position": 20.0, "device_class": "blind"}},
+		// The class of a cover comes from the registry (TestTheClassOfACoverComesFromTheRegistry).
+		{"cover: no class from the state", State{EntityID: "cover.blinds", State: "open", Attributes: map[string]any{"current_position": 60.0, "current_tilt_position": 20.0, "device_class": "blind"}},
 			"cover", platform.State{ID: "cover.blinds", Available: true, Readings: map[string]platform.Reading{
-				"state": text("open"), "position": num(60), "class": text("blind")}}},
+				"state": text("open"), "position": num(60)}}},
 		{"gate", State{EntityID: "cover.garage", State: "closed", Attributes: map[string]any{"current_position": 0.0}},
 			"gate", platform.State{ID: "cover.garage", Available: true, Readings: map[string]platform.Reading{"state": text("closed"), "position": num(0)}}},
 		{"media", State{EntityID: "media_player.tv", State: "playing", Attributes: map[string]any{"volume_level": 0.3, "is_volume_muted": false, "media_title": "x"}},
@@ -134,7 +135,7 @@ func TestStateOfReadings(t *testing.T) {
 			"media", platform.State{ID: "media_player.x", Available: true, Readings: map[string]platform.Reading{"state": text("on")}}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			got := StateOf(tc.in, tc.category, "°C")
+			got := StateOf(tc.in, tc.category, "", "°C")
 			if !reflect.DeepEqual(got, tc.want) {
 				t.Errorf("StateOf =\n%+v\nwant\n%+v", got, tc.want)
 			}
@@ -142,8 +143,33 @@ func TestStateOfReadings(t *testing.T) {
 	}
 }
 
+// The reading "class" of a cover (cover or gate) is its class in the entity registry,
+// never its state attribute (#276); every other category keeps the attribute, and the
+// registry class does not reach it.
+func TestTheClassOfACoverComesFromTheRegistry(t *testing.T) {
+	forged := map[string]any{"device_class": "blind"}
+	for _, tc := range []struct {
+		id, category, registry string
+		want                   *platform.Reading
+	}{
+		{"cover.garage", "gate", "garage", &platform.Reading{Value: platform.Value{Kind: platform.KindText, Text: "garage"}, Quality: platform.QualityReported}},
+		{"cover.blinds", "cover", "shutter", &platform.Reading{Value: platform.Value{Kind: platform.KindText, Text: "shutter"}, Quality: platform.QualityReported}},
+		{"cover.none", "gate", "", nil},
+		{"sensor.t", "sensor", "garage", &platform.Reading{Value: platform.Value{Kind: platform.KindText, Text: "blind"}, Quality: platform.QualityReported}},
+		{"light.x", "light", "", &platform.Reading{Value: platform.Value{Kind: platform.KindText, Text: "blind"}, Quality: platform.QualityReported}},
+	} {
+		got, ok := StateOf(State{EntityID: tc.id, State: "open", Attributes: forged}, tc.category, tc.registry, "").Readings["class"]
+		switch {
+		case tc.want == nil && ok:
+			t.Errorf("%s: class %+v, want none", tc.id, got)
+		case tc.want != nil && got != *tc.want:
+			t.Errorf("%s: class %+v, want %+v", tc.id, got, *tc.want)
+		}
+	}
+}
+
 func TestStateOfWithoutATemperatureUnit(t *testing.T) {
-	got := StateOf(State{EntityID: "climate.x", State: "heat", Attributes: map[string]any{"temperature": 20.0}}, "climate", "")
+	got := StateOf(State{EntityID: "climate.x", State: "heat", Attributes: map[string]any{"temperature": 20.0}}, "climate", "", "")
 	if r := got.Readings["setpoint"]; r != num(20) {
 		t.Errorf("setpoint %+v, want no unit", r)
 	}
@@ -221,7 +247,7 @@ func TestStateOfPassesTheChecks(t *testing.T) {
 			"brightness": 1.0, "color_mode": "hs", "color_temp_kelvin": 2000.0, "hvac_action": "idle", "current_temperature": 1.0,
 			"temperature": 1.0, "target_temp_low": 1.0, "target_temp_high": 2.0, "min_temp": 1.0, "max_temp": 2.0,
 			"current_position": 3.0, "volume_level": 0.1, "is_volume_muted": true, "unit_of_measurement": "W",
-		}}, category, "°C")
+		}}, category, "c", "°C")
 		out, rejected, err := platform.CheckStates(platform.StateUpdate{States: []platform.State{st}},
 			func(string) (string, bool) { return category, true }, v)
 		if err != nil || len(rejected) != 0 || !reflect.DeepEqual(out.States[0], st) {

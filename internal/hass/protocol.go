@@ -41,11 +41,13 @@ const (
 
 // allowedCommands is the fixed allowlist of WebSocket commands from docs/ARCHITECTURE.md
 // section 11.2. Home-Mandate's HA user is an admin; this list is what limits it. The
-// last three only read, for the local UI (decision B1).
+// last three only read, for the local UI (decision B1); get_entries reads the device
+// classes of covers (#276).
 var allowedCommands = map[string]bool{
 	"get_states":                  true,
 	"subscribe_entities":          true,
 	"config/entity_registry/list": true,
+	cmdGetEntries:                 true,
 	"config/device_registry/list": true,
 	"config/area_registry/list":   true,
 	"config/floor_registry/list":  true,

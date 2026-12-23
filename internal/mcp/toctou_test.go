@@ -81,8 +81,9 @@ var criticalKitchenLight = haDevice{EntityID: "light.kitchen", Category: "light"
 var porchShutter = haDevice{EntityID: "cover.porch", Category: "cover", Areas: []string{"porch"}, State: "closed",
 	Attributes: map[string]any{"device_class": "shutter", "supported_features": 15}}
 
-// becomesGarageDoor is what the directory makes of porchShutter after a state_changed
-// event with the device class garage (hass.Category): the critical category gate.
+// becomesGarageDoor is what the directory makes of porchShutter once the entity registry
+// gives it the device class garage and the fetch after entity_registry_updated brought it
+// (hass.Category): the critical category gate.
 func becomesGarageDoor(h *harness) {
 	h.changeDevice("cover.porch", func(d *haDevice) {
 		d.Category = "gate"

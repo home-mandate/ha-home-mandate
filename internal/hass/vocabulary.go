@@ -30,31 +30,33 @@ var domainCategory = map[string]string{
 	"script":              "script",
 }
 
-// gateClasses are the device classes of a cover that may close an entrance of the
-// house: garage doors, gates, doors, and none at all, which Home Assistant gives cover
-// groups and many template covers. They are the critical category gate; every other
-// class (blinds, shades, shutters, curtains, awnings, windows, ...) is cover.
-var gateClasses = map[string]bool{"garage": true, "gate": true, "door": true, "": true}
+// coverClasses are the device classes of a cover that cannot close an entrance of the
+// house: awnings and blinds, curtains, dampers (in a duct), shades and shutters, and
+// windows, which close a window, never a way in. Only they are the category cover, exactly
+// as Home Assistant writes them. Every other cover is the critical category gate: garage
+// doors, gates and doors, a cover without a class, which Home Assistant gives cover groups
+// and many template covers, and every class Home Assistant may add or an integration may
+// invent, or a misspelt one, as nobody can tell what it closes (#276).
+var coverClasses = map[string]bool{
+	"awning": true, "blind": true, "curtain": true, "damper": true, "shade": true, "shutter": true, "window": true,
+}
 
-// Category returns the category of an entity from its domain and device_class.
+// Category returns the category of an entity from its domain and, for a cover, the class
+// its entry of the entity registry gives it (RegistryClass.Class): "" for a cover without
+// one or without a registry entry. The class of the state attributes never counts, as
+// whatever writes states can set it (#276).
 func Category(entityID, deviceClass string) string {
 	domain, _, _ := strings.Cut(entityID, ".")
 	if domain == "cover" {
-		if gateClasses[deviceClass] {
-			return "gate"
+		if coverClasses[deviceClass] {
+			return "cover"
 		}
-		return "cover"
+		return "gate"
 	}
 	if c, ok := domainCategory[domain]; ok {
 		return c
 	}
 	return "other"
-}
-
-// categoryOf is the category of an entity in state s.
-func categoryOf(s State) string {
-	deviceClass, _ := s.Attributes["device_class"].(string)
-	return Category(s.EntityID, deviceClass)
 }
 
 // nameOf is the name of an entity in state s as the directory has it: its friendly_name,
@@ -146,10 +148,11 @@ func DecodeStateChanged(data json.RawMessage) (entityID string, state *State, er
 }
 
 // directoryOf maps what a fetch read to the directory: every entity that has a state
-// and is not disabled is a resource. It also returns the category of every resource and
-// the disabled entities, which tell later state events apart, and how many area and
-// floor IDs it had to reshape.
-func directoryOf(states []State, entities []EntityEntry, devices []Device, areaList []Area, floorList []Floor) (
+// and is not disabled is a resource, of the category its domain and its class in classes
+// (the registry class of every cover, Category) give it. It also returns the category of
+// every resource and the disabled entities, which tell later state events apart, and how
+// many area and floor IDs it had to reshape.
+func directoryOf(states []State, entities []EntityEntry, classes map[string]string, devices []Device, areaList []Area, floorList []Floor) (
 	areas []platform.Area, resources []platform.Resource, known map[string]string, disabled map[string]bool, reshaped int) {
 	deviceArea := make(map[string]string, len(devices))
 	for _, d := range devices {
@@ -181,7 +184,7 @@ func directoryOf(states []State, entities []EntityEntry, devices []Device, areaL
 		if area == "" && e.DeviceID != "" {
 			area = deviceArea[e.DeviceID]
 		}
-		known[s.EntityID] = categoryOf(s)
+		known[s.EntityID] = Category(s.EntityID, classes[s.EntityID])
 		resources = append(resources, platform.Resource{ID: s.EntityID, Identity: identity, Name: nameOf(s),
 			Category: known[s.EntityID], Areas: dir.of(area)})
 	}

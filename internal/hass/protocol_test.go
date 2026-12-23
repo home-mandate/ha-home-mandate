@@ -22,6 +22,7 @@ func TestAllowlistMatchesArchitecture(t *testing.T) {
 		"config/area_registry/list",
 		"config/auth/list",
 		"config/device_registry/list",
+		"config/entity_registry/get_entries",
 		"config/entity_registry/list",
 		"config/floor_registry/list",
 		"config/label_registry/list",

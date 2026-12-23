@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"reflect"
 	"slices"
 	"strings"
@@ -305,8 +306,25 @@ func (h *fuzzHouse) moveEntity() {
 				e.AreaID = fuzzAreas[int(to)%len(fuzzAreas)]
 			}
 		})
+		if to&0x40 != 0 {
+			// The class of a cover lives in the registry entry as well (#276).
+			h.src.classes = withClass(h.src.classes, id, fuzzClasses[int(to)%len(fuzzClasses)])
+		}
 		return []hass.Event{event(h.t, "entity_registry_updated", map[string]any{"action": "update", "entity_id": id})}
 	}, nil)
+}
+
+// fuzzClasses are registry classes: of a cover, of a gate, none, and one in another case.
+var fuzzClasses = []string{"", "blind", "garage", "Blind"}
+
+// withClass returns classes with the original class of id set to class, as a new map.
+func withClass(classes map[string]hass.RegistryClass, id, class string) map[string]hass.RegistryClass {
+	out := maps.Clone(classes)
+	if out == nil {
+		out = map[string]hass.RegistryClass{}
+	}
+	out[id] = hass.RegistryClass{EntityID: id, OriginalDeviceClass: class}
+	return out
 }
 
 func (h *fuzzHouse) moveDevice() {
