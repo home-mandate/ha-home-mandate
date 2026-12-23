@@ -21,6 +21,7 @@ FUZZ_TARGETS := \
 	internal/hass:FuzzDecodeMessage \
 	platform:FuzzSnapshot \
 	platform:FuzzApply \
+	platform:FuzzStates \
 	internal/mcp:FuzzGatewayRequest \
 	internal/mcp:FuzzToolArguments \
 	internal/approval:FuzzHandleEvent \

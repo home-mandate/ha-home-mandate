@@ -5,9 +5,11 @@ package platform
 import (
 	"cmp"
 	"encoding/json"
+	"math"
 	"reflect"
 	"slices"
 	"testing"
+	"unicode/utf8"
 )
 
 // FuzzSnapshot: whatever an adapter sends as a snapshot, Check never panics, and what it
@@ -33,8 +35,14 @@ func FuzzSnapshot(f *testing.F) {
 		if err != nil {
 			return
 		}
-		if len(out.Resources)+len(rejected) != len(in.Resources) {
-			t.Fatalf("%d kept + %d rejected of %d", len(out.Resources), len(rejected), len(in.Resources))
+		resourceRejections := 0
+		for _, r := range rejected {
+			if r.Code != RejectState && r.Code != RejectReading && r.Code != RejectCaps {
+				resourceRejections++
+			}
+		}
+		if len(out.Resources)+resourceRejections != len(in.Resources) {
+			t.Fatalf("%d kept + %d rejected of %d", len(out.Resources), resourceRejections, len(in.Resources))
 		}
 		if !slices.IsSortedFunc(out.Resources, func(a, b Resource) int { return cmp.Compare(a.ID, b.ID) }) {
 			t.Fatal("resources not sorted")
@@ -60,9 +68,9 @@ func FuzzSnapshot(f *testing.F) {
 
 // FuzzApply: whatever update follows whatever snapshot, Apply never panics; an update it
 // takes yields Rev To, holds every changed resource as sent, none it removed, every other
-// one of base, and each ID once.
+// one of base, and each ID once, and the states of base but those of removed resources.
 func FuzzApply(f *testing.F) {
-	base, _ := json.Marshal(snapshot(lamp("light.a"), lamp("light.b")))
+	base, _ := json.Marshal(withStates(snapshot(lamp("light.a"), lamp("light.b")), lampState("light.a"), lampState("light.b")))
 	for _, u := range []string{
 		`{"from":7,"to":8,"started":"2026-12-22T10:01:00Z","changed":[{"id":"light.c","identity":"x","category":"light"}],"removed":["light.a"]}`,
 		`{"from":7,"to":9,"started":"2026-12-22T10:01:00Z","set_areas":true,"areas":[]}`,
@@ -110,5 +118,91 @@ func FuzzApply(f *testing.F) {
 				}
 			}
 		}
+		var carried []State
+		for _, st := range b.States {
+			if !slices.Contains(u.Removed, st.ID) {
+				carried = append(carried, st)
+			}
+		}
+		if !reflect.DeepEqual(out.States, carried) {
+			t.Fatalf("states %+v, want those of base not removed %+v", out.States, carried)
+		}
 	})
+}
+
+// FuzzStates: whatever states an adapter sends, in a snapshot or as a state update, Check
+// and CheckStates never panic; a state is kept only for a kept resource and each ID once,
+// sorted; every kept reading has a known name, the kind of that name, a finite number,
+// text and unit within the limits, and a value exactly when its quality is not unknown;
+// kept caps hold only actions of the category within the limits; and a second Check keeps
+// it all.
+func FuzzStates(f *testing.F) {
+	for _, s := range []Snapshot{
+		withStates(snapshot(lamp("light.a"), lamp("light.b")), lampState("light.a"), lampState("light.b")),
+		withStates(snapshot(lamp("light.a")), lampState("light.a"), lampState("light.x")),
+		withStates(snapshot(lamp("light.a")), lampState("light.a"), lampState("light.a")),
+		withStates(snapshot(Resource{ID: "media.tv", Category: "media"}), State{ID: "media.tv", Readings: map[string]Reading{
+			"muted": flag(true), "volume": {Quality: QualityUnknown}, "state": {Value: Value{Kind: KindBool}, Quality: "x"},
+		}, Caps: map[string]ActionCap{"set_volume": {Modes: []string{}}, "explode": {}}}),
+	} {
+		seed, _ := json.Marshal(s)
+		f.Add(seed)
+	}
+	f.Fuzz(func(t *testing.T, data []byte) {
+		var in Snapshot
+		if json.Unmarshal(data, &in) != nil {
+			return
+		}
+		out, _, err := Check(in, known)
+		if err != nil {
+			return
+		}
+		category := map[string]string{}
+		for _, r := range out.Resources {
+			category[r.ID] = r.Category
+		}
+		checkKeptStates(t, out.States, category)
+		again, rejected, err := Check(out, known)
+		if err != nil || len(rejected) != 0 || !reflect.DeepEqual(again, out) {
+			t.Fatalf("second Check = %+v, %v, %v", again.States, rejected, err)
+		}
+		u, _, err := CheckStates(StateUpdate{States: in.States}, func(id string) (string, bool) {
+			c, ok := category[id]
+			return c, ok
+		}, known)
+		if err != nil || !reflect.DeepEqual(u.States, out.States) {
+			t.Fatalf("CheckStates = %+v, %v; Check kept %+v", u.States, err, out.States)
+		}
+	})
+}
+
+// checkKeptStates fails t unless states hold the rules of Check for resources of the
+// categories given.
+func checkKeptStates(t *testing.T, states []State, category map[string]string) {
+	t.Helper()
+	for i, st := range states {
+		c, ok := category[st.ID]
+		if !ok || i > 0 && states[i-1].ID >= st.ID || len(st.Readings) > MaxReadings || len(st.Caps) > MaxCapActions {
+			t.Fatalf("kept state %+v: unknown, twice, unsorted or too large", st)
+		}
+		for n, r := range st.Readings {
+			kind, named := ReadingKind(c, n)
+			valid := named && unit(r.Unit)
+			if r.Quality == QualityUnknown {
+				valid = valid && r.Value == Value{}
+			} else {
+				valid = valid && (r.Quality == QualityReported || r.Quality == QualityAssumed) && r.Value.Kind == kind &&
+					!math.IsNaN(r.Value.Number) && !math.IsInf(r.Value.Number, 0) &&
+					len(r.Value.Text) <= MaxTextBytes && utf8.ValidString(r.Value.Text)
+			}
+			if !valid {
+				t.Fatalf("kept reading %q of %s: %+v", n, c, r)
+			}
+		}
+		for a, ac := range st.Caps {
+			if !identifier(a, MaxTermLength) || !known.Action(c, a) || !termList(ac.Modes, MaxModes) || !termList(ac.Params, MaxParams) {
+				t.Fatalf("kept caps %q of %s: %+v", a, c, ac)
+			}
+		}
+	}
 }

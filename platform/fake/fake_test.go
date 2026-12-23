@@ -42,6 +42,7 @@ func (r *recorder) keep(m any) platform.Ack {
 func (r *recorder) Status(s platform.Status)                   { r.keep(s) }
 func (r *recorder) Directory(s platform.Snapshot) platform.Ack { return r.keep(s) }
 func (r *recorder) Changed(u platform.Update) platform.Ack     { return r.keep(u) }
+func (r *recorder) States(u platform.StateUpdate) platform.Ack { return r.keep(u) }
 
 func (r *recorder) messages() []any {
 	r.mu.Lock()
@@ -51,36 +52,39 @@ func (r *recorder) messages() []any {
 
 func TestAdapterSendsItsScriptInOrderAndKeepsTheAnswers(t *testing.T) {
 	u := platform.Update{From: 3, To: 4, Started: started.Add(time.Second), Removed: []string{"light.a"}}
+	su := platform.StateUpdate{States: []platform.State{{ID: "light.a", Available: true}}}
 	a := &Adapter{Script: []Step{
 		{Status: &platform.Status{Connected: true, Behind: 3}},
 		{Snapshot: ptr(base())},
 		{Update: &u},
+		{States: &su},
 	}}
 	h := newRecorder()
 	h.ack = platform.Ack{Rejected: []platform.Rejection{{ID: "x", Code: platform.RejectID}}}
 	ctx, cancel := context.WithCancel(t.Context())
 	done := make(chan error, 1)
 	go func() { done <- a.Run(ctx, h) }()
-	for range 3 {
+	for range 4 {
 		<-h.seen
 	}
 	cancel()
 	if err := <-done; !errors.Is(err, context.Canceled) {
 		t.Fatalf("Run = %v, want it to wait for the end of its context", err)
 	}
-	want := []any{platform.Status{Connected: true, Behind: 3}, base(), u}
+	want := []any{platform.Status{Connected: true, Behind: 3}, base(), u, su}
 	if got := h.messages(); !reflect.DeepEqual(got, want) {
 		t.Errorf("messages\n%+v\nwant\n%+v", got, want)
 	}
-	if acks := a.Acks(); len(acks) != 2 || !reflect.DeepEqual(acks[0], h.ack) {
+	if acks := a.Acks(); len(acks) != 3 || !reflect.DeepEqual(acks[0], h.ack) || !reflect.DeepEqual(acks[2], h.ack) {
 		t.Errorf("acks = %+v", acks)
 	}
 }
 
 func TestAStepWithNothingOrTwoMessagesIsAMistakeOfTheTest(t *testing.T) {
 	for name, step := range map[string]Step{
-		"nothing": {},
-		"two":     {Status: &platform.Status{}, Snapshot: ptr(base())},
+		"nothing":              {},
+		"two":                  {Status: &platform.Status{}, Snapshot: ptr(base())},
+		"states and an update": {States: &platform.StateUpdate{}, Update: &platform.Update{}},
 	} {
 		a := &Adapter{Script: []Step{step}}
 		if err := a.Run(t.Context(), newRecorder()); err == nil || !strings.Contains(err.Error(), "step 0") {
@@ -124,7 +128,7 @@ func TestHostileScripts(t *testing.T) {
 			t.Errorf("no script %q", name)
 		}
 	}
-	known := func(c string) bool { return c == "light" }
+	known := vocab{"light": {"read", "turn_on"}}
 	check := func(name string, ok func(err error, rejected []platform.Rejection) bool) {
 		t.Helper()
 		s := scripts[name][0].Snapshot

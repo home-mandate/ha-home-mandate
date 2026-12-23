@@ -16,24 +16,41 @@ import (
 // while a snapshot or an update is taken.
 var _ platform.Host = (*Catalog)(nil)
 
-// vocabularyCategories are the categories of the vocabulary (SPEC-v0 section 5). An
-// unreadable vocabulary is empty: every resource is left out then.
-var vocabularyCategories = sync.OnceValue(func() map[string]bool {
+// specVocabulary is the vocabulary of the specification (SPEC-v0 section 5): every
+// category with the set of its actions.
+type specVocabulary map[string]map[string]bool
+
+var _ platform.Vocabulary = specVocabulary(nil)
+
+// Category reports whether category is in the vocabulary.
+func (v specVocabulary) Category(category string) bool {
+	_, ok := v[category]
+	return ok
+}
+
+// Action reports whether category has action.
+func (v specVocabulary) Action(category, action string) bool { return v[category][action] }
+
+// vocabularyV0 is the vocabulary of SPEC-v0. An unreadable vocabulary is empty: every
+// resource is left out then.
+var vocabularyV0 = sync.OnceValue(func() specVocabulary {
 	var doc struct {
-		Categories map[string]json.RawMessage `json:"categories"`
+		Categories map[string]struct {
+			Actions map[string]json.RawMessage `json:"actions"`
+		} `json:"categories"`
 	}
 	if err := json.Unmarshal(vocabulary.V0(), &doc); err != nil {
 		return nil
 	}
-	out := make(map[string]bool, len(doc.Categories))
-	for c := range doc.Categories {
-		out[c] = true
+	out := make(specVocabulary, len(doc.Categories))
+	for c, def := range doc.Categories {
+		out[c] = make(map[string]bool, len(def.Actions))
+		for a := range def.Actions {
+			out[c][a] = true
+		}
 	}
 	return out
 })
-
-// knownCategory reports whether category is in the vocabulary.
-func knownCategory(category string) bool { return vocabularyCategories()[category] }
 
 // maxLoggedRejections bounds the rejected resources one log entry names.
 const maxLoggedRejections = 20
@@ -68,6 +85,13 @@ func (c *Catalog) Changed(u platform.Update) platform.Ack {
 		return c.refuse(err)
 	}
 	return c.take(next)
+}
+
+// States takes nothing yet: until #238 step 2b the states still come over the Home
+// Assistant path (Fetched, HandleEvent), and the states in a snapshot are only checked.
+func (c *Catalog) States(u platform.StateUpdate) platform.Ack {
+	c.log.Debug("state update ignored until the states move to the platform", "states", len(u.States))
+	return platform.Ack{}
 }
 
 // refuse keeps the last snapshot and makes the catalog not ready until a snapshot is
@@ -105,7 +129,7 @@ func refusal(err error) string {
 // areas with the states of the same fetch, if the adapter sent them. OnRefresh's function
 // runs afterwards, outside the lock.
 func (c *Catalog) take(s platform.Snapshot) platform.Ack {
-	checked, rejected, err := platform.Check(s, knownCategory)
+	checked, rejected, err := platform.Check(s, vocabularyV0())
 	if err != nil {
 		return c.refuse(err)
 	}

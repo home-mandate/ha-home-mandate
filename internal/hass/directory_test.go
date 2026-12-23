@@ -126,6 +126,10 @@ func (r *recorder) Changed(platform.Update) platform.Ack {
 	panic("the Home Assistant adapter sends no updates")
 }
 
+func (r *recorder) States(platform.StateUpdate) platform.Ack {
+	panic("the Home Assistant adapter sends no states yet")
+}
+
 func (r *recorder) Fetching() { r.note("fetching") }
 
 func (r *recorder) Fetched(s []State) {
@@ -207,7 +211,13 @@ func requested(d *Directory) bool {
 	}
 }
 
-func everything(string) bool { return true }
+// anything is a vocabulary with every category and every action.
+type anything struct{}
+
+func (anything) Category(string) bool       { return true }
+func (anything) Action(string, string) bool { return true }
+
+var everything anything
 
 func byID(s platform.Snapshot) map[string]platform.Resource {
 	out := map[string]platform.Resource{}

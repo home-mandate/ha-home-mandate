@@ -2,7 +2,7 @@
 
 // Package platform is the contract between the gateway's core and the adapters that connect
 // it to a smart home platform such as Home Assistant. Its types arrive while the core is cut
-// loose from internal/hass (#238); so far it holds the directory.
+// loose from internal/hass (#238); so far it holds the directory and the states.
 //
 // The directory: an adapter reports every resource and area it knows as a Snapshot, then
 // what changed as an Update from one revision to the next, and its connection as a Status.
@@ -11,6 +11,14 @@
 // both sides: an invalid resource is left out, a snapshot that names an ID or an identity
 // twice is refused as a whole, an update that does not follow the last revision makes the
 // core ask for a snapshot. A resource without an identity is identified by its ID.
+//
+// The states: a snapshot carries the state of each resource, a StateUpdate new ones, each
+// in full. A state holds readings under names the gateway fixes per category (ReadingKind),
+// each a bool, number or text with its unit, in the platform's scale; its quality says
+// whether the device reported it, the platform assumes it, or nobody knows it, apart from
+// whether the device is available. Caps say what the resource can do with each action;
+// without them the core asks as before. Check and CheckStates leave out what is invalid:
+// a reading, the caps, or the state of a resource the directory does not have.
 //
 // The rules the package keeps:
 //   - Neutral types only: resources, their state, commands and answers in the vocabulary of

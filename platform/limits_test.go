@@ -43,3 +43,22 @@ func TestCheckAndApplyTakeTheMostTheyAllow(t *testing.T) {
 		t.Fatalf("Apply changing %d = %d, %v", MaxResources, len(out.Resources), err)
 	}
 }
+
+func TestCheckAndCheckStatesTakeTheMostStatesTheyAllow(t *testing.T) {
+	if testing.Short() {
+		t.Skip("builds 50 000 states")
+	}
+	resources := many(MaxResources)
+	states := make([]State, MaxResources)
+	for i, r := range resources {
+		states[i] = State{ID: r.ID, Available: true, Readings: map[string]Reading{"brightness": num(float64(i))}}
+	}
+	got, rejected, err := Check(withStates(snapshot(resources...), states...), known)
+	if err != nil || len(rejected) != 0 || len(got.States) != MaxResources {
+		t.Fatalf("Check of %d states = %d, %d, %v", MaxResources, len(got.States), len(rejected), err)
+	}
+	out, rejected, err := CheckStates(StateUpdate{States: states}, categoryOf(resources[0]), known)
+	if err != nil || len(out.States) != 1 || len(rejected) != MaxResources-1 {
+		t.Fatalf("CheckStates of %d states = %d kept, %d rejected, %v", MaxResources, len(out.States), len(rejected), err)
+	}
+}

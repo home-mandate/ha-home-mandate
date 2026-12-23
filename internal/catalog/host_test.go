@@ -458,3 +458,47 @@ func TestHostileAdapters(t *testing.T) {
 		})
 	}
 }
+
+// Until #238 step 2b the states come over the Home Assistant path: a state update and the
+// states in a snapshot change nothing.
+func TestPlatformStatesAreNotTakenYet(t *testing.T) {
+	c, h := hostCatalog(t)
+	var buf bytes.Buffer
+	logged(c, &buf)
+	off := platform.State{ID: "light.a", Available: true, Readings: map[string]platform.Reading{
+		"state": {Value: platform.Value{Kind: platform.KindText, Text: "off"}, Quality: platform.QualityReported}}}
+	s := hostHouse()
+	s.States = []platform.State{off}
+	if ack := h.Directory(s); ack.NeedFull || len(ack.Rejected) != 0 {
+		t.Fatalf("ack %+v", ack)
+	}
+	if ack := h.States(platform.StateUpdate{States: []platform.State{off, {ID: "light.x"}}}); ack.NeedFull || ack.Rejected != nil {
+		t.Errorf("ack %+v", ack)
+	}
+	if d, _ := c.Lookup("light.a"); d.State != "on" {
+		t.Errorf("light.a = %+v; want the state of Home Assistant", d)
+	}
+	c.log = slog.New(slog.NewTextHandler(&buf, &slog.HandlerOptions{Level: slog.LevelDebug}))
+	h.States(platform.StateUpdate{States: []platform.State{off}})
+	if !strings.Contains(buf.String(), "state update ignored") || !strings.Contains(buf.String(), "states=1") {
+		t.Errorf("log = %q", buf.String())
+	}
+}
+
+// The vocabulary of the specification has its categories with their actions.
+func TestTheVocabularyHasCategoriesAndActions(t *testing.T) {
+	v := vocabularyV0()
+	for _, tc := range []struct {
+		category, action       string
+		hasCategory, hasAction bool
+	}{
+		{"light", "turn_on", true, true},
+		{"lock", "unlock", true, true},
+		{"light", "unlock", true, false},
+		{"toaster", "read", false, false},
+	} {
+		if v.Category(tc.category) != tc.hasCategory || v.Action(tc.category, tc.action) != tc.hasAction {
+			t.Errorf("%s/%s: category %v, action %v", tc.category, tc.action, v.Category(tc.category), v.Action(tc.category, tc.action))
+		}
+	}
+}
