@@ -166,7 +166,7 @@ func directoryOf(states []State, entities []EntityEntry, devices []Device, areaL
 			identity = entityIdentity(s.EntityID)
 		}
 		area := e.AreaID
-		if area == "" {
+		if area == "" && e.DeviceID != "" {
 			area = deviceArea[e.DeviceID]
 		}
 		name, _ := s.Attributes["friendly_name"].(string)

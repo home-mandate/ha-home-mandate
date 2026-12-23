@@ -88,6 +88,9 @@ type Directory struct {
 	// events; disabled are the disabled entities of the last fetch.
 	known    map[string]string
 	disabled map[string]bool
+	// during are the categories state events gave entities while a fetch reads ("" for a
+	// removed entity); nil while none does. The fetch's own read may be older.
+	during map[string]string
 }
 
 var _ platform.Adapter = (*Directory)(nil)
@@ -118,9 +121,9 @@ func (d *Directory) statusLocked() platform.Status {
 	return platform.Status{Connected: d.connected, Behind: d.changes}
 }
 
-// learn runs fn under the lock; if it reports a change, or a status is due anyway, the
-// host gets the new status. It runs on Home Assistant's read loop and never blocks on a
-// fetch.
+// learn runs fn under the lock; if it reports a change, the count grows and the host
+// gets the new status, in the order of the changes. It runs on Home Assistant's read loop
+// and never waits for a fetch.
 func (d *Directory) learn(fn func() bool) bool {
 	d.statusMu.Lock()
 	defer d.statusMu.Unlock()
@@ -190,14 +193,44 @@ func (d *Directory) stateChangesLocked(id string, state *State) bool {
 	before, had := d.known[id]
 	if state == nil {
 		delete(d.known, id)
+		if d.during != nil {
+			d.during[id] = ""
+		}
 		return had
 	}
 	category := categoryOf(*state)
+	if d.during != nil {
+		d.during[id] = category
+	}
 	if d.known == nil {
 		d.known = map[string]string{}
 	}
 	d.known[id] = category
 	return !had || before != category
+}
+
+// takeLocked makes what a fetch read the adapter's view, with the state events during the
+// fetch on top: the read may be older than they are. It reports whether one of them
+// differs from the read, so that the snapshot does not count as current: an event that
+// was counted could otherwise be undone by one that the older read hides. The caller
+// holds mu.
+func (d *Directory) takeLocked(known map[string]string, disabled map[string]bool) bool {
+	stale := false
+	for id, category := range d.during {
+		if disabled[id] {
+			continue
+		}
+		read, has := known[id]
+		if category == "" {
+			delete(known, id)
+			stale = stale || has
+			continue
+		}
+		known[id] = category
+		stale = stale || !has || read != category
+	}
+	d.known, d.disabled, d.during = known, disabled, nil
+	return stale
 }
 
 // RequestRefresh schedules a fetch by Run; it never blocks.
@@ -215,10 +248,18 @@ func (d *Directory) Refresh(ctx context.Context) error {
 	defer d.fetchMu.Unlock()
 	d.mu.Lock()
 	h, rev := d.host, d.changes
+	if h != nil {
+		d.during = map[string]string{}
+	}
 	d.mu.Unlock()
 	if h == nil {
 		return errNoHost
 	}
+	defer func() {
+		d.mu.Lock()
+		d.during = nil
+		d.mu.Unlock()
+	}()
 	started := d.now()
 	if d.sink != nil {
 		d.sink.Fetching()
@@ -244,9 +285,9 @@ func (d *Directory) Refresh(ctx context.Context) error {
 		return fmt.Errorf("hass: floor registry: %w", err)
 	}
 	areas, resources, known, disabled := directoryOf(states, entities, devices, areaList, floorList)
-	d.mu.Lock()
-	d.known, d.disabled = known, disabled
-	d.mu.Unlock()
+	if d.learn(func() bool { return d.takeLocked(known, disabled) }) {
+		d.RequestRefresh()
+	}
 	if d.sink != nil {
 		d.sink.States(states)
 	}

@@ -157,6 +157,8 @@ func TestRefusedSnapshotsKeepTheLast(t *testing.T) {
 			c, h := hostCatalog(t)
 			h.Directory(hostHouse())
 			before := devicesOf(c)
+			reported := 0
+			c.OnRefresh(func([]Rename) { reported++ })
 			var buf bytes.Buffer
 			logged(c, &buf)
 			s := hostHouse()
@@ -165,8 +167,8 @@ func TestRefusedSnapshotsKeepTheLast(t *testing.T) {
 			if ack := h.Directory(s); !ack.NeedFull || len(ack.Rejected) != 0 {
 				t.Errorf("ack %+v", ack)
 			}
-			if c.Ready() {
-				t.Error("ready after a refused snapshot")
+			if c.Ready() || reported != 0 {
+				t.Errorf("ready %v, reported %d after a refused snapshot", c.Ready(), reported)
 			}
 			if got := devicesOf(c); len(got) != len(before) || got["light.a"].State != "on" {
 				t.Errorf("devices %v, want the last snapshot's", got)

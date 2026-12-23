@@ -693,3 +693,109 @@ func TestStatusDoesNotWaitForAFetch(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// A state event during a fetch may be newer than what the fetch read: the adapter keeps
+// it on top of the read, and a read that differs from it does not count as current. So an
+// event that undoes it later is counted as well (a cover flips to garage and back).
+func TestEventsDuringAFetchStayOnTopOfTheRead(t *testing.T) {
+	src := dirHouse()
+	d, r := newDir(t, src)
+	if err := d.Refresh(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	garage := st("cover.blinds", "open", map[string]any{"device_class": "garage"})
+	blind := st("cover.blinds", "open", map[string]any{"device_class": "blind"})
+	src.during = func() { d.HandleEvent(stateEvent(t, "cover.blinds", garage)) } // after the read
+	if err := d.Refresh(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if got, rev := r.lastStatus().Behind, r.lastSnapshot().Rev; got != rev+2 || !requested(d) {
+		t.Errorf("behind %d after a snapshot of %d; want the event and the stale read counted, and a fetch", got, rev)
+	}
+	before := r.lastStatus().Behind
+	d.HandleEvent(stateEvent(t, "cover.blinds", blind))
+	if got := r.lastStatus().Behind; got != before+1 {
+		t.Errorf("the flip back was not counted: behind %d, before %d", got, before)
+	}
+}
+
+// Events during a fetch that agree with its read leave it current.
+func TestEventsDuringAFetchThatAgreeWithTheRead(t *testing.T) {
+	for name, during := range map[string]func(*Directory){
+		"plain state change": func(d *Directory) {
+			d.HandleEvent(stateEvent(t, "light.kitchen", st("light.kitchen", "on", nil)))
+		},
+		"disabled entity": func(d *Directory) {
+			d.HandleEvent(stateEvent(t, "switch.disabled", st("switch.disabled", "on", nil)))
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			src := dirHouse()
+			d, r := newDir(t, src)
+			if err := d.Refresh(context.Background()); err != nil {
+				t.Fatal(err)
+			}
+			src.during = func() { during(d) }
+			if err := d.Refresh(context.Background()); err != nil {
+				t.Fatal(err)
+			}
+			if got, rev := r.lastStatus().Behind, r.lastSnapshot().Rev; got != rev || requested(d) {
+				t.Errorf("behind %d after a snapshot of %d", got, rev)
+			}
+		})
+	}
+}
+
+// An entity removed or added during a fetch whose read still has it, or not yet: the read
+// is stale.
+func TestAnEntityRemovedOrAddedDuringAFetch(t *testing.T) {
+	for name, event := range map[string]func(t *testing.T) Event{
+		"removed": func(t *testing.T) Event { return stateEvent(t, "light.kitchen", nil) },
+		"added":   func(t *testing.T) Event { return stateEvent(t, "light.new", st("light.new", "on", nil)) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			src := dirHouse()
+			d, r := newDir(t, src)
+			if err := d.Refresh(context.Background()); err != nil {
+				t.Fatal(err)
+			}
+			src.during = func() { d.HandleEvent(event(t)) }
+			if err := d.Refresh(context.Background()); err != nil {
+				t.Fatal(err)
+			}
+			if got, rev := r.lastStatus().Behind, r.lastSnapshot().Rev; got != rev+2 {
+				t.Errorf("behind %d after a snapshot of %d", got, rev)
+			}
+			// The next fetch reads what the event said: current.
+			src.set(func(f *dirSource) {
+				if name == "removed" {
+					f.states = slices.DeleteFunc(slices.Clone(f.states), func(s State) bool { return s.EntityID == "light.kitchen" })
+				} else {
+					f.states = append(slices.Clone(f.states), st("light.new", "on", nil))
+				}
+			})
+			if err := d.Refresh(context.Background()); err != nil {
+				t.Fatal(err)
+			}
+			if got, rev := r.lastStatus().Behind, r.lastSnapshot().Rev; got != rev {
+				t.Errorf("after the next fetch: behind %d, snapshot %d", got, rev)
+			}
+		})
+	}
+}
+
+// An entity without a device never takes the area of a device without an ID.
+func TestNoAreaFromADeviceWithoutAnID(t *testing.T) {
+	src := &dirSource{states: []State{st("light.a", "on", nil), st("light.b", "on", nil)},
+		entities: []EntityEntry{{ID: "r-b", EntityID: "light.b"}},
+		devices:  []Device{{ID: "", AreaID: "x"}}, areas: []Area{{AreaID: "x"}}}
+	d, r := newDir(t, src)
+	if err := d.Refresh(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	for _, res := range r.lastSnapshot().Resources {
+		if res.Areas != nil {
+			t.Errorf("%s in %v", res.ID, res.Areas)
+		}
+	}
+}
