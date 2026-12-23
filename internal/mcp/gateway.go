@@ -660,7 +660,7 @@ func (g *Gateway) getState(ctx context.Context, req *sdk.CallToolRequest, in ent
 		return nil, stateOut{}, errors.New(codeUnavailable)
 	}
 	state, attrs := readView(dev)
-	return nil, stateOut{EntityID: dev.EntityID, State: state, Attributes: attrs, TemperatureUnit: g.temperatureUnitOf(dev)}, nil
+	return nil, stateOut{EntityID: dev.EntityID, State: state, Attributes: attrs, TemperatureUnit: g.temperatureUnitOf(dev.Category)}, nil
 }
 
 // temperatureUnit is the unit of temperatures in service calls; empty if unknown.
@@ -1338,15 +1338,13 @@ func stateOf(out actionOut) stateOut {
 		PollAgain: out.PollAgain, RetryAfter: out.RetryAfter, RetryAt: out.RetryAt}
 }
 
-// temperatureUnitOf is the unit of the temperatures of dev: for a climate device the unit
-// of its temperature readings, or the household's unit if they have none; "" for every
-// other category.
-func (g *Gateway) temperatureUnitOf(dev catalog.Device) string {
-	if dev.Category != "climate" {
+// temperatureUnitOf is the unit of the temperatures of a device of the category: the
+// household's unit for climate devices, the unit the gateway executes in, "" for every
+// other category. The readings carry their unit in the contract too, but until #238
+// step 4 agents are told only the household's.
+func (g *Gateway) temperatureUnitOf(category string) string {
+	if category != "climate" {
 		return ""
-	}
-	if unit := deviceTemperatureUnit(dev); unit != "" {
-		return unit
 	}
 	return g.temperatureUnit()
 }

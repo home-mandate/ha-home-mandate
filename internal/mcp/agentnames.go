@@ -3,8 +3,6 @@
 package mcp
 
 import (
-	"slices"
-
 	"github.com/home-mandate/ha-home-mandate/internal/catalog"
 	"github.com/home-mandate/ha-home-mandate/platform"
 )
@@ -107,18 +105,4 @@ func agentState(dev catalog.Device, r platform.Reading) string {
 		return agentUnknown
 	}
 	return r.Value.Text
-}
-
-// temperatureReadings are the readings of a climate device in its temperature unit, in
-// the order their unit is looked for.
-var temperatureReadings = []string{"current_temperature", "setpoint", "setpoint_low", "setpoint_high", "min_setpoint", "max_setpoint"}
-
-// deviceTemperatureUnit is the unit of the temperature readings of dev, the first one
-// that has one; empty if none has.
-func deviceTemperatureUnit(dev catalog.Device) string {
-	i := slices.IndexFunc(temperatureReadings, func(name string) bool { return dev.Readings[name].Unit != "" })
-	if i < 0 {
-		return ""
-	}
-	return dev.Readings[temperatureReadings[i]].Unit
 }

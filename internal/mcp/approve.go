@@ -439,7 +439,7 @@ func (g *Gateway) readConfirmed(ctx context.Context, a agent.Agent, d pdp.Decisi
 	}
 	state, attrs := readView(dev)
 	return nil, actionOut{Status: statusExecuted, Read: &readOut{EntityID: dev.EntityID, State: state, Attributes: attrs,
-		TemperatureUnit: g.temperatureUnitOf(dev)}}, nil
+		TemperatureUnit: g.temperatureUnitOf(dev.Category)}}, nil
 }
 
 // approvalValidity is how long a confirmation stays valid: the timeout of the request,
