@@ -128,7 +128,7 @@ func (r *recorder) Changed(platform.Update) platform.Ack {
 
 func (r *recorder) Fetching() { r.note("fetching") }
 
-func (r *recorder) States(s []State) {
+func (r *recorder) Fetched(s []State) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.log = append(r.log, "states")
@@ -493,7 +493,7 @@ func TestTheSnapshotCarriesTheChangesBeforeTheFetch(t *testing.T) {
 	}
 }
 
-// The states go to the sink: Fetching before anything is read, States with what was read
+// The states go to the sink: Fetching before anything is read, Fetched with what was read
 // right before the snapshot of the same fetch.
 func TestStatesGoToTheSinkWithTheSnapshot(t *testing.T) {
 	src := dirHouse()

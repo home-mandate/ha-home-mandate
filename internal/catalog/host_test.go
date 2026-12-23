@@ -324,7 +324,7 @@ func TestTooManyChangesDuringAFetch(t *testing.T) {
 	if kept != maxPending {
 		t.Errorf("%d changes kept, want at most %d", kept, maxPending)
 	}
-	c.States(nil)
+	c.Fetched(nil)
 	s := hostHouse()
 	s.Rev = 2
 	h.Status(platform.Status{Connected: true, Behind: 2})
@@ -339,7 +339,7 @@ func TestTooManyChangesDuringAFetch(t *testing.T) {
 	for range maxPending - 1 {
 		c.HandleEvent(stateChanged(t, on))
 	}
-	c.States(nil)
+	c.Fetched(nil)
 	if ack := h.Directory(s); ack.NeedFull || !c.Ready() {
 		t.Errorf("ack %+v, ready %v", ack, c.Ready())
 	}
@@ -359,7 +359,7 @@ func TestASnapshotWithoutStatesKeepsTheStates(t *testing.T) {
 	}
 	// A refused snapshot drops the states of its fetch.
 	c.Fetching()
-	c.States(nil)
+	c.Fetched(nil)
 	bad := hostHouse()
 	bad.Started = time.Time{}
 	h.Directory(bad)
