@@ -1,0 +1,157 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+package hass
+
+import (
+	"encoding/json"
+	"math"
+	"strings"
+
+	"github.com/home-mandate/ha-home-mandate/platform"
+)
+
+// The states of Home Assistant as states of the platform contract (#238 step 2): the
+// state and the attributes the core needs become readings with the neutral names of
+// platform.ReadingKind, supported_features and the lists of modes become caps. Scales stay
+// as Home Assistant reports them (brightness 0 to 255, volume 0 to 1, temperatures in the
+// household's unit).
+
+// Home Assistant's words for a state nobody knows.
+const (
+	stateUnavailable = "unavailable"
+	stateUnknown     = "unknown"
+)
+
+// readOtherDomains are the domains of category other whose state the core gets; for every
+// other domain (text, person, device_tracker, update, ...) the state stays with Home
+// Assistant, and the core reads nothing of the entity.
+var readOtherDomains = map[string]bool{
+	"fan": true, "vacuum": true, "valve": true, "humidifier": true, "water_heater": true, "siren": true,
+	"input_boolean": true, "input_number": true, "input_select": true, "number": true, "select": true,
+}
+
+// attributeReadings maps the attributes of a category to the names of its readings.
+var attributeReadings = map[string][]struct{ attribute, reading string }{
+	"light": {{"brightness", "brightness"}, {"color_mode", "color_mode"}, {"color_temp_kelvin", "color_temp_kelvin"}},
+	"climate": {{"hvac_action", "action"}, {"current_temperature", "current_temperature"}, {"temperature", "setpoint"},
+		{"target_temp_low", "setpoint_low"}, {"target_temp_high", "setpoint_high"}, {"min_temp", "min_setpoint"},
+		{"max_temp", "max_setpoint"}},
+	"cover": {{"current_position", "position"}},
+	"gate":  {{"current_position", "position"}},
+	"media": {{"volume_level", "volume"}, {"is_volume_muted", "muted"}},
+}
+
+// temperatureReadings are the readings of a climate device in the household's temperature
+// unit.
+var temperatureReadings = map[string]bool{
+	"current_temperature": true, "setpoint": true, "setpoint_low": true, "setpoint_high": true,
+	"min_setpoint": true, "max_setpoint": true,
+}
+
+// StateOf returns the state of the entity in state s, of category, as the platform
+// contract carries it; unit is Home Assistant's temperature unit, "" if not known. The
+// state is the reading "state": Home Assistant's own word, for every category except
+// other, where only the domains of readOtherDomains have it. unavailable makes the state
+// not available, with a state reading nobody knows; unknown is such a reading of an
+// available state; assumed_state marks the state as assumed. A sensor's
+// unit_of_measurement is the unit of its state, device_class is the reading "class" in
+// every category. An attribute of the wrong JSON type gives no reading, a null one a
+// reading nobody knows. Caps: capsOf.
+func StateOf(s State, category, unit string) platform.State {
+	out := platform.State{ID: s.EntityID, Available: s.State != stateUnavailable, Readings: map[string]platform.Reading{}}
+	if r, ok := stateReading(s, category); ok {
+		out.Readings["state"] = r
+	}
+	if r, ok := attributeReading(category, "class", s.Attributes, "device_class"); ok {
+		out.Readings["class"] = r
+	}
+	for _, m := range attributeReadings[category] {
+		r, ok := attributeReading(category, m.reading, s.Attributes, m.attribute)
+		if !ok {
+			continue
+		}
+		if temperatureReadings[m.reading] {
+			r.Unit = unit
+		}
+		out.Readings[m.reading] = r
+	}
+	out.Caps = capsOf(category, s.Attributes)
+	return out
+}
+
+// stateReading returns the reading "state" of s, and whether the core gets one for an
+// entity of category.
+func stateReading(s State, category string) (platform.Reading, bool) {
+	if domain, _, _ := strings.Cut(s.EntityID, "."); category == "other" && !readOtherDomains[domain] {
+		return platform.Reading{}, false
+	}
+	var r platform.Reading
+	if category == "sensor" {
+		r.Unit, _ = s.Attributes["unit_of_measurement"].(string)
+	}
+	switch s.State {
+	case stateUnavailable, stateUnknown:
+		r.Quality = platform.QualityUnknown
+		return r, true
+	}
+	r.Quality = platform.QualityReported
+	if assumed, _ := s.Attributes["assumed_state"].(bool); assumed {
+		r.Quality = platform.QualityAssumed
+	}
+	r.Value = platform.Value{Kind: platform.KindText, Text: s.State}
+	return r, true
+}
+
+// attributeReading returns the attribute of attrs as the reading name of category, and
+// false if attrs has no such attribute or it is of the wrong JSON type. null is a reading
+// nobody knows.
+func attributeReading(category, name string, attrs map[string]any, attribute string) (platform.Reading, bool) {
+	v, present := attrs[attribute]
+	kind, known := platform.ReadingKind(category, name)
+	if !present || !known {
+		return platform.Reading{}, false
+	}
+	if v == nil {
+		return platform.Reading{Quality: platform.QualityUnknown}, true
+	}
+	value, ok := valueOf(kind, v)
+	return platform.Reading{Value: value, Quality: platform.QualityReported}, ok
+}
+
+// valueOf returns v as a value of kind, and false if it is of another JSON type. Numbers
+// are those of encoding/json and of Go.
+func valueOf(kind platform.Kind, v any) (platform.Value, bool) {
+	switch kind {
+	case platform.KindNumber:
+		n, ok := number(v)
+		return platform.Value{Kind: kind, Number: n}, ok
+	case platform.KindText:
+		s, ok := v.(string)
+		return platform.Value{Kind: kind, Text: s}, ok
+	default:
+		b, ok := v.(bool)
+		return platform.Value{Kind: kind, Bool: b}, ok
+	}
+}
+
+// number reads a finite number as JSON or Go delivers it.
+func number(v any) (float64, bool) {
+	var n float64
+	switch x := v.(type) {
+	case float64:
+		n = x
+	case int:
+		n = float64(x)
+	case int64:
+		n = float64(x)
+	case json.Number:
+		f, err := x.Float64()
+		if err != nil {
+			return 0, false
+		}
+		n = f
+	default:
+		return 0, false
+	}
+	return n, !math.IsNaN(n) && !math.IsInf(n, 0)
+}
