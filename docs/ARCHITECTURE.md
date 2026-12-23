@@ -45,7 +45,7 @@ without restructuring.
 | `cmd/home-mandate` | Entry point, configuration, starting the services |
 | `internal/config` | Reads `/data/options.json` (app mode) or environment variables (container mode) |
 | `internal/hass` | Client for the HA WebSocket API: states, entity/device/area registry, service calls, notifications, event subscriptions. The Home Assistant adapter: the rest of the gateway is cut loose from it step by step (#238, [Boundaries](#boundaries)). Its directory adapter (`hass.Directory`) maps entities, areas and floors to `platform` snapshots (category from domain and `device_class`, registry ID as identity, `floor:` areas), counts the changes it learns of from events and the connection, and runs the refresh loop; the states go to the catalog directly until they move to `platform` as well |
-| `platform` | The contract between the gateway's core and its platform adapters: neutral types and interfaces, standard library only. So far the directory: an adapter reports every resource and area as a snapshot, then what changed as an update with revision numbers; `Check` and `Apply` are the rules both sides use. `platform/fake` is an adapter for tests, also a hostile one, that passes every message through JSON. The catalog is the core's host of the directory |
+| `platform` | The contract between the gateway's core and its platform adapters: neutral types and interfaces, standard library only. So far the directory and the states: an adapter reports every resource and area as a snapshot, then what changed as an update with revision numbers; `Check` and `Apply` are the rules both sides use. States travel in the snapshot and as state updates, each in full: readings under neutral names fixed per category (numbers with their unit, in the platform's scale), their quality (reported, assumed, unknown), availability, and the caps of each action; `Check` and `CheckStates` leave out invalid readings, invalid caps and states of resources the directory does not have. The catalog does not take them yet (#238 step 2b). `platform/fake` is an adapter for tests, also a hostile one (directory and states), that passes every message through JSON. The catalog is the core's host of the directory |
 | `internal/catalog` | The resource directory as the PEP sees it: takes the directory from an adapter as a `platform.Host` (checked with `platform.Check`, refused snapshots keep the last one and the catalog not ready), joins it with the states of Home Assistant, keeps the household's critical marks, reports renamed entities (by their identity) and devices that changed their areas |
 | `internal/mandate` | Storing, versioning and validating mandates; issues every version with issuer and version (SPEC-v0 section 3.5); returns the candidates for the selection. The **evaluation** comes from the reference library `home-mandate/spec/evaluator` (Go module, pinned version) |
 | `internal/pdp` | Selects the mandate (SPEC-v0 section 4.3) and evaluates; AuthZEN endpoint `POST /access/v1/evaluation`, bound to loopback only |
@@ -169,7 +169,13 @@ rules is left out and logged, a snapshot that names an ID or identity twice, has
 areas or no time is refused as a whole, the last one stays and nothing is decided until a
 valid snapshot arrives. The states themselves still come from Home Assistant directly: a
 device is a resource that has a state, and `state_changed` events keep the states current,
-also while a fetch reads (they are put on top of what it read). Until the first load, and
+also while a fetch reads (they are put on top of what it read). The `platform` contract
+for states is in place (`platform.State`, `Host.States`, `platform.CheckStates`): capabilities
+travel with the state, reading names are neutral and fixed per category, scales stay those
+of the platform with a unit, and each reading has a quality (reported, assumed, unknown)
+apart from availability; invalid caps are dropped as a whole, which is safe because they
+only keep people from being asked for what a device cannot do. The catalog ignores states
+from the contract until the Home Assistant adapter sends them (#238 step 2b). Until the first load, and
 after a lost connection until a fetch after the next one, the catalog is not ready and
 every request is denied.
 
