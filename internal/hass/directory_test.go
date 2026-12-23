@@ -1,0 +1,695 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+package hass
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/home-mandate/ha-home-mandate/platform"
+)
+
+// dirSource is a scriptable Home Assistant for the directory.
+type dirSource struct {
+	mu       sync.Mutex
+	states   []State
+	entities []EntityEntry
+	devices  []Device
+	areas    []Area
+	floors   []Floor
+	// fail is the call that fails: states, entities, devices, areas or floors.
+	fail  string
+	calls int
+	// during runs once inside GetStates, after the states were read.
+	during func()
+}
+
+var errDown = errors.New("not connected")
+
+func (f *dirSource) failing(call string) error {
+	if f.fail == call || f.fail == "all" {
+		return errDown
+	}
+	return nil
+}
+
+func (f *dirSource) GetStates(context.Context) ([]State, error) {
+	f.mu.Lock()
+	f.calls++
+	states, err, during := f.states, f.failing("states"), f.during
+	f.during = nil
+	f.mu.Unlock()
+	if during != nil {
+		during()
+	}
+	return states, err
+}
+
+func (f *dirSource) ListEntities(context.Context) ([]EntityEntry, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.entities, f.failing("entities")
+}
+
+func (f *dirSource) ListDevices(context.Context) ([]Device, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.devices, f.failing("devices")
+}
+
+func (f *dirSource) ListAreas(context.Context) ([]Area, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.areas, f.failing("areas")
+}
+
+func (f *dirSource) ListFloors(context.Context) ([]Floor, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.floors, f.failing("floors")
+}
+
+func (f *dirSource) set(fn func(*dirSource)) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	fn(f)
+}
+
+func (f *dirSource) fetches() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.calls
+}
+
+// recorder is a host and a state sink that records what it gets, in order.
+type recorder struct {
+	mu        sync.Mutex
+	log       []string
+	statuses  []platform.Status
+	snapshots []platform.Snapshot
+	states    [][]State
+	// needFull: the answer to every snapshot.
+	needFull bool
+}
+
+func (r *recorder) note(s string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.log = append(r.log, s)
+}
+
+func (r *recorder) Status(s platform.Status) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.log = append(r.log, "status")
+	r.statuses = append(r.statuses, s)
+}
+
+func (r *recorder) Directory(s platform.Snapshot) platform.Ack {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.log = append(r.log, "directory")
+	r.snapshots = append(r.snapshots, s)
+	return platform.Ack{NeedFull: r.needFull}
+}
+
+func (r *recorder) Changed(platform.Update) platform.Ack {
+	panic("the Home Assistant adapter sends no updates")
+}
+
+func (r *recorder) Fetching() { r.note("fetching") }
+
+func (r *recorder) States(s []State) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.log = append(r.log, "states")
+	r.states = append(r.states, s)
+}
+
+func (r *recorder) lastStatus() platform.Status {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.statuses[len(r.statuses)-1]
+}
+
+func (r *recorder) lastSnapshot() platform.Snapshot {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.snapshots[len(r.snapshots)-1]
+}
+
+func (r *recorder) count() (statuses, snapshots int) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return len(r.statuses), len(r.snapshots)
+}
+
+func st(id, state string, attrs map[string]any) State {
+	return State{EntityID: id, State: state, Attributes: attrs}
+}
+
+func dirHouse() *dirSource {
+	return &dirSource{
+		states: []State{
+			st("light.kitchen", "off", map[string]any{"friendly_name": "Kitchen"}),
+			st("switch.pool_pump", "on", nil),
+			st("cover.garage_door", "closed", map[string]any{"device_class": "garage"}),
+			st("cover.blinds", "open", map[string]any{"device_class": "blind"}),
+			st("lock.front_door", "locked", nil),
+			st("camera.porch", "idle", nil),
+			st("switch.disabled", "off", nil),
+			st("sensor.nowhere", "1", nil),
+		},
+		entities: []EntityEntry{
+			{ID: "reg-kitchen", EntityID: "light.kitchen", AreaID: "kitchen"},
+			{ID: "reg-lock", EntityID: "lock.front_door", DeviceID: "d-lock"},
+			{ID: "reg-cam", EntityID: "camera.porch", DeviceID: "d-cam", AreaID: "porch"},
+			{ID: "reg-disabled", EntityID: "switch.disabled", DisabledBy: "user", AreaID: "kitchen"},
+			{ID: "reg-no-state", EntityID: "light.no_state", AreaID: "kitchen"},
+			{ID: "bad registry id", EntityID: "cover.blinds", AreaID: "attic"},
+			{EntityID: "sensor.nowhere", AreaID: "not an area"},
+		},
+		devices: []Device{{ID: "d-lock", AreaID: "hallway"}, {ID: "d-cam", AreaID: "garden"}},
+		areas: []Area{{AreaID: "kitchen", Name: "Küche", FloorID: "ground"}, {AreaID: "hallway", Name: "Flur", FloorID: "upstairs"},
+			{AreaID: "porch", Name: "Veranda"}, {AreaID: "garden", Name: "Garten", FloorID: "bad floor"}, {AreaID: "", Name: "broken"},
+			{AreaID: "kitchen", Name: "again"}},
+		floors: []Floor{{FloorID: "ground", Name: "Erdgeschoss"}},
+	}
+}
+
+// newDir returns an adapter on src attached to a recorder, connected, with the request of
+// Reconnected taken, so that the test decides when it fetches.
+func newDir(t *testing.T, src DirectorySource) (*Directory, *recorder) {
+	t.Helper()
+	r := &recorder{}
+	d := NewDirectory(DirectoryConfig{Source: src, States: r})
+	d.Attach(r)
+	d.Reconnected()
+	<-d.refresh
+	return d, r
+}
+
+func requested(d *Directory) bool {
+	select {
+	case <-d.refresh:
+		return true
+	default:
+		return false
+	}
+}
+
+func everything(string) bool { return true }
+
+func byID(s platform.Snapshot) map[string]platform.Resource {
+	out := map[string]platform.Resource{}
+	for _, r := range s.Resources {
+		out[r.ID] = r
+	}
+	return out
+}
+
+func TestCategoriesFollowTheVocabulary(t *testing.T) {
+	for id, want := range map[string]string{
+		"light.a": "light", "switch.a": "switch", "climate.a": "climate", "lock.a": "lock", "alarm_control_panel.a": "alarm",
+		"camera.a": "camera", "media_player.a": "media", "sensor.a": "sensor", "binary_sensor.a": "sensor", "scene.a": "scene",
+		"script.a": "script", "number.a": "other", "person.a": "other", "light": "light", "": "other",
+	} {
+		if got := Category(id, ""); got != want {
+			t.Errorf("Category(%q) = %s, want %s", id, got, want)
+		}
+	}
+}
+
+// Covers that may close an entrance are gates: garage doors, gates, doors, and covers
+// without a class, which Home Assistant gives cover groups and many templates. Only the
+// classes that shade or close a window stay covers (decision of the owner).
+func TestCoversThatMayBeAnEntranceAreGates(t *testing.T) {
+	for class, want := range map[string]string{
+		"garage": "gate", "gate": "gate", "door": "gate", "": "gate",
+		"awning": "cover", "blind": "cover", "curtain": "cover", "damper": "cover",
+		"shade": "cover", "shutter": "cover", "window": "cover",
+	} {
+		if got := Category("cover.x", class); got != want {
+			t.Errorf("Category(cover, %q) = %s, want %s", class, got, want)
+		}
+	}
+	if got := Category("switch.door", "door"); got != "switch" {
+		t.Errorf("a switch is no cover: %s", got)
+	}
+	if got := categoryOf(st("cover.x", "open", map[string]any{"device_class": 7})); got != "gate" {
+		t.Errorf("a device class that is no string counts as none: %s", got)
+	}
+}
+
+func TestLongFloorIDsAreShortenedStably(t *testing.T) {
+	fits := strings.Repeat("f", 58)
+	if got := FloorArea(fits); got != "floor:"+fits {
+		t.Errorf("58 characters: %q", got)
+	}
+	long := strings.Repeat("f", 59)
+	got := FloorArea(long)
+	if len(got) != 64 || !strings.HasPrefix(got, "floor:") || got != FloorArea(long) || got[47] != '~' {
+		t.Errorf("59 characters: %q (%d)", got, len(got))
+	}
+	if !strings.HasPrefix(got, "floor:"+strings.Repeat("f", 41)+"~") {
+		t.Errorf("59 characters: %q keeps not the beginning", got)
+	}
+	other := strings.Repeat("f", 58) + "g"
+	if FloorArea(other) == got {
+		t.Error("two long floor IDs share an area")
+	}
+	if FloorArea(fits) == got {
+		t.Error("a long floor ID collides with its prefix")
+	}
+	if !identifier(got, platform.MaxAreaLength) {
+		t.Fatalf("shortened ID %q is no area identifier", got)
+	}
+}
+
+func TestEntityIdentity(t *testing.T) {
+	if got := entityIdentity("light.a"); got != "entity:light.a" {
+		t.Errorf("entityIdentity = %q", got)
+	}
+	fits := "light." + strings.Repeat("a", platform.MaxIDLength-len("entity:light."))
+	if got := entityIdentity(fits); got != "entity:"+fits || len(got) != platform.MaxIDLength {
+		t.Errorf("an entity ID that just fits: %q", got)
+	}
+	long := fits + "b"
+	got := entityIdentity(long)
+	if !strings.HasPrefix(got, "entity~") || len(got) != len("entity~")+64 || got == entityIdentity(fits+"c") {
+		t.Errorf("a long entity ID: %q", got)
+	}
+}
+
+func TestIdentifier(t *testing.T) {
+	for s, want := range map[string]bool{"a": true, "": false, "a b": false, "a\x7f": false, "~!": true, "\x21": true, "\x20": false,
+		"ü": false, strings.Repeat("a", 4): true, strings.Repeat("a", 5): false} {
+		if got := identifier(s, 4); got != want {
+			t.Errorf("identifier(%q) = %v", s, got)
+		}
+	}
+}
+
+func TestShownNames(t *testing.T) {
+	if got := shown("K\xffü"); got != "K\uFFFDü" {
+		t.Errorf("invalid UTF-8: %q", got)
+	}
+	exact := strings.Repeat("a", platform.MaxNameBytes)
+	if shown(exact) != exact {
+		t.Error("a name at the limit was cut")
+	}
+	long := strings.Repeat("a", platform.MaxNameBytes-1) + "ü"
+	if got := shown(long); got != strings.Repeat("a", platform.MaxNameBytes-1) {
+		t.Errorf("a name over the limit is cut at a character: %d bytes", len(got))
+	}
+}
+
+// The snapshot of a fetch: every entity with a state that is not disabled, with its
+// registry ID as identity, its friendly_name, category and areas: of the entity, else of
+// its device, and the floor of that area.
+func TestTheSnapshotMapsHomeAssistant(t *testing.T) {
+	d, r := newDir(t, dirHouse())
+	if err := d.Refresh(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	s := r.lastSnapshot()
+	want := map[string]platform.Resource{
+		"light.kitchen":     {ID: "light.kitchen", Identity: "reg-kitchen", Name: "Kitchen", Category: "light", Areas: []string{"kitchen", "floor:ground"}},
+		"switch.pool_pump":  {ID: "switch.pool_pump", Identity: "entity:switch.pool_pump", Category: "switch"},
+		"cover.garage_door": {ID: "cover.garage_door", Identity: "entity:cover.garage_door", Category: "gate"},
+		"cover.blinds":      {ID: "cover.blinds", Identity: "entity:cover.blinds", Category: "cover", Areas: []string{"attic"}},
+		"lock.front_door":   {ID: "lock.front_door", Identity: "reg-lock", Category: "lock", Areas: []string{"hallway", "floor:upstairs"}},
+		"camera.porch":      {ID: "camera.porch", Identity: "reg-cam", Category: "camera", Areas: []string{"porch"}},
+		"sensor.nowhere":    {ID: "sensor.nowhere", Identity: "entity:sensor.nowhere", Category: "sensor"},
+	}
+	got := byID(s)
+	if len(got) != len(want) || len(s.Resources) != len(want) {
+		t.Errorf("resources %v, want %d", s.Resources, len(want))
+	}
+	for id, w := range want {
+		if g := got[id]; g.Identity != w.Identity || g.Name != w.Name || g.Category != w.Category || !slices.Equal(g.Areas, w.Areas) {
+			t.Errorf("%s = %+v\nwant %+v", id, g, w)
+		}
+	}
+	wantAreas := []platform.Area{{ID: "attic", Name: "attic"}, {ID: "floor:ground", Name: "Erdgeschoss", Floor: true},
+		{ID: "floor:upstairs", Name: "upstairs", Floor: true}, {ID: "garden", Name: "Garten"},
+		{ID: "hallway", Name: "Flur", Parent: "floor:upstairs"}, {ID: "kitchen", Name: "Küche", Parent: "floor:ground"},
+		{ID: "porch", Name: "Veranda"}}
+	if !slices.Equal(s.Areas, wantAreas) {
+		t.Errorf("areas = %+v\nwant %+v", s.Areas, wantAreas)
+	}
+	if _, rejected, err := platform.Check(s, everything); err != nil || len(rejected) != 0 {
+		t.Errorf("Check: %v, %v", rejected, err)
+	}
+}
+
+// The limits of the directory are kept by the adapter where Home Assistant does not:
+// names are cut, areas that are no identifier are left out, a floor whose area ID an
+// area of Home Assistant has as well is left out.
+func TestTheSnapshotKeepsTheLimits(t *testing.T) {
+	long := strings.Repeat("ä", platform.MaxNameBytes)
+	src := &dirSource{
+		states: []State{st("light.a", "on", map[string]any{"friendly_name": long}), st("light.b", "on", nil), st("light.c", "on", nil)},
+		entities: []EntityEntry{{ID: "r-a", EntityID: "light.a", AreaID: "x"}, {ID: "r-b", EntityID: "light.b", AreaID: "floor:y"},
+			{ID: "r-c", EntityID: "light.c", AreaID: strings.Repeat("a", 65)}},
+		areas: []Area{{AreaID: "x", Name: long, FloorID: "y"}, {AreaID: "floor:y", Name: "clash"}, {AreaID: strings.Repeat("a", 65)}},
+		floors: []Floor{{FloorID: "y", Name: long}, {FloorID: "", Name: "no id"}},
+	}
+	d, r := newDir(t, src)
+	if err := d.Refresh(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	s := r.lastSnapshot()
+	if _, rejected, err := platform.Check(s, everything); err != nil || len(rejected) != 0 {
+		t.Fatalf("Check: %v, %v", rejected, err)
+	}
+	got := byID(s)
+	if a := got["light.a"]; len(a.Name) > platform.MaxNameBytes || !slices.Equal(a.Areas, []string{"x"}) {
+		t.Errorf("light.a = %d bytes, areas %v", len(a.Name), a.Areas)
+	}
+	if b := got["light.b"]; !slices.Equal(b.Areas, []string{"floor:y"}) {
+		t.Errorf("light.b areas %v", b.Areas)
+	}
+	if c := got["light.c"]; c.Areas != nil {
+		t.Errorf("light.c areas %v", c.Areas)
+	}
+	if len(s.Areas) != 2 || s.Areas[0] != (platform.Area{ID: "floor:y", Name: "clash"}) || s.Areas[1].ID != "x" || s.Areas[1].Parent != "" ||
+		len(s.Areas[1].Name) > platform.MaxNameBytes {
+		t.Errorf("areas = %+v", s.Areas)
+	}
+}
+
+// An area whose floor is a floor area in its own right is that area only.
+func TestAnEntityInAFloorArea(t *testing.T) {
+	dir := areaDirectory{areas: map[string]platform.Area{"floor:a": {ID: "floor:a", Floor: true}}}
+	if got := dir.of("floor:a"); !slices.Equal(got, []string{"floor:a"}) {
+		t.Errorf("of = %v", got)
+	}
+	if got := dir.of(""); got != nil {
+		t.Errorf("of no area = %v", got)
+	}
+}
+
+// Rev is the count of changes when the fetch starts, Started its time: a change during
+// the fetch leaves the snapshot behind the status.
+func TestTheSnapshotCarriesTheChangesBeforeTheFetch(t *testing.T) {
+	src := dirHouse()
+	d, r := newDir(t, src)
+	start := time.Date(2026, 12, 23, 10, 0, 0, 0, time.UTC)
+	d.now = func() time.Time { return start }
+	src.during = func() { d.HandleEvent(Event{EventType: "area_registry_updated"}) }
+	if err := d.Refresh(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	s, status := r.lastSnapshot(), r.lastStatus()
+	if s.Rev != 1 || !s.Started.Equal(start) || status.Behind != 2 || !status.Connected {
+		t.Errorf("snapshot rev %d at %v, status %+v; want rev 1, behind 2", s.Rev, s.Started, status)
+	}
+	if err := d.Refresh(context.Background()); err != nil || r.lastSnapshot().Rev != 2 {
+		t.Errorf("next: %v, rev %d", err, r.lastSnapshot().Rev)
+	}
+}
+
+// The states go to the sink: Fetching before anything is read, States with what was read
+// right before the snapshot of the same fetch.
+func TestStatesGoToTheSinkWithTheSnapshot(t *testing.T) {
+	src := dirHouse()
+	d, r := newDir(t, src)
+	src.during = func() { r.note("read") }
+	if err := d.Refresh(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"status", "status", "fetching", "read", "states", "directory"}
+	if !slices.Equal(r.log, want) {
+		t.Errorf("order %v, want %v", r.log, want)
+	}
+	if len(r.states) != 1 || len(r.states[0]) != len(src.states) {
+		t.Errorf("states %v", r.states)
+	}
+}
+
+// A fetch that fails at any step sends nothing; the host keeps what it had.
+func TestAFailedFetchSendsNothing(t *testing.T) {
+	for _, call := range []string{"states", "entities", "devices", "areas", "floors"} {
+		t.Run(call, func(t *testing.T) {
+			src := dirHouse()
+			src.fail = call
+			d, r := newDir(t, src)
+			if err := d.Refresh(context.Background()); !errors.Is(err, errDown) {
+				t.Errorf("err %v", err)
+			}
+			if !slices.Equal(r.log, []string{"status", "status", "fetching"}) {
+				t.Errorf("sent %v", r.log)
+			}
+		})
+	}
+}
+
+func TestRefreshNeedsAHost(t *testing.T) {
+	d := NewDirectory(DirectoryConfig{Source: dirHouse()})
+	if err := d.Refresh(context.Background()); !errors.Is(err, errNoHost) {
+		t.Errorf("err %v", err)
+	}
+	if err := NewDirectory(DirectoryConfig{Source: dirHouse()}).Run(canceled(), &recorder{}); !errors.Is(err, context.Canceled) {
+		t.Errorf("Run on an ended context: %v", err)
+	}
+}
+
+func canceled() context.Context {
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	return ctx
+}
+
+func TestARefusedSnapshotIsAnError(t *testing.T) {
+	d, r := newDir(t, dirHouse())
+	r.needFull = true
+	if err := d.Refresh(context.Background()); !errors.Is(err, ErrNeedFull) {
+		t.Errorf("err %v", err)
+	}
+}
+
+// The connection: not connected until Reconnected; Disconnected and Reconnected each
+// count as a change, and Reconnected requests a fetch.
+func TestTheStatusFollowsTheConnection(t *testing.T) {
+	r := &recorder{}
+	d := NewDirectory(DirectoryConfig{Source: dirHouse()})
+	d.HandleEvent(Event{EventType: "entity_registry_updated"}) // before a host: counted, not sent
+	<-d.refresh
+	d.Attach(r)
+	if got := r.lastStatus(); got != (platform.Status{Behind: 1}) {
+		t.Errorf("attached: %+v", got)
+	}
+	d.Reconnected()
+	if got := r.lastStatus(); got != (platform.Status{Connected: true, Behind: 2}) || !requested(d) {
+		t.Errorf("reconnected: %+v", got)
+	}
+	d.Disconnected()
+	if got := r.lastStatus(); got != (platform.Status{Behind: 3}) || requested(d) {
+		t.Errorf("disconnected: %+v", got)
+	}
+}
+
+func stateEvent(t *testing.T, id string, state any) Event {
+	t.Helper()
+	raw, err := json.Marshal(map[string]any{"entity_id": id, "new_state": state})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return Event{EventType: EventStateChanged, Data: raw}
+}
+
+// Events that change the directory count and request a fetch; others do not.
+func TestEventsThatChangeTheDirectory(t *testing.T) {
+	type step struct {
+		name    string
+		event   func(t *testing.T) Event
+		changes bool
+	}
+	steps := []step{
+		{"a plain state change", func(t *testing.T) Event { return stateEvent(t, "light.kitchen", st("light.kitchen", "on", nil)) }, false},
+		{"an entity appears", func(t *testing.T) Event { return stateEvent(t, "light.new", st("light.new", "on", nil)) }, true},
+		{"it changes its state", func(t *testing.T) Event { return stateEvent(t, "light.new", st("light.new", "off", nil)) }, false},
+		{"a cover changes its class", func(t *testing.T) Event {
+			return stateEvent(t, "cover.blinds", st("cover.blinds", "open", map[string]any{"device_class": "garage"}))
+		}, true},
+		{"and back", func(t *testing.T) Event {
+			return stateEvent(t, "cover.blinds", st("cover.blinds", "open", map[string]any{"device_class": "blind"}))
+		}, true},
+		{"a class within the category", func(t *testing.T) Event {
+			return stateEvent(t, "cover.blinds", st("cover.blinds", "open", map[string]any{"device_class": "shutter"}))
+		}, false},
+		{"an entity is removed", func(t *testing.T) Event { return stateEvent(t, "light.kitchen", nil) }, true},
+		{"removed again", func(t *testing.T) Event { return stateEvent(t, "light.kitchen", nil) }, false},
+		{"an unknown entity is removed", func(t *testing.T) Event { return stateEvent(t, "light.ghost", nil) }, false},
+		{"a disabled entity", func(t *testing.T) Event { return stateEvent(t, "switch.disabled", st("switch.disabled", "on", nil)) }, false},
+		{"a disabled entity is removed", func(t *testing.T) Event { return stateEvent(t, "switch.disabled", nil) }, false},
+		{"another event type", func(*testing.T) Event { return Event{EventType: "call_service", Data: json.RawMessage(`{}`)} }, false},
+		{"no type", func(*testing.T) Event { return Event{Data: json.RawMessage(`{`)} }, false},
+		{"a registry", func(*testing.T) Event { return Event{EventType: "entity_registry_updated", Data: json.RawMessage(`{`)} }, true},
+		{"a device", func(*testing.T) Event { return Event{EventType: "device_registry_updated"} }, true},
+		{"an area", func(*testing.T) Event { return Event{EventType: "area_registry_updated"} }, true},
+		{"a floor", func(*testing.T) Event { return Event{EventType: "floor_registry_updated"} }, true},
+		{"label", func(*testing.T) Event { return Event{EventType: "label_registry_updated"} }, true},
+		{"registry not at the end", func(*testing.T) Event { return Event{EventType: "entity_registry_updated_x"} }, false},
+	}
+	for _, data := range []string{`{`, `[]`, `null`, `{"entity_id":"light.kitchen"}`, `{"entity_id":7,"new_state":null}`,
+		`{"entity_id":"light.kitchen","new_state":"on"}`, `{"entity_id":"light.kitchen","new_state":{"entity_id":"light.kitchen","state":5}}`,
+		`{"entity_id":"light.kitchen","new_state":{"entity_id":"light.other","state":"on"}}`} {
+		steps = append(steps, step{"malformed " + data, func(*testing.T) Event {
+			return Event{EventType: EventStateChanged, Data: json.RawMessage(data)}
+		}, true})
+	}
+	d, r := newDir(t, dirHouse())
+	if err := d.Refresh(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	for _, s := range steps {
+		statuses, _ := r.count()
+		before := r.lastStatus()
+		d.HandleEvent(s.event(t))
+		after, _ := r.count()
+		got := r.lastStatus()
+		asked := requested(d)
+		if s.changes && (after != statuses+1 || got.Behind != before.Behind+1 || !got.Connected || !asked) {
+			t.Errorf("%s: status %+v after %+v, refresh requested %v; want one more change and a fetch", s.name, got, before, asked)
+		}
+		if !s.changes && (after != statuses || asked) {
+			t.Errorf("%s: %d statuses after %d, refresh requested %v; want none", s.name, after, statuses, asked)
+		}
+	}
+}
+
+// Before the first fetch every entity is unknown: each state event counts.
+func TestStateEventsBeforeTheFirstFetchCount(t *testing.T) {
+	d, r := newDir(t, dirHouse())
+	d.HandleEvent(stateEvent(t, "light.kitchen", st("light.kitchen", "on", nil)))
+	if r.lastStatus().Behind != 2 {
+		t.Errorf("status %+v", r.lastStatus())
+	}
+}
+
+func TestDecodeStateChanged(t *testing.T) {
+	id, s, err := DecodeStateChanged(json.RawMessage(`{"entity_id":"light.a","new_state":{"entity_id":"light.a","state":"on"}}`))
+	if err != nil || id != "light.a" || s == nil || s.State != "on" {
+		t.Errorf("valid: %q %+v %v", id, s, err)
+	}
+	id, s, err = DecodeStateChanged(json.RawMessage(`{"entity_id":"light.a","new_state":null}`))
+	if err != nil || id != "light.a" || s != nil {
+		t.Errorf("removed: %q %+v %v", id, s, err)
+	}
+	if id, s, err := DecodeStateChanged(json.RawMessage(`{"entity_id":"light.a","new_state":{"entity_id":"light.b","state":"on"}}`)); !errors.Is(err, ErrMalformedEvent) || id != "" || s != nil {
+		t.Errorf("mismatch: %q %+v %v", id, s, err)
+	}
+}
+
+// Run fetches when asked, after the debounce, and a burst of requests causes few fetches.
+func TestRunFetchesOnRequest(t *testing.T) {
+	src := dirHouse()
+	r := &recorder{}
+	d := NewDirectory(DirectoryConfig{Source: src, States: r, Debounce: 5 * time.Millisecond})
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- d.Run(ctx, r) }()
+	eventually(t, "attached", func() bool { n, _ := r.count(); return n == 1 })
+	d.Reconnected()
+	eventually(t, "first fetch", func() bool { _, n := r.count(); return n == 1 })
+	before := src.fetches()
+	for range 5 {
+		d.HandleEvent(Event{EventType: "entity_registry_updated"})
+	}
+	eventually(t, "fetch after the burst", func() bool { return r.lastSnapshot().Rev == 6 })
+	if n := src.fetches() - before; n > 2 {
+		t.Errorf("%d fetches for one burst, want at most 2", n)
+	}
+	cancel()
+	if err := <-done; !errors.Is(err, context.Canceled) {
+		t.Errorf("Run: %v", err)
+	}
+}
+
+// A fetch that fails, or a snapshot the host refuses, is tried again, waiting longer and
+// longer.
+func TestRunRetriesWithBackoff(t *testing.T) {
+	for _, refused := range []bool{false, true} {
+		src := dirHouse()
+		r := &recorder{needFull: refused}
+		if !refused {
+			src.fail = "all"
+		}
+		d := NewDirectory(DirectoryConfig{Source: src, States: r, Debounce: time.Millisecond})
+		ctx, cancel := context.WithCancel(context.Background())
+		done := make(chan error, 1)
+		go func() { done <- d.Run(ctx, r) }()
+		d.RequestRefresh()
+		time.Sleep(200 * time.Millisecond)
+		cancel()
+		<-done
+		// Doubling from 1 ms gives about 8 attempts in 200 ms; a fixed delay about 200.
+		if n := src.fetches(); n < 2 || n > 20 {
+			t.Errorf("refused %v: %d attempts in 200 ms", refused, n)
+		}
+	}
+	// The wait is never longer than maxRetryDelay, unless the debounce is.
+	src := dirHouse()
+	src.fail = "all"
+	r := &recorder{}
+	d := NewDirectory(DirectoryConfig{Source: src, States: r, Debounce: time.Millisecond})
+	if maxRetryDelay != 5*time.Second {
+		t.Errorf("maxRetryDelay %v", maxRetryDelay)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go func() { _ = d.Run(ctx, r) }()
+	d.RequestRefresh()
+	eventually(t, "a failed attempt", func() bool { return src.fetches() >= 1 })
+	src.set(func(f *dirSource) { f.fail = "" })
+	eventually(t, "the retry", func() bool { _, n := r.count(); return n >= 1 })
+}
+
+// Run fetches on its own, often enough that a failure or two do not let the snapshot get
+// older than the 30 minutes the core accepts.
+func TestRunFetchesPeriodically(t *testing.T) {
+	if 3*directoryResync > 30*time.Minute {
+		t.Errorf("a fetch every %v leaves fewer than three attempts within 30 minutes", directoryResync)
+	}
+	src := dirHouse()
+	r := &recorder{}
+	d := NewDirectory(DirectoryConfig{Source: src, States: r, Debounce: time.Millisecond})
+	d.resync = 10 * time.Millisecond
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- d.Run(ctx, r) }()
+	eventually(t, "periodic fetches", func() bool { _, n := r.count(); return n >= 3 })
+	cancel()
+	<-done
+}
+
+// Status may come from Home Assistant's read loop while a fetch waits for the host: it
+// does not wait for the fetch.
+func TestStatusDoesNotWaitForAFetch(t *testing.T) {
+	src := dirHouse()
+	entered, release := make(chan struct{}), make(chan struct{})
+	src.during = func() {
+		close(entered)
+		<-release
+	}
+	d, r := newDir(t, src)
+	done := make(chan error, 1)
+	go func() { done <- d.Refresh(context.Background()) }()
+	<-entered
+	d.Disconnected()
+	if r.lastStatus().Connected {
+		t.Error("the status waited for the fetch")
+	}
+	close(release)
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+}
