@@ -180,11 +180,15 @@ apart from availability; invalid caps are dropped as a whole, which is safe beca
 only keep people from being asked for what a device cannot do. Text and units carry no
 control or format characters. A resource that comes back under its ID with another
 identity or category has no state until the adapter sends one. A state update that is
-refused as a whole asks for a fetch; states left out of one are dropped and logged as a
-warning. The core (`internal/mcp`) reads only readings and caps. Agents still see the
+refused as a whole makes the catalog not ready; the adapter counts it as a change and
+fetches. States left out of one are dropped, and logged as a warning when the rejections
+of a resource change. A unit the contract refuses is dropped by the adapter, the reading
+stays. The core (`internal/mcp`) reads only readings and caps. Agents still see the
 attribute names of Home Assistant (`get_state`, the state check, what a device can do):
 one translation table in `internal/mcp/agentnames.go` turns the neutral names back, until
-#238 step 4 gives agents names of their own. Until the first load, and
+#238 step 4 gives agents names of their own; they are told the household's temperature
+unit, and read keeps to the listed domains of category other in the core as well. Until
+the first load, and
 after a lost connection until a fetch after the next one, the catalog is not ready and
 every request is denied.
 
