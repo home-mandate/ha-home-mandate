@@ -118,8 +118,9 @@ var (
 	ErrUpdate            = errors.New("platform: invalid update")
 )
 
-// Host is the core as an adapter sees it. Its methods may be called from any goroutine,
-// one at a time.
+// Host is the core as an adapter sees it. Its methods may be called from any goroutine.
+// Directory and Changed come one at a time and in order; Status may come at any time, also
+// while one of them runs, and statuses come in order.
 type Host interface {
 	Status(Status)
 	Directory(Snapshot) Ack

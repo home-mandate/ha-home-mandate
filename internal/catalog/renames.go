@@ -304,10 +304,36 @@ func (r *Renames) Observe(resources []platform.Resource) []Rename {
 		next[res.Identity] = res.ID
 	}
 	slices.SortFunc(found, func(a, b Rename) int { return strings.Compare(a.Identity, b.Identity) })
+	forgetAbsent(next, resources, maxIdentities)
 	if !maps.Equal(r.registry, next) {
 		r.registry, r.registryDirty = next, true
 	}
 	return found
+}
+
+// maxIdentities bounds the identities kept with their last ID: an adapter may name a new
+// identity for every resource that comes and goes (Home Assistant: an entity without a
+// registry entry), and the table must not grow with them.
+const maxIdentities = platform.MaxResources
+
+// forgetAbsent drops identities that the snapshot does not name, in order, until at most
+// limit are left; those it names are always kept.
+func forgetAbsent(known map[string]string, resources []platform.Resource, limit int) {
+	if len(known) <= limit {
+		return
+	}
+	present := make(map[string]bool, len(resources))
+	for _, res := range resources {
+		present[res.Identity] = true
+	}
+	for _, id := range slices.Sorted(maps.Keys(known)) {
+		if len(known) <= limit {
+			return
+		}
+		if !present[id] {
+			delete(known, id)
+		}
+	}
 }
 
 // Store writes the renames held since the last call and the registry IDs. What cannot
