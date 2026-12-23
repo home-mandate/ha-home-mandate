@@ -197,7 +197,8 @@ func (d *Directory) HandleEvent(e Event) {
 		id, state, err := DecodeStateChanged(e.Data)
 		if err != nil {
 			// It may stand for a change: unknown, so the snapshot may be stale until a fetch.
-			d.log.Warn("ignored malformed state_changed event, refreshing")
+			// The error is a fixed text: nothing of the event reaches the log.
+			d.log.Warn("ignored malformed state_changed event, refreshing", "error", err)
 			d.learn(func() bool { return true })
 			break
 		}
@@ -233,10 +234,31 @@ func (d *Directory) stateEvent(id string, state *State) bool {
 	if h != nil && count {
 		h.Status(st)
 	}
-	if h != nil && send {
-		h.States(update)
+	if h != nil && send && d.sendStates(h, update) {
+		fetch = true
 	}
 	return count || fetch
+}
+
+// sendStates sends u to h and reports whether h refused it as a whole (NeedFull): the
+// states it holds may be stale then, which counts as a change, and a fetch must follow.
+// The caller holds statusMu, not mu, so that the status goes out in the order of the
+// changes.
+func (d *Directory) sendStates(h platform.Host, u platform.StateUpdate) bool {
+	ack := h.States(u)
+	if !ack.NeedFull {
+		if len(ack.Rejected) > 0 {
+			d.log.Debug("states or parts of them left out by the host", "rejected", len(ack.Rejected))
+		}
+		return false
+	}
+	d.log.Warn("state update refused by the host, refreshing", "rejected", len(ack.Rejected))
+	d.mu.Lock()
+	d.changes++
+	st := d.statusLocked()
+	d.mu.Unlock()
+	h.Status(st)
+	return true
 }
 
 // keepLocked keeps the state event of id while a fetch runs, the latest per entity. One
@@ -426,6 +448,8 @@ func (d *Directory) buildLocked(read []State, resources []platform.Resource, uni
 	}
 	for id, s := range d.kept {
 		if s == nil {
+			// Removed after the read: the read is older, so the entity has no state any
+			// more, and the snapshot must not bring back the one the read had.
 			delete(byID, id)
 			continue
 		}
@@ -462,8 +486,8 @@ func (d *Directory) finish(h platform.Host) {
 	}
 	d.phase, d.kept, d.overflow, d.during = phaseIdle, nil, false, nil
 	d.mu.Unlock()
-	if len(u.States) > 0 || len(u.Gone) > 0 {
-		h.States(u)
+	if (len(u.States) > 0 || len(u.Gone) > 0) && d.sendStates(h, u) {
+		d.RequestRefresh()
 	}
 }
 

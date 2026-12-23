@@ -102,6 +102,8 @@ type recorder struct {
 	needFull bool
 	// onDirectory runs inside Directory, before it records the snapshot.
 	onDirectory func()
+	// statesAck: the answer to every state update.
+	statesAck platform.Ack
 }
 
 func (r *recorder) note(s string) {
@@ -150,7 +152,7 @@ func (r *recorder) States(u platform.StateUpdate) platform.Ack {
 	}
 	r.log = append(r.log, entry)
 	r.updates = append(r.updates, u)
-	return platform.Ack{}
+	return r.statesAck
 }
 
 // logged returns the log since entry n.
@@ -1205,4 +1207,98 @@ func withSt(states []State, s State) []State {
 		}
 	}
 	return out
+}
+
+// A state update the host refuses as a whole (NeedFull) is a change the adapter learns
+// of: the status that follows is further behind, and a fetch is requested; the warning
+// names the number of rejections. Plain rejections are only logged at debug level.
+func TestARefusedStateUpdateCountsAndFetches(t *testing.T) {
+	refused := platform.Ack{NeedFull: true, Rejected: []platform.Rejection{{ID: "light.kitchen", Code: platform.RejectState}}}
+	rejected := platform.Ack{Rejected: refused.Rejected}
+	for _, tc := range []struct {
+		name   string
+		ack    platform.Ack
+		log    []string
+		behind uint64
+		fetch  bool
+		warn   bool
+	}{
+		{"refused", refused, []string{"update light.kitchen=on", "status"}, 1, true, true},
+		{"parts rejected", rejected, []string{"update light.kitchen=on"}, 0, false, false},
+		{"taken", platform.Ack{}, []string{"update light.kitchen=on"}, 0, false, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var logs bytes.Buffer
+			r := &recorder{}
+			d := NewDirectory(DirectoryConfig{Source: dirHouse(), Logger: slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug}))})
+			d.Attach(r)
+			d.Reconnected()
+			<-d.refresh
+			if err := d.Refresh(context.Background()); err != nil {
+				t.Fatal(err)
+			}
+			logs.Reset()
+			before := r.lastStatus().Behind
+			r.statesAck = tc.ack
+			n := r.logLength()
+			d.HandleEvent(stateEvent(t, "light.kitchen", st("light.kitchen", "on", kitchen)))
+			if got := r.logged(n); !slices.Equal(got, tc.log) {
+				t.Errorf("sent %v, want %v", got, tc.log)
+			}
+			if got := r.lastStatus().Behind - before; got != tc.behind {
+				t.Errorf("behind grew by %d, want %d", got, tc.behind)
+			}
+			if got := requested(d); got != tc.fetch {
+				t.Errorf("fetch requested %v, want %v", got, tc.fetch)
+			}
+			out := logs.String()
+			if got := strings.Contains(out, "level=WARN"); got != tc.warn {
+				t.Errorf("warning %v, want %v: %s", got, tc.warn, out)
+			}
+			if tc.warn && !strings.Contains(out, "rejected=1") {
+				t.Errorf("warning without the number of rejections: %s", out)
+			}
+			if len(tc.ack.Rejected) > 0 && !tc.ack.NeedFull && !strings.Contains(out, "level=DEBUG") {
+				t.Errorf("no debug entry for the rejections: %s", out)
+			}
+		})
+	}
+}
+
+// The state update right after a snapshot (finish) that the host refuses counts as a
+// change and asks for another fetch too.
+func TestARefusedUpdateAfterTheSnapshotFetchesAgain(t *testing.T) {
+	d, r := newDir(t, dirHouse())
+	if err := d.Refresh(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	before := r.lastStatus().Behind
+	r.onDirectory = func() {
+		d.HandleEvent(stateEvent(t, "light.kitchen", st("light.kitchen", "on", kitchen)))
+		r.mu.Lock()
+		r.statesAck = platform.Ack{NeedFull: true}
+		r.mu.Unlock()
+	}
+	if err := d.Refresh(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if got := r.logged(r.logLength() - 2); !slices.Equal(got, []string{"update light.kitchen=on", "status"}) {
+		t.Errorf("sent %v", got)
+	}
+	if r.lastStatus().Behind != before+1 || !requested(d) {
+		t.Errorf("behind %d after %d, fetch %v; want one more change and a fetch", r.lastStatus().Behind, before, requested(d))
+	}
+}
+
+// The warning about a malformed state_changed event names the decode error, and nothing
+// of the event itself.
+func TestAMalformedStateEventIsLoggedWithItsError(t *testing.T) {
+	var logs bytes.Buffer
+	d := NewDirectory(DirectoryConfig{Source: dirHouse(), Logger: slog.New(slog.NewTextHandler(&logs, nil))})
+	d.Attach(&recorder{})
+	d.HandleEvent(Event{EventType: EventStateChanged, Data: json.RawMessage(`{"entity_id":"lock.secret_door","new_state":7}`)})
+	out := logs.String()
+	if !strings.Contains(out, ErrMalformedEvent.Error()) || strings.Contains(out, "secret") {
+		t.Errorf("log %q", out)
+	}
 }

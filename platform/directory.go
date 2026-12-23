@@ -132,7 +132,8 @@ var (
 // time, also while one of them runs, and statuses come in order. States brings new states
 // of resources the directory has, as the last snapshot and updates made it, and the
 // resources whose state is gone; a state update the host refuses as a whole makes it ask
-// for a snapshot, which carries every state.
+// for a snapshot, which carries every state. Status and States must not call back into the
+// adapter: an adapter may call them with its own locks held.
 type Host interface {
 	Status(Status)
 	Directory(Snapshot) Ack
