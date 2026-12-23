@@ -149,11 +149,11 @@ func DecodeStateChanged(data json.RawMessage) (entityID string, state *State, er
 
 // directoryOf maps what a fetch read to the directory: every entity that has a state
 // and is not disabled is a resource, of the category its domain and its class in classes
-// (the registry class of every cover, Category) give it. It also returns the category of
-// every resource and the disabled entities, which tell later state events apart, and how
-// many area and floor IDs it had to reshape.
+// (the registry class of every cover, Category) give it. It also returns the resources and
+// the disabled entities as sets, which tell later state events apart, and how many area
+// and floor IDs it had to reshape.
 func directoryOf(states []State, entities []EntityEntry, classes map[string]string, devices []Device, areaList []Area, floorList []Floor) (
-	areas []platform.Area, resources []platform.Resource, known map[string]string, disabled map[string]bool, reshaped int) {
+	areas []platform.Area, resources []platform.Resource, known, disabled map[string]bool, reshaped int) {
 	deviceArea := make(map[string]string, len(devices))
 	for _, d := range devices {
 		deviceArea[d.ID] = d.AreaID
@@ -167,7 +167,7 @@ func directoryOf(states []State, entities []EntityEntry, classes map[string]stri
 		}
 	}
 	dir := newAreaDirectory(areaList, floorList)
-	known = make(map[string]string, len(states))
+	known = make(map[string]bool, len(states))
 	resources = make([]platform.Resource, 0, len(states))
 	for _, s := range states {
 		if disabled[s.EntityID] {
@@ -184,9 +184,9 @@ func directoryOf(states []State, entities []EntityEntry, classes map[string]stri
 		if area == "" && e.DeviceID != "" {
 			area = deviceArea[e.DeviceID]
 		}
-		known[s.EntityID] = Category(s.EntityID, classes[s.EntityID])
+		known[s.EntityID] = true
 		resources = append(resources, platform.Resource{ID: s.EntityID, Identity: identity, Name: nameOf(s),
-			Category: known[s.EntityID], Areas: dir.of(area)})
+			Category: Category(s.EntityID, classes[s.EntityID]), Areas: dir.of(area)})
 	}
 	return dir.list(), resources, known, disabled, len(dir.reshaped)
 }

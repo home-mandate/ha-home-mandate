@@ -169,10 +169,10 @@ func TestARegistryClassChangeComesWithTheFetch(t *testing.T) {
 	}
 }
 
-// A class changed in the registry while a fetch reads: a state event of the fetch is
-// mapped with the class of the view, the read brings the new one. They differ, so the
-// snapshot does not count as current and another fetch follows.
-func TestAClassChangeDuringAFetchIsNotCurrent(t *testing.T) {
+// A class changed in the registry while a fetch reads: its entity_registry_updated is
+// counted, so the snapshot of that fetch is not current, and the fetch it asks for brings
+// the new category. A state event of the cover meanwhile changes nothing of that.
+func TestAClassChangeDuringAFetchComesWithTheNextFetch(t *testing.T) {
 	src := classSource([]State{st("cover.x", "open", nil)},
 		map[string]RegistryClass{"cover.x": {EntityID: "cover.x", OriginalDeviceClass: "blind"}})
 	d, r := newDir(t, src)
@@ -180,23 +180,28 @@ func TestAClassChangeDuringAFetchIsNotCurrent(t *testing.T) {
 		t.Fatal(err)
 	}
 	src.set(func(f *dirSource) {
-		f.classes["cover.x"] = RegistryClass{EntityID: "cover.x", OriginalDeviceClass: "garage"}
-		f.during = func() { d.HandleEvent(stateEvent(t, "cover.x", st("cover.x", "closed", nil))) }
+		f.during = func() {
+			d.HandleEvent(stateEvent(t, "cover.x", st("cover.x", "closed", map[string]any{"device_class": "garage"})))
+			src.set(func(f *dirSource) {
+				f.classes["cover.x"] = RegistryClass{EntityID: "cover.x", OriginalDeviceClass: "garage"}
+			})
+			d.HandleEvent(Event{EventType: "entity_registry_updated"})
+		}
 	})
 	if err := d.Refresh(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	if got, rev := r.lastStatus().Behind, r.lastSnapshot().Rev; got <= rev || !requested(d) {
-		t.Errorf("behind %d after a snapshot of %d, fetch %v; want not current and a fetch", got, rev, requested(d))
-	}
-	if got := byID(r.lastSnapshot())["cover.x"].Category; got != "gate" {
-		t.Errorf("snapshot: %s", got)
+	if got, rev := r.lastStatus().Behind, r.lastSnapshot().Rev; got != rev+1 || !requested(d) {
+		t.Errorf("behind %d after a snapshot of %d, fetch %v; want the registry event counted and a fetch", got, rev, requested(d))
 	}
 	if err := d.Refresh(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	if got, rev := r.lastStatus().Behind, r.lastSnapshot().Rev; got != rev {
-		t.Errorf("behind %d after the next snapshot of %d", got, rev)
+	if got, rev := r.lastStatus().Behind, r.lastSnapshot().Rev; got != rev || requested(d) {
+		t.Errorf("behind %d after the next snapshot of %d, fetch %v", got, rev, requested(d))
+	}
+	if got := byID(r.lastSnapshot())["cover.x"].Category; got != "gate" {
+		t.Errorf("the next snapshot: %s", got)
 	}
 }
 

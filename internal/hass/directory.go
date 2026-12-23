@@ -72,10 +72,10 @@ var errNoHost = errors.New("hass: no host attached to the directory")
 // the core as a whole snapshot with the states of its resources, sends every later state
 // of a resource as a state update, and tells the core with a status when what it sent is
 // outdated. Home Assistant has no revisions; the adapter counts the changes it learns of
-// (registry events, a lost or new connection, state events that change the category of an
-// entity, malformed state events, and more state events during a fetch than it keeps) and
-// fetches again after each, and after a state event that adds or removes an entity or
-// renames one.
+// (registry events, a lost or new connection, malformed state events, and more state events
+// during a fetch than it keeps) and fetches again after each, and after a state event that
+// adds or removes an entity or renames one. A state event never changes a category: that
+// comes from the domain and the entity registry only (Category).
 type Directory struct {
 	src      DirectorySource
 	unit     func() string
@@ -97,17 +97,20 @@ type Directory struct {
 	// changes counts the changes learnt of: the Rev of a fetch is its value when the
 	// fetch starts, so a snapshot covers every change counted before.
 	changes uint64
-	// known is the category of every resource of the last fetch, kept current by state
-	// events; disabled are the disabled entities of the last fetch.
-	known    map[string]string
+	// known are the resources of the last fetch; an entity removed since stays until the
+	// next fetch. disabled are the disabled entities of the last fetch.
+	known    map[string]bool
 	disabled map[string]bool
 	// classes is the registry class of every cover of the last fetch that has one. State
 	// events map a cover with it, never with the class of their attributes, so they cannot
 	// change its category; a new class comes with entity_registry_updated and a fetch.
 	classes map[string]string
-	// during are the categories state events gave entities while a fetch reads ("" for a
-	// removed entity); nil while none does. The fetch's own read may be older.
-	during map[string]string
+	// during tells of every entity with a state event while a fetch reads whether it has a
+	// state (false: removed); nil while none reads. The fetch's own read may be older.
+	during map[string]bool
+	// gates are the covers of the last fetch taken that are gates for another reason than
+	// a gate class, with the reason (gateReasons); logged when they change.
+	gates map[string]string
 	// names are the names of the resources of the last fetch, kept current by state
 	// events: a new one asks for a fetch, as the name is part of the directory.
 	names map[string]string
@@ -229,10 +232,8 @@ func (d *Directory) stateEvent(id string, state *State) bool {
 	d.statusMu.Lock()
 	defer d.statusMu.Unlock()
 	d.mu.Lock()
-	count, fetch := d.stateChangesLocked(id, state)
-	if d.keepLocked(id, state) {
-		count = true
-	}
+	fetch := d.stateChangesLocked(id, state)
+	count := d.keepLocked(id, state)
 	if count {
 		d.changes++
 	}
@@ -302,63 +303,41 @@ func (d *Directory) updateLocked(id string, state *State, unit string) (platform
 	return platform.StateUpdate{States: []platform.State{StateOf(*state, category, d.classes[id], unit)}}, true
 }
 
-// stateChangesLocked tells what a state event means for the directory. count: an entity
-// of the adapter's view changes its category, so the catalog would decide on the old one
-// until the next snapshot. fetch: the event adds an entity the view does not have, removes
-// one it has, or gives one another name; the catalog decides on neither of the first two
-// until a snapshot (an entity it has no resource for is no device, a removed state removes
-// the device), and the name is only shown, so the directory only needs another fetch. A
-// removed entity stays in the view: if it comes back with another category before the
-// next fetch, that counts. The caller holds mu.
-func (d *Directory) stateChangesLocked(id string, state *State) (count, fetch bool) {
+// stateChangesLocked reports whether a state event needs a fetch: it adds an entity the
+// view does not have, removes one it has, or gives one another name. The catalog decides
+// on neither of the first two until a snapshot (an entity it has no resource for is no
+// device, a removed state removes the device), and the name is only shown, so none of them
+// counts as a change. A state event cannot change a category, so it never counts. A
+// removed entity stays in the view until the next fetch. The caller holds mu.
+func (d *Directory) stateChangesLocked(id string, state *State) (fetch bool) {
 	if d.disabled[id] {
-		return false, false
+		return false
 	}
-	before, had := d.known[id]
-	if state == nil {
-		if d.during != nil {
-			d.during[id] = ""
-		}
-		return false, had
-	}
-	category := Category(id, d.classes[id])
+	had := d.known[id]
 	if d.during != nil {
-		d.during[id] = category
+		d.during[id] = state != nil
 	}
-	if !had {
-		return false, true
+	if state == nil || !had {
+		return state != nil || had
 	}
-	d.known[id] = category
 	name := nameOf(*state)
 	renamed := name != d.names[id]
 	d.names[id] = name
-	return before != category, renamed
+	return renamed
 }
 
-// takeLocked makes what a fetch read the adapter's view, with the categories that state
-// events during the fetch gave entities of the read on top: the read may be older than
-// they are. Those of covers were given with the classes of the view before: a class the
-// registry changed meanwhile makes them differ. It reports stale if one of them differs
-// from the read, so that the snapshot does not count as current (an event that was counted could otherwise be undone by one
-// that the older read hides), and fetch if an event meanwhile added an entity the read
-// does not have or removed one it has. The view is updated before the host answers; a snapshot the host
-// refuses is fetched again. The caller holds mu.
-func (d *Directory) takeLocked(known map[string]string, disabled map[string]bool, classes map[string]string) (stale, fetch bool) {
-	for id, category := range d.during {
-		if disabled[id] {
-			continue
-		}
-		read, has := known[id]
-		switch {
-		case category == "" || !has:
-			fetch = fetch || has || category != ""
-		case read != category:
-			known[id] = category
-			stale = true
+// takeLocked makes what a fetch read the adapter's view. It reports fetch if a state event
+// during the fetch added an entity the read does not have or removed one it has: the read
+// may be older. The view is updated before the host answers; a snapshot the host refuses
+// is fetched again. The caller holds mu.
+func (d *Directory) takeLocked(known, disabled map[string]bool, classes map[string]string) (fetch bool) {
+	for id, present := range d.during {
+		if !disabled[id] && present != known[id] {
+			fetch = true
 		}
 	}
 	d.known, d.disabled, d.classes, d.during = known, disabled, classes, nil
-	return stale, fetch
+	return fetch
 }
 
 // RequestRefresh schedules a fetch by Run; it never blocks.
@@ -391,7 +370,7 @@ func (d *Directory) Refresh(ctx context.Context) error {
 	d.mu.Lock()
 	h, rev := d.host, d.changes
 	if h != nil {
-		d.during = map[string]string{}
+		d.during = map[string]bool{}
 		d.phase, d.kept, d.overflow = phaseReading, map[string]*State{}, false
 	}
 	d.mu.Unlock()
@@ -429,16 +408,17 @@ func (d *Directory) Refresh(ctx context.Context) error {
 		d.log.Warn("area or floor IDs that are no area identifiers reshaped", "count", reshaped)
 	}
 	unit := d.unit()
-	again := false
-	var snapshotStates []platform.State
-	d.learn(func() bool {
-		stale, fetch := d.takeLocked(known, disabled, classes)
-		var renamed bool
-		snapshotStates, renamed = d.buildLocked(states, resources, unit)
-		again = stale || fetch || renamed
-		return stale
-	})
-	if again {
+	// statusMu as well, so that no state event's update is on its way meanwhile.
+	d.statusMu.Lock()
+	d.mu.Lock()
+	fetch := d.takeLocked(known, disabled, classes)
+	changed := d.coverChangesLocked(resources, classes)
+	snapshotStates, renamed := d.buildLocked(states, resources, unit)
+	gates, gatesChanged := d.gatesLocked(gateReasons(resources, entities, classes))
+	d.mu.Unlock()
+	d.statusMu.Unlock()
+	d.logCovers(changed, gates, gatesChanged)
+	if fetch || renamed {
 		d.RequestRefresh()
 	}
 	s := platform.Snapshot{Rev: rev, Started: started, Areas: areas, Resources: resources, States: snapshotStates}
