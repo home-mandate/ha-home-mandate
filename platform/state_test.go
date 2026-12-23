@@ -469,3 +469,19 @@ func TestApplyCarriesTheStates(t *testing.T) {
 		t.Errorf("Apply without states = %+v, %v", got.States, err)
 	}
 }
+
+// A resource that comes back under its ID with another identity may be another device: the
+// state of the one before is not its state.
+func TestApplyDropsTheStateOfANewIdentity(t *testing.T) {
+	base := withStates(snapshot(lamp("light.a"), lamp("light.b")), lampState("light.a"), lampState("light.b"))
+	renewed := lamp("light.a")
+	renewed.Identity += "-new"
+	same := lamp("light.b")
+	got, err := Apply(base, Update{From: 7, To: 8, Started: started.Add(time.Minute), Changed: []Resource{renewed, same}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []State{lampState("light.b")}; !reflect.DeepEqual(got.States, want) {
+		t.Errorf("states %+v, want only light.b", got.States)
+	}
+}

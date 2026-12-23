@@ -271,15 +271,16 @@ func checkAreas(in []Area) ([]Area, error) {
 }
 
 // Apply returns the snapshot that u makes of base: Rev u.To, the time u.Started, the
-// changed resources in full, the removed ones gone with their states, the states of the
-// others kept, and the areas of u if it sets them. It
-// refuses an update that does not follow base (ErrGap), names a resource twice or one base
-// does not have, or brings areas without setting them (ErrUpdate).
+// changed resources in full, the removed ones gone with their states, and the areas of u
+// if it sets them. A changed resource keeps its state unless it comes with another
+// identity: then it may be another device, and it has no state until the adapter sends
+// one. Apply refuses an update that does not follow base (ErrGap), names a resource twice
+// or one base does not have, or brings areas without setting them (ErrUpdate).
 //
-// base is the last snapshot as the adapter sent it, not what Check kept: the adapter may
-// remove or repair a resource that Check left out. The result still needs Check, which
-// also refuses it if it grew beyond the limits; base is not changed, and the result shares
-// no slice or map with it.
+// base is the last snapshot as the adapter sent it, not what Check kept, with the states
+// of the state updates since: the adapter may remove or repair a resource that Check left
+// out. The result still needs Check, which also refuses it if it grew beyond the limits;
+// base is not changed, and the result shares no slice or map with it.
 func Apply(base Snapshot, u Update) (Snapshot, error) {
 	if u.From != base.Rev || u.To <= u.From {
 		return Snapshot{}, fmt.Errorf("%w: %d => %d after %d", ErrGap, u.From, u.To, base.Rev)
@@ -298,23 +299,27 @@ func Apply(base Snapshot, u Update) (Snapshot, error) {
 		byID[r.ID] = r
 	}
 	touched := make(map[string]bool, len(u.Changed)+len(u.Removed))
-	removed := make(map[string]bool, len(u.Removed))
+	// stale are the resources whose state goes: removed, or back with another identity.
+	stale := make(map[string]bool, len(u.Removed))
 	for _, id := range u.Removed {
 		if _, ok := byID[id]; !ok || touched[id] {
 			return Snapshot{}, fmt.Errorf("%w: removes %q", ErrUpdate, id)
 		}
-		touched[id], removed[id] = true, true
+		touched[id], stale[id] = true, true
 		delete(byID, id)
 	}
 	for _, r := range u.Changed {
 		if touched[r.ID] {
 			return Snapshot{}, fmt.Errorf("%w: names %q twice", ErrUpdate, r.ID)
 		}
+		if old, ok := byID[r.ID]; ok && old.Identity != r.Identity {
+			stale[r.ID] = true
+		}
 		touched[r.ID] = true
 		byID[r.ID] = r
 	}
 	out := Snapshot{Rev: u.To, Started: u.Started, Areas: base.Areas, Resources: make([]Resource, 0, len(byID)),
-		States: carryStates(base.States, removed)}
+		States: carryStates(base.States, stale)}
 	if u.SetAreas {
 		out.Areas = u.Areas
 	}
@@ -327,11 +332,11 @@ func Apply(base Snapshot, u Update) (Snapshot, error) {
 	return out, nil
 }
 
-// carryStates returns copies of the states not removed, in their order; nil if none.
-func carryStates(states []State, removed map[string]bool) []State {
+// carryStates returns copies of the states not stale, in their order; nil if none.
+func carryStates(states []State, stale map[string]bool) []State {
 	var out []State
 	for _, st := range states {
-		if !removed[st.ID] {
+		if !stale[st.ID] {
 			out = append(out, cloneState(st))
 		}
 	}
