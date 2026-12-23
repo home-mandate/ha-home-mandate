@@ -33,7 +33,9 @@ func freshSyncDiff(tb testing.TB, r *rig, src hass.DirectorySource) (string, err
 
 // unseenDiff is freshSyncDiff, except that a device may be missing whose entity is not
 // in the catalog's directory yet: the adapter has asked for the fetch that brings it,
-// and until then it is denied. Everything the catalog offers must match.
+// and until then it is denied; and the names may differ: a new name comes with the fetch
+// the adapter asked for, and decides nothing. Everything else the catalog offers must
+// match.
 func unseenDiff(tb testing.TB, r *rig, src hass.DirectorySource) (string, error) {
 	r.c.mu.RLock()
 	marks, aliases := r.c.marks, r.c.aliases
@@ -93,7 +95,7 @@ func devicesDiff(got, want *Catalog, mayMiss func(id string) bool) string {
 			diffs = append(diffs, fmt.Sprintf("%s missing, want %+v", id, w))
 		case !wok:
 			diffs = append(diffs, fmt.Sprintf("%s not in a fresh sync: %+v", id, g))
-		case !reflect.DeepEqual(g, w):
+		case mayMiss != nil && !reflect.DeepEqual(unnamed(g), unnamed(w)), mayMiss == nil && !reflect.DeepEqual(g, w):
 			diffs = append(diffs, fmt.Sprintf("%s = %+v\n\twant %+v", id, g, w))
 		}
 	}
@@ -115,6 +117,12 @@ func devicesDiff(got, want *Catalog, mayMiss func(id string) bool) string {
 		diffs = append(diffs, fmt.Sprintf("areas = %+v\n\twant %+v", g, w))
 	}
 	return strings.Join(diffs, "\n")
+}
+
+// unnamed is d without its name.
+func unnamed(d Device) Device {
+	d.Name = ""
+	return d
 }
 
 func devicesByID(devices []Device) map[string]Device {
@@ -386,7 +394,7 @@ func TestReplayedEventsMatchAFreshSync(t *testing.T) {
 	if d, ok := c.Lookup("light.hallway"); !ok || !slices.Equal(d.Areas, []string{"kitchen", "floor:ground"}) {
 		t.Errorf("light.hallway = %+v, %v; want it in the kitchen on the ground floor", d, ok)
 	}
-	if d, ok := c.Lookup("climate.living_room"); !ok || d.State != "off" {
+	if d, ok := c.Lookup("climate.living_room"); !ok || stateText(d) != "off" {
 		t.Errorf("climate.living_room = %+v, %v; want the state changed while disconnected", d, ok)
 	}
 	for _, id := range []string{"light.kitchen", "light.kitchen_ceiling", "switch.pool_pump", "camera.porch", "media_player.tv", "lock.front_door"} {
@@ -435,7 +443,7 @@ func TestEventsDuringARegistryRefreshMatchAFreshSync(t *testing.T) {
 	if r.c.Ready() {
 		t.Fatal("ready although the registry changed during the refresh")
 	}
-	if d, _ := r.c.Lookup("light.kitchen"); d.State != "on" {
+	if d, _ := r.c.Lookup("light.kitchen"); stateText(d) != "on" {
 		t.Errorf("light.kitchen = %+v; want the event on top of the older read", d)
 	}
 	if err := refreshDuring(r, src, func() {}); err != nil || !r.c.Ready() {
@@ -448,7 +456,7 @@ func TestEventsDuringARegistryRefreshMatchAFreshSync(t *testing.T) {
 	if diff != "" {
 		t.Errorf("catalog differs from a fresh sync:\n%s", diff)
 	}
-	if d, _ := r.c.Lookup("light.kitchen"); d.State != "on" || !slices.Equal(d.Areas, []string{"hallway", "floor:ground"}) {
+	if d, _ := r.c.Lookup("light.kitchen"); stateText(d) != "on" || !slices.Equal(d.Areas, []string{"hallway", "floor:ground"}) {
 		t.Errorf("light.kitchen = %+v; want on, in the hallway", d)
 	}
 }
@@ -475,7 +483,7 @@ func TestAMalformedStateEventInvalidatesTheCatalog(t *testing.T) {
 				t.Fatal("not ready after loading")
 			}
 			r.handle(hass.Event{EventType: hass.EventStateChanged, Data: json.RawMessage(data)})
-			if d, ok := r.c.Lookup("light.kitchen"); !ok || d.State != "off" {
+			if d, ok := r.c.Lookup("light.kitchen"); !ok || stateText(d) != "off" {
 				t.Errorf("light.kitchen = %+v, %v; want it unchanged", d, ok)
 			}
 			if _, ok := r.c.Lookup("light.hallway"); ok {
@@ -558,8 +566,8 @@ func TestADisconnectDuringARefreshKeepsTheCatalogNotReady(t *testing.T) {
 	if err := refreshDuring(r, src, func() {}); err != nil {
 		t.Fatal(err)
 	}
-	if d, _ := r.c.Lookup("light.kitchen"); !r.c.Ready() || d.State != "on" {
-		t.Errorf("after the next refresh: ready %v, light.kitchen %q; want ready, on", r.c.Ready(), d.State)
+	if d, _ := r.c.Lookup("light.kitchen"); !r.c.Ready() || stateText(d) != "on" {
+		t.Errorf("after the next refresh: ready %v, light.kitchen %q; want ready, on", r.c.Ready(), stateText(d))
 	}
 }
 

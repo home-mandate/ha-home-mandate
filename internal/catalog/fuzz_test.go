@@ -47,18 +47,30 @@ const (
 // maxFuzzOps bounds the operations of one input, so that every input runs quickly.
 const maxFuzzOps = 100
 
+// adapterKeeps is how many entities the adapter keeps the state events of during a
+// fetch (hass.maxPending).
+const adapterKeeps = 10000
+
 func fuzzID(b byte) string {
 	return fuzzDomains[int(b)%len(fuzzDomains)] + "." + fuzzNames[int(b)/len(fuzzDomains)%len(fuzzNames)]
 }
 
+// fuzzAttributes are attributes that make readings and caps of the state, or change the
+// name or the category.
 func fuzzAttributes(b byte) map[string]any {
-	switch b % 4 {
+	switch b % 7 {
 	case 1:
 		return map[string]any{"friendly_name": fmt.Sprintf("Device %d", b)}
 	case 2:
 		return map[string]any{"device_class": "garage"}
 	case 3:
 		return map[string]any{"brightness": float64(b)} // a number decodes as float64
+	case 4:
+		return map[string]any{"supported_features": float64(b % 16), "current_position": nil, "assumed_state": true}
+	case 5:
+		return map[string]any{"supported_color_modes": []any{"hs", "onoff"}, "hvac_modes": []any{}, "temperature": 21.5}
+	case 6:
+		return map[string]any{"unit_of_measurement": "W", "device_class": "window", "brightness": "high"}
 	}
 	return nil
 }
@@ -490,8 +502,8 @@ func (h *fuzzHouse) mismatch() {
 }
 
 // duringRefresh changes states, and maybe a registry, while a refresh fetches, and maybe
-// loses the connection then: a state changes without its event. With flags 0xFF, once per input, it delivers
-// more than maxPending events in that time instead.
+// loses the connection then: a state changes without its event. With flags 0xFF, once per
+// input, it delivers events of more entities than the adapter keeps in that time instead.
 func (h *fuzzHouse) duringRefresh() {
 	b, flags := h.next(), h.next()
 	count, invalidate := b%4, b&4 != 0
@@ -520,24 +532,22 @@ func (h *fuzzHouse) duringRefresh() {
 		}
 		if burst {
 			h.burst = true
-			on, off := state("light.d", "on", nil), state("light.d", "off", nil)
-			events := []hass.Event{stateChanged(h.t, on), stateChanged(h.t, off)}
-			for i := range maxPending + 1 {
-				h.c.HandleEvent(events[i%2])
+			// Entities that come and go again: Home Assistant has none of them afterwards.
+			for i := range adapterKeeps + 1 {
+				h.handle(stateChanged(h.t, state(fmt.Sprintf("sensor.burst_%d", i), "1", nil)))
 			}
-			h.src.states = withState(h.src.states, []hass.State{on, off}[maxPending%2])
 		}
 	}
 	err := h.r.refresh()
 	switch {
-	case burst && err == nil:
-		h.t.Fatal("a refresh with more than maxPending events during it succeeded")
-	case !burst && err != nil:
+	case err != nil:
 		h.t.Fatalf("refresh: %v", err)
 	case registry && h.c.Ready():
 		h.t.Fatal("ready although a registry changed during the refresh")
 	case invalidate && h.c.Ready():
 		h.t.Fatal("ready although the connection was lost during the refresh")
+	case burst && h.c.Ready():
+		h.t.Fatal("ready although more entities changed during the refresh than the adapter keeps")
 	}
 	h.check()
 	if !h.c.Ready() || burst {

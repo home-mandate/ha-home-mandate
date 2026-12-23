@@ -10,7 +10,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/home-mandate/ha-home-mandate/internal/catalog"
 	"github.com/home-mandate/ha-home-mandate/internal/hass"
 )
 
@@ -153,7 +152,7 @@ func TestAKeyOfACallTheClientRefusedIsReleased(t *testing.T) {
 
 func TestAKeyForAnotherDirectCallIsAConflict(t *testing.T) {
 	h, f := pendingHarness(t)
-	h.addDevice(catalog.Device{EntityID: "light.hall", Category: "light", Areas: []string{"hallway"}, State: "off"})
+	h.addDevice(haDevice{EntityID: "light.hall", Category: "light", Areas: []string{"hallway"}, State: "off"})
 	if _, errText := keyedTurnOn(h, "light.kitchen", directKey); errText != "" {
 		t.Fatal(errText)
 	}

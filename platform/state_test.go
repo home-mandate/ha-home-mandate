@@ -516,3 +516,79 @@ func TestApplyDropsTheStateOfANewIdentity(t *testing.T) {
 		t.Errorf("states %+v, want only light.b", got.States)
 	}
 }
+
+func TestCheckStatesGone(t *testing.T) {
+	long := strings.Repeat("x", MaxIDLength)
+	known2 := categoryOf(lamp("light.a"), lamp("light.b"), lamp("light.c"))
+	for _, tc := range []struct {
+		name     string
+		in       StateUpdate
+		states   []string // IDs of the states kept
+		gone     []string
+		rejected []Rejection
+		err      error
+	}{
+		{"gone sorted", StateUpdate{Gone: []string{"light.b", "light.a"}}, nil, []string{"light.a", "light.b"}, nil, nil},
+		{"with states", StateUpdate{States: []State{lampState("light.c")}, Gone: []string{"light.a"}}, []string{"light.c"}, []string{"light.a"}, nil, nil},
+		{"unknown left out", StateUpdate{Gone: []string{"light.x", "light.a"}}, nil, []string{"light.a"},
+			[]Rejection{{ID: "light.x", Code: RejectState}}, nil},
+		{"unknown long IDs echoed once", StateUpdate{Gone: []string{long + "a", long + "b"}}, nil, []string{},
+			[]Rejection{{ID: long, Code: RejectState}}, nil},
+		{"unknown state and unknown gone", StateUpdate{States: []State{{ID: "light.y"}}, Gone: []string{"light.x"}}, nil, []string{},
+			[]Rejection{{ID: "light.x", Code: RejectState}, {ID: "light.y", Code: RejectState}}, nil},
+		{"twice in gone", StateUpdate{Gone: []string{"light.a", "light.a"}}, nil, nil, nil, ErrDuplicateState},
+		{"twice in gone, unknown", StateUpdate{Gone: []string{"light.x", "light.x"}}, nil, nil, nil, ErrDuplicateState},
+		{"in states and gone", StateUpdate{States: []State{lampState("light.a")}, Gone: []string{"light.a"}}, nil, nil, nil, ErrDuplicateState},
+		{"too many gone", StateUpdate{Gone: make([]string, MaxResources+1)}, nil, nil, nil, ErrTooLarge},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, rejected, err := CheckStates(tc.in, known2, known)
+			if !errors.Is(err, tc.err) {
+				t.Fatalf("err = %v, want %v", err, tc.err)
+			}
+			if err != nil {
+				if got.States != nil || got.Gone != nil || rejected != nil {
+					t.Errorf("refused, but returned %+v, %v", got, rejected)
+				}
+				return
+			}
+			var ids []string
+			for _, st := range got.States {
+				ids = append(ids, st.ID)
+			}
+			gone := tc.gone
+			if gone == nil {
+				gone = []string{}
+			}
+			if !reflect.DeepEqual(ids, tc.states) || !reflect.DeepEqual(got.Gone, gone) || !reflect.DeepEqual(rejected, tc.rejected) {
+				t.Errorf("CheckStates = %v, %#v, %v; want %v, %#v, %v", ids, got.Gone, rejected, tc.states, gone, tc.rejected)
+			}
+		})
+	}
+}
+
+func TestCheckStatesDoesNotChangeOrShareGone(t *testing.T) {
+	in := StateUpdate{Gone: []string{"light.b", "light.a"}}
+	got, _, err := CheckStates(in, categoryOf(lamp("light.a"), lamp("light.b")), known)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got.Gone[0] = "scribbled"
+	if !reflect.DeepEqual(in.Gone, []string{"light.b", "light.a"}) {
+		t.Errorf("input changed or shared: %v", in.Gone)
+	}
+}
+
+func TestCheckStatesTakesTheMostGoneItAllows(t *testing.T) {
+	if testing.Short() {
+		t.Skip("builds 50 000 IDs")
+	}
+	gone := make([]string, MaxResources)
+	for i := range gone {
+		gone[i] = fmt.Sprintf("light.%d", i)
+	}
+	out, rejected, err := CheckStates(StateUpdate{Gone: gone}, func(string) (string, bool) { return "light", true }, known)
+	if err != nil || len(out.Gone) != MaxResources || len(rejected) != 0 {
+		t.Fatalf("CheckStates of %d gone = %d, %d, %v", MaxResources, len(out.Gone), len(rejected), err)
+	}
+}

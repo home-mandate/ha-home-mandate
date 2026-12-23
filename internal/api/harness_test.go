@@ -161,13 +161,23 @@ func (c *fakeCatalog) Lookup(id string) (catalog.Device, bool) {
 	return c.devices[i], true
 }
 
+// Room is the first of areas that is no floor of the directory.
+func (c *fakeCatalog) Room(areas []string) string {
+	for _, a := range areas {
+		if !slices.ContainsFunc(c.areas, func(area catalog.Area) bool { return area.ID == a && area.Floor }) {
+			return a
+		}
+	}
+	return ""
+}
+
 func house() *fakeCatalog {
 	return &fakeCatalog{
 		devices: []catalog.Device{
-			{EntityID: "light.kitchen", Category: "light", Areas: []string{"kitchen"}, Attributes: map[string]any{"friendly_name": "Küchenlicht"}},
-			{EntityID: "lock.front_door", Category: "lock", Areas: []string{"hall"}, Attributes: map[string]any{"friendly_name": "Haustür"}},
+			{EntityID: "light.kitchen", Category: "light", Areas: []string{"kitchen"}, Name: "Küchenlicht"},
+			{EntityID: "lock.front_door", Category: "lock", Areas: []string{"hall"}, Name: "Haustür"},
 			{EntityID: "sensor.outside", Category: "sensor"},
-			{EntityID: "number.wallbox", Category: "other", Attributes: map[string]any{"friendly_name": "Wallbox"}},
+			{EntityID: "number.wallbox", Category: "other", Name: "Wallbox"},
 		},
 		areas: []catalog.Area{{ID: "hall", Name: "Flur"}, {ID: "kitchen", Name: "Küche"}},
 	}

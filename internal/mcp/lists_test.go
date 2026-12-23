@@ -7,8 +7,6 @@ import (
 	"slices"
 	"strings"
 	"testing"
-
-	"github.com/home-mandate/ha-home-mandate/internal/catalog"
 )
 
 // listedIDs returns the entity IDs of a list_devices page.
@@ -148,7 +146,7 @@ func TestListDefaultPageSize(t *testing.T) {
 	h.catalog.mu.Lock()
 	for i := range 520 {
 		id := fmt.Sprintf("light.bulb_%03d", i)
-		h.catalog.devices[id] = catalog.Device{EntityID: id, Category: "light", Areas: []string{"kitchen"}, State: "off"}
+		h.catalog.devices[id] = haDevice{EntityID: id, Category: "light", Areas: []string{"kitchen"}, State: "off"}
 	}
 	h.catalog.mu.Unlock()
 	s := h.session()

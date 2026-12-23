@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -96,9 +97,13 @@ type recorder struct {
 	log       []string
 	statuses  []platform.Status
 	snapshots []platform.Snapshot
-	states    [][]State
+	updates   []platform.StateUpdate
 	// needFull: the answer to every snapshot.
 	needFull bool
+	// onDirectory runs inside Directory, before it records the snapshot.
+	onDirectory func()
+	// statesAck: the answer to every state update.
+	statesAck platform.Ack
 }
 
 func (r *recorder) note(s string) {
@@ -116,6 +121,13 @@ func (r *recorder) Status(s platform.Status) {
 
 func (r *recorder) Directory(s platform.Snapshot) platform.Ack {
 	r.mu.Lock()
+	fn := r.onDirectory
+	r.onDirectory = nil
+	r.mu.Unlock()
+	if fn != nil {
+		fn()
+	}
+	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.log = append(r.log, "directory")
 	r.snapshots = append(r.snapshots, s)
@@ -126,17 +138,35 @@ func (r *recorder) Changed(platform.Update) platform.Ack {
 	panic("the Home Assistant adapter sends no updates")
 }
 
-func (r *recorder) States(platform.StateUpdate) platform.Ack {
-	panic("the Home Assistant adapter sends no states yet")
-}
-
-func (r *recorder) Fetching() { r.note("fetching") }
-
-func (r *recorder) Fetched(s []State) {
+// States records a state update in the log as "update", followed by id=state of every
+// state and -id of every ID gone.
+func (r *recorder) States(u platform.StateUpdate) platform.Ack {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	r.log = append(r.log, "states")
-	r.states = append(r.states, s)
+	entry := "update"
+	for _, s := range u.States {
+		entry += " " + s.ID + "=" + s.Readings["state"].Value.Text
+	}
+	for _, id := range u.Gone {
+		entry += " -" + id
+	}
+	r.log = append(r.log, entry)
+	r.updates = append(r.updates, u)
+	return r.statesAck
+}
+
+// logged returns the log since entry n.
+func (r *recorder) logged(n int) []string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return slices.Clone(r.log[n:])
+}
+
+// logLength is the length of the log.
+func (r *recorder) logLength() int {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return len(r.log)
 }
 
 func (r *recorder) lastStatus() platform.Status {
@@ -156,6 +186,9 @@ func (r *recorder) count() (statuses, snapshots int) {
 	defer r.mu.Unlock()
 	return len(r.statuses), len(r.snapshots)
 }
+
+// kitchen are the attributes of the kitchen light of dirHouse that the directory has.
+var kitchen = map[string]any{"friendly_name": "Kitchen"}
 
 func st(id, state string, attrs map[string]any) State {
 	return State{EntityID: id, State: state, Attributes: attrs}
@@ -195,7 +228,7 @@ func dirHouse() *dirSource {
 func newDir(t *testing.T, src DirectorySource) (*Directory, *recorder) {
 	t.Helper()
 	r := &recorder{}
-	d := NewDirectory(DirectoryConfig{Source: src, States: r})
+	d := NewDirectory(DirectoryConfig{Source: src})
 	d.Attach(r)
 	d.Reconnected()
 	<-d.refresh
@@ -366,7 +399,7 @@ func TestTheSnapshotKeepsTheLimits(t *testing.T) {
 	}
 	var logs bytes.Buffer
 	r := &recorder{}
-	d := NewDirectory(DirectoryConfig{Source: src, States: r, Logger: slog.New(slog.NewTextHandler(&logs, nil))})
+	d := NewDirectory(DirectoryConfig{Source: src, Logger: slog.New(slog.NewTextHandler(&logs, nil))})
 	d.Attach(r)
 	d.Reconnected()
 	if err := d.Refresh(context.Background()); err != nil {
@@ -503,21 +536,17 @@ func TestTheSnapshotCarriesTheChangesBeforeTheFetch(t *testing.T) {
 	}
 }
 
-// The states go to the sink: Fetching before anything is read, Fetched with what was read
-// right before the snapshot of the same fetch.
-func TestStatesGoToTheSinkWithTheSnapshot(t *testing.T) {
+// A fetch reads, then sends the snapshot; nothing else goes to the host.
+func TestAFetchSendsTheSnapshotAfterTheRead(t *testing.T) {
 	src := dirHouse()
 	d, r := newDir(t, src)
 	src.during = func() { r.note("read") }
 	if err := d.Refresh(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	want := []string{"status", "status", "fetching", "read", "states", "directory"}
+	want := []string{"status", "status", "read", "directory"}
 	if !slices.Equal(r.log, want) {
 		t.Errorf("order %v, want %v", r.log, want)
-	}
-	if len(r.states) != 1 || len(r.states[0]) != len(src.states) {
-		t.Errorf("states %v", r.states)
 	}
 }
 
@@ -531,7 +560,7 @@ func TestAFailedFetchSendsNothing(t *testing.T) {
 			if err := d.Refresh(context.Background()); !errors.Is(err, errDown) {
 				t.Errorf("err %v", err)
 			}
-			if !slices.Equal(r.log, []string{"status", "status", "fetching"}) {
+			if !slices.Equal(r.log, []string{"status", "status"}) {
 				t.Errorf("sent %v", r.log)
 			}
 		})
@@ -601,7 +630,15 @@ func TestEventsThatChangeTheDirectory(t *testing.T) {
 		fetch   bool
 	}
 	steps := []step{
-		{"a plain state change", func(t *testing.T) Event { return stateEvent(t, "light.kitchen", st("light.kitchen", "on", nil)) }, false, false},
+		{"a plain state change", func(t *testing.T) Event { return stateEvent(t, "light.kitchen", st("light.kitchen", "on", kitchen)) }, false, false},
+		// The name is part of the directory, but only shown: a fetch, no change counted.
+		{"another name", func(t *testing.T) Event {
+			return stateEvent(t, "light.kitchen", st("light.kitchen", "on", map[string]any{"friendly_name": "Küche"}))
+		}, false, true},
+		{"the same name again", func(t *testing.T) Event {
+			return stateEvent(t, "light.kitchen", st("light.kitchen", "off", map[string]any{"friendly_name": "Küche"}))
+		}, false, false},
+		{"the name back", func(t *testing.T) Event { return stateEvent(t, "light.kitchen", st("light.kitchen", "on", kitchen)) }, false, true},
 		// Not in the view: no decision can change, so it only asks for a fetch.
 		{"an entity appears", func(t *testing.T) Event { return stateEvent(t, "light.new", st("light.new", "on", nil)) }, false, true},
 		{"it changes its state", func(t *testing.T) Event { return stateEvent(t, "light.new", st("light.new", "off", nil)) }, false, true},
@@ -622,7 +659,7 @@ func TestEventsThatChangeTheDirectory(t *testing.T) {
 		{"back with another category", func(t *testing.T) Event {
 			return stateEvent(t, "cover.blinds", st("cover.blinds", "open", map[string]any{"device_class": "garage"}))
 		}, true, true},
-		{"back with its category", func(t *testing.T) Event { return stateEvent(t, "light.kitchen", st("light.kitchen", "on", nil)) }, false, false},
+		{"back with its category", func(t *testing.T) Event { return stateEvent(t, "light.kitchen", st("light.kitchen", "on", kitchen)) }, false, false},
 		{"an unknown entity is removed", func(t *testing.T) Event { return stateEvent(t, "light.ghost", nil) }, false, false},
 		{"a disabled entity", func(t *testing.T) Event { return stateEvent(t, "switch.disabled", st("switch.disabled", "on", nil)) }, false, false},
 		{"a disabled entity is removed", func(t *testing.T) Event { return stateEvent(t, "switch.disabled", nil) }, false, false},
@@ -690,7 +727,7 @@ func TestDecodeStateChanged(t *testing.T) {
 func TestRunFetchesOnRequest(t *testing.T) {
 	src := dirHouse()
 	r := &recorder{}
-	d := NewDirectory(DirectoryConfig{Source: src, States: r, Debounce: 5 * time.Millisecond})
+	d := NewDirectory(DirectoryConfig{Source: src, Debounce: 5 * time.Millisecond})
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
 	go func() { done <- d.Run(ctx, r) }()
@@ -720,7 +757,7 @@ func TestRunRetriesWithBackoff(t *testing.T) {
 		if !refused {
 			src.fail = "all"
 		}
-		d := NewDirectory(DirectoryConfig{Source: src, States: r, Debounce: time.Millisecond})
+		d := NewDirectory(DirectoryConfig{Source: src, Debounce: time.Millisecond})
 		ctx, cancel := context.WithCancel(context.Background())
 		done := make(chan error, 1)
 		go func() { done <- d.Run(ctx, r) }()
@@ -737,7 +774,7 @@ func TestRunRetriesWithBackoff(t *testing.T) {
 	src := dirHouse()
 	src.fail = "all"
 	r := &recorder{}
-	d := NewDirectory(DirectoryConfig{Source: src, States: r, Debounce: time.Millisecond})
+	d := NewDirectory(DirectoryConfig{Source: src, Debounce: time.Millisecond})
 	if maxRetryDelay != 5*time.Second {
 		t.Errorf("maxRetryDelay %v", maxRetryDelay)
 	}
@@ -754,7 +791,7 @@ func TestRunRetriesWithBackoff(t *testing.T) {
 func TestRunFetchesAtTheStart(t *testing.T) {
 	src := dirHouse()
 	r := &recorder{}
-	d := NewDirectory(DirectoryConfig{Source: src, States: r, Debounce: time.Millisecond})
+	d := NewDirectory(DirectoryConfig{Source: src, Debounce: time.Millisecond})
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
 	go func() { done <- d.Run(ctx, r) }()
@@ -772,7 +809,7 @@ func TestRunFetchesAtTheStart(t *testing.T) {
 func TestARequestDoesNotCutTheBackoffShort(t *testing.T) {
 	src := dirHouse()
 	r := &recorder{needFull: true}
-	d := NewDirectory(DirectoryConfig{Source: src, States: r, Debounce: 50 * time.Millisecond})
+	d := NewDirectory(DirectoryConfig{Source: src, Debounce: 50 * time.Millisecond})
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
 	go func() { done <- d.Run(ctx, r) }()
@@ -831,7 +868,7 @@ func TestRunFetchesPeriodically(t *testing.T) {
 	}
 	src := dirHouse()
 	r := &recorder{}
-	d := NewDirectory(DirectoryConfig{Source: src, States: r, Debounce: time.Millisecond})
+	d := NewDirectory(DirectoryConfig{Source: src, Debounce: time.Millisecond})
 	d.resync = 10 * time.Millisecond
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
@@ -893,7 +930,7 @@ func TestEventsDuringAFetchStayOnTopOfTheRead(t *testing.T) {
 func TestEventsDuringAFetchThatAgreeWithTheRead(t *testing.T) {
 	for name, during := range map[string]func(*Directory){
 		"plain state change": func(d *Directory) {
-			d.HandleEvent(stateEvent(t, "light.kitchen", st("light.kitchen", "on", nil)))
+			d.HandleEvent(stateEvent(t, "light.kitchen", st("light.kitchen", "on", kitchen)))
 		},
 		"disabled entity": func(d *Directory) {
 			d.HandleEvent(stateEvent(t, "switch.disabled", st("switch.disabled", "on", nil)))
@@ -968,5 +1005,300 @@ func TestNoAreaFromADeviceWithoutAnID(t *testing.T) {
 		if res.Areas != nil {
 			t.Errorf("%s in %v", res.ID, res.Areas)
 		}
+	}
+}
+
+// The snapshot carries the state of every resource it lists, as StateOf maps it, with
+// the temperature unit of Home Assistant.
+func TestTheSnapshotCarriesTheStates(t *testing.T) {
+	src := dirHouse()
+	src.states = append(slices.Clone(src.states), st("climate.living", "heat", map[string]any{"temperature": 21.0}))
+	r := &recorder{}
+	d := NewDirectory(DirectoryConfig{Source: src, TemperatureUnit: func() string { return "°F" }})
+	d.Attach(r)
+	if err := d.Refresh(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	s := r.lastSnapshot()
+	var want []platform.State
+	for _, res := range s.Resources {
+		for _, hs := range src.states {
+			if hs.EntityID == res.ID {
+				want = append(want, StateOf(hs, res.Category, "°F"))
+			}
+		}
+	}
+	if len(want) != len(s.Resources) || !reflect.DeepEqual(s.States, want) {
+		t.Errorf("states\n%+v\nwant\n%+v", s.States, want)
+	}
+	for _, st := range s.States {
+		if st.ID == "climate.living" && st.Readings["setpoint"].Unit != "°F" {
+			t.Errorf("setpoint %+v, want the unit °F", st.Readings["setpoint"])
+		}
+	}
+}
+
+// After a fetch, the state event of a resource goes to the host as a state update: a new
+// state in full, a removed one as gone. Entities the snapshot does not list send none.
+// A change of category is counted first, then the state follows.
+func TestStateEventsGoToTheHost(t *testing.T) {
+	d, r := newDir(t, dirHouse())
+	if err := d.Refresh(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name  string
+		event Event
+		log   []string
+	}{
+		{"a state", stateEvent(t, "light.kitchen", st("light.kitchen", "on", kitchen)), []string{"update light.kitchen=on"}},
+		{"removed", stateEvent(t, "light.kitchen", nil), []string{"update -light.kitchen"}},
+		{"back", stateEvent(t, "light.kitchen", st("light.kitchen", "off", kitchen)), []string{"update light.kitchen=off"}},
+		{"another category", stateEvent(t, "cover.blinds", st("cover.blinds", "closed", map[string]any{"device_class": "garage"})),
+			[]string{"status", "update cover.blinds=closed"}},
+		{"not in the snapshot", stateEvent(t, "light.new", st("light.new", "on", nil)), []string{}},
+		{"unknown removed", stateEvent(t, "light.ghost", nil), []string{}},
+		{"disabled", stateEvent(t, "switch.disabled", st("switch.disabled", "on", nil)), []string{}},
+		{"malformed", Event{EventType: EventStateChanged, Data: json.RawMessage(`{`)}, []string{"status"}},
+	} {
+		n := r.logLength()
+		d.HandleEvent(tc.event)
+		if got := r.logged(n); !slices.Equal(got, tc.log) {
+			t.Errorf("%s: sent %v, want %v", tc.name, got, tc.log)
+		}
+	}
+	// The state is mapped with the category the host has for the resource.
+	last := r.updates[len(r.updates)-1].States[0]
+	if want := StateOf(st("cover.blinds", "closed", map[string]any{"device_class": "garage"}), "cover", ""); !reflect.DeepEqual(last, want) {
+		t.Errorf("state %+v, want %+v", last, want)
+	}
+}
+
+// A state event in each window of a fetch: before it, while it reads (at once, and on
+// top of the older read), while the snapshot goes to the host (kept, right after it), and
+// after it (at once).
+func TestStateEventsInEachWindowOfAFetch(t *testing.T) {
+	src := dirHouse()
+	d, r := newDir(t, src)
+	if err := d.Refresh(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	n := r.logLength()
+	d.HandleEvent(stateEvent(t, "lock.front_door", st("lock.front_door", "unlocked", nil)))
+	src.set(func(f *dirSource) {
+		f.states = withSt(f.states, st("lock.front_door", "unlocked", nil))
+		f.during = func() { // after the read: the read has the kitchen light off
+			d.HandleEvent(stateEvent(t, "light.kitchen", st("light.kitchen", "on", kitchen)))
+			d.HandleEvent(stateEvent(t, "camera.porch", nil))
+		}
+	})
+	r.onDirectory = func() {
+		d.HandleEvent(stateEvent(t, "switch.pool_pump", st("switch.pool_pump", "off", nil)))
+		d.HandleEvent(stateEvent(t, "light.kitchen", st("light.kitchen", "off", kitchen)))
+		d.HandleEvent(stateEvent(t, "lock.front_door", nil))
+		d.HandleEvent(stateEvent(t, "light.new", st("light.new", "on", nil)))
+	}
+	if err := d.Refresh(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	d.HandleEvent(stateEvent(t, "switch.pool_pump", st("switch.pool_pump", "on", nil)))
+	want := []string{"update lock.front_door=unlocked", "update light.kitchen=on", "update -camera.porch",
+		"directory", "update light.kitchen=off switch.pool_pump=off -lock.front_door", "update switch.pool_pump=on"}
+	if got := r.logged(n); !slices.Equal(got, want) {
+		t.Errorf("sent\n%v\nwant\n%v", got, want)
+	}
+	states := map[string]string{}
+	for _, s := range r.lastSnapshot().States {
+		states[s.ID] = s.Readings["state"].Value.Text
+	}
+	if states["light.kitchen"] != "on" || states["lock.front_door"] != "unlocked" {
+		t.Errorf("snapshot states %v, want the kitchen light on from the event during the read", states)
+	}
+	if _, ok := states["camera.porch"]; ok {
+		t.Error("the snapshot has the state removed during the read")
+	}
+	if _, ok := byID(r.lastSnapshot())["camera.porch"]; !ok {
+		t.Error("the read's resource is gone from the snapshot")
+	}
+}
+
+// A fetch that fails sent the events of its reading at once, and nothing after.
+func TestStateEventsOfAFailedFetch(t *testing.T) {
+	src := dirHouse()
+	d, r := newDir(t, src)
+	if err := d.Refresh(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	n := r.logLength()
+	src.set(func(f *dirSource) {
+		f.fail = "floors"
+		f.during = func() { d.HandleEvent(stateEvent(t, "light.kitchen", st("light.kitchen", "on", kitchen))) }
+	})
+	if err := d.Refresh(context.Background()); !errors.Is(err, errDown) {
+		t.Fatal(err)
+	}
+	d.HandleEvent(stateEvent(t, "light.kitchen", st("light.kitchen", "off", kitchen)))
+	want := []string{"update light.kitchen=on", "update light.kitchen=off"}
+	if got := r.logged(n); !slices.Equal(got, want) {
+		t.Errorf("sent %v, want %v", got, want)
+	}
+}
+
+// More entities with events during a fetch than it keeps: the change is counted once, a
+// fetch asked for, and the snapshot is not current.
+func TestTooManyStateEventsDuringAFetch(t *testing.T) {
+	for name, inDirectory := range map[string]bool{"while it reads": false, "while the snapshot goes": true} {
+		t.Run(name, func(t *testing.T) {
+			src := dirHouse()
+			d, r := newDir(t, src)
+			if err := d.Refresh(context.Background()); err != nil {
+				t.Fatal(err)
+			}
+			burst := func() {
+				for i := range maxPending + 2 {
+					id := fmt.Sprintf("sensor.s%d", i)
+					d.HandleEvent(stateEvent(t, id, st(id, "1", nil)))
+				}
+				// Kept entities still take their latest event.
+				d.HandleEvent(stateEvent(t, "sensor.s0", st("sensor.s0", "2", nil)))
+			}
+			if inDirectory {
+				r.onDirectory = burst
+			} else {
+				src.set(func(f *dirSource) { f.during = burst })
+			}
+			if err := d.Refresh(context.Background()); err != nil {
+				t.Fatal(err)
+			}
+			if got, rev := r.lastStatus().Behind, r.lastSnapshot().Rev; got != rev+1 || !requested(d) {
+				t.Errorf("behind %d after a snapshot of %d, fetch requested %v; want one change counted", got, rev, requested(d))
+			}
+		})
+	}
+}
+
+// A state event during the read that names a resource otherwise than the older read asks
+// for another fetch; the snapshot keeps the read's name.
+func TestARenameDuringAFetch(t *testing.T) {
+	src := dirHouse()
+	d, r := newDir(t, src)
+	src.set(func(f *dirSource) {
+		f.during = func() {
+			d.HandleEvent(stateEvent(t, "light.kitchen", st("light.kitchen", "on", map[string]any{"friendly_name": "Küche"})))
+		}
+	})
+	if err := d.Refresh(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if name := byID(r.lastSnapshot())["light.kitchen"].Name; name != "Kitchen" || !requested(d) {
+		t.Errorf("name %q, fetch requested %v", name, requested(d))
+	}
+	if got, rev := r.lastStatus().Behind, r.lastSnapshot().Rev; got != rev {
+		t.Errorf("behind %d after a snapshot of %d: a name is no change of a decision", got, rev)
+	}
+}
+
+// withSt returns a copy of states with s in place of the state of its entity.
+func withSt(states []State, s State) []State {
+	out := slices.Clone(states)
+	for i := range out {
+		if out[i].EntityID == s.EntityID {
+			out[i] = s
+		}
+	}
+	return out
+}
+
+// A state update the host refuses as a whole (NeedFull) is a change the adapter learns
+// of: the status that follows is further behind, and a fetch is requested; the warning
+// names the number of rejections. Plain rejections are only logged at debug level.
+func TestARefusedStateUpdateCountsAndFetches(t *testing.T) {
+	refused := platform.Ack{NeedFull: true, Rejected: []platform.Rejection{{ID: "light.kitchen", Code: platform.RejectState}}}
+	rejected := platform.Ack{Rejected: refused.Rejected}
+	for _, tc := range []struct {
+		name   string
+		ack    platform.Ack
+		log    []string
+		behind uint64
+		fetch  bool
+		warn   bool
+	}{
+		{"refused", refused, []string{"update light.kitchen=on", "status"}, 1, true, true},
+		{"parts rejected", rejected, []string{"update light.kitchen=on"}, 0, false, false},
+		{"taken", platform.Ack{}, []string{"update light.kitchen=on"}, 0, false, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var logs bytes.Buffer
+			r := &recorder{}
+			d := NewDirectory(DirectoryConfig{Source: dirHouse(), Logger: slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug}))})
+			d.Attach(r)
+			d.Reconnected()
+			<-d.refresh
+			if err := d.Refresh(context.Background()); err != nil {
+				t.Fatal(err)
+			}
+			logs.Reset()
+			before := r.lastStatus().Behind
+			r.statesAck = tc.ack
+			n := r.logLength()
+			d.HandleEvent(stateEvent(t, "light.kitchen", st("light.kitchen", "on", kitchen)))
+			if got := r.logged(n); !slices.Equal(got, tc.log) {
+				t.Errorf("sent %v, want %v", got, tc.log)
+			}
+			if got := r.lastStatus().Behind - before; got != tc.behind {
+				t.Errorf("behind grew by %d, want %d", got, tc.behind)
+			}
+			if got := requested(d); got != tc.fetch {
+				t.Errorf("fetch requested %v, want %v", got, tc.fetch)
+			}
+			out := logs.String()
+			if got := strings.Contains(out, "level=WARN"); got != tc.warn {
+				t.Errorf("warning %v, want %v: %s", got, tc.warn, out)
+			}
+			if tc.warn && !strings.Contains(out, "rejected=1") {
+				t.Errorf("warning without the number of rejections: %s", out)
+			}
+			if len(tc.ack.Rejected) > 0 && !tc.ack.NeedFull && !strings.Contains(out, "level=DEBUG") {
+				t.Errorf("no debug entry for the rejections: %s", out)
+			}
+		})
+	}
+}
+
+// The state update right after a snapshot (finish) that the host refuses counts as a
+// change and asks for another fetch too.
+func TestARefusedUpdateAfterTheSnapshotFetchesAgain(t *testing.T) {
+	d, r := newDir(t, dirHouse())
+	if err := d.Refresh(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	before := r.lastStatus().Behind
+	r.onDirectory = func() {
+		d.HandleEvent(stateEvent(t, "light.kitchen", st("light.kitchen", "on", kitchen)))
+		r.mu.Lock()
+		r.statesAck = platform.Ack{NeedFull: true}
+		r.mu.Unlock()
+	}
+	if err := d.Refresh(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if got := r.logged(r.logLength() - 2); !slices.Equal(got, []string{"update light.kitchen=on", "status"}) {
+		t.Errorf("sent %v", got)
+	}
+	if r.lastStatus().Behind != before+1 || !requested(d) {
+		t.Errorf("behind %d after %d, fetch %v; want one more change and a fetch", r.lastStatus().Behind, before, requested(d))
+	}
+}
+
+// The warning about a malformed state_changed event names the decode error, and nothing
+// of the event itself.
+func TestAMalformedStateEventIsLoggedWithItsError(t *testing.T) {
+	var logs bytes.Buffer
+	d := NewDirectory(DirectoryConfig{Source: dirHouse(), Logger: slog.New(slog.NewTextHandler(&logs, nil))})
+	d.Attach(&recorder{})
+	d.HandleEvent(Event{EventType: EventStateChanged, Data: json.RawMessage(`{"entity_id":"lock.secret_door","new_state":7}`)})
+	out := logs.String()
+	if !strings.Contains(out, ErrMalformedEvent.Error()) || strings.Contains(out, "secret") {
+		t.Errorf("log %q", out)
 	}
 }

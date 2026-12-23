@@ -87,25 +87,109 @@ func (c *Catalog) Changed(u platform.Update) platform.Ack {
 	return c.take(next)
 }
 
-// States checks a state update but takes nothing yet: until #238 step 2b the states
-// still come over the Home Assistant path (Fetched, HandleEvent), and the states in a
-// snapshot are only checked as well. No adapter sends one before then, so one that comes
-// is logged as a warning. An update refused as a whole asks for a snapshot, as the
-// contract says.
+// States takes a state update: each state checked with platform.CheckStates replaces
+// the state of its resource, and a resource that is Gone has no state any more. A state
+// CheckStates leaves out as a whole removes the state of its resource as well: an update
+// the catalog cannot take must never leave the old state standing. Of a state, invalid
+// readings are left out, invalid caps become none. An update refused as a whole asks for
+// a snapshot, as the contract says, and changes no state: the states stay as they were,
+// but until the snapshot comes the catalog is not ready (Ready), and nothing is decided
+// on them; every path that decides or acts checks Ready first.
+//
+// Rejections are logged as a warning when those of a resource change, so that an adapter
+// that sends the same bad state on every change does not flood the log; otherwise at
+// debug level.
 func (c *Catalog) States(u platform.StateUpdate) platform.Ack {
-	c.mu.RLock()
-	categoryOf := func(id string) (string, bool) {
+	c.mu.Lock()
+	checked, rejected, err := platform.CheckStates(u, func(id string) (string, bool) {
 		r, ok := c.dir[id]
 		return r.Category, ok
-	}
-	_, rejected, err := platform.CheckStates(u, categoryOf, vocabularyV0())
-	c.mu.RUnlock()
+	}, vocabularyV0())
 	if err != nil {
+		c.mu.Unlock()
 		return c.refuse(err)
 	}
-	c.log.Warn("state update not applied: states still come from Home Assistant directly", "states", len(u.States),
-		"rejected", rejected[:min(len(rejected), maxLoggedRejections)])
+	for _, st := range checked.States {
+		c.states[st.ID] = st
+		c.deviceLocked(st.ID)
+	}
+	for _, r := range rejected {
+		if _, ok := c.dir[r.ID]; ok && r.Code == platform.RejectState {
+			c.dropStateLocked(r.ID)
+		}
+	}
+	for _, id := range checked.Gone {
+		c.dropStateLocked(id)
+	}
+	c.sent.States = sentStates(c.sent.States, u, checked.States)
+	news := c.newRejectionsLocked(u, rejected)
+	c.mu.Unlock()
+	switch {
+	case len(news) > 0:
+		c.log.Warn("states or parts of them left out", "count", len(news),
+			"rejected", news[:min(len(news), maxLoggedRejections)])
+	case len(rejected) > 0:
+		c.log.Debug("states or parts of them left out, as before", "count", len(rejected))
+	}
 	return platform.Ack{Rejected: rejected}
+}
+
+// newRejectionsLocked records the rejections of the resources u names and returns those
+// of the resources whose rejections changed and are not none. Only resources of the
+// directory are recorded; the rejections of others are no news. The caller holds the lock.
+func (c *Catalog) newRejectionsLocked(u platform.StateUpdate, rejected []platform.Rejection) []platform.Rejection {
+	codes := map[string][]string{}
+	for _, r := range rejected {
+		codes[r.ID] = append(codes[r.ID], r.Code)
+	}
+	for _, st := range u.States {
+		if _, ok := c.dir[st.ID]; ok && codes[st.ID] == nil {
+			delete(c.stateRejections, st.ID)
+		}
+	}
+	for _, id := range u.Gone {
+		delete(c.stateRejections, id)
+	}
+	var news []platform.Rejection
+	for _, r := range rejected {
+		if _, ok := c.dir[r.ID]; !ok {
+			continue
+		}
+		now := codes[r.ID]
+		slices.Sort(now)
+		if !slices.Equal(c.stateRejections[r.ID], now) {
+			news = append(news, r)
+		}
+	}
+	for id, now := range codes {
+		if _, ok := c.dir[id]; ok {
+			c.stateRejections[id] = slices.Compact(now)
+		}
+	}
+	return news
+}
+
+// dropStateLocked removes the state of id, and so its device. The caller holds the lock.
+func (c *Catalog) dropStateLocked(id string) {
+	delete(c.states, id)
+	c.deviceLocked(id)
+}
+
+// sentStates returns states, the states of the last snapshot as sent and of the state
+// updates since, with every state u names replaced by its checked state (checked, which
+// CheckStates copied): the base of the next update (platform.Apply). A state left out as a
+// whole, or gone, has none there, as in the catalog; checked has only resources of the
+// directory, so the base cannot grow.
+func sentStates(states []platform.State, u platform.StateUpdate, checked []platform.State) []platform.State {
+	replaced := make(map[string]bool, len(u.States)+len(u.Gone))
+	for _, st := range u.States {
+		replaced[st.ID] = true
+	}
+	for _, id := range u.Gone {
+		replaced[id] = true
+	}
+	out := slices.DeleteFunc(slices.Clone(states), func(st platform.State) bool { return replaced[st.ID] })
+	return append(out, checked...)
 }
 
 // refuse keeps the last snapshot and makes the catalog not ready until a snapshot is
@@ -113,14 +197,10 @@ func (c *Catalog) States(u platform.StateUpdate) platform.Ack {
 func (c *Catalog) refuse(err error) platform.Ack {
 	c.mu.Lock()
 	c.needFull, c.base = true, false
-	c.refreshing, c.pending, c.staged, c.hasStaged = false, nil, nil, false
 	c.mu.Unlock()
 	c.log.Error("directory refused, asking the adapter for a snapshot", "reason", refusal(err))
 	return platform.Ack{NeedFull: true}
 }
-
-// errPending: more state changes came during the fetch than can be kept.
-var errPending = errors.New("catalog: too many state changes during the fetch")
 
 // refusal names why a snapshot or update was refused.
 func refusal(err error) string {
@@ -131,7 +211,7 @@ func refusal(err error) string {
 		{platform.ErrDuplicateID, "duplicate id"}, {platform.ErrDuplicateIdentity, "duplicate identity"},
 		{platform.ErrDuplicateState, "duplicate state"},
 		{platform.ErrAreas, "invalid areas"}, {platform.ErrNoTime, "no time"}, {platform.ErrTooLarge, "too large"},
-		{platform.ErrGap, "gap"}, {platform.ErrUpdate, "invalid update"}, {errPending, "too many state changes"},
+		{platform.ErrGap, "gap"}, {platform.ErrUpdate, "invalid update"},
 	} {
 		if errors.Is(err, known.err) {
 			return known.name
@@ -140,19 +220,15 @@ func refusal(err error) string {
 	return "unknown"
 }
 
-// take checks s and puts it in force: the renames it brings first, then its resources and
-// areas with the states of the same fetch, if the adapter sent them. OnRefresh's function
-// runs afterwards, outside the lock.
+// take checks s and puts it in force: the renames it brings first, then its resources,
+// areas and states; a resource without a state in it is no device until a state comes.
+// OnRefresh's function runs afterwards, outside the lock.
 func (c *Catalog) take(s platform.Snapshot) platform.Ack {
 	checked, rejected, err := platform.Check(s, vocabularyV0())
 	if err != nil {
 		return c.refuse(err)
 	}
 	c.mu.Lock()
-	if !c.takeStatesLocked() {
-		c.mu.Unlock()
-		return c.refuse(errPending)
-	}
 	// Renames while the events were missed (an outage, a restart) are found by the
 	// identities, and take effect before the new IDs become visible.
 	if c.aliases != nil {
@@ -165,12 +241,21 @@ func (c *Catalog) take(s platform.Snapshot) platform.Ack {
 		c.dir[r.ID] = r
 	}
 	c.setAreasLocked(checked.Areas)
+	c.states = make(map[string]platform.State, len(checked.States))
+	for _, st := range checked.States {
+		c.states[st.ID] = st
+	}
 	c.devices = make(map[string]Device, len(c.dir))
 	for id := range c.dir {
 		c.deviceLocked(id)
 	}
 	c.has, c.needFull, c.rev, c.loaded = true, false, checked.Rev, checked.Started
 	c.sent, c.base = s, true
+	for id := range c.stateRejections {
+		if _, ok := c.dir[id]; !ok {
+			delete(c.stateRejections, id)
+		}
+	}
 	changed := !slices.Equal(c.rejected, rejected)
 	c.rejected = rejected
 	renames, fn := c.renames, c.onRefresh

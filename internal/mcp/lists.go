@@ -121,7 +121,7 @@ func (in listInput) matches(dev catalog.Device, search string) bool {
 	if search == "" {
 		return true
 	}
-	return strings.Contains(strings.ToLower(dev.EntityID), search) || strings.Contains(strings.ToLower(dev.Name()), search)
+	return strings.Contains(strings.ToLower(dev.EntityID), search) || strings.Contains(strings.ToLower(dev.Name), search)
 }
 
 // page returns the devices that match the filters and come after the cursor, at most
@@ -177,7 +177,7 @@ func (g *Gateway) listDevices(ctx context.Context, req *sdk.CallToolRequest, in 
 	page, total, next := in.page(readable, size)
 	for _, dev := range page {
 		state, _ := readView(dev)
-		out.Devices = append(out.Devices, deviceOut{EntityID: dev.EntityID, Name: dev.Name(), Category: dev.Category, Areas: dev.Areas, State: state})
+		out.Devices = append(out.Devices, deviceOut{EntityID: dev.EntityID, Name: dev.Name, Category: dev.Category, Areas: dev.Areas, State: state})
 	}
 	out.Total, out.NextCursor = total, next
 	if in.Cursor == "" && in.Area == "" && in.Category == "" && in.Search == "" {
@@ -231,7 +231,7 @@ func (g *Gateway) listPermissions(ctx context.Context, req *sdk.CallToolRequest,
 		var limits map[string][]map[string]limitOut
 		// Only what the device can carry out (issue #89): a well-behaved agent then picks
 		// unlock, not open, for a lock without OPEN.
-		for _, action := range actionsItCanDo(dev.Category, dev.Attributes) {
+		for _, action := range actionsItCanDo(dev.Category, dev.Caps) {
 			// Probed with its required parameters (a request without them is invalid, SPEC-v0
 			// section 4 step 0). An action with parameters is allowed with the values the
 			// limits of its allow rules name: a sample value may miss them (no_match) or

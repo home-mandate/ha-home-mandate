@@ -45,7 +45,7 @@ func (s *Server) getDevices(*request) (any, error) {
 		out.Areas = append(out.Areas, wireArea{ID: a.ID, Name: a.Name, Floor: a.Floor, FloorID: optional(a.FloorID)})
 	}
 	for _, d := range s.cfg.Catalog.All() {
-		name := d.Name()
+		name := d.Name
 		if name == "" {
 			name = d.EntityID
 		}
@@ -61,7 +61,7 @@ func (s *Server) getDevices(*request) (any, error) {
 			areas = []string{}
 		}
 		out.Devices = append(out.Devices, wireDevice{EntityID: d.EntityID, Name: name, Category: d.Category,
-			Area: optional(catalog.Room(d.Areas)), Areas: areas,
+			Area: optional(s.cfg.Catalog.Room(d.Areas)), Areas: areas,
 			Actions: actions, Critical: d.Critical, SuggestCritical: !d.Critical && catalog.SuggestCritical(d)})
 	}
 	return out, nil

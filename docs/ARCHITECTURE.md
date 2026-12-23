@@ -44,9 +44,9 @@ without restructuring.
 |---|---|
 | `cmd/home-mandate` | Entry point, configuration, starting the services |
 | `internal/config` | Reads `/data/options.json` (app mode) or environment variables (container mode) |
-| `internal/hass` | Client for the HA WebSocket API: states, entity/device/area registry, service calls, notifications, event subscriptions. The Home Assistant adapter: the rest of the gateway is cut loose from it step by step (#238, [Boundaries](#boundaries)). Its directory adapter (`hass.Directory`) maps entities, areas and floors to `platform` snapshots (category from domain and `device_class`, registry ID as identity, `floor:` areas), counts the changes it learns of from events and the connection, and runs the refresh loop; the states go to the catalog directly until they move to `platform` as well |
-| `platform` | The contract between the gateway's core and its platform adapters: neutral types and interfaces, standard library only. So far the directory and the states: an adapter reports every resource and area as a snapshot, then what changed as an update with revision numbers; `Check` and `Apply` are the rules both sides use. States travel in the snapshot and as state updates, each in full: readings under neutral names fixed per category (numbers with their unit, in the platform's scale), their quality (reported, assumed, unknown), availability, and the caps of each action; `Check` and `CheckStates` leave out invalid readings, invalid caps and states of resources the directory does not have. The catalog does not take them yet (#238 step 2b). `platform/fake` is an adapter for tests, also a hostile one (directory and states), that passes every message through JSON. The catalog is the core's host of the directory |
-| `internal/catalog` | The resource directory as the PEP sees it: takes the directory from an adapter as a `platform.Host` (checked with `platform.Check`, refused snapshots keep the last one and the catalog not ready), joins it with the states of Home Assistant, keeps the household's critical marks, reports renamed entities (by their identity) and devices that changed their areas |
+| `internal/hass` | Client for the HA WebSocket API: states, entity/device/area registry, service calls, notifications, event subscriptions. The Home Assistant adapter: the rest of the gateway is cut loose from it step by step (#238, [Boundaries](#boundaries)). Its directory adapter (`hass.Directory`) maps entities, areas and floors to `platform` snapshots (category from domain and `device_class`, registry ID as identity, `floor:` areas), counts the changes it learns of from events and the connection, and runs the refresh loop. It sends the states the same way (`hass.StateOf`): in the snapshot and, between fetches, as state updates from `state_changed` events, with the gone ones of removed entities |
+| `platform` | The contract between the gateway's core and its platform adapters: neutral types and interfaces, standard library only. So far the directory and the states: an adapter reports every resource and area as a snapshot, then what changed as an update with revision numbers; `Check` and `Apply` are the rules both sides use. States travel in the snapshot and as state updates, each in full: readings under neutral names fixed per category (numbers with their unit, in the platform's scale), their quality (reported, assumed, unknown), availability, and the caps of each action; `Check` and `CheckStates` leave out invalid readings, invalid caps and states of resources the directory does not have. The catalog takes them (#238 step 2b). `platform/fake` is an adapter for tests, also a hostile one (directory and states), that passes every message through JSON. The catalog is the core's host of the directory |
+| `internal/catalog` | The resource directory as the PEP sees it: takes the directory from an adapter as a `platform.Host` (checked with `platform.Check`, refused snapshots keep the last one and the catalog not ready), keeps the states it gets with the snapshot and as state updates (checked with `platform.CheckStates`), keeps the household's critical marks, reports renamed entities (by their identity) and devices that changed their areas |
 | `internal/mandate` | Storing, versioning and validating mandates; issues every version with issuer and version (SPEC-v0 section 3.5); returns the candidates for the selection. The **evaluation** comes from the reference library `home-mandate/spec/evaluator` (Go module, pinned version) |
 | `internal/pdp` | Selects the mandate (SPEC-v0 section 4.3) and evaluates; AuthZEN endpoint `POST /access/v1/evaluation`, bound to loopback only |
 | `internal/mcp` | MCP server (Streamable HTTP), own tools, calls the PDP before every action |
@@ -167,18 +167,28 @@ reads Home Assistant's states and registries and sends them to the catalog as a 
 `platform` snapshot; the catalog checks it (`platform.Check`): a resource that breaks the
 rules is left out and logged, a snapshot that names an ID or identity twice, has invalid
 areas or no time is refused as a whole, the last one stays and nothing is decided until a
-valid snapshot arrives. The states themselves still come from Home Assistant directly: a
-device is a resource that has a state, and `state_changed` events keep the states current,
-also while a fetch reads (they are put on top of what it read). The `platform` contract
-for states is in place (`platform.State`, `Host.States`, `platform.CheckStates`): capabilities
+valid snapshot arrives. The states take the same path: adapter => `platform` => catalog
+(#238 step 2b). A device is a resource that has a state. The snapshot carries the states of
+its fetch; between fetches the adapter sends a state update for each `state_changed` event
+of a resource it has sent, and names a resource whose entity was removed as gone. Events
+that come while a fetch reads are put on top of what it read, and those that come while
+the snapshot is on its way are sent after it, in one state update, so a state never goes
+back. The contract (`platform.State`, `Host.States`, `platform.CheckStates`): capabilities
 travel with the state, reading names are neutral and fixed per category, scales stay those
 of the platform with a unit, and each reading has a quality (reported, assumed, unknown)
 apart from availability; invalid caps are dropped as a whole, which is safe because they
 only keep people from being asked for what a device cannot do. Text and units carry no
 control or format characters. A resource that comes back under its ID with another
-identity or category has no state until the adapter sends one. The catalog checks states
-from the contract but does not take them until the Home Assistant adapter sends them (#238
-step 2b); a state update that comes before then is logged as a warning. Until the first load, and
+identity or category has no state until the adapter sends one. A state update that is
+refused as a whole makes the catalog not ready; the adapter counts it as a change and
+fetches. States left out of one are dropped, and logged as a warning when the rejections
+of a resource change. A unit the contract refuses is dropped by the adapter, the reading
+stays. The core (`internal/mcp`) reads only readings and caps. Agents still see the
+attribute names of Home Assistant (`get_state`, the state check, what a device can do):
+one translation table in `internal/mcp/agentnames.go` turns the neutral names back, until
+#238 step 4 gives agents names of their own; they are told the household's temperature
+unit, and read keeps to the listed domains of category other in the core as well. Until
+the first load, and
 after a lost connection until a fetch after the next one, the catalog is not ready and
 every request is denied.
 

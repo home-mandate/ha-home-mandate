@@ -293,9 +293,10 @@ func newGateway(ctx context.Context, s *state, logger *slog.Logger) (*gateway, e
 	}
 	g.client = client
 	g.catalog = catalog.New(logger)
-	// The adapter reads the directory and the states; the states stay on the Home
-	// Assistant path into the catalog for now (#238).
-	g.directory = hass.NewDirectory(hass.DirectoryConfig{Source: client, States: g.catalog, Debounce: catalogDebounce, Logger: logger})
+	// The adapter reads the directory and the states and sends both to the catalog
+	// through the platform contract (#238).
+	g.directory = hass.NewDirectory(hass.DirectoryConfig{Source: client, TemperatureUnit: g.temperatureUnit,
+		Debounce: catalogDebounce, Logger: logger})
 	// The entities the household marked as critical are part of the resource directory.
 	marks, err := catalog.LoadMarks(ctx, s.store.DB())
 	if err != nil {
@@ -695,12 +696,10 @@ func writeTimeout(wait time.Duration) time.Duration {
 	return max(minWriteTimeout, wait+mcp.AnswerGrace+approvalSlack)
 }
 
-// directoryEvent passes a state or registry event to the directory adapter first, so that
-// a change of the directory makes the catalog not ready before the catalog applies the
-// new state, then to the catalog.
+// directoryEvent passes a state or registry event to the directory adapter, which sends
+// what it means to the catalog.
 func (g *gateway) directoryEvent(e hass.Event) {
 	g.directory.HandleEvent(e)
-	g.catalog.HandleEvent(e)
 }
 
 // onDisconnect stops decisions until the catalog and the time zone are reloaded.

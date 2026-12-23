@@ -71,6 +71,9 @@ func (h *rules) States(u platform.StateUpdate) platform.Ack {
 	for _, st := range out.States {
 		h.states[st.ID] = st
 	}
+	for _, id := range out.Gone {
+		delete(h.states, id)
+	}
 	return platform.Ack{Rejected: rejected}
 }
 
@@ -113,6 +116,10 @@ func TestHostileStatesScripts(t *testing.T) {
 		"caps unknown action":  {[]platform.Ack{{}, rejected(platform.RejectCaps), rejected(platform.RejectCaps)}, &good},
 		"caps too many modes":  {[]platform.Ack{{}, rejected(platform.RejectCaps), rejected(platform.RejectCaps)}, &good},
 		"state of removed one": {[]platform.Ack{{}, {}, rejected(platform.RejectState)}, nil},
+		"gone unknown":         {[]platform.Ack{{}, {Rejected: []platform.Rejection{{ID: "\x00unknown", Code: platform.RejectState}}}}, &good},
+		"gone twice":           {[]platform.Ack{{}, refused}, &good},
+		"gone with its state":  {[]platform.Ack{{}, refused}, &good},
+		"too many gone":        {[]platform.Ack{{}, refused}, &good},
 	} {
 		t.Run(name, func(t *testing.T) {
 			script, ok := HostileStates(b)[name]
@@ -129,8 +136,8 @@ func TestHostileStatesScripts(t *testing.T) {
 			}
 		})
 	}
-	if n := len(HostileStates(b)); n != 15 {
-		t.Errorf("%d scripts, want 15", n)
+	if n := len(HostileStates(b)); n != 19 {
+		t.Errorf("%d scripts, want 19", n)
 	}
 }
 
@@ -139,10 +146,15 @@ func TestHostileStatesWithoutALight(t *testing.T) {
 	b := base()
 	b.Resources = []platform.Resource{{ID: "lock.door", Category: "lock"}, {ID: "lock.gate", Category: "lock"}}
 	for name, script := range HostileStates(b) {
-		if name == "unknown resource" || name == "too many states" {
+		if name == "unknown resource" || name == "too many states" || name == "gone unknown" || name == "too many gone" {
 			continue
 		}
-		if id := script[len(script)-1].States.States[0].ID; id != "lock.door" {
+		last := script[len(script)-1].States
+		ids := last.Gone
+		if len(last.States) > 0 {
+			ids = []string{last.States[0].ID}
+		}
+		if id := ids[0]; id != "lock.door" {
 			t.Errorf("%s: state of %q, want lock.door", name, id)
 		}
 	}
@@ -170,7 +182,8 @@ func TestJSONKeepsStatesAndNilApartFromEmpty(t *testing.T) {
 		t.Errorf("ack = %+v", ack)
 	}
 	j.States(platform.StateUpdate{})
-	j.States(platform.StateUpdate{States: []platform.State{}})
+	j.States(platform.StateUpdate{States: []platform.State{}, Gone: []string{}})
+	j.States(platform.StateUpdate{Gone: []string{"light.b", "light.a"}})
 	got := h.messages()
 	if !reflect.DeepEqual(got[0].(platform.Snapshot).States, states) || !reflect.DeepEqual(got[1].(platform.StateUpdate).States, states) {
 		t.Errorf("states after the trip:\n%+v\n%+v", got[0], got[1])
@@ -180,7 +193,10 @@ func TestJSONKeepsStatesAndNilApartFromEmpty(t *testing.T) {
 	if set := a.Caps["set"]; set.Modes == nil || a.Caps["turn_on"].Modes != nil || b.Readings == nil || b.Caps == nil || c.Readings != nil || c.Caps != nil {
 		t.Errorf("nil and empty mixed up: %+v %+v %+v", a, b, c)
 	}
-	if got[2].(platform.StateUpdate).States != nil || got[3].(platform.StateUpdate).States == nil {
-		t.Errorf("state updates after the trip: %+v, %+v", got[2], got[3])
+	if u2, u3 := got[2].(platform.StateUpdate), got[3].(platform.StateUpdate); u2.States != nil || u2.Gone != nil || u3.States == nil || u3.Gone == nil {
+		t.Errorf("state updates after the trip: %+v, %+v", u2, u3)
+	}
+	if g := got[4].(platform.StateUpdate).Gone; !reflect.DeepEqual(g, []string{"light.b", "light.a"}) {
+		t.Errorf("gone after the trip: %v", g)
 	}
 }

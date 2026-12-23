@@ -103,8 +103,8 @@ func (s *Server) getAreaMoves(r *request) (any, error) {
 			continue
 		}
 		name := mv.EntityID
-		if d, ok := s.cfg.Catalog.Lookup(mv.EntityID); ok && d.Name() != "" {
-			name = d.Name()
+		if d, ok := s.cfg.Catalog.Lookup(mv.EntityID); ok && d.Name != "" {
+			name = d.Name
 		}
 		out = append(out, wireAreaMove{EntityID: mv.EntityID, Name: name, Previous: mv.Previous, Current: mv.Current,
 			MovedAt: mv.MovedAt.UTC().Format(timeFormat), Mandates: mandates})

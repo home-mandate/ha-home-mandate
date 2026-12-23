@@ -416,7 +416,7 @@ func (g *Gateway) knownState(entityID string) *catalog.Device {
 		return nil
 	}
 	dev, ok := g.cfg.Catalog.Lookup(entityID)
-	if !ok || shownState(dev.Category, dev.State) == "" {
+	if !ok || shownState(dev.Category, deviceState(dev)) == "" {
 		return nil
 	}
 	return &dev

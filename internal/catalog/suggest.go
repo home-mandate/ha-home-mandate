@@ -6,6 +6,8 @@ import (
 	"slices"
 	"strings"
 	"unicode"
+
+	"github.com/home-mandate/ha-home-mandate/platform"
 )
 
 // suggestCategories are the categories whose actions the vocabulary does not treat as
@@ -37,10 +39,10 @@ func SuggestCritical(d Device) bool {
 	if !suggestCategories[d.Category] {
 		return false
 	}
-	if class, _ := d.Attributes["device_class"].(string); suggestClasses[class] {
+	if class := d.Readings["class"]; class.Value.Kind == platform.KindText && suggestClasses[class.Value.Text] {
 		return true
 	}
-	for _, text := range []string{d.Name(), d.EntityID} {
+	for _, text := range []string{d.Name, d.EntityID} {
 		for _, word := range strings.FieldsFunc(strings.ToLower(text), func(r rune) bool { return !unicode.IsLetter(r) }) {
 			if suggestWords[word] ||
 				slices.ContainsFunc(gateEnds, func(end string) bool { return strings.HasSuffix(word, end) }) ||

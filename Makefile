@@ -24,6 +24,7 @@ FUZZ_TARGETS := \
 	platform:FuzzStates \
 	internal/mcp:FuzzGatewayRequest \
 	internal/mcp:FuzzToolArguments \
+	internal/mcp:FuzzStateEquivalence \
 	internal/approval:FuzzHandleEvent \
 	internal/api:FuzzWriteRequests \
 	internal/pdp:FuzzEvaluationEndpoint \

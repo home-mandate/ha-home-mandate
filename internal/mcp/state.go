@@ -9,6 +9,7 @@ import (
 
 	"github.com/home-mandate/ha-home-mandate/internal/catalog"
 	"github.com/home-mandate/ha-home-mandate/internal/hass"
+	"github.com/home-mandate/ha-home-mandate/platform"
 )
 
 // The state that was shown (SPEC-v0 section 11.1 item 10, issue #27 layer 3). A request
@@ -32,13 +33,13 @@ const (
 )
 
 // A stateRule says when an action has reached its target: by the state (targets) or by
-// an attribute equal to the requested value (attr, param). Actions without a rule have
+// a reading equal to the requested value (reading, param). Actions without a rule have
 // no state check: they act on every call (script, scene, lock open, cover stop), or
 // their value cannot be compared reliably (a light's brightness and colour temperature
 // are converted and rounded by Home Assistant).
 type stateRule struct {
 	targets []string
-	attr    string // attribute holding the value set
+	reading string // reading holding the value set
 	param   string // parameter with the requested value
 }
 
@@ -46,15 +47,15 @@ type stateRule struct {
 var targetStates = map[string]map[string]stateRule{
 	"light":   {"turn_on": {targets: []string{"on"}}, "turn_off": {targets: []string{"off"}}},
 	"switch":  {"turn_on": {targets: []string{"on"}}, "turn_off": {targets: []string{"off"}}},
-	"climate": {"set_mode": {param: "hvac_mode"}, "set_temperature": {attr: "temperature", param: "temperature"}},
+	"climate": {"set_mode": {param: "hvac_mode"}, "set_temperature": {reading: "setpoint", param: "temperature"}},
 	"cover": {"open": {targets: []string{"open", "opening"}}, "close": {targets: []string{"closed", "closing"}},
-		"set_position": {attr: "current_position", param: "position"}},
+		"set_position": {reading: "position", param: "position"}},
 	"gate":  {"open": {targets: []string{"open", "opening"}}, "close": {targets: []string{"closed", "closing"}}},
 	"lock":  {"lock": {targets: []string{"locked", "locking"}}, "unlock": {targets: []string{"unlocked", "unlocking"}}},
 	"alarm": {"arm": {}, "disarm": {targets: []string{"disarmed"}}},
 	"media": {"turn_on": {targets: []string{"on", "idle", "playing", "paused", "buffering"}}, "turn_off": {targets: []string{"off"}},
 		"play": {targets: []string{"playing"}}, "pause": {targets: []string{"paused"}},
-		"set_volume": {attr: "volume_level", param: "volume_level"}},
+		"set_volume": {reading: "volume", param: "volume_level"}},
 }
 
 // Agent-facing code of a refusal by the state check, or of a busy device, for an agent
@@ -70,7 +71,7 @@ func agentCode(code string, canRead bool) string {
 	return code
 }
 
-// valueTolerance is how close a numeric attribute must be to the requested value.
+// valueTolerance is how close a number reading must be to the requested value.
 const valueTolerance = 1e-6
 
 // knownStates are the states of each category that are recorded and shown with a
@@ -113,7 +114,7 @@ func stateCheck(category, action string, call hass.ServiceCall, recorded string,
 		}
 		return errAlreadyInState
 	}
-	if now.State != recorded {
+	if deviceState(now) != recorded {
 		return errStateChanged
 	}
 	return ""
@@ -125,36 +126,52 @@ func repeatable(category string) bool {
 	return category == "light"
 }
 
-// reached tells whether the device is in the state the action leads to.
+// reached tells whether the device is in the state the action leads to. Only readings
+// with a value count, reported or assumed: a state nobody knows never reached anything.
 func reached(category, action string, rule stateRule, call hass.ServiceCall, dev catalog.Device) bool {
+	state := deviceState(dev)
 	switch {
 	case category == "alarm" && action == "arm":
-		return dev.State == "armed_"+strings.TrimPrefix(call.Service, vocabulary["alarm"]["arm"].service)
+		return state == "armed_"+strings.TrimPrefix(call.Service, vocabulary["alarm"]["arm"].service)
 	case category == "climate" && action == "set_temperature" && isRange(call):
-		// Both ends of the range are reached (attributes target_temp_low and target_temp_high).
-		return attributeEquals(dev, "target_temp_low", call.Data["target_temp_low"]) &&
-			attributeEquals(dev, "target_temp_high", call.Data["target_temp_high"])
-	case rule.attr != "":
-		want, ok1 := number(call.Data[rule.param])
-		have, ok2 := number(dev.Attributes[rule.attr])
-		return ok1 && ok2 && math.Abs(want-have) < valueTolerance
+		// Both ends of the range are reached (readings setpoint_low and setpoint_high).
+		return readingEquals(dev, "setpoint_low", call.Data["target_temp_low"]) &&
+			readingEquals(dev, "setpoint_high", call.Data["target_temp_high"])
+	case rule.reading != "":
+		return readingEquals(dev, rule.reading, call.Data[rule.param])
 	case rule.param != "":
 		want, _ := call.Data[rule.param].(string)
-		return want != "" && dev.State == want
+		return want != "" && state == want
 	case category == "cover" && action == "open":
 		// A cover stopped half way is "open" too; open_cover would open it fully.
-		if pos, ok := number(dev.Attributes["current_position"]); ok && pos < 100 {
-			return dev.State == "opening"
+		if pos, ok := numberOf(dev, "position"); ok && pos < 100 {
+			return state == "opening"
 		}
 	}
-	return slices.Contains(rule.targets, dev.State)
+	return slices.Contains(rule.targets, state)
 }
 
-// attributeEquals tells whether the numeric attribute attr of dev is the requested value.
-func attributeEquals(dev catalog.Device, attr string, requested any) bool {
+// readingEquals tells whether the number reading of dev is the requested value.
+func readingEquals(dev catalog.Device, reading string, requested any) bool {
 	want, ok1 := number(requested)
-	have, ok2 := number(dev.Attributes[attr])
+	have, ok2 := numberOf(dev, reading)
 	return ok1 && ok2 && math.Abs(want-have) < valueTolerance
+}
+
+// deviceState is the state of dev, Home Assistant's word for it (the reading "state"); empty
+// while the device is not available or nobody knows its state.
+func deviceState(dev catalog.Device) string {
+	r := dev.Readings["state"]
+	if !dev.Available || r.Value.Kind != platform.KindText || r.Quality == platform.QualityUnknown {
+		return ""
+	}
+	return r.Value.Text
+}
+
+// numberOf is the number reading of dev, and false without a value.
+func numberOf(dev catalog.Device, reading string) (float64, bool) {
+	r := dev.Readings[reading]
+	return r.Value.Number, r.Value.Kind == platform.KindNumber && r.Quality != platform.QualityUnknown
 }
 
 // hasStateCheck tells whether the action has a state check (a row of targetStates).
@@ -167,14 +184,14 @@ func hasStateCheck(category, action string, call hass.ServiceCall) bool {
 // actions without a state check.
 func reachedNow(category, action string, call hass.ServiceCall, dev catalog.Device) bool {
 	rule, ok := targetStates[category][action]
-	return ok && applies(rule, call) && shownState(category, dev.State) != "" && reached(category, action, rule, call, dev)
+	return ok && applies(rule, call) && shownState(category, deviceState(dev)) != "" && reached(category, action, rule, call, dev)
 }
 
 // applies tells whether a rule says anything about call: a rule by the state alone does
 // not for a call with data, whose effect goes beyond the state (a light turned on at
 // another brightness).
 func applies(rule stateRule, call hass.ServiceCall) bool {
-	return rule.attr != "" || rule.param != "" || len(call.Data) == 0
+	return rule.reading != "" || rule.param != "" || len(call.Data) == 0
 }
 
 // number reads a numeric value as JSON or Home Assistant delivers it.

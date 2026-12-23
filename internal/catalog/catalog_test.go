@@ -9,9 +9,11 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
+	"unicode"
 
 	"github.com/home-mandate/ha-home-mandate/internal/hass"
 	"github.com/home-mandate/ha-home-mandate/platform"
@@ -120,9 +122,8 @@ func house() *fakeSource {
 }
 
 // rig is a catalog that the Home Assistant adapter fills from src, as in the gateway:
-// every message of the directory passes through JSON (fake.JSON), the states go to the
-// catalog directly, and events go to the adapter first, then to the catalog. The adapter
-// fetches only when the test says so (refresh).
+// every message of the adapter passes through JSON (fake.JSON), and events go to the
+// adapter. The adapter fetches only when the test says so (refresh).
 type rig struct {
 	tb  testing.TB
 	src hass.DirectorySource
@@ -133,7 +134,7 @@ type rig struct {
 // newRig returns the rig of a new catalog, without a confirmed connection.
 func newRig(tb testing.TB, src hass.DirectorySource) *rig {
 	c := New(nil)
-	dir := hass.NewDirectory(hass.DirectoryConfig{Source: src, States: c})
+	dir := hass.NewDirectory(hass.DirectoryConfig{Source: src})
 	dir.Attach(fake.JSON(tb, c))
 	return &rig{tb: tb, src: src, dir: dir, c: c}
 }
@@ -162,14 +163,13 @@ func (r *rig) refresh() error { return r.dir.Refresh(context.Background()) }
 func (r *rig) handle(events ...hass.Event) {
 	for _, e := range events {
 		r.dir.HandleEvent(e)
-		r.c.HandleEvent(e)
 	}
 }
 
 // run runs the adapter until the test ends.
 func (r *rig) run(t *testing.T, debounce time.Duration) {
 	t.Helper()
-	dir := hass.NewDirectory(hass.DirectoryConfig{Source: r.src, States: r.c, Debounce: debounce})
+	dir := hass.NewDirectory(hass.DirectoryConfig{Source: r.src, Debounce: debounce})
 	r.dir = dir
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
@@ -183,14 +183,26 @@ func (r *rig) run(t *testing.T, debounce time.Duration) {
 	})
 }
 
-// setStates puts states in force on c, for tests that drive the directory without Home
-// Assistant; the next snapshot makes devices of them.
-func setStates(c *Catalog, states ...hass.State) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	for _, s := range states {
-		c.states[s.EntityID] = s
+// text is a reported text reading.
+func text(s string) platform.Reading {
+	return platform.Reading{Value: platform.Value{Kind: platform.KindText, Text: s}, Quality: platform.QualityReported}
+}
+
+// on is an available state of id with the state s.
+func on(id, s string) platform.State {
+	return platform.State{ID: id, Available: true, Readings: map[string]platform.Reading{"state": text(s)}}
+}
+
+// stateText is the state of d as Home Assistant shows it.
+func stateText(d Device) string {
+	r := d.Readings["state"]
+	switch {
+	case !d.Available:
+		return "unavailable"
+	case r.Quality == platform.QualityUnknown:
+		return "unknown"
 	}
+	return r.Value.Text
 }
 
 func TestCategoriesFollowTheVocabulary(t *testing.T) {
@@ -280,12 +292,15 @@ func TestFloorWithoutRegistryEntryStillCounts(t *testing.T) {
 	}
 }
 
+// The room is the first area that is no floor of the snapshot, whatever its ID says.
 func TestRoom(t *testing.T) {
+	c, h := hostCatalog(t)
+	h.Directory(hostHouse())
 	for _, tt := range []struct {
 		areas []string
 		want  string
-	}{{nil, ""}, {[]string{"floor:a"}, ""}, {[]string{"floor:a", "kitchen"}, "kitchen"}, {[]string{"kitchen", "floor:a"}, "kitchen"}} {
-		if got := Room(tt.areas); got != tt.want {
+	}{{nil, ""}, {[]string{"f1"}, ""}, {[]string{"f1", "r1"}, "r1"}, {[]string{"r1", "f1"}, "r1"}, {[]string{"floor:a", "f1"}, "floor:a"}} {
+		if got := c.Room(tt.areas); got != tt.want {
 			t.Errorf("Room(%q) = %q, want %q", tt.areas, got, tt.want)
 		}
 	}
@@ -346,7 +361,7 @@ func TestStateChangedUpdatesStateOnly(t *testing.T) {
 		"new_state": map[string]any{"entity_id": "light.kitchen", "state": "on", "attributes": map[string]any{"brightness": 200}},
 	}))
 	d, _ := c.Lookup("light.kitchen")
-	if d.State != "on" || d.Attributes["brightness"] != 200.0 || !slices.Equal(d.Areas, []string{"kitchen"}) || d.Category != "light" || !c.Ready() {
+	if stateText(d) != "on" || d.Readings["brightness"].Value.Number != 200 || !slices.Equal(d.Areas, []string{"kitchen"}) || d.Category != "light" || !c.Ready() {
 		t.Errorf("after state_changed: %+v, ready %v", d, c.Ready())
 	}
 	// A removed entity (new_state null) disappears at once. Without a state it is
@@ -374,10 +389,12 @@ func TestStateChangedUpdatesStateOnly(t *testing.T) {
 		t.Errorf("new entity: %+v, %v", d, ok)
 	}
 	// Malformed events and events for disabled entities change nothing.
-	r.c.HandleEvent(hass.Event{EventType: "state_changed", Data: json.RawMessage(`{`)})
-	r.c.HandleEvent(event(t, "state_changed", map[string]any{"entity_id": "x", "new_state": map[string]any{"entity_id": "other.y", "state": "1"}}))
+	r.handle(event(t, "state_changed", map[string]any{"entity_id": "x", "new_state": map[string]any{"entity_id": "other.y", "state": "1"}}))
 	if _, ok := c.Lookup("other.y"); ok {
 		t.Error("event with mismatching entity_id was applied")
+	}
+	if err := r.refresh(); err != nil {
+		t.Fatal(err)
 	}
 	r.handle(event(t, "state_changed", map[string]any{
 		"entity_id": "switch.disabled", "new_state": map[string]any{"entity_id": "switch.disabled", "state": "on"},
@@ -385,8 +402,8 @@ func TestStateChangedUpdatesStateOnly(t *testing.T) {
 	if _, ok := c.Lookup("switch.disabled"); ok || !c.Ready() {
 		t.Errorf("disabled entity appeared through an event, or ready %v", c.Ready())
 	}
-	// Events of other types are the adapter's.
-	r.c.HandleEvent(event(t, "call_service", map[string]any{"entity_id": "lock.back_door", "new_state": nil}))
+	// Events of other types change nothing.
+	r.handle(event(t, "call_service", map[string]any{"entity_id": "lock.back_door", "new_state": nil}))
 	if _, ok := c.Lookup("lock.back_door"); !ok {
 		t.Error("an event of another type was applied")
 	}
@@ -462,17 +479,34 @@ func TestConcurrentLookupsAndEvents(t *testing.T) {
 func TestReturnedDevicesAreCopies(t *testing.T) {
 	c := loaded(t, house()).c
 	d, _ := c.Lookup("light.kitchen")
-	d.Attributes["friendly_name"] = "changed"
+	d.Readings["state"] = text("changed")
 	d.Areas[0] = "changed"
 	again, _ := c.Lookup("light.kitchen")
-	if again.Attributes["friendly_name"] != "Kitchen" || again.Areas[0] != "kitchen" {
+	if stateText(again) != "off" || again.Areas[0] != "kitchen" {
 		t.Error("caller changed the catalog through a returned map or slice")
 	}
 	all := c.All()
 	i := slices.IndexFunc(all, func(d Device) bool { return d.EntityID == "light.kitchen" })
-	all[i].Attributes["friendly_name"] = "changed"
-	if again, _ := c.Lookup("light.kitchen"); again.Attributes["friendly_name"] != "Kitchen" {
+	all[i].Readings["state"] = text("changed")
+	if again, _ := c.Lookup("light.kitchen"); stateText(again) != "off" {
 		t.Error("All returned the catalog's own map")
+	}
+	// Caps and their lists are copies as well.
+	lock := house()
+	lock.states = append(lock.states, state("lock.side", "locked", map[string]any{"supported_features": 1.0}))
+	c = loaded(t, lock).c
+	d, _ = c.Lookup("lock.side")
+	d.Caps["explode"] = platform.ActionCap{Modes: []string{"x"}}
+	if again, _ := c.Lookup("lock.side"); len(again.Caps) != 4 {
+		t.Errorf("caps %+v changed through a returned map", again.Caps)
+	}
+	light := house()
+	light.states = append(light.states, state("light.hue", "on", map[string]any{"supported_color_modes": []any{"hs"}}))
+	c = loaded(t, light).c
+	d, _ = c.Lookup("light.hue")
+	d.Caps["set"].Modes[0] = "changed"
+	if again, _ := c.Lookup("light.hue"); again.Caps["set"].Modes[0] != "hs" {
+		t.Errorf("modes %v changed through a returned slice", again.Caps["set"].Modes)
 	}
 }
 
@@ -521,8 +555,8 @@ func TestEventsDuringARefreshAreNotLost(t *testing.T) {
 	if err := <-done; err != nil {
 		t.Fatal(err)
 	}
-	if d, _ := r.c.Lookup("light.kitchen"); d.State != "on" {
-		t.Errorf("light.kitchen is %q after the refresh, want the newer state on", d.State)
+	if d, _ := r.c.Lookup("light.kitchen"); stateText(d) != "on" {
+		t.Errorf("light.kitchen is %q after the refresh, want the newer state on", stateText(d))
 	}
 }
 
@@ -567,11 +601,11 @@ func TestAreasAndNames(t *testing.T) {
 	if r.c.Areas()[0].Name != "Küche" {
 		t.Error("Areas returned the catalog's own slice")
 	}
-	if d, _ := r.c.Lookup("light.kitchen"); d.Name() != "Kitchen" {
-		t.Errorf("Name = %q", d.Name())
+	if d, _ := r.c.Lookup("light.kitchen"); d.Name != "Kitchen" {
+		t.Errorf("Name = %q", d.Name)
 	}
-	if d, _ := r.c.Lookup("switch.pool_pump"); d.Name() != "" {
-		t.Errorf("Name without friendly_name = %q", d.Name())
+	if d, _ := r.c.Lookup("switch.pool_pump"); d.Name != "" {
+		t.Errorf("Name without friendly_name = %q", d.Name)
 	}
 	src.set(func(f *fakeSource) { f.areaErr = errors.New("area registry down") })
 	if err := r.refresh(); err == nil {
@@ -835,3 +869,58 @@ func sameCatalog(a, b *Catalog) bool {
 }
 
 var _ platform.Host = (*Catalog)(nil)
+
+// oldSuggestCritical is SuggestCritical as it was on main 7ecc359, on the attributes of
+// Home Assistant, copied unchanged but for its name and the device: the oracle of #238
+// step 2b.
+func oldSuggestCritical(entityID, category string, attrs map[string]any) bool {
+	if !suggestCategories[category] {
+		return false
+	}
+	if class, _ := attrs["device_class"].(string); suggestClasses[class] {
+		return true
+	}
+	name, _ := attrs["friendly_name"].(string)
+	for _, text := range []string{name, entityID} {
+		for _, word := range strings.FieldsFunc(strings.ToLower(text), func(r rune) bool { return !unicode.IsLetter(r) }) {
+			if suggestWords[word] ||
+				slices.ContainsFunc(gateEnds, func(end string) bool { return strings.HasSuffix(word, end) }) ||
+				slices.ContainsFunc(suggestParts, func(part string) bool { return strings.Contains(word, part) }) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// SuggestCritical on the state the adapter sends proposes what it proposed on the
+// attributes of Home Assistant, for every class, name and state.
+func TestSuggestCriticalAsBefore(t *testing.T) {
+	classes := []any{nil, "window", "door", "garage", "", 5.0, true, []any{"window"}, "WINDOW"}
+	names := []any{nil, "Haustür", "Kaffee", "Gartentor", 7.0, ""}
+	ids := []string{"switch.relay", "cover.bath", "script.open_door", "light.door", "number.gate_x", "person.tor"}
+	for _, id := range ids {
+		for _, class := range classes {
+			for _, name := range names {
+				for _, value := range []string{"on", "unavailable", "unknown"} {
+					attrs := map[string]any{}
+					if class != nil {
+						attrs["device_class"] = class
+					}
+					if name != nil {
+						attrs["friendly_name"] = name
+					}
+					s := hass.State{EntityID: id, State: value, Attributes: attrs}
+					deviceClass, _ := class.(string)
+					category := hass.Category(id, deviceClass)
+					st := hass.StateOf(s, category, "")
+					shown, _ := name.(string)
+					d := Device{EntityID: id, Name: shown, Category: category, Available: st.Available, Readings: st.Readings, Caps: st.Caps}
+					if got, want := SuggestCritical(d), oldSuggestCritical(id, category, attrs); got != want {
+						t.Errorf("%s: SuggestCritical = %v, before %v", fmt.Sprint(id, " ", class, " ", name, " ", value), got, want)
+					}
+				}
+			}
+		}
+	}
+}

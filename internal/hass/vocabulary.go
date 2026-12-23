@@ -57,6 +57,13 @@ func categoryOf(s State) string {
 	return Category(s.EntityID, deviceClass)
 }
 
+// nameOf is the name of an entity in state s as the directory has it: its friendly_name,
+// fit to be a name (shown); empty if it has none.
+func nameOf(s State) string {
+	name, _ := s.Attributes["friendly_name"].(string)
+	return shown(name)
+}
+
 // FloorPrefix marks the floors of Home Assistant among the areas (Home Assistant
 // profile): area and floor IDs come from separate registries and can be equal.
 const FloorPrefix = "floor:"
@@ -174,9 +181,8 @@ func directoryOf(states []State, entities []EntityEntry, devices []Device, areaL
 		if area == "" && e.DeviceID != "" {
 			area = deviceArea[e.DeviceID]
 		}
-		name, _ := s.Attributes["friendly_name"].(string)
 		known[s.EntityID] = categoryOf(s)
-		resources = append(resources, platform.Resource{ID: s.EntityID, Identity: identity, Name: shown(name),
+		resources = append(resources, platform.Resource{ID: s.EntityID, Identity: identity, Name: nameOf(s),
 			Category: known[s.EntityID], Areas: dir.of(area)})
 	}
 	return dir.list(), resources, known, disabled, len(dir.reshaped)

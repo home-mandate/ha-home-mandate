@@ -82,9 +82,12 @@ type State struct {
 	Caps map[string]ActionCap `json:"caps"`
 }
 
-// StateUpdate carries new states of resources the directory has, in full.
+// StateUpdate carries new states of resources the directory has, in full, and the
+// resources whose state the platform no longer has (Gone): they are no device until a
+// state comes for them again.
 type StateUpdate struct {
-	States []State `json:"states"`
+	States []State  `json:"states"`
+	Gone   []string `json:"gone"`
 }
 
 // Vocabulary is what the core knows of the vocabulary (SPEC-v0 section 5).
@@ -97,7 +100,7 @@ type Vocabulary interface {
 
 // Why a state, or a part of it, was left out.
 const (
-	RejectState   = "state"   // no resource of the directory, or too many readings
+	RejectState   = "state"   // no resource of the directory, or too many readings; for Gone: no resource of the directory
 	RejectReading = "reading" // a reading unknown, of the wrong kind or invalid; the others stay
 	RejectCaps    = "caps"    // the caps invalid: the state keeps none (nil)
 )
@@ -151,18 +154,52 @@ func ReadingKind(category, name string) (Kind, bool) {
 	return kind, ok
 }
 
-// CheckStates returns the valid part of u, sorted by ID, and what it left out.
-// categoryOf returns the category of a resource of the directory, false for an ID it does
-// not have; a state of such a resource is left out. The rules are those of Check: an
-// update that names a resource twice or holds more than MaxResources states is refused as
-// a whole. u is not changed, and the result shares nothing with it.
+// CheckStates returns the valid part of u, its states and Gone sorted by ID, and what it
+// left out. categoryOf returns the category of a resource of the directory, false for an
+// ID it does not have; a state of such a resource is left out, and so is such an ID in
+// Gone (RejectState). The rules are those of Check: an update that names a resource twice,
+// in States, in Gone or in both, or holds more than MaxResources states or more than
+// MaxResources IDs in Gone, is refused as a whole. u is not changed, and the result shares
+// nothing with it.
 func CheckStates(u StateUpdate, categoryOf func(id string) (string, bool), v Vocabulary) (StateUpdate, []Rejection, error) {
 	if err := uniqueStates(u.States); err != nil {
 		return StateUpdate{}, nil, err
 	}
+	if err := uniqueGone(u.Gone, u.States); err != nil {
+		return StateUpdate{}, nil, err
+	}
 	states, rejected := checkStates(u.States, categoryOf, v)
+	gone := make([]string, 0, len(u.Gone))
+	for _, id := range u.Gone {
+		if _, ok := categoryOf(id); !ok {
+			rejected = append(rejected, Rejection{ID: echo(id), Code: RejectState})
+			continue
+		}
+		gone = append(gone, id)
+	}
+	slices.Sort(gone)
 	slices.SortFunc(rejected, compareRejections)
-	return StateUpdate{States: states}, rejected, nil
+	// Two long unknown IDs can be echoed alike: one rejection for both.
+	return StateUpdate{States: states, Gone: gone}, slices.Compact(rejected), nil
+}
+
+// uniqueGone returns ErrTooLarge for more than MaxResources IDs in gone and
+// ErrDuplicateState for an ID named twice in gone or also in states.
+func uniqueGone(gone []string, states []State) error {
+	if len(gone) > MaxResources {
+		return ErrTooLarge
+	}
+	ids := make(map[string]bool, len(gone)+len(states))
+	for _, st := range states {
+		ids[st.ID] = true
+	}
+	for _, id := range gone {
+		if ids[id] {
+			return fmt.Errorf("%w: %q", ErrDuplicateState, echo(id))
+		}
+		ids[id] = true
+	}
+	return nil
 }
 
 // uniqueStates returns ErrTooLarge for more than MaxResources states and

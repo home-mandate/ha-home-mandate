@@ -13,8 +13,8 @@ import (
 // SPEC-v0 section 11.1 item 10 (issue #27, layer 3): the state the request started from
 // decides at the execution, per the target-state table.
 func TestStateAtExecution(t *testing.T) {
-	dev := func(state string, attrs map[string]any) catalog.Device {
-		return catalog.Device{State: state, Attributes: attrs}
+	dev := func(state string, attrs map[string]any) haDevice {
+		return haDevice{State: state, Attributes: attrs}
 	}
 	call := func(data map[string]any) hass.ServiceCall { return hass.ServiceCall{Data: data} }
 	for _, tc := range []struct {
@@ -22,7 +22,7 @@ func TestStateAtExecution(t *testing.T) {
 		category, action string
 		call             hass.ServiceCall
 		recorded         string
-		now              catalog.Device
+		now              haDevice
 		want             string
 	}{
 		{"unchanged", "cover", "open", call(nil), "closed", dev("closed", nil), ""},
@@ -76,7 +76,9 @@ func TestStateAtExecution(t *testing.T) {
 		// The device is gone or unavailable now: changed.
 		{"unavailable now", "cover", "open", call(nil), "closed", dev("unavailable", nil), errStateChanged},
 	} {
-		if got := stateCheck(tc.category, tc.action, tc.call, tc.recorded, tc.now, true); got != tc.want {
+		now := tc.now
+		now.EntityID, now.Category = "test.device", tc.category
+		if got := stateCheck(tc.category, tc.action, tc.call, tc.recorded, now.device(), true); got != tc.want {
 			t.Errorf("%s: %q, want %q", tc.name, got, tc.want)
 		}
 	}

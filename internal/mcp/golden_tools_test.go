@@ -14,7 +14,6 @@ import (
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/home-mandate/ha-home-mandate/internal/approval"
-	"github.com/home-mandate/ha-home-mandate/internal/catalog"
 	"github.com/home-mandate/ha-home-mandate/internal/hass"
 )
 
@@ -39,8 +38,8 @@ func goldenHouseMandate(d map[string]any) {
 // goldenDevices is a representative house: one device of every category with the
 // attributes Home Assistant reports, a few more locks for approval requests, and a switch
 // the agent may not read.
-func goldenDevices() map[string]catalog.Device {
-	devices := []catalog.Device{
+func goldenDevices() map[string]haDevice {
+	devices := []haDevice{
 		{EntityID: "light.kitchen", Category: "light", Areas: []string{"kitchen", "floor:ground"}, State: "on", Attributes: map[string]any{
 			"friendly_name": "Kitchen", "brightness": 180.0, "color_mode": "brightness", "supported_color_modes": []any{"brightness"}}},
 		{EntityID: "switch.pump", Category: "switch", Areas: []string{"garden"}, State: "off", Attributes: map[string]any{"friendly_name": "Pump"}},
@@ -71,7 +70,7 @@ func goldenDevices() map[string]catalog.Device {
 		{EntityID: "script.goodnight", Category: "script", State: "off", Attributes: map[string]any{"friendly_name": "Good night"}},
 		{EntityID: "number.wallbox", Category: "other", State: "16", Attributes: map[string]any{"min": 6.0, "max": 32.0}},
 	}
-	out := map[string]catalog.Device{}
+	out := map[string]haDevice{}
 	for _, d := range devices {
 		out[d.EntityID] = d
 	}

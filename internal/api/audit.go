@@ -156,7 +156,7 @@ func (s *Server) catalogMatches(needle string) (entities, areas []string) {
 		return strings.Contains(untrusted.Fold(untrusted.Clean(name, untrusted.Max)), needle)
 	}
 	for _, d := range s.cfg.Catalog.All() {
-		if has(d.Name()) {
+		if has(d.Name) {
 			entities = append(entities, d.EntityID)
 		}
 	}

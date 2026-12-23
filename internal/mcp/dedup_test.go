@@ -11,7 +11,6 @@ import (
 	"time"
 
 	"github.com/home-mandate/ha-home-mandate/internal/approval"
-	"github.com/home-mandate/ha-home-mandate/internal/catalog"
 	"github.com/home-mandate/ha-home-mandate/internal/hass"
 )
 
@@ -186,7 +185,7 @@ func TestAScriptRunsOnceWithinTheWindow(t *testing.T) {
 		d["rules"] = append([]any{map[string]any{"id": "r-ask-script", "resource": map[string]any{"category": "script"},
 			"actions": []any{"run"}, "decision": "ask"}}, d["rules"].([]any)...)
 	})
-	h.catalog.devices["script.garage_pulse"] = catalog.Device{EntityID: "script.garage_pulse", Category: "script", State: "off"}
+	h.catalog.devices["script.garage_pulse"] = haDevice{EntityID: "script.garage_pulse", Category: "script", State: "off"}
 	f.journal, h.approver, h.approvalWait = h.journal, f, 2*time.Second
 	h.url = h.serve(h.log)
 	go func() {
@@ -215,7 +214,7 @@ func TestTwoAgentsOpenTheGarageOnce(t *testing.T) {
 			"actions": []any{"open", "close"}, "decision": "ask"}}, d["rules"].([]any)...)
 	}
 	h := newHarness(t, rule)
-	h.catalog.devices["cover.garage_door"] = catalog.Device{EntityID: "cover.garage_door", Category: "cover", State: "closed",
+	h.catalog.devices["cover.garage_door"] = haDevice{EntityID: "cover.garage_door", Category: "cover", State: "closed",
 		Attributes: map[string]any{"friendly_name": "Garage door"}}
 	f.journal, h.approver, h.approvalWait = h.journal, f, 50*time.Millisecond
 	h.url = h.serve(h.log)

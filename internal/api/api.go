@@ -49,6 +49,8 @@ type (
 		All() []catalog.Device
 		Areas() []catalog.Area
 		Lookup(entityID string) (catalog.Device, bool)
+		// Room is the area of areas that is no floor; empty if none is.
+		Room(areas []string) string
 	}
 	// Approvals are the open approval requests.
 	Approvals interface {
