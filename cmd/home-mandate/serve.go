@@ -295,7 +295,8 @@ func newGateway(ctx context.Context, s *state, logger *slog.Logger) (*gateway, e
 	g.catalog = catalog.New(logger)
 	// The adapter reads the directory and the states; the states stay on the Home
 	// Assistant path into the catalog for now (#238).
-	g.directory = hass.NewDirectory(hass.DirectoryConfig{Source: client, States: g.catalog, Debounce: catalogDebounce, Logger: logger})
+	g.directory = hass.NewDirectory(hass.DirectoryConfig{Source: client, States: g.catalog, TemperatureUnit: g.temperatureUnit,
+		Debounce: catalogDebounce, Logger: logger})
 	// The entities the household marked as critical are part of the resource directory.
 	marks, err := catalog.LoadMarks(ctx, s.store.DB())
 	if err != nil {

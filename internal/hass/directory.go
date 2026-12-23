@@ -7,6 +7,8 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -37,6 +39,9 @@ type DirectoryConfig struct {
 	Source DirectorySource
 	// States takes the states every fetch read; nil: nobody.
 	States StateSink
+	// TemperatureUnit returns Home Assistant's temperature unit, "" while it is not known;
+	// the temperatures of the states carry it. nil: none.
+	TemperatureUnit func() string
 	// Debounce is the wait after a request, so that a burst of registry events causes
 	// one fetch; it is also the first wait before a failed fetch is tried again.
 	Debounce time.Duration
@@ -53,6 +58,15 @@ const (
 	// snapshots: fetching the same again quickly would not help, and each refusal is
 	// logged.
 	maxRefusedDelay = time.Minute
+	// maxPending bounds the entities whose state events one fetch keeps.
+	maxPending = 10000
+)
+
+// The phases of a fetch for the state events (Refresh).
+const (
+	phaseIdle    = iota // no fetch: a state event goes to the host at once
+	phaseReading        // the fetch reads: at once, and kept to be put on top of the read
+	phaseSending        // the snapshot is built and goes to the host: kept, sent after it
 )
 
 // ErrNeedFull: the host refused the snapshot or asked for another one.
@@ -62,14 +76,17 @@ var ErrNeedFull = errors.New("hass: the core asks for a whole snapshot")
 var errNoHost = errors.New("hass: no host attached to the directory")
 
 // Directory is the Home Assistant adapter of the directory (platform.Adapter): it reads
-// the states and the four registries, sends them to the core as a whole snapshot, and
-// tells the core with a status when what it sent is outdated. Home Assistant has no
+// the states and the four registries, sends them to the core as a whole snapshot with
+// the states of its resources, sends every later state of a resource as a state update,
+// and tells the core with a status when what it sent is outdated. Home Assistant has no
 // revisions; the adapter counts the changes it learns of (registry events, a lost or new
-// connection, state events that add or remove an entity or change its category, and
-// malformed state events) and fetches again after each.
+// connection, state events that change the category of an entity, malformed state events,
+// and more state events during a fetch than it keeps) and fetches again after each, and
+// after a state event that adds or removes an entity or renames one.
 type Directory struct {
 	src      DirectorySource
 	sink     StateSink
+	unit     func() string
 	log      *slog.Logger
 	debounce time.Duration
 	refresh  chan struct{}
@@ -95,6 +112,18 @@ type Directory struct {
 	// during are the categories state events gave entities while a fetch reads ("" for a
 	// removed entity); nil while none does. The fetch's own read may be older.
 	during map[string]string
+	// names are the names of the resources of the last fetch, kept current by state
+	// events: a new one asks for a fetch, as the name is part of the directory.
+	names map[string]string
+	// sent is the category of every resource of the last snapshot sent: the states of
+	// these go to the host.
+	sent map[string]string
+	// phase is where a fetch is (phase…); kept are the state events of the fetch, the
+	// latest per entity (nil: removed), at most maxPending entities; overflow is set once
+	// one more came.
+	phase    int
+	kept     map[string]*State
+	overflow bool
 }
 
 var _ platform.Adapter = (*Directory)(nil)
@@ -105,7 +134,11 @@ func NewDirectory(cfg DirectoryConfig) *Directory {
 	if log == nil {
 		log = slog.New(slog.DiscardHandler)
 	}
-	return &Directory{src: cfg.Source, sink: cfg.States, log: log, debounce: cfg.Debounce, refresh: make(chan struct{}, 1),
+	unit := cfg.TemperatureUnit
+	if unit == nil {
+		unit = func() string { return "" }
+	}
+	return &Directory{src: cfg.Source, sink: cfg.States, unit: unit, log: log, debounce: cfg.Debounce, refresh: make(chan struct{}, 1),
 		now: time.Now, resync: directoryResync}
 }
 
@@ -165,8 +198,9 @@ func (d *Directory) Reconnected() {
 }
 
 // HandleEvent counts registry events and the state events that may change a decision on
-// the directory, and requests a fetch after each, also after a state event that adds or
-// removes an entity. It runs on Home Assistant's read loop and never blocks on a fetch.
+// the directory, and requests a fetch after each, also after a state event that adds,
+// removes or renames an entity. A state event of a resource sends its new state to the
+// host (stateEvent). It runs on Home Assistant's read loop and never blocks on a fetch.
 func (d *Directory) HandleEvent(e Event) {
 	switch {
 	case strings.HasSuffix(e.EventType, "_registry_updated"):
@@ -179,13 +213,7 @@ func (d *Directory) HandleEvent(e Event) {
 			d.learn(func() bool { return true })
 			break
 		}
-		fetch := false
-		d.learn(func() bool {
-			count, again := d.stateChangesLocked(id, state)
-			fetch = count || again
-			return count
-		})
-		if !fetch {
+		if !d.stateEvent(id, state) {
 			return
 		}
 	default:
@@ -194,13 +222,76 @@ func (d *Directory) HandleEvent(e Event) {
 	d.RequestRefresh()
 }
 
+// stateEvent takes the state event of id (state nil: removed) and reports whether it
+// needs a fetch. A change of the directory it brings is counted as learn counts, and the
+// new state of a resource of the last snapshot goes to the host, in the order of the
+// events: the status first, then the state. While the snapshot of a fetch goes to the
+// host, the state is kept instead and sent right after it (Refresh, finish).
+func (d *Directory) stateEvent(id string, state *State) bool {
+	unit := d.unit()
+	d.statusMu.Lock()
+	defer d.statusMu.Unlock()
+	d.mu.Lock()
+	count, fetch := d.stateChangesLocked(id, state)
+	if d.keepLocked(id, state) {
+		count = true
+	}
+	if count {
+		d.changes++
+	}
+	update, send := d.updateLocked(id, state, unit)
+	st, h := d.statusLocked(), d.host
+	d.mu.Unlock()
+	if h != nil && count {
+		h.Status(st)
+	}
+	if h != nil && send {
+		h.States(update)
+	}
+	return count || fetch
+}
+
+// keepLocked keeps the state event of id while a fetch runs, the latest per entity. One
+// for an entity more than maxPending cannot be kept: the snapshot cannot be current then,
+// and the first such event of a fetch reports a change (overflow). The caller holds mu.
+func (d *Directory) keepLocked(id string, state *State) (overflow bool) {
+	if d.phase == phaseIdle {
+		return false
+	}
+	if _, ok := d.kept[id]; !ok && len(d.kept) >= maxPending {
+		if d.overflow {
+			return false
+		}
+		d.overflow = true
+		d.log.Warn("too many state changes during a fetch, fetching again", "kept", maxPending)
+		return true
+	}
+	d.kept[id] = state
+	return false
+}
+
+// updateLocked returns the state update of a state event of id, and false if none goes to
+// the host now: the snapshot of a fetch is on its way, or id is no resource of the last
+// snapshot. The caller holds mu.
+func (d *Directory) updateLocked(id string, state *State, unit string) (platform.StateUpdate, bool) {
+	category, ok := d.sent[id]
+	if d.phase == phaseSending || !ok {
+		return platform.StateUpdate{}, false
+	}
+	if state == nil {
+		return platform.StateUpdate{Gone: []string{id}}, true
+	}
+	return platform.StateUpdate{States: []platform.State{StateOf(*state, category, unit)}}, true
+}
+
 // stateChangesLocked tells what a state event means for the directory. count: an entity
 // of the adapter's view changes its category, so the catalog would decide on the old one
-// until the next snapshot. fetch: the event adds an entity the view does not have, or
-// removes one it has; the catalog decides on neither until a snapshot (an entity it has no
-// resource for is no device, a removed state removes the device), so the directory only
-// needs another fetch. A removed entity stays in the view: if it comes back with another
-// category before the next fetch, that counts. The caller holds mu.
+// until the next snapshot. fetch: the event adds an entity the view does not have, removes
+// one it has, or gives one another name; the catalog decides on neither of the first two
+// until a snapshot (an entity it has no resource for is no device, a removed state removes
+// the device), and the name is only shown, so the directory only needs another fetch. A
+// removed entity stays in the view: if it comes back with another category before the
+// next fetch, that counts. The caller holds mu.
 func (d *Directory) stateChangesLocked(id string, state *State) (count, fetch bool) {
 	if d.disabled[id] {
 		return false, false
@@ -220,7 +311,10 @@ func (d *Directory) stateChangesLocked(id string, state *State) (count, fetch bo
 		return false, true
 	}
 	d.known[id] = category
-	return before != category, false
+	name := nameOf(*state)
+	renamed := name != d.names[id]
+	d.names[id] = name
+	return before != category, renamed
 }
 
 // takeLocked makes what a fetch read the adapter's view, with the categories that state
@@ -260,6 +354,18 @@ func (d *Directory) RequestRefresh() {
 // snapshot. On failure nothing is sent. ErrNeedFull: the host did not take it. Fetches
 // run one at a time: the host's Directory runs with the fetch lock held and must not
 // call Refresh or Run.
+//
+// The state events during a fetch, in the order of their windows:
+//   - while it reads, each goes to the host at once, as without a fetch, and is kept: the
+//     read may be older than it is, so the kept states are put on top of the read when
+//     the snapshot is built;
+//   - from then on until the host's Directory has returned, each is only kept: sent
+//     earlier, the snapshot that follows would undo it with an older state. They go to
+//     the host as one state update right after the snapshot, before any later event
+//     (finish holds statusMu, as stateEvent does).
+//
+// Too many entities with events to keep make the snapshot not current (keepLocked); a
+// fetch that fails sends the events of its reading only once.
 func (d *Directory) Refresh(ctx context.Context) error {
 	d.fetchMu.Lock()
 	defer d.fetchMu.Unlock()
@@ -267,16 +373,13 @@ func (d *Directory) Refresh(ctx context.Context) error {
 	h, rev := d.host, d.changes
 	if h != nil {
 		d.during = map[string]string{}
+		d.phase, d.kept, d.overflow = phaseReading, map[string]*State{}, false
 	}
 	d.mu.Unlock()
 	if h == nil {
 		return errNoHost
 	}
-	defer func() {
-		d.mu.Lock()
-		d.during = nil
-		d.mu.Unlock()
-	}()
+	defer d.finish(h)
 	started := d.now()
 	if d.sink != nil {
 		d.sink.Fetching()
@@ -305,10 +408,14 @@ func (d *Directory) Refresh(ctx context.Context) error {
 	if reshaped > 0 {
 		d.log.Warn("area or floor IDs that are no area identifiers reshaped", "count", reshaped)
 	}
+	unit := d.unit()
 	again := false
+	var snapshotStates []platform.State
 	d.learn(func() bool {
 		stale, fetch := d.takeLocked(known, disabled)
-		again = stale || fetch
+		var renamed bool
+		snapshotStates, renamed = d.buildLocked(states, resources, unit)
+		again = stale || fetch || renamed
 		return stale
 	})
 	if again {
@@ -317,10 +424,82 @@ func (d *Directory) Refresh(ctx context.Context) error {
 	if d.sink != nil {
 		d.sink.Fetched(states)
 	}
-	if ack := h.Directory(platform.Snapshot{Rev: rev, Started: started, Areas: areas, Resources: resources}); ack.NeedFull {
+	s := platform.Snapshot{Rev: rev, Started: started, Areas: areas, Resources: resources, States: snapshotStates}
+	if ack := h.Directory(s); ack.NeedFull {
 		return ErrNeedFull
 	}
 	return nil
+}
+
+// buildLocked returns the states of the resources a fetch read, with the states kept
+// since it began on top, and starts keeping the events anew until the snapshot is sent
+// (phaseSending). The resources become those whose states go to the host, their names the
+// names of the view. renamed: a kept state names a resource otherwise than the read, which
+// is older; the snapshot keeps the read's name, and another fetch brings the new one. The
+// caller holds mu.
+func (d *Directory) buildLocked(read []State, resources []platform.Resource, unit string) (states []platform.State, renamed bool) {
+	byID := make(map[string]State, len(read))
+	for _, s := range read {
+		byID[s.EntityID] = s
+	}
+	for id, s := range d.kept {
+		if s == nil {
+			delete(byID, id)
+			continue
+		}
+		byID[id] = *s
+	}
+	states = make([]platform.State, 0, len(resources))
+	d.sent = make(map[string]string, len(resources))
+	d.names = make(map[string]string, len(resources))
+	for _, r := range resources {
+		d.sent[r.ID], d.names[r.ID] = r.Category, r.Name
+		s, ok := byID[r.ID]
+		if !ok {
+			continue
+		}
+		if _, kept := d.kept[r.ID]; kept && nameOf(s) != r.Name {
+			renamed = true
+		}
+		states = append(states, StateOf(s, r.Category, unit))
+	}
+	d.phase, d.kept, d.overflow = phaseSending, map[string]*State{}, false
+	return states, renamed
+}
+
+// finish ends a fetch: the events kept since its snapshot was built go to the host as
+// one state update, and state events go to the host at once again.
+func (d *Directory) finish(h platform.Host) {
+	unit := d.unit()
+	d.statusMu.Lock()
+	defer d.statusMu.Unlock()
+	d.mu.Lock()
+	var u platform.StateUpdate
+	if d.phase == phaseSending {
+		u = d.keptUpdateLocked(unit)
+	}
+	d.phase, d.kept, d.overflow, d.during = phaseIdle, nil, false, nil
+	d.mu.Unlock()
+	if len(u.States) > 0 || len(u.Gone) > 0 {
+		h.States(u)
+	}
+}
+
+// keptUpdateLocked returns the kept states of resources of the last snapshot as one state
+// update, sorted by ID. The caller holds mu.
+func (d *Directory) keptUpdateLocked(unit string) platform.StateUpdate {
+	var u platform.StateUpdate
+	for _, id := range slices.Sorted(maps.Keys(d.kept)) {
+		category, ok := d.sent[id]
+		switch s := d.kept[id]; {
+		case !ok:
+		case s == nil:
+			u.Gone = append(u.Gone, id)
+		default:
+			u.States = append(u.States, StateOf(*s, category, unit))
+		}
+	}
+	return u
 }
 
 // Run attaches h, fetches once, and then fetches on request until ctx ends, and once
