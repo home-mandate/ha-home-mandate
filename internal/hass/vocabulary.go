@@ -77,17 +77,6 @@ func FloorArea(floorID string) string {
 	return FloorPrefix + floorID[:keep] + "~" + hex.EncodeToString(sum[:])[:floorHashLength]
 }
 
-// entityIdentity is the identity of an entity that has no usable registry ID: it stays
-// as long as the entity ID does. One too long for an identity is hashed.
-func entityIdentity(entityID string) string {
-	const prefix = "entity:"
-	if len(prefix)+len(entityID) <= platform.MaxIDLength {
-		return prefix + entityID
-	}
-	sum := sha256.Sum256([]byte(entityID))
-	return "entity~" + hex.EncodeToString(sum[:])
-}
-
 // identifier reports whether s is 1 to limit printable ASCII characters without space,
 // as platform.Check wants IDs, identities and areas.
 func identifier(s string, limit int) bool {
@@ -161,9 +150,11 @@ func directoryOf(states []State, entities []EntityEntry, devices []Device, areaL
 			continue
 		}
 		e, registered := entry[s.EntityID]
+		// Without a usable registry ID the entity ID is the identity: such an entity
+		// cannot be renamed.
 		identity := e.ID
 		if !registered || !identifier(identity, platform.MaxIDLength) {
-			identity = entityIdentity(s.EntityID)
+			identity = ""
 		}
 		area := e.AreaID
 		if area == "" && e.DeviceID != "" {

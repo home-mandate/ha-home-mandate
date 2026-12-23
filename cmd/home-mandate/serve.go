@@ -311,6 +311,7 @@ func newGateway(ctx context.Context, s *state, logger *slog.Logger) (*gateway, e
 		return nil, err
 	}
 	renames.SetRecorder(s.log)
+	renames.SetLogger(logger)
 	renames.SetRelevance(s.mandates.Named)
 	g.catalog.SetAliases(renames)
 	g.renames = renames

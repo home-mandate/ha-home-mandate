@@ -7,6 +7,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"log/slog"
 	"maps"
 	"slices"
 	"strings"
@@ -52,7 +53,8 @@ type held struct {
 // two entities merged into one ID), IDs can be swapped, and a chain can lead back to
 // where it started. Former IDs are found by walking it backwards.
 type Renames struct {
-	db *sql.DB
+	db  *sql.DB
+	log *slog.Logger
 	// rec records every rename found and resolved in the audit log, in the same
 	// transaction; nil: none.
 	rec Recorder
@@ -283,8 +285,9 @@ func (r *Renames) Open() map[string][]string {
 // Observe compares the identities of resources with the entity IDs last seen for them
 // and returns the renames it finds, each with its identity. The first observation of a
 // household only remembers. An identity missing from one directory is kept, so that a
-// rename across that gap is still found. Resources whose identity or ID is no resource
-// identifier are skipped.
+// rename across that gap is still found, as long as at most maxIdentities are kept.
+// Resources without an identity (their ID is their identity, they cannot be renamed) and
+// those whose identity or ID is no resource identifier are skipped.
 func (r *Renames) Observe(resources []platform.Resource) []Rename {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -304,7 +307,9 @@ func (r *Renames) Observe(resources []platform.Resource) []Rename {
 		next[res.Identity] = res.ID
 	}
 	slices.SortFunc(found, func(a, b Rename) int { return strings.Compare(a.Identity, b.Identity) })
-	forgetAbsent(next, resources, maxIdentities)
+	if dropped := forgetAbsent(next, resources, maxIdentities); dropped > 0 {
+		r.logger().Warn("identities of resources not in the directory forgotten: too many kept", "count", dropped)
+	}
 	if !maps.Equal(r.registry, next) {
 		r.registry, r.registryDirty = next, true
 	}
@@ -317,10 +322,10 @@ func (r *Renames) Observe(resources []platform.Resource) []Rename {
 const maxIdentities = platform.MaxResources
 
 // forgetAbsent drops identities that the snapshot does not name, in order, until at most
-// limit are left; those it names are always kept.
-func forgetAbsent(known map[string]string, resources []platform.Resource, limit int) {
+// limit are left, and returns how many it dropped; those it names are always kept.
+func forgetAbsent(known map[string]string, resources []platform.Resource, limit int) (dropped int) {
 	if len(known) <= limit {
-		return
+		return 0
 	}
 	present := make(map[string]bool, len(resources))
 	for _, res := range resources {
@@ -328,12 +333,29 @@ func forgetAbsent(known map[string]string, resources []platform.Resource, limit 
 	}
 	for _, id := range slices.Sorted(maps.Keys(known)) {
 		if len(known) <= limit {
-			return
+			break
 		}
 		if !present[id] {
 			delete(known, id)
+			dropped++
 		}
 	}
+	return dropped
+}
+
+// SetLogger sets where Renames logs; without it, nowhere.
+func (r *Renames) SetLogger(log *slog.Logger) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.log = log
+}
+
+// logger returns the logger; the caller holds mu.
+func (r *Renames) logger() *slog.Logger {
+	if r.log == nil {
+		return slog.New(slog.DiscardHandler)
+	}
+	return r.log
 }
 
 // Store writes the renames held since the last call and the registry IDs. What cannot

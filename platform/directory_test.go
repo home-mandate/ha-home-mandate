@@ -58,7 +58,6 @@ func TestCheckRejectsInvalidResourcesOneByOne(t *testing.T) {
 		{"ID with a control character", func(r *Resource) { r.ID = "light.a\x7f" }, RejectID},
 		{"ID not ASCII", func(r *Resource) { r.ID = "light.tür" }, RejectID},
 		{"ID of 256 characters", func(r *Resource) { r.ID = long }, RejectID},
-		{"empty identity", func(r *Resource) { r.Identity = "" }, RejectIdentity},
 		{"identity with a space", func(r *Resource) { r.Identity = "a b" }, RejectIdentity},
 		{"identity of 256 characters", func(r *Resource) { r.Identity = long }, RejectIdentity},
 		{"unknown category", func(r *Resource) { r.Category = "toaster" }, RejectCategory},
@@ -115,7 +114,7 @@ func TestCheckRefusesTheWholeSnapshot(t *testing.T) {
 		{"an ID twice", snapshot(lamp("light.a"), lamp("light.a")), ErrDuplicateID},
 		{"an identity twice", snapshot(twin, lamp("light.b")), ErrDuplicateIdentity},
 		{"an ID twice, one of them invalid", snapshot(lamp("light.a"), Resource{ID: "light.a"}), ErrDuplicateID},
-		{"two without an identity", snapshot(Resource{ID: "light.a", Category: "light"}, Resource{ID: "light.b", Category: "light"}), ErrDuplicateIdentity},
+		{"an empty identity twice, the other ID twice", snapshot(Resource{ID: "light.a", Category: "light"}, Resource{ID: "light.a", Category: "light"}), ErrDuplicateID},
 		{"no time", func() Snapshot { s := snapshot(); s.Started = time.Time{}; return s }(), ErrNoTime},
 		{"an area twice", func() Snapshot { s := snapshot(); s.Areas = append(s.Areas, Area{ID: "kitchen"}); return s }(), ErrAreas},
 		{"an area with a space", func() Snapshot { s := snapshot(); s.Areas[1].ID = "the kitchen"; return s }(), ErrAreas},
@@ -222,5 +221,14 @@ func TestRejectionsEchoAnIDFitToReport(t *testing.T) {
 		if err != nil || len(rejected) != 1 || rejected[0].ID != tc.want {
 			t.Errorf("Check(%q) = %+v, %v; want %q", tc.id, rejected, err, tc.want)
 		}
+	}
+}
+
+// A resource without an identity is its ID: kept, and several of them are no twins.
+func TestCheckKeepsResourcesWithoutAnIdentity(t *testing.T) {
+	out, rejected, err := Check(snapshot(Resource{ID: "light.a", Category: "light"}, Resource{ID: "light.b", Category: "light"}, lamp("light.c")),
+		func(c string) bool { return c == "light" })
+	if err != nil || len(rejected) != 0 || len(out.Resources) != 3 || out.Resources[0].Identity != "" || out.Resources[1].Identity != "" {
+		t.Errorf("Check = %+v, %v, %v", out.Resources, rejected, err)
 	}
 }

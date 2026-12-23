@@ -111,7 +111,7 @@ func Hostile(b platform.Snapshot) map[string][]Step {
 		"oversized": {snap(with(make([]platform.Resource, platform.MaxResources+1)...))},
 		"garbage": {snap(with(
 			platform.Resource{ID: "bad id", Identity: "g1", Category: first.Category},
-			platform.Resource{ID: "bad.identity", Identity: "", Category: first.Category},
+			platform.Resource{ID: "bad.identity", Identity: "g 2", Category: first.Category},
 			platform.Resource{ID: "bad.category", Identity: "g3", Category: "toaster"},
 			platform.Resource{ID: "bad.area", Identity: "g4", Category: first.Category, Areas: []string{"nowhere"}},
 			platform.Resource{ID: "bad.name", Identity: "g5", Category: first.Category, Name: "\xff"},

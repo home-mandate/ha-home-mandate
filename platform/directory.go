@@ -40,7 +40,9 @@ type Resource struct {
 	ID string `json:"id"`
 	// Identity changes exactly when the resource may be another device: an ID that
 	// stays with a new identity is a new resource, an identity that comes back under
-	// another ID is a renamed one. Opaque to the core.
+	// another ID is a renamed one. Opaque to the core. Empty if the platform cannot
+	// follow the resource across a change of its ID: then the ID is its identity, and a
+	// new ID is a new resource.
 	Identity string `json:"identity"`
 	// Name is the platform's name for it, as shown to people; untrusted text.
 	Name string `json:"name"`
@@ -101,7 +103,7 @@ type Rejection struct {
 // Why a resource was left out.
 const (
 	RejectID       = "id"       // not an identifier of SPEC-v0 section 3.4
-	RejectIdentity = "identity" // empty, too long or not printable ASCII
+	RejectIdentity = "identity" // not empty, but too long or not printable ASCII
 	RejectCategory = "category" // not in the vocabulary
 	RejectAreas    = "areas"    // an area unknown or twice, or too many
 	RejectName     = "name"     // not UTF-8 or too long
@@ -134,10 +136,10 @@ type Adapter interface {
 
 // Check returns the valid part of s, sorted by ID, and the resources it left out. known
 // reports whether a category is in the vocabulary and must not be nil. A snapshot that
-// names an ID or an identity twice, has no start time, invalid areas or more than the
-// limits is refused as a whole: which of two twins is right cannot be told, and this holds
-// for twins that are invalid themselves, such as two resources without an identity. s is
-// not changed.
+// names an ID or a non-empty identity twice, has no start time, invalid areas or more
+// than the limits is refused as a whole: which of two twins is right cannot be told, and
+// this holds for twins that are invalid themselves. Resources without an identity are no
+// twins of each other. s is not changed.
 func Check(s Snapshot, known func(category string) bool) (Snapshot, []Rejection, error) {
 	if len(s.Resources) > MaxResources || len(s.Areas) > MaxAreas {
 		return Snapshot{}, nil, ErrTooLarge
@@ -155,7 +157,7 @@ func Check(s Snapshot, known func(category string) bool) (Snapshot, []Rejection,
 		if ids[r.ID] {
 			return Snapshot{}, nil, fmt.Errorf("%w: %q", ErrDuplicateID, r.ID)
 		}
-		if identities[r.Identity] {
+		if r.Identity != "" && identities[r.Identity] {
 			return Snapshot{}, nil, fmt.Errorf("%w: %q", ErrDuplicateIdentity, r.Identity)
 		}
 		ids[r.ID], identities[r.Identity] = true, true
@@ -190,7 +192,7 @@ func checkResource(r Resource, areas map[string]bool, known func(string) bool) s
 	switch {
 	case !identifier(r.ID, MaxIDLength):
 		return RejectID
-	case !identifier(r.Identity, MaxIDLength):
+	case r.Identity != "" && !identifier(r.Identity, MaxIDLength):
 		return RejectIdentity
 	case r.Category == "" || !known(r.Category):
 		return RejectCategory

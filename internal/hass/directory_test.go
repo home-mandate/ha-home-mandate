@@ -272,21 +272,6 @@ func TestLongFloorIDsAreShortenedStably(t *testing.T) {
 	}
 }
 
-func TestEntityIdentity(t *testing.T) {
-	if got := entityIdentity("light.a"); got != "entity:light.a" {
-		t.Errorf("entityIdentity = %q", got)
-	}
-	fits := "light." + strings.Repeat("a", platform.MaxIDLength-len("entity:light."))
-	if got := entityIdentity(fits); got != "entity:"+fits || len(got) != platform.MaxIDLength {
-		t.Errorf("an entity ID that just fits: %q", got)
-	}
-	long := fits + "b"
-	got := entityIdentity(long)
-	if !strings.HasPrefix(got, "entity~") || len(got) != len("entity~")+64 || got == entityIdentity(fits+"c") {
-		t.Errorf("a long entity ID: %q", got)
-	}
-}
-
 func TestIdentifier(t *testing.T) {
 	for s, want := range map[string]bool{"a": true, "": false, "a b": false, "a\x7f": false, "~!": true, "\x21": true, "\x20": false,
 		"ü": false, strings.Repeat("a", 4): true, strings.Repeat("a", 5): false} {
@@ -321,12 +306,12 @@ func TestTheSnapshotMapsHomeAssistant(t *testing.T) {
 	s := r.lastSnapshot()
 	want := map[string]platform.Resource{
 		"light.kitchen":     {ID: "light.kitchen", Identity: "reg-kitchen", Name: "Kitchen", Category: "light", Areas: []string{"kitchen", "floor:ground"}},
-		"switch.pool_pump":  {ID: "switch.pool_pump", Identity: "entity:switch.pool_pump", Category: "switch"},
-		"cover.garage_door": {ID: "cover.garage_door", Identity: "entity:cover.garage_door", Category: "gate"},
-		"cover.blinds":      {ID: "cover.blinds", Identity: "entity:cover.blinds", Category: "cover", Areas: []string{"attic"}},
+		"switch.pool_pump":  {ID: "switch.pool_pump", Category: "switch"},
+		"cover.garage_door": {ID: "cover.garage_door", Category: "gate"},
+		"cover.blinds":      {ID: "cover.blinds", Category: "cover", Areas: []string{"attic"}},
 		"lock.front_door":   {ID: "lock.front_door", Identity: "reg-lock", Category: "lock", Areas: []string{"hallway", "floor:upstairs"}},
 		"camera.porch":      {ID: "camera.porch", Identity: "reg-cam", Category: "camera", Areas: []string{"porch"}},
-		"sensor.nowhere":    {ID: "sensor.nowhere", Identity: "entity:sensor.nowhere", Category: "sensor"},
+		"sensor.nowhere":    {ID: "sensor.nowhere", Category: "sensor"},
 	}
 	got := byID(s)
 	if len(got) != len(want) || len(s.Resources) != len(want) {
