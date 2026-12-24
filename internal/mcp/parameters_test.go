@@ -236,20 +236,24 @@ func TestTheParametersAreTheVocabularys(t *testing.T) {
 // panics with its name.
 func TestParamOfRefusesWhatTheCoreCannotTake(t *testing.T) {
 	low, high := int64(0), int64(100)
-	for name, v := range map[string]vocabularyParameter{
-		"a text without values": {Type: "string"},
-		"another type":          {Type: "boolean"},
-		"no range":              {Type: "integer"},
-		"a range of one value":  {Type: "integer", Minimum: &low, Maximum: &low},
-		"only a minimum":        {Type: "integer", Minimum: &low},
-		"a range the wrong way": {Type: "integer", Minimum: &high, Maximum: &low},
+	for name, tc := range map[string]struct {
+		v    vocabularyParameter
+		rule paramRule
+		want string // the error names what is missing
+	}{
+		"a text without values": {vocabularyParameter{Type: "string"}, paramRule{scale: 1}, `type "string" without permitted values is not taken`},
+		"another type":          {vocabularyParameter{Type: "boolean"}, paramRule{scale: 1}, `type "boolean" without permitted values is not taken`},
+		"no range":              {vocabularyParameter{Type: "integer"}, paramRule{scale: 1}, "no range"},
+		"a range of one value":  {vocabularyParameter{Type: "integer", Minimum: &low, Maximum: &low}, paramRule{scale: 1}, "no range"},
+		"only a minimum":        {vocabularyParameter{Type: "integer", Minimum: &low}, paramRule{scale: 1}, "no range"},
+		"a range the wrong way": {vocabularyParameter{Type: "integer", Minimum: &high, Maximum: &low}, paramRule{scale: 1}, "no range"},
+		"no scale":              {vocabularyParameter{Type: "integer", Minimum: &low, Maximum: &high}, paramRule{}, "no scale"},
+		"a negative scale":      {vocabularyParameter{Type: "integer", Minimum: &low, Maximum: &high}, paramRule{scale: -1}, "no scale"},
+		"neither":               {vocabularyParameter{Type: "integer"}, paramRule{}, "no range and no scale"},
 	} {
-		if p, err := paramOf(v, paramRule{scale: 1}); err == nil {
-			t.Errorf("%s: %+v, want an error", name, p)
+		if p, err := paramOf(tc.v, tc.rule); err == nil || err.Error() != tc.want {
+			t.Errorf("%s: %+v, %v, want the error %q", name, p, err, tc.want)
 		}
-	}
-	if _, err := paramOf(vocabularyParameter{Type: "integer", Minimum: &low, Maximum: &high}, paramRule{}); err == nil {
-		t.Error("an integer without a scale was taken")
 	}
 	if p, err := paramOf(vocabularyParameter{Type: "integer"}, paramRule{scale: 100, min: -5, max: 5}); err != nil || p.min != -5 || p.max != 5 {
 		t.Errorf("the core's range: %+v, %v", p, err)

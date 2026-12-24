@@ -4,9 +4,11 @@ package mcp
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"maps"
 	"slices"
+	"strings"
 
 	specvocabulary "github.com/home-mandate/spec/vocabulary"
 )
@@ -123,7 +125,8 @@ func withParameters(actions map[string]map[string]actionSpec) map[string]map[str
 	return actions
 }
 
-// paramOf is the parameter v of the vocabulary with the core's rule.
+// paramOf is the parameter v of the vocabulary with the core's rule. An integer needs a
+// range (the vocabulary's, else the rule's) and a scale; the error says which is missing.
 func paramOf(v vocabularyParameter, rule paramRule) (param, error) {
 	p := param{paramRule: rule, required: v.Required}
 	switch {
@@ -134,8 +137,15 @@ func paramOf(v vocabularyParameter, rule paramRule) (param, error) {
 		if v.Minimum != nil && v.Maximum != nil {
 			p.min, p.max = *v.Minimum, *v.Maximum
 		}
-		if p.min >= p.max || rule.scale < 1 {
-			return param{}, fmt.Errorf("no range or no scale")
+		var missing []string
+		if p.min >= p.max {
+			missing = append(missing, "no range")
+		}
+		if rule.scale < 1 {
+			missing = append(missing, "no scale")
+		}
+		if len(missing) > 0 {
+			return param{}, errors.New(strings.Join(missing, " and "))
 		}
 	default:
 		return param{}, fmt.Errorf("type %q without permitted values is not taken", v.Type)
