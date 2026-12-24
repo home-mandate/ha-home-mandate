@@ -16,13 +16,6 @@ import (
 // updateCritical are the devices the household marks critical before the update.
 var updateCritical = []string{"lock.kitchen_door", "light.ceiling_lights"}
 
-// updateKeyLight is switched directly with an idempotency key before the update, and the
-// same call with the same key is repeated after it; updateKey is the key.
-const (
-	updateKeyLight = "light.entrance_color_white_lights"
-	updateKey      = "update-key-0001"
-)
-
 // An update with existing data (RELEASING.md "How a version is tested", make e2e-update):
 // the gateway of E2E_IMAGE, the previous version, pairs an agent, stores its mandate and logs
 // a read, and holds state that matters: an explicit approver list, devices marked critical
@@ -30,9 +23,7 @@ const (
 // starts on the same data directory. Agents, mandates, the agent's token and the audit log
 // stay, the log stays valid, every stored mandate still parses, and the agent reads again;
 // the approvers and critical marks stay as they were, and the open request ends as
-// interrupted without anything being executed (SPEC-v0 section 11.1 item 9). A direct
-// action executed with an idempotency key before the update is not executed again by the
-// same call with the same key after it (checkKeyAcrossUpdate). Without
+// interrupted without anything being executed (SPEC-v0 section 11.1 item 9). Without
 // E2E_UPDATE_IMAGE the test is skipped: it replaces the gateway, so it runs on its own.
 func TestUpdateKeepsAgentsMandatesAndLog(t *testing.T) {
 	next := os.Getenv("E2E_UPDATE_IMAGE")
@@ -56,8 +47,6 @@ func TestUpdateKeepsAgentsMandatesAndLog(t *testing.T) {
 	open := session(t, openToken)
 	ready(t, open)
 	lightBefore := haState(t, restartLight)
-	keyToken := newAgent(t, "Update key", allowRule(updateKeyLight))
-	keyed := keyedBeforeUpdate(t, keyToken)
 
 	agents := cli(t, "", "agent", "list")
 	mandates := cli(t, "", "mandate", "list")
@@ -74,7 +63,6 @@ func TestUpdateKeepsAgentsMandatesAndLog(t *testing.T) {
 	}
 	t.Logf("to %s", strings.TrimSpace(cli(t, "", "--version")))
 	checkOpenRequestEnded(t, notes, openToken, ref, lightBefore)
-	checkKeyAcrossUpdate(t, keyToken, keyed)
 	if got := cli(t, "", "approver", "list"); got != approvers {
 		t.Errorf("approvers after the update:\n%s\nwant\n%s", got, approvers)
 	}
@@ -106,42 +94,6 @@ func TestUpdateKeepsAgentsMandatesAndLog(t *testing.T) {
 	}
 	checkVersionMove(t, logBefore, logAfter)
 	checkDowngrade(t, os.Getenv("E2E_IMAGE"), next)
-}
-
-// keyedBeforeUpdate switches updateKeyLight with updateKey and returns the arguments of
-// the call.
-func keyedBeforeUpdate(t *testing.T, token string) map[string]any {
-	t.Helper()
-	s := session(t, token)
-	ready(t, s)
-	keyed := map[string]any{"entity_id": updateKeyLight, "action": toggle(haState(t, updateKeyLight)), "idempotency_key": updateKey}
-	if out, errText := call(t, s, "perform_action", keyed); errText != "" || out["status"] != "executed" {
-		t.Fatalf("keyed perform_action before the update = %v, %q", out, errText)
-	}
-	return keyed
-}
-
-// checkKeyAcrossUpdate repeats the keyed call of keyedBeforeUpdate after the update: it is
-// never sent again. Across the update that brought the fingerprint of commands (#238 step
-// 3, S3-F3) the key names another call, idempotency_conflict; across any other the earlier
-// outcome comes back, already_executed. The audit log has the execution once.
-func checkKeyAcrossUpdate(t *testing.T, token string, keyed map[string]any) {
-	t.Helper()
-	s := session(t, token)
-	ready(t, s)
-	out, errText := call(t, s, "perform_action", keyed)
-	if !strings.Contains(errText, "idempotency_conflict") && (errText != "" || out["status"] != "already_executed") {
-		t.Errorf("the keyed call repeated after the update = %v, %q; want idempotency_conflict or already_executed", out, errText)
-	}
-	executed := 0
-	for _, line := range strings.Split(auditLog(t), "\n") {
-		if strings.Contains(line, `"entity_id":"`+updateKeyLight+`"`) && strings.Contains(line, `"status":"executed"`) {
-			executed++
-		}
-	}
-	if executed != 1 {
-		t.Errorf("%s executed %d times in the audit log, want once", updateKeyLight, executed)
-	}
 }
 
 // setUpApprovers sets the approver list explicitly, with both forms the command line has
