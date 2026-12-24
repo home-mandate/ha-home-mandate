@@ -34,6 +34,14 @@ const (
 	msgLightSet    = "set needs brightness or color_temp_kelvin"
 )
 
+// msgDeviceRange refuses a temperature outside the thermostat's own setpoint range, with
+// the parameter, its value, the range and the unit; msgDeviceRangeWhole follows it when the
+// value as whole degrees would be inside, with the value, the unit and its hundredths.
+const (
+	msgDeviceRange      = "%s %d is outside this thermostat's range %d to %d (0.01 %s)"
+	msgDeviceRangeWhole = "; the unit is hundredths of a degree: %d %s is %d"
+)
+
 // renamed are the names agents gave until #238 step 4, the names of Home Assistant, per
 // category and action, with what to use instead; a temperature in the household's unit.
 // There is no transition: an old name is refused with this hint.

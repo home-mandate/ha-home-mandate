@@ -706,7 +706,7 @@ func (g *Gateway) performAction(ctx context.Context, req *sdk.CallToolRequest, i
 	t := g.lookUp(in.EntityID)
 	dev, known := t.dev, t.known
 	if known {
-		parameters, paramErr = requestParameters(dev.Category, in.Action, in.Params, unit)
+		parameters, paramErr = deviceParameters(dev, in.Action, in.Params, unit)
 	}
 	d, canRead, err := g.enforceAction(ctx, a, t, in.Action, parameters, paramErr)
 	ask := errors.Is(err, errAsk)

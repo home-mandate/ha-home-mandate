@@ -189,6 +189,8 @@ func TestGoldenPerformActionAnswers(t *testing.T) {
 		{"switch/unreadable", "perform_action", act("switch.secret", "turn_off", nil)},
 		{"climate/set_temperature", "perform_action", act("climate.living_room", "set_temperature", map[string]any{"temperature": 2150})},
 		{"climate/set_temperature_in_degrees", "perform_action", act("climate.living_room", "set_temperature", map[string]any{"temperature": 21.5})},
+		{"climate/set_temperature_in_whole_degrees", "perform_action", act("climate.living_room", "set_temperature", map[string]any{"temperature": 21})},
+		{"climate/set_temperature_below_the_thermostat", "perform_action", act("climate.living_room", "set_temperature", map[string]any{"temperature": 600})},
 		{"climate/set_temperature_range_unsupported", "perform_action", act("climate.living_room", "set_temperature",
 			map[string]any{"temperature_low": 1900, "temperature_high": 2300})},
 		{"climate/set_temperature_out_of_range", "perform_action", act("climate.living_room", "set_temperature", map[string]any{"temperature": 50000})},

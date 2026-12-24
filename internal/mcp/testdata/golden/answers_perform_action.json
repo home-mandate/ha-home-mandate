@@ -231,6 +231,24 @@
       }
     }
   },
+  "climate/set_temperature_below_the_thermostat": {
+    "result": {
+      "_meta": {
+        "io.modelcontextprotocol/serverInfo": {
+          "name": "home-mandate",
+          "version": "test"
+        }
+      },
+      "content": [
+        {
+          "text": "invalid_params: temperature 600 is outside this thermostat's range 700 to 3500 (0.01 °C)",
+          "type": "text"
+        }
+      ],
+      "isError": true,
+      "resultType": "complete"
+    }
+  },
   "climate/set_temperature_in_degrees": {
     "result": {
       "_meta": {
@@ -242,6 +260,24 @@
       "content": [
         {
           "text": "invalid_params: temperature is in hundredths of a degree Celsius: 21.5 °C is 2150",
+          "type": "text"
+        }
+      ],
+      "isError": true,
+      "resultType": "complete"
+    }
+  },
+  "climate/set_temperature_in_whole_degrees": {
+    "result": {
+      "_meta": {
+        "io.modelcontextprotocol/serverInfo": {
+          "name": "home-mandate",
+          "version": "test"
+        }
+      },
+      "content": [
+        {
+          "text": "invalid_params: temperature 21 is outside this thermostat's range 700 to 3500 (0.01 °C); the unit is hundredths of a degree: 21 °C is 2100",
           "type": "text"
         }
       ],
