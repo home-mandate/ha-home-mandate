@@ -201,9 +201,6 @@ func (g *Gateway) settle(ctx context.Context, a agent.Agent, token string, d pdp
 // parameters as the agent named them, the mode of arming among them. A temperature
 // carries its unit, so that 70 is not taken for degrees Celsius.
 func shownParams(d pdp.Decision, call plannedCall) map[string]any {
-	if d.Resource.Category == "alarm" && d.Action == "arm" {
-		return map[string]any{"mode": call.Params["mode"]}
-	}
 	unit := unitOf(d.Parameters)
 	if unit == "" {
 		return call.Params

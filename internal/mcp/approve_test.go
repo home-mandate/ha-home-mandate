@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -881,5 +882,26 @@ func TestCooldownsOfAQuietHourAreForgotten(t *testing.T) {
 	g.coolDown("agent", "cover.garage")
 	if _, ok := g.cooldowns[cooldownKey("agent", "lock.front_door")]; ok || len(g.cooldowns) != 1 {
 		t.Errorf("cooldowns = %v", g.cooldowns)
+	}
+}
+
+// The human sees the parameters as the agent named them: the mode of arming, a
+// temperature with its unit, nothing else added.
+func TestShownParams(t *testing.T) {
+	for name, tc := range map[string]struct {
+		d    pdp.Decision
+		call plannedCall
+		want map[string]any
+	}{
+		"arm": {pdp.Decision{Action: "arm"}, plannedCall{Category: "alarm", Action: "arm", Params: map[string]any{"mode": "night"}},
+			map[string]any{"mode": "night"}},
+		"temperature": {pdp.Decision{Action: "set_temperature", Parameters: map[string]evaluator.Value{"temperature_f": {}}},
+			plannedCall{Category: "climate", Action: "set_temperature", Params: map[string]any{"temperature": 70.5}},
+			map[string]any{"temperature": "70.5 °F"}},
+		"none": {pdp.Decision{Action: "turn_on"}, plannedCall{Category: "light", Action: "turn_on"}, nil},
+	} {
+		if got := shownParams(tc.d, tc.call); !reflect.DeepEqual(got, tc.want) {
+			t.Errorf("%s: shownParams = %v, want %v", name, got, tc.want)
+		}
 	}
 }
