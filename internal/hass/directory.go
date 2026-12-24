@@ -119,7 +119,8 @@ type Directory struct {
 	sent       map[string]string
 	identities map[string]string
 	// caps are the caps of the last state of each resource sent to the host, what the core
-	// decided on: the executor takes the modes of an action from them (Modes).
+	// decided on: the executor takes the modes of an action from them (Modes). A state
+	// event that removes the state removes its caps.
 	caps map[string]map[string]platform.ActionCap
 	// phase is where a fetch is (phase…); kept are the state events of the fetch, the
 	// latest per entity (nil: removed), at most maxPending entities; overflow is set once
@@ -302,9 +303,18 @@ func (d *Directory) updateLocked(id string, state *State, unit string) (platform
 		return platform.StateUpdate{}, false
 	}
 	if state == nil {
+		d.goneLocked(id)
 		return platform.StateUpdate{Gone: []string{id}}, true
 	}
 	return platform.StateUpdate{States: []platform.State{d.sentStateLocked(id, *state, category, unit)}}, true
+}
+
+// goneLocked forgets the caps of the resource id whose state is gone, so that Modes
+// answers nothing for it. Its category and identity stay until the next fetch (Resource),
+// as the resource does: a state event that brings it back goes to the host at once, with
+// its caps. The caller holds mu.
+func (d *Directory) goneLocked(id string) {
+	delete(d.caps, id)
 }
 
 // sentStateLocked is the state s of the resource id for the host, its caps kept for Modes. The caller
@@ -527,8 +537,8 @@ func (d *Directory) Resource(id string) (category, identity string, ok bool) {
 }
 
 // Modes returns the modes of action in the caps of the last state of the resource id sent
-// to the host; nil if it had none, or they do not say. The executor maps a mode of the
-// vocabulary with them (exec.go).
+// to the host; nil if it had none, they do not say, or its state is gone since. The
+// executor maps a mode of the vocabulary with them (exec.go).
 func (d *Directory) Modes(id, action string) []string {
 	d.mu.Lock()
 	defer d.mu.Unlock()
@@ -562,6 +572,7 @@ func (d *Directory) keptUpdateLocked(unit string) platform.StateUpdate {
 		switch s := d.kept[id]; {
 		case !ok:
 		case s == nil:
+			d.goneLocked(id)
 			u.Gone = append(u.Gone, id)
 		default:
 			u.States = append(u.States, d.sentStateLocked(id, *s, category, unit))

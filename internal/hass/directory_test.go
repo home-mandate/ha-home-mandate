@@ -1414,3 +1414,44 @@ func TestModesAreTheCapsLastSent(t *testing.T) {
 		t.Errorf("after the entity was removed: %v", got)
 	}
 }
+
+// A state event that removes an entity forgets its modes at once, not only at the next
+// fetch: after it, at once or kept while a snapshot goes to the host, Modes answers nothing
+// for it, and the executor maps auto as for an entity that tells no modes. A state that
+// brings it back brings its modes back; other entities keep theirs.
+func TestModesAreForgottenWithARemovedState(t *testing.T) {
+	src := dirHouse()
+	src.states = append(slices.Clone(src.states), st("climate.hall", "heat", map[string]any{"hvac_modes": []any{"off", "heat_cool"}}),
+		st("climate.attic", "off", map[string]any{"hvac_modes": []any{"off", "heat"}}))
+	d, r := newDir(t, src)
+	if err := d.Refresh(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	d.HandleEvent(stateEvent(t, "climate.hall", nil))
+	if got := d.Modes("climate.hall", "set_mode"); got != nil {
+		t.Errorf("after the removal: %v, want nil", got)
+	}
+	if got := d.Modes("climate.attic", "set_mode"); !slices.Equal(got, []string{"off", "heat"}) {
+		t.Errorf("another entity after the removal: %v", got)
+	}
+	if _, _, ok := d.Resource("climate.hall"); !ok {
+		t.Error("the resource is gone before the next fetch")
+	}
+	d.HandleEvent(stateEvent(t, "climate.hall", map[string]any{"entity_id": "climate.hall", "state": "heat",
+		"attributes": map[string]any{"hvac_modes": []any{"heat_cool", "heat"}}}))
+	if got := d.Modes("climate.hall", "set_mode"); !slices.Equal(got, []string{"heat_cool", "heat"}) {
+		t.Errorf("after it came back: %v", got)
+	}
+	// Removed while the snapshot goes to the host: the kept removal forgets the modes the
+	// snapshot had.
+	r.onDirectory = func() { d.HandleEvent(stateEvent(t, "climate.attic", nil)) }
+	if err := d.Refresh(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if got := d.Modes("climate.attic", "set_mode"); got != nil {
+		t.Errorf("after the kept removal: %v, want nil", got)
+	}
+	if got := d.Modes("climate.hall", "set_mode"); !slices.Equal(got, []string{"off", "heat_cool"}) {
+		t.Errorf("another entity after the kept removal: %v", got)
+	}
+}
