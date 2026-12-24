@@ -19,7 +19,6 @@ import (
 	"github.com/home-mandate/ha-home-mandate/internal/approval"
 	"github.com/home-mandate/ha-home-mandate/internal/audit"
 	"github.com/home-mandate/ha-home-mandate/internal/catalog"
-	"github.com/home-mandate/ha-home-mandate/internal/hass"
 	"github.com/home-mandate/ha-home-mandate/internal/pdp"
 )
 
@@ -150,7 +149,7 @@ func (g *Gateway) forgetLocked() {
 // After Close a request that ends (no answer can be taken any more: a timeout or a
 // cancellation) is not settled: its journal row stays, and the next start records it
 // as interrupted (approval.Journal.Recover).
-func (g *Gateway) follow(w *waiting, p approval.Pending, a agent.Agent, token string, d pdp.Decision, call hass.ServiceCall, timeout time.Duration) {
+func (g *Gateway) follow(w *waiting, p approval.Pending, a agent.Agent, token string, d pdp.Decision, call plannedCall, timeout time.Duration) {
 	out, err := actionOut{}, errors.New(codeUnavailable)
 	defer func() { g.finish(w, out, err) }()
 	res := <-p.Done

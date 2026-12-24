@@ -72,7 +72,7 @@ func TestCanDo(t *testing.T) {
 		{"switch needs nothing", "switch", "turn_on", hass.ServiceCall{}, map[string]any{"supported_features": float64(0)}, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := canDo(tc.category, tc.action, tc.call, capsFor(tc.category, tc.attrs)); got != tc.want {
+			if got := canDo(tc.category, tc.action, planned(tc.category, tc.action, tc.call), capsFor(tc.category, tc.attrs)); got != tc.want {
 				t.Errorf("canDo = %v, want %v", got, tc.want)
 			}
 		})
@@ -373,8 +373,8 @@ func oldStateCheck(category, action string, call hass.ServiceCall, recorded stri
 func oldReached(category, action string, rule oldStateRule, call hass.ServiceCall, dev haDevice) bool {
 	switch {
 	case category == "alarm" && action == "arm":
-		return dev.State == "armed_"+strings.TrimPrefix(call.Service, vocabulary["alarm"]["arm"].service)
-	case category == "climate" && action == "set_temperature" && isRange(call):
+		return dev.State == "armed_"+strings.TrimPrefix(call.Service, "alarm_arm_")
+	case category == "climate" && action == "set_temperature" && oldIsRange(call):
 		// Both ends of the range are reached (attributes target_temp_low and target_temp_high).
 		return oldAttributeEquals(dev, "target_temp_low", call.Data["target_temp_low"]) &&
 			oldAttributeEquals(dev, "target_temp_high", call.Data["target_temp_high"])
@@ -475,7 +475,7 @@ func oldCanDo(category, action string, call hass.ServiceCall, attrs map[string]a
 		return !ok || oldHas(attrs, bit)
 	case category == "climate" && action == "set_temperature":
 		// A range setpoint needs the range feature, a single one the other (spec #84).
-		if isRange(call) {
+		if oldIsRange(call) {
 			return oldHas(attrs, oldTargetTemperatureRange)
 		}
 		return oldHas(attrs, oldTargetTemperature)
@@ -566,6 +566,7 @@ func oldApplies(rule oldStateRule, call hass.ServiceCall) bool {
 type haDevice struct {
 	EntityID   string
 	Category   string
+	Identity   string
 	Areas      []string
 	Critical   bool
 	Formers    []string
@@ -579,7 +580,7 @@ type haDevice struct {
 func (d haDevice) device() catalog.Device {
 	name, _ := d.Attributes["friendly_name"].(string)
 	st := checkedState(d.EntityID, d.Category, hass.State{EntityID: d.EntityID, State: d.State, Attributes: d.Attributes})
-	return catalog.Device{EntityID: d.EntityID, Name: name, Category: d.Category, Areas: slices.Clone(d.Areas), Critical: d.Critical,
+	return catalog.Device{EntityID: d.EntityID, Name: name, Category: d.Category, Identity: d.Identity, Areas: slices.Clone(d.Areas), Critical: d.Critical,
 		Formers: slices.Clone(d.Formers), Available: st.Available, Readings: st.Readings, Caps: st.Caps}
 }
 
@@ -591,7 +592,7 @@ func checkedState(id, category string, s hass.State) platform.State {
 	registryClass, _ := s.Attributes["device_class"].(string)
 	sent := hass.StateOf(s, category, registryClass, testUnit)
 	out, _, err := platform.CheckStates(platform.StateUpdate{States: []platform.State{sent}},
-		func(string) (string, bool) { return category, true }, testVocabulary{})
+		func(string) (string, bool) { return category, true }, coreVocabulary{})
 	if err != nil || len(out.States) != 1 {
 		return platform.State{ID: id}
 	}
@@ -600,17 +601,6 @@ func checkedState(id, category string, s hass.State) platform.State {
 
 // testUnit is the temperature unit of the household in the tests.
 const testUnit = "°C"
-
-// testVocabulary is the vocabulary of the gateway (vocabulary) as the platform checks
-// with it.
-type testVocabulary struct{}
-
-func (testVocabulary) Category(category string) bool { _, ok := vocabulary[category]; return ok }
-
-func (testVocabulary) Action(category, action string) bool {
-	_, ok := vocabulary[category][action]
-	return ok
-}
 
 // capsFor is what an entity of category with the attributes attrs can do, as the adapter
 // sends it and the catalog keeps it.
@@ -654,17 +644,18 @@ func differences(dev haDevice, values []float64) []string {
 // carry it out, and the state check at the execution from each state recorded.
 func callDifferences(dev haDevice, now catalog.Device, action string, call hass.ServiceCall) []string {
 	var out []string
-	if got, want := canDo(dev.Category, action, call, now.Caps), oldCanDo(dev.Category, action, call, dev.Attributes); got != want {
+	p := planned(dev.Category, action, call)
+	if got, want := canDo(dev.Category, action, p, now.Caps), oldCanDo(dev.Category, action, call, dev.Attributes); got != want {
 		out = append(out, fmt.Sprintf("%s %v: can do = %v, want %v", action, call, got, want))
 	}
-	if got, want := hasStateCheck(dev.Category, action, call), oldHasStateCheck(dev.Category, action, call); got != want {
+	if got, want := hasStateCheck(dev.Category, action, p), oldHasStateCheck(dev.Category, action, call); got != want {
 		out = append(out, fmt.Sprintf("%s %v: has a state check = %v, want %v", action, call, got, want))
 	}
-	if got, want := reachedNow(dev.Category, action, call, now), oldReachedNow(dev.Category, action, call, dev); got != want {
+	if got, want := reachedNow(dev.Category, action, p, now), oldReachedNow(dev.Category, action, call, dev); got != want {
 		out = append(out, fmt.Sprintf("%s %v: reached now = %v, want %v", action, call, got, want))
 	}
 	for _, recorded := range recordedStates(dev) {
-		if got, want := stateCheck(dev.Category, action, call, recorded, now, true), oldStateCheck(dev.Category, action, call, recorded, dev, true); got != want {
+		if got, want := stateCheck(dev.Category, action, p, recorded, now, true), oldStateCheck(dev.Category, action, call, recorded, dev, true); got != want {
 			out = append(out, fmt.Sprintf("%s %v from %q: state check = %q, want %q", action, call, recorded, got, want))
 		}
 	}
@@ -681,8 +672,8 @@ func recordedStates(dev haDevice) []string {
 // the attributes of dev and values as numbers.
 func callForms(dev haDevice, action string, values []float64) []hass.ServiceCall {
 	spec := vocabulary[dev.Category][action]
-	if action == "read" || spec.service == "" {
-		return []hass.ServiceCall{{Service: spec.service}}
+	if action == "read" || !spec.executable {
+		return []hass.ServiceCall{{}}
 	}
 	for _, v := range dev.Attributes {
 		if n, ok := oldNumber(v); ok {
@@ -691,11 +682,11 @@ func callForms(dev haDevice, action string, values []float64) []hass.ServiceCall
 	}
 	values = append(values, 0, 21.5, 50, 100)
 	var out []hass.ServiceCall
-	with := func(data map[string]any) { out = append(out, hass.ServiceCall{Service: spec.service, Data: data}) }
+	with := func(data map[string]any) { out = append(out, hass.ServiceCall{Data: data}) }
 	switch {
 	case dev.Category == "alarm" && action == "arm":
 		for _, m := range armModes {
-			out = append(out, hass.ServiceCall{Service: spec.service + m})
+			out = append(out, hass.ServiceCall{Service: "alarm_arm_" + m})
 		}
 	case dev.Category == "climate" && action == "set_mode":
 		for _, m := range spec.params["hvac_mode"].values {
@@ -943,4 +934,21 @@ func TestARefusedUnitIsDroppedAndTheStateStays(t *testing.T) {
 			t.Errorf("%q: read %q %v; want the state and the class without the unit", unit, state, attrs)
 		}
 	}
+}
+
+// oldIsRange is isRange on the service call of the time before commands.
+func oldIsRange(call hass.ServiceCall) bool {
+	_, ok := call.Data["target_temp_low"]
+	return ok
+}
+
+// planned is the call of the core (#238 step 3) for a service call of the time before
+// commands: the same parameters, and the mode of arming among them instead of in the
+// service. It lets the frozen functions above judge the new ones.
+func planned(category, action string, call hass.ServiceCall) plannedCall {
+	p := plannedCall{Category: category, Action: action, Params: call.Data}
+	if category == "alarm" && action == "arm" {
+		p.Params = map[string]any{"mode": strings.TrimPrefix(call.Service, "alarm_arm_")}
+	}
+	return p
 }

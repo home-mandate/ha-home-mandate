@@ -36,9 +36,9 @@ import (
 	"github.com/home-mandate/ha-home-mandate/internal/audit"
 	"github.com/home-mandate/ha-home-mandate/internal/catalog"
 	"github.com/home-mandate/ha-home-mandate/internal/dpop"
-	"github.com/home-mandate/ha-home-mandate/internal/hass"
 	"github.com/home-mandate/ha-home-mandate/internal/intent"
 	"github.com/home-mandate/ha-home-mandate/internal/pdp"
+	"github.com/home-mandate/ha-home-mandate/platform"
 )
 
 // Path is where the MCP endpoint is served.
@@ -110,8 +110,10 @@ type (
 		Room(areas []string) string
 		Ready() bool
 	}
+	// Executor is the adapter that carries out commands (platform.Executor), called
+	// through platform.Dispatch only, and tells whether the platform is connected.
 	Executor interface {
-		CallService(ctx context.Context, call hass.ServiceCall) error
+		platform.Executor
 		Connected() bool
 	}
 	// Clock tells whether the clock lies behind the newest audit entry (audit.Log).
@@ -270,6 +272,11 @@ func New(cfg Config) *Gateway {
 	}
 	if cfg.CallTimeout <= 0 {
 		cfg.CallTimeout = defaultCallTimeout
+	}
+	if cfg.CallTimeout > platform.MaxCommandHorizon {
+		// A command's deadline may lie at most this far ahead (platform.CheckCommand).
+		cfg.Logger.Warn("call timeout above the horizon of a command, lowered", "call_timeout", cfg.CallTimeout, "max", platform.MaxCommandHorizon)
+		cfg.CallTimeout = platform.MaxCommandHorizon
 	}
 	if cfg.ApprovalWait <= 0 {
 		cfg.ApprovalWait = defaultApprovalWait
@@ -644,7 +651,7 @@ func (g *Gateway) getState(ctx context.Context, req *sdk.CallToolRequest, in ent
 	}
 	d, err := g.enforce(ctx, a, g.lookUp(in.EntityID), "read", nil, nil)
 	if errors.Is(err, errAsk) {
-		res, out, err := g.askHuman(ctx, a, tokenOf(req), d, readCall(in.EntityID), in.Reason, "")
+		res, out, err := g.askHuman(ctx, a, tokenOf(req), d, readCall(in.EntityID, d.Resource.Category), in.Reason, "")
 		return res, stateOf(out), err
 	}
 	if err != nil {
@@ -663,7 +670,7 @@ func (g *Gateway) getState(ctx context.Context, req *sdk.CallToolRequest, in ent
 	return nil, stateOut{EntityID: dev.EntityID, State: state, Attributes: attrs, TemperatureUnit: g.temperatureUnitOf(dev.Category)}, nil
 }
 
-// temperatureUnit is the unit of temperatures in service calls; empty if unknown.
+// temperatureUnit is the household's unit of temperatures; empty if unknown.
 func (g *Gateway) temperatureUnit() string {
 	if g.cfg.TemperatureUnit == nil {
 		return ""
@@ -706,7 +713,7 @@ func (g *Gateway) performAction(ctx context.Context, req *sdk.CallToolRequest, i
 	if err != nil && !ask {
 		return nil, actionOut{}, err
 	}
-	call, err := buildCall(in.EntityID, d.Resource.Category, in.Action, in.Params, unit)
+	call, err := buildCall(in.EntityID, dev.Identity, d.Resource.Category, in.Action, in.Params, unit)
 	if err != nil {
 		code := codeInvalidParams
 		if errors.Is(err, errNotSupported) {
@@ -735,7 +742,7 @@ func (g *Gateway) performAction(ctx context.Context, req *sdk.CallToolRequest, i
 // (issue #89, SPEC-v0 section 11.1 item 11): failed/not_supported, without an approval.
 // An agent that may read the device learns what it can do instead, of what its mandate
 // does not deny; any other gets the bare code.
-func (g *Gateway) refuseUnsupported(ctx context.Context, a agent.Agent, d pdp.Decision, dev catalog.Device, call hass.ServiceCall) (*sdk.CallToolResult, actionOut, error) {
+func (g *Gateway) refuseUnsupported(ctx context.Context, a agent.Agent, d pdp.Decision, dev catalog.Device, call plannedCall) (*sdk.CallToolResult, actionOut, error) {
 	_ = g.record(ctx, a, d, true, audit.Result{Status: audit.StatusFailed, Error: codeNotSupported})
 	snap, err := g.cfg.PDP.Snapshot(ctx, a.ClientID)
 	if err != nil || effective(snap.Decide(dev.EntityID, "read", nil).Result) != evaluator.Allow {
@@ -777,7 +784,7 @@ func exactParams(req *sdk.CallToolRequest) (map[string]any, error) {
 	return params, nil
 }
 
-// execute calls Home Assistant and records the result. Before the call it makes sure that
+// execute sends the call as one command (send) and records the result. Before the call it makes sure that
 // the execution leaves an entry, whatever happens (SPEC-v0 section 9): its intent is
 // committed, and the entry is one the log would take. The call itself runs outside any
 // transaction: Home Assistant answers when the device is done, which may take seconds, and
@@ -785,16 +792,15 @@ func exactParams(req *sdk.CallToolRequest) (map[string]any, error) {
 // Right before the call the command waits for its turn on the device, and with it what
 // may have changed since the decision is checked again (recheck.go, gd). A confirmed
 // action ends at gd.expires at the latest.
-func (g *Gateway) execute(ctx context.Context, a agent.Agent, d pdp.Decision, call hass.ServiceCall, appr approvalRef, gd guard) (*sdk.CallToolResult, actionOut, error) {
+func (g *Gateway) execute(ctx context.Context, a agent.Agent, d pdp.Decision, call plannedCall, appr approvalRef, gd guard) (*sdk.CallToolResult, actionOut, error) {
 	r := g.dispatch(ctx, a, d, call, appr, gd)
 	return r.res, r.out, r.err
 }
 
-// dispatched is what execute answers, and whether the call went to Home Assistant, or may
-// have: sent once CallService succeeded, lost its answer (outcome_unknown) or was refused
-// by Home Assistant (ha_error); not sent if it failed before it went out (ha_unavailable,
-// callFailure), its agent gave up before it was written (abandoned, gaveUp) or the ha
-// client refused it itself (sentBy), as the hass client's contract says.
+// dispatched is what execute answers, and whether the command went to the platform, or
+// may have: sent if it was done, refused by the platform (ha_error) or its outcome is
+// unknown (outcome_unknown); not sent if it was not sent (ha_unavailable, or abandoned when
+// its agent gave up) or the adapter refused it (ha_error), as the outcome says (failureOf).
 type dispatched struct {
 	res  *sdk.CallToolResult
 	out  actionOut
@@ -804,7 +810,7 @@ type dispatched struct {
 
 // dispatch is execute, telling whether anything was sent (directkey.go keeps an
 // idempotency key only then).
-func (g *Gateway) dispatch(ctx context.Context, a agent.Agent, d pdp.Decision, call hass.ServiceCall, appr approvalRef, gd guard) dispatched {
+func (g *Gateway) dispatch(ctx context.Context, a agent.Agent, d pdp.Decision, call plannedCall, appr approvalRef, gd guard) dispatched {
 	// A confirmed action is marked executing in the journal, a direct one enters the intent
 	// store. Without that, nothing is dispatched and the request is denied by the audit log.
 	if err := g.intend(ctx, a, d, &appr); err != nil {
@@ -836,16 +842,18 @@ func (g *Gateway) dispatch(ctx context.Context, a agent.Agent, d pdp.Decision, c
 		return dispatched{err: refusal}
 	}
 	start := g.cfg.Now()
-	err = g.callService(ctx, call, gd.expires)
+	id, r := g.send(ctx, call, gd.expires)
 	release()
-	if gaveUp(ctx, err) {
-		g.cfg.Logger.Warn("the agent gave up before the call was sent, action not executed", "entity_id", call.EntityID, "error", err)
+	if gaveUp(ctx, r) {
+		g.cfg.Logger.Warn("the agent gave up before the command was sent, action not executed", "entity_id", call.EntityID,
+			"action", call.Action, "command", id, "detail", r.Detail)
 		g.denyOrKeep(ctx, a, d, appr, abandoned())
 		return dispatched{err: errors.New(codeFailed)}
 	}
-	if err != nil {
-		return g.callFailed(ctx, a, d, call, appr, err, start)
+	if r.Outcome != platform.OutcomeDone {
+		return g.callFailed(ctx, a, d, call, appr, id, r, start)
 	}
+	g.cfg.Logger.Debug("command done", "entity_id", call.EntityID, "action", call.Action, "command", id)
 	if err := g.recordApproval(ctx, a, d, executed, appr); err != nil {
 		// Report the truth, log loudly. The intent or journal row stays and is recorded at the
 		// next start as outcome_unknown.
@@ -854,15 +862,16 @@ func (g *Gateway) dispatch(ctx context.Context, a agent.Agent, d pdp.Decision, c
 	return dispatched{out: actionOut{Status: "executed"}, sent: true}
 }
 
-// callFailed records a call to Home Assistant that returned err and returns the agent's
-// answer, sent if the call went out, or may have (sentBy). The entry is kept if the log
-// cannot take it now (recordOrKeep): a definite refusal by Home Assistant stays one, and
-// does not become outcome_unknown at the next start unless the process ends first; a call
-// that was not sent never does.
-func (g *Gateway) callFailed(ctx context.Context, a agent.Agent, d pdp.Decision, call hass.ServiceCall, appr approvalRef, err error, start time.Time) dispatched {
-	code := callFailure(err)
-	sent := sentBy(err, code)
-	g.cfg.Logger.Warn("service call failed", "entity_id", call.EntityID, "service", call.Service, "result", code, "error", err)
+// callFailed records a command that did not end done and returns the agent's answer,
+// sent if it went to the platform, or may have (failureOf). The entry is kept if the log
+// cannot take it now (recordOrKeep): a definite refusal by the platform stays one, and
+// does not become outcome_unknown at the next start unless the process ends first; a
+// command that was not sent never does. The log names the action, the command and the
+// adapter's detail as Dispatch read it, never a parameter's value.
+func (g *Gateway) callFailed(ctx context.Context, a agent.Agent, d pdp.Decision, call plannedCall, appr approvalRef, id string, r platform.Result, start time.Time) dispatched {
+	code, sent := failureOf(r.Outcome)
+	g.cfg.Logger.Warn("command failed", "entity_id", call.EntityID, "action", call.Action, "command", id, "outcome", string(r.Outcome),
+		"result", code, "detail", r.Detail)
 	took := max(g.cfg.Now().Sub(start).Milliseconds(), 0)
 	g.recordOrKeep(ctx, a, d, appr, audit.Result{Status: audit.StatusFailed, Error: code, DurationMs: took}, sent)
 	if code == approval.ErrorOutcomeUnknown {
@@ -871,12 +880,23 @@ func (g *Gateway) callFailed(ctx context.Context, a agent.Agent, d pdp.Decision,
 	return dispatched{err: errors.New(codeFailed), sent: sent}
 }
 
-// sentBy tells from a failed call's error and its result error (callFailure) whether it
-// went to Home Assistant, or may have: all but ha_unavailable and a call the hass client
-// refused itself (hass.ErrCommandNotAllowed, its allowlist; hass.ErrNotEncodable, a call it
-// could not encode), which never left the process.
-func sentBy(err error, code string) bool {
-	return code != errHAUnavailable && !errors.Is(err, hass.ErrCommandNotAllowed) && !errors.Is(err, hass.ErrNotEncodable)
+// failureOf is the result error of a command that did not end done, and whether it went to
+// the platform, or may have; the audit codes are those of the time before commands (until
+// audit/v2): not sent => ha_unavailable; refused by the adapter => ha_error, not sent;
+// refused by the platform => ha_error, sent; unknown => outcome_unknown, sent (the platform
+// may have carried it out, as after a restart during the call). Any other outcome
+// Interpret made unknown. A command its agent gave up before it was sent is no failure of
+// the platform: dispatch records it as abandoned (gaveUp).
+func failureOf(o platform.Outcome) (code string, sent bool) {
+	switch o {
+	case platform.OutcomeNotSent:
+		return errHAUnavailable, false
+	case platform.OutcomeRefusedByAdapter:
+		return errHAError, false
+	case platform.OutcomeRefusedByPlatform:
+		return errHAError, true
+	}
+	return approval.ErrorOutcomeUnknown, true
 }
 
 // guard is what execute checks again right before the call (recheck): the token of the
@@ -892,49 +912,23 @@ type guard struct {
 	canRead bool
 }
 
-// callFailure is the result error of a call to Home Assistant that failed: outcome_unknown
-// if it went out, or may have, and its answer was lost (Home Assistant may have carried
-// it out, as after a restart during the call); ha_unavailable if it was not sent;
-// ha_error if Home Assistant refused it, or the hass client itself before sending it (not
-// on its allowlist, or not encodable: sentBy). A call its agent gave up before it was
-// sent is no failure of Home Assistant: dispatch records it as abandoned (gaveUp).
-func callFailure(err error) string {
-	switch {
-	case errors.Is(err, hass.ErrOutcomeUnknown):
-		return approval.ErrorOutcomeUnknown
-	case errors.Is(err, hass.ErrDisconnected), errors.Is(err, context.DeadlineExceeded), errors.Is(err, context.Canceled):
-		return errHAUnavailable
-	}
-	return "ha_error"
-}
+// Result errors of commands that failed (failureOf).
+const (
+	// errHAUnavailable: not sent.
+	errHAUnavailable = "ha_unavailable"
+	// errHAError: refused, by the adapter (not sent) or by the platform (sent).
+	errHAError = "ha_error"
+)
 
-// errHAUnavailable is the result error of a call to Home Assistant that was not sent
-// (callFailure).
-const errHAUnavailable = "ha_unavailable"
-
-// gaveUp tells whether a call to Home Assistant that returned err was given up by its
-// agent before it was sent: the agent's context (ctx, the one dispatch got) has ended and
-// the hass client answered with the context's error alone, without hass.ErrOutcomeUnknown, so
-// nothing was written while Home Assistant was connected. The gateway's own bounds of the
-// call (CallTimeout, the end of a confirmation's validity) end only the call's context:
-// with the agent's context still open, such an error is ha_unavailable (callFailure). If
-// such a bound and the agent's end fall together, the call counts as given up: nothing
-// was sent either way and the key is released, only the audit's error differs.
-func gaveUp(ctx context.Context, err error) bool {
-	return ctx.Err() != nil && !errors.Is(err, hass.ErrOutcomeUnknown) &&
-		(errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded))
-}
-
-// callService calls Home Assistant for at most CallTimeout, and not beyond expires if set.
-func (g *Gateway) callService(ctx context.Context, call hass.ServiceCall, expires time.Time) error {
-	ctx, cancel := context.WithTimeout(ctx, g.cfg.CallTimeout)
-	defer cancel()
-	if !expires.IsZero() {
-		var cancelExpiry context.CancelFunc
-		ctx, cancelExpiry = context.WithDeadline(ctx, expires)
-		defer cancelExpiry()
-	}
-	return g.cfg.HA.CallService(ctx, call)
+// gaveUp tells whether a command that ended with r was given up by its agent before it
+// was sent: the agent's context (ctx, the one dispatch got) has ended and the command was
+// not sent. The gateway's own bounds of the call (CallTimeout, the end of a confirmation's
+// validity) end only the command's deadline: with the agent's context still open, a
+// command not sent is ha_unavailable (failureOf). If such a bound and the agent's end fall
+// together, the command counts as given up: nothing was sent either way and the key is
+// released, only the audit's error differs.
+func gaveUp(ctx context.Context, r platform.Result) bool {
+	return ctx.Err() != nil && r.Outcome == platform.OutcomeNotSent
 }
 
 // enforce runs availability, PDP, rate limit and the decision for one request and logs
@@ -1317,16 +1311,6 @@ func (g *Gateway) entry(a agent.Agent, d pdp.Decision, withEvaluation bool, resu
 	}
 	return e
 }
-
-// readCall stands for a read in the approval request: there is no service to call, but
-// repeats are told apart by the same fingerprint as actions (callDigest).
-func readCall(entityID string) hass.ServiceCall {
-	return hass.ServiceCall{Domain: readDomain, Service: "read", EntityID: entityID}
-}
-
-// readDomain marks readCall; no domain of Home Assistant has this name, and a read is
-// never sent to it.
-const readDomain = "home_mandate"
 
 // stateOf is get_state's answer for the outcome of a read that needed a confirmation:
 // the state read after it, or the pending (or retry) fields without a state.

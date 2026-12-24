@@ -66,6 +66,14 @@ func (f *fakeCatalog) Lookup(id string) (catalog.Device, bool) {
 	return d.device(), true
 }
 
+// resource returns the device id as the test gave it, and whether there is one.
+func (f *fakeCatalog) resource(id string) (haDevice, bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	d, ok := f.devices[id]
+	return d, ok
+}
+
 // raw returns the device id as the test gave it.
 func (f *fakeCatalog) raw(id string) haDevice {
 	f.mu.Lock()
@@ -153,6 +161,40 @@ func (f *fakeHA) set(fn func(*fakeHA)) {
 	fn(f)
 }
 
+// adapter is Home Assistant's executor (hass.Executor) on calls, with the catalog of the
+// harness as its directory and the household's unit: the gateway's commands reach the
+// fake Home Assistant as service calls, exactly as in the gateway (#238 step 3).
+func (h *harness) adapter(calls hass.Caller) Executor {
+	return hass.NewExecutor(hass.ExecutorConfig{Calls: calls, Resources: adapterDirectory{h}, TemperatureUnit: h.temperatureUnit})
+}
+
+// adapterDirectory is the directory as the adapter has it: the catalog's devices, with
+// the identity a test set for the adapter alone (harness.identities).
+type adapterDirectory struct{ h *harness }
+
+func (a adapterDirectory) Resource(id string) (category, identity string, ok bool) {
+	a.h.mu.Lock()
+	identity, changed := a.h.identities[id]
+	a.h.mu.Unlock()
+	d, ok := a.h.catalog.resource(id)
+	if !changed {
+		identity = d.Identity
+	}
+	return d.Category, identity, ok
+}
+
+// setAdapterIdentity makes the adapter know id under identity from now on, while the
+// catalog keeps what it had: another device under the same ID, as the adapter sees it
+// before the core does.
+func (h *harness) setAdapterIdentity(id, identity string) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.identities == nil {
+		h.identities = map[string]string{}
+	}
+	h.identities[id] = identity
+}
+
 func (f *fakeHA) recorded() []hass.ServiceCall {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -229,6 +271,9 @@ type harness struct {
 	tz   string
 	self string // Home-Mandate's own Home Assistant user
 	unit string // the household's temperature unit; empty: unknown
+	// identities are the identities the adapter has for entities, where a test changed
+	// them (setAdapterIdentity).
+	identities map[string]string
 }
 
 func (h *harness) timeZone() string {
@@ -313,7 +358,7 @@ func (h *harness) serve(auditor Auditor) string {
 	if h.decider != nil {
 		decider = h.decider
 	}
-	g := New(Config{Resource: testResource, ResourceMetadataURL: testMetadataURL, Agents: h.agents, PDP: decider, Approvals: h.approver, Journal: h.gatewayJournal(), Intents: h.gatewayIntents(), Keys: h.keys(), Catalog: h.catalog, HA: h.ha, Limiter: ratelimit.New(h.limiterNow), Audit: auditor, Version: "test", CallTimeout: testCallTimeout,
+	g := New(Config{Resource: testResource, ResourceMetadataURL: testMetadataURL, Agents: h.agents, PDP: decider, Approvals: h.approver, Journal: h.gatewayJournal(), Intents: h.gatewayIntents(), Keys: h.keys(), Catalog: h.catalog, HA: h.adapter(h.ha), Limiter: ratelimit.New(h.limiterNow), Audit: auditor, Version: "test", CallTimeout: testCallTimeout,
 		TimeZone: h.timeZone, ServiceUser: h.serviceUser, TemperatureUnit: h.temperatureUnit, Now: h.now.Now, Logger: h.logger, ApprovalWait: h.approvalWait,
 		DPoPMode: h.dpopMode})
 	g.cfg.Clock = h.clock

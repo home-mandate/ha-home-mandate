@@ -44,7 +44,7 @@ func (h *harness) loseAnswers(err error, callTimeout time.Duration) {
 	h.t.Helper()
 	h.gw.mu.Lock()
 	defer h.gw.mu.Unlock()
-	h.gw.cfg.HA = &lostAnswerHA{fakeHA: h.ha, err: err}
+	h.gw.cfg.HA = h.adapter(&lostAnswerHA{fakeHA: h.ha, err: err})
 	if callTimeout > 0 {
 		h.gw.cfg.CallTimeout = callTimeout
 	}
@@ -174,8 +174,10 @@ func (g giveUpHA) CallService(context.Context, hass.ServiceCall) error {
 // A direct call whose agent gave up after its turn and the checks, but before it was
 // written, sent nothing and Home Assistant was connected: failed/abandoned, not
 // ha_unavailable, and its idempotency key is free again. Given up once it was written it
-// is outcome_unknown and keeps its key; a call that found Home Assistant disconnected
-// stays ha_unavailable.
+// is outcome_unknown and keeps its key. A call that found Home Assistant disconnected as
+// its agent gave up was ha_unavailable before commands; the outcome of a command only says
+// "not sent", so it is abandoned now (#238 step 3, S3-F4): nothing was sent either way and
+// the key is free again, only the audit's error differs.
 func TestACallTheAgentGaveUpBeforeItWasWrittenIsAbandoned(t *testing.T) {
 	for name, tc := range map[string]struct {
 		err     error
@@ -185,20 +187,20 @@ func TestACallTheAgentGaveUpBeforeItWasWrittenIsAbandoned(t *testing.T) {
 		"cancelled before the write": {context.Canceled, errAbandoned, false},
 		"deadline before the write":  {context.DeadlineExceeded, errAbandoned, false},
 		"cancelled after the write":  {fmt.Errorf("%w: %w", hass.ErrOutcomeUnknown, context.Canceled), approval.ErrorOutcomeUnknown, true},
-		"disconnected as it gave up": {hass.ErrDisconnected, "ha_unavailable", false},
+		"disconnected as it gave up": {hass.ErrDisconnected, errAbandoned, false},
 	} {
 		t.Run(name, func(t *testing.T) {
 			h := newHarness(t, nil)
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
 			h.gw.mu.Lock()
-			h.gw.cfg.HA = giveUpHA{fakeHA: h.ha, giveUp: cancel, err: tc.err}
+			h.gw.cfg.HA = h.adapter(giveUpHA{fakeHA: h.ha, giveUp: cancel, err: tc.err})
 			h.gw.mu.Unlock()
 			d, err := h.gw.enforce(context.Background(), h.agent, h.gw.lookUp("light.kitchen"), "turn_on", nil, nil)
 			if err != nil {
 				t.Fatal(err)
 			}
-			_, _, err = h.gw.executeOnce(ctx, h.agent, d, hass.ServiceCall{Domain: "light", Service: "turn_on", EntityID: "light.kitchen"},
+			_, _, err = h.gw.executeOnce(ctx, h.agent, d, plannedCall{EntityID: "light.kitchen", Category: "light", Action: "turn_on"},
 				directKey, guard{token: h.token})
 			if err == nil || !strings.HasPrefix(err.Error(), codeFailed) {
 				t.Errorf("executeOnce = %v", err)

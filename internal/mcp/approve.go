@@ -3,29 +3,22 @@
 package mcp
 
 import (
-	"bytes"
 	"cmp"
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"maps"
 	"math"
-	"strings"
 	"time"
 
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/home-mandate/spec/evaluator"
-	"github.com/home-mandate/spec/jcs"
 
 	"github.com/home-mandate/ha-home-mandate/internal/agent"
 	"github.com/home-mandate/ha-home-mandate/internal/approval"
 	"github.com/home-mandate/ha-home-mandate/internal/audit"
 	"github.com/home-mandate/ha-home-mandate/internal/catalog"
-	"github.com/home-mandate/ha-home-mandate/internal/hass"
 	"github.com/home-mandate/ha-home-mandate/internal/pdp"
 )
 
@@ -45,8 +38,8 @@ const (
 // request for the device was not approved waits before anyone is asked again. The
 // request outlives the call: it is followed in the background (follow), and the call
 // waits for its outcome at most ApprovalWait (await).
-func (g *Gateway) askHuman(ctx context.Context, a agent.Agent, token string, d pdp.Decision, call hass.ServiceCall, reason, key string) (*sdk.CallToolResult, actionOut, error) {
-	digest := callDigest(d.Resource.Category, d.Action, call)
+func (g *Gateway) askHuman(ctx context.Context, a agent.Agent, token string, d pdp.Decision, call plannedCall, reason, key string) (*sdk.CallToolResult, actionOut, error) {
+	digest := fingerprint(call)
 	if digest == "" {
 		// Fail closed: without a fingerprint repeats cannot be told apart.
 		g.cfg.Logger.Error("call fingerprint failed, request refused", "entity_id", d.Resource.EntityID)
@@ -172,7 +165,7 @@ func (g *Gateway) notStarted(ctx context.Context, a agent.Agent, d pdp.Decision,
 
 // settle records how a request ended and, after a confirmation, checks again and
 // executes. It runs in the background (follow) with a context of its own.
-func (g *Gateway) settle(ctx context.Context, a agent.Agent, token string, d pdp.Decision, call hass.ServiceCall, res approval.Result, timeout time.Duration, state string, canRead bool) (*sdk.CallToolResult, actionOut, error) {
+func (g *Gateway) settle(ctx context.Context, a agent.Agent, token string, d pdp.Decision, call plannedCall, res approval.Result, timeout time.Duration, state string, canRead bool) (*sdk.CallToolResult, actionOut, error) {
 	appr := approvalRef{approval: &audit.Approval{Outcome: res.Outcome, By: res.By, Via: res.Via, At: res.At, Cause: res.Cause},
 		id: res.ID, row: res.ID}
 	if res.Outcome == approval.OutcomeCancelled {
@@ -204,18 +197,18 @@ func (g *Gateway) settle(ctx context.Context, a agent.Agent, token string, d pdp
 	return nil, actionOut{}, errors.New(codeDenied + ": " + code)
 }
 
-// shownParams is what the human sees of the call besides device and action: its service
-// data, and for arming the alarm the mode, which is part of the service, not of the data.
-// A temperature carries its unit, so that 70 is not taken for degrees Celsius.
-func shownParams(d pdp.Decision, call hass.ServiceCall) map[string]any {
+// shownParams is what the human sees of the call besides device and action: its
+// parameters as the agent named them, the mode of arming among them. A temperature
+// carries its unit, so that 70 is not taken for degrees Celsius.
+func shownParams(d pdp.Decision, call plannedCall) map[string]any {
 	if d.Resource.Category == "alarm" && d.Action == "arm" {
-		return map[string]any{"mode": strings.TrimPrefix(call.Service, vocabulary["alarm"]["arm"].service)}
+		return map[string]any{"mode": call.Params["mode"]}
 	}
 	unit := unitOf(d.Parameters)
 	if unit == "" {
-		return call.Data
+		return call.Params
 	}
-	data := maps.Clone(call.Data)
+	data := maps.Clone(call.Params)
 	for name := range temperatureCallParams() {
 		if t, ok := data[name]; ok {
 			data[name] = fmt.Sprintf("%v %s", t, unit)
@@ -259,46 +252,6 @@ func (g *Gateway) cancelled(ctx context.Context, a agent.Agent, token string, d 
 	return nil, actionOut{}, errors.New(codeDenied + ": " + cancelledCode(appr.approval.Cause, deniedBy))
 }
 
-// callDigest is the digest of the effective call: domain, service and data as they would
-// be executed, canonicalised (RFC 8785), so that 50 and 50.0 or another key order are the
-// same call. A number of a declared parameter counts in whole steps of the vocabulary's
-// unit, as everywhere in the specification (SPEC-v0 section 4.5): 21.5 degrees is 2150, a
-// volume level of 0.4 is 40 (issue #108). So the canonical form holds integers only. It is
-// empty if a number is no whole step or the call cannot be encoded, which never happens
-// for a call that buildCall made.
-func callDigest(category, action string, call hass.ServiceCall) string {
-	params := vocabulary[category][action].params
-	stepped := make(map[string]any, len(call.Data))
-	for name, value := range call.Data {
-		p, declared := params[name]
-		if !declared || (p.kind != "int" && p.kind != "number") {
-			stepped[name] = value
-			continue
-		}
-		n, ok := exactSteps(value, int64(max(p.steps, 1)))
-		if !ok {
-			return ""
-		}
-		stepped[name] = n
-	}
-	data, err := json.Marshal(map[string]any{"domain": call.Domain, "service": call.Service, "entity_id": call.EntityID, "data": stepped})
-	if err != nil {
-		return ""
-	}
-	var generic any
-	dec := json.NewDecoder(bytes.NewReader(data))
-	dec.UseNumber()
-	if err := dec.Decode(&generic); err != nil {
-		return ""
-	}
-	canonical, err := jcs.Canonicalize(generic)
-	if err != nil {
-		return ""
-	}
-	sum := sha256.Sum256(canonical)
-	return "sha256:" + hex.EncodeToString(sum[:])
-}
-
 // afterApproval checks again what may have changed while the human decided: the
 // emergency stop, the agent's token (revoked, e.g. after refresh token reuse), the device
 // (removed or renamed), the mandate (a revoked agent's mandate denies), whether the request
@@ -307,7 +260,7 @@ func callDigest(category, action string, call hass.ServiceCall) string {
 // A confirmation is valid until expires, its timeout after it was given (SPEC-v0 section
 // 11.1 item 5): it is checked right before the call, and the call to Home Assistant ends
 // at that point at the latest.
-func (g *Gateway) afterApproval(ctx context.Context, a agent.Agent, token string, d pdp.Decision, call hass.ServiceCall, appr approvalRef, expires time.Time, state string, canRead bool) (*sdk.CallToolResult, actionOut, error) {
+func (g *Gateway) afterApproval(ctx context.Context, a agent.Agent, token string, d pdp.Decision, call plannedCall, appr approvalRef, expires time.Time, state string, canRead bool) (*sdk.CallToolResult, actionOut, error) {
 	if g.stopped(ctx) {
 		_ = g.recordApproval(ctx, a, d, audit.Result{Status: audit.StatusDenied, DeniedBy: audit.DeniedByEmergencyStop}, appr)
 		return nil, actionOut{}, errors.New(codeDenied + ": emergency_stop")

@@ -11,7 +11,6 @@ import (
 
 	"github.com/home-mandate/ha-home-mandate/internal/agent"
 	"github.com/home-mandate/ha-home-mandate/internal/audit"
-	"github.com/home-mandate/ha-home-mandate/internal/hass"
 	"github.com/home-mandate/ha-home-mandate/internal/pdp"
 )
 
@@ -51,7 +50,7 @@ var recheckTimeout = recheckLimit
 // with the codes of the checks after a confirmation (afterApproval), and the error is the
 // agent's answer. A request the agent gave up is checked all the same: only the call ends
 // with it. The reads are bounded by recheckTimeout.
-func (g *Gateway) recheck(ctx context.Context, a agent.Agent, d pdp.Decision, call hass.ServiceCall, gd guard) (audit.Result, error) {
+func (g *Gateway) recheck(ctx context.Context, a agent.Agent, d pdp.Decision, call plannedCall, gd guard) (audit.Result, error) {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), recheckTimeout)
 	defer cancel()
 	stop := func() (audit.Result, error) {
@@ -163,7 +162,7 @@ func (g *Gateway) noTurn(ctx context.Context, a agent.Agent, d pdp.Decision, app
 // idempotency key's lock, the key's read or its device's turn, or after the checks right
 // before the call but before the call was written (gaveUp): nothing was sent, and Home
 // Assistant was not involved. A call the agent gave up once it was written is not
-// abandoned: callFailure decides it (outcome_unknown).
+// abandoned: failureOf decides it (outcome_unknown).
 const errAbandoned = "abandoned"
 
 // abandoned is the result of a request its agent gave up before anything was sent:
