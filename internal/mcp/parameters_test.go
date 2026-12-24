@@ -374,6 +374,30 @@ func TestEvaluationParametersFailClosed(t *testing.T) {
 
 // A temperature is executed in the household's unit, within that unit's range: 101 °F is
 // a valid setting, 101 °C is not (spec #21 part B).
+// A household's spec has the temperatures of its unit only: those in degrees Fahrenheit
+// where it uses them, those in degrees Celsius in any other; an action without
+// temperatures stays as it is.
+func TestInUnitKeepsTheHouseholdsTemperatures(t *testing.T) {
+	for unit, want := range map[string][]string{
+		celsius:    {"temperature", "temperature_high", "temperature_low"},
+		fahrenheit: {"temperature_f", "temperature_high_f", "temperature_low_f"},
+		"":         {"temperature", "temperature_high", "temperature_low"},
+		"K":        {"temperature", "temperature_high", "temperature_low"},
+	} {
+		spec := vocabulary["climate"]["set_temperature"].inUnit(unit)
+		if got := slices.Sorted(maps.Keys(spec.params)); !slices.Equal(got, want) {
+			t.Errorf("in %q: %v, want %v", unit, got, want)
+		}
+		if len(spec.oneOf) != 2 {
+			t.Errorf("in %q: alternatives %v", unit, spec.oneOf)
+		}
+	}
+	light := vocabulary["light"]["set"]
+	if got := light.inUnit(fahrenheit); !maps.EqualFunc(got.params, light.params, func(a, b param) bool { return a.unit == b.unit && a.min == b.min }) {
+		t.Errorf("light set in °F: %v", got.params)
+	}
+}
+
 func TestTemperatureRangePerUnit(t *testing.T) {
 	if _, err := buildCall("climate.living_room", "", "climate", "set_temperature", map[string]any{"temperature_f": 10100.0}, "°F"); err != nil {
 		t.Errorf("101 °F: %v", err)

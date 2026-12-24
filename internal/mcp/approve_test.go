@@ -932,7 +932,8 @@ func TestHundredthsAreExact(t *testing.T) {
 	for _, n := range []int64{0, 1, -1, 9, 10, 99, 100, 101, 110, 2150, -2150, 2105, 1999, maxExactInteger, -maxExactInteger} {
 		got := hundredths(n)
 		r, ok := new(big.Rat).SetString(got)
-		if !ok || r.Cmp(big.NewRat(n, 100)) != 0 || strings.HasSuffix(got, "0") && strings.Contains(got, ".") || strings.HasSuffix(got, ".") {
+		if !ok || r.Cmp(big.NewRat(n, 100)) != 0 || strings.HasSuffix(got, "0") && strings.Contains(got, ".") || strings.HasSuffix(got, ".") ||
+			strings.HasPrefix(got, "-") != (n < 0) {
 			t.Errorf("hundredths(%d) = %q", n, got)
 		}
 	}
