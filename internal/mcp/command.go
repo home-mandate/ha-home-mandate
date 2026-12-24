@@ -3,13 +3,11 @@
 package mcp
 
 import (
-	"bytes"
 	"context"
 	"crypto/rand"
-	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
-	"fmt"
+	"strconv"
 	"time"
 
 	"github.com/home-mandate/spec/jcs"
@@ -66,24 +64,13 @@ func fingerprint(call plannedCall) string {
 			values[name] = v.Text
 			continue
 		}
-		values[name] = int64(v.Number)
+		values[name] = json.Number(strconv.FormatInt(int64(v.Number), 10))
 	}
-	data, err := json.Marshal(map[string]any{"id": call.EntityID, "category": call.Category, "action": call.Action, "params": values})
+	digest, err := jcs.Digest(map[string]any{"id": call.EntityID, "category": call.Category, "action": call.Action, "params": values})
 	if err != nil {
 		return ""
 	}
-	var generic any
-	dec := json.NewDecoder(bytes.NewReader(data))
-	dec.UseNumber()
-	if err := dec.Decode(&generic); err != nil {
-		return ""
-	}
-	canonical, err := jcs.Canonicalize(generic)
-	if err != nil {
-		return ""
-	}
-	sum := sha256.Sum256(canonical)
-	return "sha256:" + hex.EncodeToString(sum[:])
+	return digest
 }
 
 // commandIDBytes is how many random bytes a command ID has: "cmd_" and 32 hex digits.
@@ -165,9 +152,5 @@ func CommandFor(target platform.Target, action string, params map[string]any, te
 	if err != nil {
 		return platform.Command{}, err
 	}
-	c, err := newCommand(call, deadline)
-	if err != nil {
-		return platform.Command{}, fmt.Errorf("command: %w", err)
-	}
-	return c, nil
+	return newCommand(call, deadline)
 }

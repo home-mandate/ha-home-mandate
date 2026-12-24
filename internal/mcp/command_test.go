@@ -5,6 +5,7 @@ package mcp
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"log/slog"
 	"maps"
@@ -469,5 +470,38 @@ func TestTheCoreOverJSON(t *testing.T) {
 		if got := [4]any{c.Domain, c.Service, c.EntityID, c.Data}; !reflect.DeepEqual(got, want[i]) {
 			t.Errorf("call %d = %#v\nwant %#v", i, got, want[i])
 		}
+	}
+}
+
+// CommandFor is the command perform_action sends for the same request, and refuses with
+// the error the agent gets.
+func TestCommandFor(t *testing.T) {
+	due := time.Now().Add(time.Minute)
+	target := platform.Target{ID: "light.kitchen", Identity: "reg-1", Category: "light"}
+	c, err := CommandFor(target, "set", map[string]any{"brightness_pct": json.Number("40.0")}, celsius, due)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := platform.Command{ID: c.ID, Target: target, Action: "set", Deadline: due,
+		Params: map[string]platform.Value{"brightness": {Kind: platform.KindNumber, Number: 40}}}
+	if !reflect.DeepEqual(c, want) || !strings.HasPrefix(c.ID, "cmd_") {
+		t.Errorf("CommandFor = %+v, want %+v", c, want)
+	}
+	for _, tc := range []struct {
+		action string
+		params map[string]any
+		want   error
+	}{
+		{"set", map[string]any{"brightness_pct": json.Number("101")}, errInvalidParams},
+		{"unlock", nil, errInvalidParams},
+		{"read", nil, errInvalidParams},
+	} {
+		if _, err := CommandFor(target, tc.action, tc.params, celsius, due); !errors.Is(err, tc.want) {
+			t.Errorf("CommandFor(%s %v) = %v, want %v", tc.action, tc.params, err, tc.want)
+		}
+	}
+	camera := platform.Target{ID: "camera.porch", Category: "camera"}
+	if _, err := CommandFor(camera, "snapshot", nil, celsius, due); !errors.Is(err, errNotSupported) {
+		t.Errorf("CommandFor(camera snapshot) = %v, want %v", err, errNotSupported)
 	}
 }
