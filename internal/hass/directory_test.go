@@ -1374,7 +1374,8 @@ func TestResourceIsTheLastFetch(t *testing.T) {
 // before the first fetch or of an action without modes.
 func TestModesAreTheCapsLastSent(t *testing.T) {
 	src := dirHouse()
-	src.states = append(slices.Clone(src.states), st("climate.hall", "heat", map[string]any{"hvac_modes": []any{"off", "heat_cool"}}))
+	src.states = append(slices.Clone(src.states), st("climate.hall", "heat", map[string]any{"hvac_modes": []any{"off", "heat_cool"}}),
+		st("climate.attic", "off", map[string]any{"hvac_modes": []any{"off", "heat"}}))
 	d, _ := newDir(t, src)
 	if got := d.Modes("climate.hall", "set_mode"); got != nil {
 		t.Errorf("before the first fetch: %v", got)
@@ -1399,6 +1400,9 @@ func TestModesAreTheCapsLastSent(t *testing.T) {
 		"attributes": map[string]any{"hvac_modes": []any{"auto", "heat"}}}))
 	if got := d.Modes("climate.hall", "set_mode"); !slices.Equal(got, []string{"auto", "heat"}) {
 		t.Errorf("after the state event: %v", got)
+	}
+	if got := d.Modes("climate.attic", "set_mode"); !slices.Equal(got, []string{"off", "heat"}) {
+		t.Errorf("another entity after the state event: %v", got)
 	}
 	src.set(func(f *dirSource) {
 		f.states = slices.DeleteFunc(slices.Clone(f.states), func(s State) bool { return s.EntityID == "climate.hall" })
