@@ -52,6 +52,10 @@ type Device struct {
 	// none.
 	Name     string
 	Category string
+	// Identity is the resource's identity in the directory (platform.Resource); empty if
+	// the platform has none. A command carries the identity its decision used, so that
+	// the adapter refuses it if the ID meanwhile names another device.
+	Identity string
 	// Areas is the set of areas (SPEC-v0 section 3.4): its room, then its floor; nil if
 	// it has none.
 	Areas []string
@@ -256,7 +260,7 @@ func (c *Catalog) deviceLocked(id string) {
 		delete(c.devices, id)
 		return
 	}
-	c.devices[id] = clone(Device{EntityID: id, Name: r.Name, Category: r.Category, Areas: c.roomFirst(r.Areas),
+	c.devices[id] = clone(Device{EntityID: id, Name: r.Name, Category: r.Category, Identity: r.Identity, Areas: c.roomFirst(r.Areas),
 		Available: s.Available, Readings: s.Readings, Caps: s.Caps})
 }
 
