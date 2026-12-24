@@ -204,8 +204,11 @@ lowered to two minutes at the start). The core checks the command with
 `platform.CheckCommand` and does not send one that fails. The Home Assistant adapter
 (`hass.Executor`) holds the allowlist of categories and actions and the mapping to one
 service call each (`light.set` => `light.turn_on`, `alarm.arm` => `alarm_arm_<mode>`,
-`volume` => `volume_level`, ...), checks that the entity is in the directory's last fetch
-with the category and identity of the command, and translates the client's errors into
+`volume` => `volume_level`, ...) with the text values it passes (the HVAC modes `off`,
+`heat`, `cool`, `heat_cool`, `auto`, `dry`, `fan_only`; the modes of arming `home`, `away`,
+`night`, `vacation`, `custom_bypass`; any other text is refused, the detail does not repeat
+it), checks that the entity is in the directory's last fetch with the category and identity
+of the command, and translates the client's errors into
 outcomes: not connected, cancelled or past the deadline => not sent; the client's own
 refusal (`ErrCommandNotAllowed`, `ErrNotEncodable`) => refused by the adapter; an error
 of Home Assistant => refused by the platform; `ErrOutcomeUnknown` => unknown. The core
@@ -218,7 +221,12 @@ and a deadline at most two minutes ahead. The adapter sends it at most once and 
 after the deadline or the end of its context; it may only narrow: it refuses what it does
 not allow, a target whose identity or category is not the one it has now (or that has an
 identity now where the core knew none), and what it cannot put in the platform's terms,
-and sends nothing then. The outcome is a code: done (the platform acknowledged it, not
+and sends nothing then. So the Home Assistant adapter refuses (`ha_error`, nothing sent) a
+temperature when Home Assistant's temperature unit changed between the request and the
+call, and a target for the short moment in which the directory already has a newer
+identity than the catalog (fail-closed). An entity without identity (no entry in the entity
+registry) that is replaced under the same ID is not noticed by the identity check, as
+before commands. The outcome is a code: done (the platform acknowledged it, not
 that the device did it), refused by the platform and unknown may have been sent; not sent
 (only when the adapter is certain nothing left its process) and refused by the adapter
 were not. The core never sends a command again, whatever the outcome. It calls an adapter
