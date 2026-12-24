@@ -4,6 +4,7 @@ package fake
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"reflect"
 	"testing"
@@ -37,6 +38,25 @@ func (j jsonHost) Changed(u platform.Update) platform.Ack {
 
 func (j jsonHost) States(u platform.StateUpdate) platform.Ack {
 	return trip(j.tb, j.h.States(trip(j.tb, u)))
+}
+
+// ExecutorJSON returns an executor that passes every command to e, and every result back,
+// through encoding/json, as the wire to an adapter in another process will; what does not
+// come back the same is reported to tb, as with JSON. The deadline travels in UTC: e gets
+// the same instant, without the zone and the monotonic reading of the clock. Nil and
+// empty parameters stay apart, and every whole number up to 2^53 comes back bit for bit.
+func ExecutorJSON(tb testing.TB, e platform.Executor) platform.Executor {
+	return jsonExecutor{tb: tb, e: e}
+}
+
+type jsonExecutor struct {
+	tb testing.TB
+	e  platform.Executor
+}
+
+func (j jsonExecutor) Execute(ctx context.Context, c platform.Command) platform.Result {
+	c.Deadline = c.Deadline.UTC()
+	return trip(j.tb, j.e.Execute(ctx, trip(j.tb, c)))
 }
 
 // trip encodes v and decodes it into a new value, refusing unknown fields.

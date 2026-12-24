@@ -3,6 +3,7 @@
 package fake
 
 import (
+	"math"
 	"reflect"
 	"strings"
 	"testing"
@@ -67,5 +68,52 @@ func TestTripReportsWhatCannotBeEncodedOrDecoded(t *testing.T) {
 		if len(f.msgs) != 1 || !strings.Contains(f.msgs[0], "cannot be "+name) {
 			t.Errorf("%s: reports = %q", name, f.msgs)
 		}
+	}
+}
+
+func TestExecutorJSONPassesCommandAndResultThroughAndBack(t *testing.T) {
+	inner := NewExecutor(platform.Result{Outcome: platform.OutcomeRefusedByPlatform, Detail: "Zeitüberschreitung"})
+	e := ExecutorJSON(t, inner)
+	c := order("c-1")
+	c.Deadline = time.Now().In(time.FixedZone("CET", 3600)).Add(time.Minute) // monotonic reading, another zone
+	c.Params = map[string]platform.Value{
+		"temperature": {Kind: platform.KindNumber, Number: -2150},
+		"big":         {Kind: platform.KindNumber, Number: 1 << 53},
+		"zero":        {Kind: platform.KindNumber, Number: math.Copysign(0, -1)},
+		"mode":        {Kind: platform.KindText, Text: "wärme"},
+		"on":          {Kind: platform.KindBool, Bool: true},
+	}
+	got := e.Execute(t.Context(), c)
+	if got != (platform.Result{Outcome: platform.OutcomeRefusedByPlatform, Detail: "Zeitüberschreitung"}) {
+		t.Errorf("result after the trip = %+v", got)
+	}
+	sent := inner.Sent()[0]
+	if !sent.Deadline.Equal(c.Deadline) || sent.Deadline.Location() != time.UTC {
+		t.Errorf("deadline after the trip = %v, want %v in UTC", sent.Deadline, c.Deadline)
+	}
+	for n, v := range c.Params {
+		if back := sent.Params[n]; back != v || math.Float64bits(back.Number) != math.Float64bits(v.Number) {
+			t.Errorf("param %q after the trip = %+v, want %+v", n, back, v)
+		}
+	}
+	for _, params := range []map[string]platform.Value{nil, {}} {
+		c := order("c-2")
+		c.Params = params
+		e.Execute(t.Context(), c)
+		if back := inner.Sent()[len(inner.Sent())-1].Params; (back == nil) != (params == nil) || len(back) != 0 {
+			t.Errorf("params %#v came back as %#v", params, back)
+		}
+	}
+}
+
+func TestExecutorJSONReportsWhatDoesNotSurviveTheTrip(t *testing.T) {
+	f := &failing{TB: t}
+	e := ExecutorJSON(f, NewExecutor(HostileResults()["detail not UTF-8"]))
+	e.Execute(t.Context(), order("c"))
+	bad := order("c")
+	bad.Params["mode"] = platform.Value{Kind: platform.KindText, Text: "\xff"}
+	e.Execute(t.Context(), bad)
+	if len(f.msgs) != 3 { // both results, and the second command
+		t.Errorf("reports = %q, want three", f.msgs)
 	}
 }
