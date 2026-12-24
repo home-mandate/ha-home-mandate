@@ -263,8 +263,13 @@ The parameters are those of the vocabulary of the Specification, by its names an
 units, and every number is a whole number of its unit: a volume of 33 percent is `33`, a
 temperature of 21.5 °C is `2150`. A fraction is refused with the unit and an example
 (`invalid_params: temperature is in hundredths of a degree Celsius: 21.5 °C is 2150`,
-`invalid_params: volume is in percent: a level of 0.33 is 33`). Home-Mandate never rounds:
-what it checks against the mandate is what Home Assistant receives. A temperature is in
+`invalid_params: volume is in percent: a level of 0.33 is 33`). Whole numbers are in the
+same units: `temperature` 21 is 0.21 °C, not 21 °C, and `volume` 1 is 1 percent, not full
+volume. Where the thermostat reports its own setpoint range, a temperature outside it is
+refused (`invalid_params: temperature 21 is outside this thermostat's range 700 to 3500
+(0.01 °C); the unit is hundredths of a degree: 21 °C is 2100`); without a known range only
+the range above applies. Home-Mandate never rounds: what it checks against the mandate is
+what Home Assistant receives. A temperature is in
 the household's unit: `temperature` in a household that uses °C, `temperature_f` in one
 that uses °F; the other one is refused, naming the one to use. The check comes before the
 mandate's decision, so the agent learns the real reason; for a device it may not read the
@@ -277,6 +282,10 @@ through Home-Mandate until the Specification tells them apart (home-mandate/spec
 modes `emergency_heat`, `precooling` and `sleep` of the vocabulary have no HVAC mode in
 Home Assistant; a request with one is checked against the mandate and then refused by the
 adapter. A mode the thermostat does not offer is `not_supported`.
+
+For mandate authors: `light.set` with `brightness` 0 switches the light off in Home
+Assistant. A rule that allows `set` with a brightness from 0 also allows switching the
+light off; a minimum of 1 does not.
 
 **Changed after v0.1.6:** agents send the parameters by the names and in the units of the
 vocabulary. The names before are refused with the new one, e.g. `invalid_params:
@@ -399,7 +408,7 @@ Tool errors are short codes without internal details. Every refusal is in the au
 | `failed: result_gone` (from `approval_status`) | A read was confirmed, but its state was read more than 15 minutes ago or before a restart; Home-Mandate keeps it only in memory, never in its database. | Call `get_state` again; it asks again. |
 | `rate_limited` | The mandate's requests per hour are used up (60 per hour for an agent without a usable mandate); for `approval_status` and `approval_cancel`, their own limit of 120 per hour. | Wait; raise the rate limit of the mandate. |
 | `unavailable` | Home-Mandate cannot decide right now: Home Assistant disconnected, its configuration (time zone, temperature unit) not read yet, the device directory refreshing, the host clock behind the audit log, or the audit log cannot be written (the request is then recorded as denied by the audit log once it can, and nothing was executed). From `approval_status` more than 15 minutes after the end or after a restart, it can also stand for Home Assistant dropping during the execution (the call itself said `failed` then). | Usually passes within seconds; see [troubleshooting.md](troubleshooting.md#agents-get-unavailable). |
-| `invalid_params` (with the parameter) | Arguments that are not I-JSON (a lone surrogate, a noncharacter, a repeated member name; without a parameter name), malformed entity ID or action, unknown or out-of-range parameter, or a value that is no whole step of its parameter, for example `invalid_params: volume_level must be a whole percent, 0 to 1 in steps of 0.01 (e.g. 0.33)`, `invalid_params: temperature must be a number between -50 and 100 in steps of 0.01 degrees`, `invalid_params: brightness_pct must be an integer between 0 and 100`. | Fix the call. |
+| `invalid_params` (with the parameter) | Arguments that are not I-JSON (a lone surrogate, a noncharacter, a repeated member name; without a parameter name), malformed entity ID or action, unknown or out-of-range parameter, or a value that is no whole step of its parameter, for example `invalid_params: volume is in percent: a level of 0.33 is 33`, `invalid_params: temperature must be an integer between -5000 and 10000 (hundredths of a degree Celsius)`, `invalid_params: temperature 21 is outside this thermostat's range 700 to 3500 (0.01 °C); the unit is hundredths of a degree: 21 °C is 2100`, `invalid_params: brightness_pct is no parameter of light.set; use brightness (percent, 0 to 100)`. | Fix the call. |
 | `not_supported` | The action is evaluated but cannot be executed in this version (camera snapshot, `set` on `other`). | – |
 | `failed` | Home Assistant reported an error or did not answer when executing. | Look at the audit entry ("Home Assistant reports: …"). |
 
