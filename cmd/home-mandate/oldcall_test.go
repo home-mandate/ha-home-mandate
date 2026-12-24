@@ -21,8 +21,8 @@ import (
 // frozen with it; nothing here may change.
 
 var (
-	oldErrInvalidParams = errors.New("invalid_params")
-	oldErrNotSupported  = errors.New("not_supported")
+	errOldInvalidParams = errors.New("invalid_params")
+	errOldNotSupported  = errors.New("not_supported")
 )
 
 const (
@@ -148,14 +148,14 @@ func oldSpecFor(category, action, temperatureUnit string) (oldActionSpec, bool) 
 func oldBuildCall(entityID, category, action string, params map[string]any, temperatureUnit string) (oldServiceCall, error) {
 	spec, ok := oldSpecFor(category, action, temperatureUnit)
 	if !ok || action == "read" {
-		return oldServiceCall{}, fmt.Errorf("%w: action %q", oldErrInvalidParams, action)
+		return oldServiceCall{}, fmt.Errorf("%w: action %q", errOldInvalidParams, action)
 	}
 	data, err := oldCallData(category, action, spec, params)
 	if err != nil {
 		return oldServiceCall{}, err
 	}
 	if spec.service == "" {
-		return oldServiceCall{}, oldErrNotSupported
+		return oldServiceCall{}, errOldNotSupported
 	}
 	domain, _, _ := strings.Cut(entityID, ".")
 	service := spec.service
@@ -180,7 +180,7 @@ func oldCallData(category, action string, spec oldActionSpec, params map[string]
 	}
 	if category == "light" && action == "set" && len(data) == 0 {
 		// Without a parameter "set" would be a plain turn_on, which the mandate may not allow.
-		return nil, fmt.Errorf("%w: set needs brightness_pct or color_temp_kelvin", oldErrInvalidParams)
+		return nil, fmt.Errorf("%w: set needs brightness_pct or color_temp_kelvin", errOldInvalidParams)
 	}
 	return data, nil
 }
@@ -191,17 +191,17 @@ func oldCheckParams(spec map[string]oldParam, params map[string]any) (map[string
 	for name, value := range params {
 		p, ok := spec[name]
 		if !ok {
-			return nil, fmt.Errorf("%w: unknown parameter %q", oldErrInvalidParams, name)
+			return nil, fmt.Errorf("%w: unknown parameter %q", errOldInvalidParams, name)
 		}
 		v, err := p.check(value)
 		if err != nil {
-			return nil, fmt.Errorf("%w: %s %w", oldErrInvalidParams, name, err)
+			return nil, fmt.Errorf("%w: %s %w", errOldInvalidParams, name, err)
 		}
 		data[name] = v
 	}
 	for name, p := range spec {
 		if _, ok := params[name]; p.required && !ok {
-			return nil, fmt.Errorf("%w: %s is required", oldErrInvalidParams, name)
+			return nil, fmt.Errorf("%w: %s is required", errOldInvalidParams, name)
 		}
 	}
 	return data, nil
@@ -226,7 +226,7 @@ func oldCheckOneOf(alternatives [][]string, params map[string]any) error {
 		case len(alternative):
 			complete++
 		default:
-			return fmt.Errorf("%w: %s go together", oldErrInvalidParams, strings.Join(alternative, " and "))
+			return fmt.Errorf("%w: %s go together", errOldInvalidParams, strings.Join(alternative, " and "))
 		}
 	}
 	names := make([]string, len(alternatives))
@@ -237,9 +237,9 @@ func oldCheckOneOf(alternatives [][]string, params map[string]any) error {
 	case 1:
 		return nil
 	case 0:
-		return fmt.Errorf("%w: %s, is required", oldErrInvalidParams, strings.Join(names, ", or "))
+		return fmt.Errorf("%w: %s, is required", errOldInvalidParams, strings.Join(names, ", or "))
 	}
-	return fmt.Errorf("%w: %s, not both", oldErrInvalidParams, strings.Join(names, " or "))
+	return fmt.Errorf("%w: %s, not both", errOldInvalidParams, strings.Join(names, " or "))
 }
 
 func (p oldParam) check(value any) (any, error) {
