@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math/big"
 	"reflect"
 	"slices"
 	"strings"
@@ -439,7 +440,7 @@ func TestMandateUnavailableAfterApproval(t *testing.T) {
 	}
 }
 
-// The human sees the service data that will be executed.
+// The human sees what will be executed: the vocabulary's names, a number with its unit.
 func TestApprovalShowsTheServiceData(t *testing.T) {
 	f := &fakeApprover{result: approval.Result{Outcome: approval.OutcomeRejected, By: approverID, At: answeredAt}}
 	h := newHarness(t, func(d map[string]any) {
@@ -449,17 +450,18 @@ func TestApprovalShowsTheServiceData(t *testing.T) {
 	h.approver = f
 	h.url = h.serve(h.log)
 	_, errText := h.call(h.session(), "perform_action", map[string]any{"entity_id": "light.kitchen", "action": "set",
-		"params": map[string]any{"brightness_pct": 40}})
+		"params": map[string]any{"brightness": 40}})
 	if errText != "denied: approval_rejected" {
 		t.Fatalf("perform_action = %q", errText)
 	}
-	if reqs := f.requests(); len(reqs) != 1 || reqs[0].Params["brightness_pct"] != 40 {
+	if reqs := f.requests(); len(reqs) != 1 || len(reqs[0].Params) != 1 || reqs[0].Params["brightness"] != "40 %" {
 		t.Errorf("asked = %+v", reqs)
 	}
 }
 
-// Issue #108: a call with a fractional number in Home Assistant units (21.5 degrees) is
-// asked and, once confirmed, executed; it was refused with call_fingerprint before.
+// Issue #108: a call of a fractional number in Home Assistant units (21.5 degrees, 2150
+// hundredths) is asked and, once confirmed, executed; it was refused with
+// call_fingerprint before.
 func TestApprovedFractionalTemperatureIsExecuted(t *testing.T) {
 	f := &fakeApprover{result: approval.Result{Outcome: approval.OutcomeApproved, By: approverID, At: answeredAt}}
 	h := newHarness(t, func(d map[string]any) {
@@ -470,11 +472,11 @@ func TestApprovedFractionalTemperatureIsExecuted(t *testing.T) {
 	h.approver = f
 	h.url = h.serve(h.log)
 	_, errText := h.call(h.session(), "perform_action", map[string]any{"entity_id": "climate.living_room", "action": "set_temperature",
-		"params": map[string]any{"temperature": 21.5}})
+		"params": map[string]any{"temperature": 2150}})
 	if errText != "" {
 		t.Fatalf("perform_action = %q", errText)
 	}
-	if reqs := f.requests(); len(reqs) != 1 {
+	if reqs := f.requests(); len(reqs) != 1 || reqs[0].Params["temperature"] != "21.5 °C" {
 		t.Errorf("asked = %+v", reqs)
 	}
 	if calls := h.ha.recorded(); len(calls) != 1 || calls[0].Service != "set_temperature" || calls[0].Data["temperature"] != 21.5 {
@@ -885,23 +887,53 @@ func TestCooldownsOfAQuietHourAreForgotten(t *testing.T) {
 	}
 }
 
-// The human sees the parameters as the agent named them: the mode of arming, a
-// temperature with its unit, nothing else added.
+// The human sees the parameters by the vocabulary's names, each number as a person reads it
+// with its unit, from the integer steps exactly (S4-F4): no float noise, no trailing zeros.
 func TestShownParams(t *testing.T) {
 	for name, tc := range map[string]struct {
-		d    pdp.Decision
 		call plannedCall
 		want map[string]any
 	}{
-		"arm": {pdp.Decision{Action: "arm"}, plannedCall{Category: "alarm", Action: "arm", Params: map[string]any{"mode": "night"}},
-			map[string]any{"mode": "night"}},
-		"temperature": {pdp.Decision{Action: "set_temperature", Parameters: map[string]evaluator.Value{"temperature_f": {}}},
-			plannedCall{Category: "climate", Action: "set_temperature", Params: map[string]any{"temperature": 70.5}},
-			map[string]any{"temperature": "70.5 °F"}},
-		"none": {pdp.Decision{Action: "turn_on"}, plannedCall{Category: "light", Action: "turn_on"}, nil},
+		"arm": {plannedCall{Category: "alarm", Action: "arm", Params: map[string]any{"mode": "night"}}, map[string]any{"mode": "night"}},
+		"temperature": {plannedCall{Category: "climate", Action: "set_temperature", Params: map[string]any{"temperature": int64(2150)}},
+			map[string]any{"temperature": "21.5 °C"}},
+		"whole degrees": {plannedCall{Category: "climate", Action: "set_temperature", Params: map[string]any{"temperature": int64(2100)}},
+			map[string]any{"temperature": "21 °C"}},
+		"hundredths": {plannedCall{Category: "climate", Action: "set_temperature", Params: map[string]any{"temperature": int64(2105)}},
+			map[string]any{"temperature": "21.05 °C"}},
+		"below zero": {plannedCall{Category: "climate", Action: "set_temperature", Params: map[string]any{"temperature": int64(-5)}},
+			map[string]any{"temperature": "-0.05 °C"}},
+		"below zero, tenths": {plannedCall{Category: "climate", Action: "set_temperature", Params: map[string]any{"temperature": int64(-1250)}},
+			map[string]any{"temperature": "-12.5 °C"}},
+		"Fahrenheit": {plannedCall{Category: "climate", Action: "set_temperature", Params: map[string]any{"temperature_f": int64(7000)}},
+			map[string]any{"temperature_f": "70 °F"}},
+		"range": {plannedCall{Category: "climate", Action: "set_temperature", Params: map[string]any{"temperature_low": int64(1800), "temperature_high": int64(2550)}},
+			map[string]any{"temperature_low": "18 °C", "temperature_high": "25.5 °C"}},
+		"range in Fahrenheit": {plannedCall{Category: "climate", Action: "set_temperature", Params: map[string]any{"temperature_low_f": int64(6401), "temperature_high_f": int64(7210)}},
+			map[string]any{"temperature_low_f": "64.01 °F", "temperature_high_f": "72.1 °F"}},
+		"brightness and colour": {plannedCall{Category: "light", Action: "set", Params: map[string]any{"brightness": int64(40), "color_temp_kelvin": int64(3000)}},
+			map[string]any{"brightness": "40 %", "color_temp_kelvin": "3000 K"}},
+		"volume":   {plannedCall{Category: "media", Action: "set_volume", Params: map[string]any{"volume": int64(33)}}, map[string]any{"volume": "33 %"}},
+		"position": {plannedCall{Category: "cover", Action: "set_position", Params: map[string]any{"position": int64(50)}}, map[string]any{"position": "50 %"}},
+		"mode":     {plannedCall{Category: "climate", Action: "set_mode", Params: map[string]any{"mode": "auto"}}, map[string]any{"mode": "auto"}},
+		"a number the action does not declare": {plannedCall{Category: "light", Action: "turn_on", Params: map[string]any{"x": int64(7)}},
+			map[string]any{"x": int64(7)}},
+		"none": {plannedCall{Category: "light", Action: "turn_on"}, nil},
 	} {
-		if got := shownParams(tc.d, tc.call); !reflect.DeepEqual(got, tc.want) {
+		if got := shownParams(tc.call); !reflect.DeepEqual(got, tc.want) {
 			t.Errorf("%s: shownParams = %v, want %v", name, got, tc.want)
+		}
+	}
+}
+
+// hundredths writes every number of hundredths exactly: for each, the text read back as a
+// decimal is the number again.
+func TestHundredthsAreExact(t *testing.T) {
+	for _, n := range []int64{0, 1, -1, 9, 10, 99, 100, 101, 110, 2150, -2150, 2105, 1999, maxExactInteger, -maxExactInteger} {
+		got := hundredths(n)
+		r, ok := new(big.Rat).SetString(got)
+		if !ok || r.Cmp(big.NewRat(n, 100)) != 0 || strings.HasSuffix(got, "0") && strings.Contains(got, ".") || strings.HasSuffix(got, ".") {
+			t.Errorf("hundredths(%d) = %q", n, got)
 		}
 	}
 }

@@ -434,7 +434,7 @@ func TestTemperatureUnitChangedRightBeforeTheCall(t *testing.T) {
 	h.journalOverride = executingHook{h.journal, func() { h.setUnit("°F") }}
 	h.url = h.serve(h.log)
 	_, errText := h.call(h.session(), "perform_action", map[string]any{"entity_id": "climate.living_room", "action": "set_temperature",
-		"params": map[string]any{"temperature": 21.0}})
+		"params": map[string]any{"temperature": 2100}})
 	if errText != codeUnavailable || len(h.ha.recorded()) != 0 {
 		t.Errorf("perform_action = %q, %d calls", errText, len(h.ha.recorded()))
 	}

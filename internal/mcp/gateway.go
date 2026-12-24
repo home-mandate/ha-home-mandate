@@ -509,7 +509,7 @@ type (
 	actionInput struct {
 		EntityID string         `json:"entity_id" jsonschema:"entity ID, e.g. lock.front_door"`
 		Action   string         `json:"action" jsonschema:"action from the device category, e.g. turn_on"`
-		Params   map[string]any `json:"params,omitempty" jsonschema:"parameters of the action, e.g. brightness_pct"`
+		Params   map[string]any `json:"params,omitempty" jsonschema:"parameters of the action as whole numbers, by the names of the vocabulary: light set: brightness 0-100 %, color_temp_kelvin; climate set_temperature: temperature, or temperature_low and temperature_high, in 0.01 °C (temperature_f, temperature_low_f, temperature_high_f in 0.01 °F where the household uses Fahrenheit); set_mode: mode (off, auto, cool, heat, dry, fan_only); cover set_position: position 0-100 %; media set_volume: volume 0-100 %; alarm arm: mode"`
 		Reason   string         `json:"reason,omitempty" jsonschema:"why you want this; shown to the human who confirms, marked as your claim"`
 		// IdempotencyKey ties repeated calls to one approval request or one direct execution
 		// (issue #27, directkey.go).
@@ -753,7 +753,7 @@ func (g *Gateway) refuseUnsupported(ctx context.Context, a agent.Agent, d pdp.De
 		return action == "read" || effective(snap.Decide(dev.EntityID, action, probeParameters(dev.Category, action, unit)).Result) == evaluator.Deny
 	})
 	for i, action := range can {
-		can[i] = supportedForm(dev.Category, action, dev.Caps)
+		can[i] = supportedForm(dev.Category, action, dev.Caps, unit)
 	}
 	return nil, actionOut{}, errors.New(codeNotSupported + ": " + dev.EntityID + " cannot " + requestedForm(dev.Category, d.Action, call) + "; it can: " + strings.Join(can, ", "))
 }

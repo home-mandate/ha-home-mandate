@@ -1367,3 +1367,46 @@ func TestResourceIsTheLastFetch(t *testing.T) {
 		}
 	}
 }
+
+// Modes answers the modes of an action from the caps of the last state of the resource
+// sent to the host: what the core decided on, and what the executor maps auto with. A state
+// event brings new modes, the next fetch forgets a removed entity, and nothing is known
+// before the first fetch or of an action without modes.
+func TestModesAreTheCapsLastSent(t *testing.T) {
+	src := dirHouse()
+	src.states = append(slices.Clone(src.states), st("climate.hall", "heat", map[string]any{"hvac_modes": []any{"off", "heat_cool"}}))
+	d, _ := newDir(t, src)
+	if got := d.Modes("climate.hall", "set_mode"); got != nil {
+		t.Errorf("before the first fetch: %v", got)
+	}
+	if err := d.Refresh(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if got := d.Modes("climate.hall", "set_mode"); !slices.Equal(got, []string{"off", "heat_cool"}) {
+		t.Errorf("after the fetch: %v", got)
+	}
+	for _, q := range [][2]string{{"climate.hall", "set_temperature"}, {"light.kitchen", "set"}, {"climate.none", "set_mode"}} {
+		if got := d.Modes(q[0], q[1]); got != nil {
+			t.Errorf("Modes(%s, %s) = %v, want nil", q[0], q[1], got)
+		}
+	}
+	got := d.Modes("climate.hall", "set_mode")
+	got[0] = "changed"
+	if again := d.Modes("climate.hall", "set_mode"); again[0] != "off" {
+		t.Errorf("the caller changed the directory's modes: %v", again)
+	}
+	d.HandleEvent(stateEvent(t, "climate.hall", map[string]any{"entity_id": "climate.hall", "state": "auto",
+		"attributes": map[string]any{"hvac_modes": []any{"auto", "heat"}}}))
+	if got := d.Modes("climate.hall", "set_mode"); !slices.Equal(got, []string{"auto", "heat"}) {
+		t.Errorf("after the state event: %v", got)
+	}
+	src.set(func(f *dirSource) {
+		f.states = slices.DeleteFunc(slices.Clone(f.states), func(s State) bool { return s.EntityID == "climate.hall" })
+	})
+	if err := d.Refresh(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if got := d.Modes("climate.hall", "set_mode"); got != nil {
+		t.Errorf("after the entity was removed: %v", got)
+	}
+}

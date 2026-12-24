@@ -844,18 +844,18 @@ func TestADirectCommandWaitingForItsTurnSeesTheUnitChange(t *testing.T) {
 	})
 	started, release := h.hang()
 	defer release()
-	setTemperature := func(degrees float64) <-chan string {
+	setTemperature := func(hundredths int) <-chan string {
 		s, done := h.session(), make(chan string, 1)
 		go func() {
 			_, errText := h.call(s, "perform_action", map[string]any{"entity_id": "climate.living_room", "action": "set_temperature",
-				"params": map[string]any{"temperature": degrees}})
+				"params": map[string]any{"temperature": hundredths}})
 			done <- errText
 		}()
 		return done
 	}
-	first := setTemperature(20)
+	first := setTemperature(2000)
 	within(t, "the slow command", started)
-	second := setTemperature(21)
+	second := setTemperature(2100)
 	h.waitForTurnUsers("climate.living_room", 2)
 	h.setUnit("°F")
 	release()

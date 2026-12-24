@@ -1087,7 +1087,7 @@
   },
   "denied/mandate/no_match_outside_limits": {
     "agent_got": {
-      "error": "denied: no_match: allowed only with temperature 16 to 23 °C"
+      "error": "denied: no_match: allowed only with temperature 1600 to 2300 (0.01 °C)"
     },
     "entries": [
       {
@@ -2118,7 +2118,7 @@
   },
   "failed/invalid_params": {
     "agent_got": {
-      "error": "invalid_params: brightness_pct must be an integer between 0 and 100"
+      "error": "invalid_params: brightness must be an integer between 0 and 100 (percent)"
     },
     "entries": [
       {

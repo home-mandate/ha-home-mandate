@@ -54,6 +54,22 @@ func (m resourceMap) Resource(id string) (string, string, bool) {
 	return r[0], r[1], ok
 }
 
+// Modes says nothing: the entities of resourceMap report no modes.
+func (m resourceMap) Modes(string, string) []string { return nil }
+
+// withModes is a directory whose entities report the modes of set_mode.
+type withModes struct {
+	resourceMap
+	modes map[string][]string
+}
+
+func (w withModes) Modes(id, action string) []string {
+	if action != "set_mode" {
+		return nil
+	}
+	return w.modes[id]
+}
+
 // execResources are the entities of the executor tests.
 var execResources = resourceMap{
 	"light.kitchen": {"light", "reg-kitchen"}, "switch.pump": {"switch", ""}, "climate.hall": {"climate", "reg-hall"},
@@ -104,8 +120,8 @@ func TestTheExecutorMapsEveryAction(t *testing.T) {
 			ServiceCall{"climate", "set_temperature", "climate.hall", map[string]any{"temperature": 70.5}}},
 		{"range in Fahrenheit", "°F", cmd("climate.hall", "set_temperature", map[string]platform.Value{"temperature_low_f": cnum(6400), "temperature_high_f": cnum(7201)}),
 			ServiceCall{"climate", "set_temperature", "climate.hall", map[string]any{"target_temp_low": 64.0, "target_temp_high": 72.01}}},
-		{"mode", "", cmd("climate.hall", "set_mode", map[string]platform.Value{"mode": ctxt("heat_cool")}),
-			ServiceCall{"climate", "set_hvac_mode", "climate.hall", map[string]any{"hvac_mode": "heat_cool"}}},
+		{"mode", "", cmd("climate.hall", "set_mode", map[string]platform.Value{"mode": ctxt("auto")}),
+			ServiceCall{"climate", "set_hvac_mode", "climate.hall", map[string]any{"hvac_mode": "auto"}}},
 		{"cover open", "", cmd("cover.blinds", "open", nil), ServiceCall{"cover", "open_cover", "cover.blinds", none}},
 		{"cover close", "", cmd("cover.blinds", "close", nil), ServiceCall{"cover", "close_cover", "cover.blinds", none}},
 		{"cover stop", "", cmd("cover.blinds", "stop", nil), ServiceCall{"cover", "stop_cover", "cover.blinds", none}},
@@ -188,6 +204,10 @@ func TestTheExecutorRefusesWhatItDoesNotAllow(t *testing.T) {
 		{"arm with control characters", "", cmd("alarm_control_panel.home", "arm", map[string]platform.Value{"mode": ctxt("home\n\x00")}), detailText},
 		{"arm with a mode in capitals", "", cmd("alarm_control_panel.home", "arm", map[string]platform.Value{"mode": ctxt("HOME")}), detailText},
 		{"an HVAC mode it does not know", "", cmd("climate.hall", "set_mode", map[string]platform.Value{"mode": ctxt("eco")}), detailText},
+		{"Home Assistant's name heat_cool", "", cmd("climate.hall", "set_mode", map[string]platform.Value{"mode": ctxt("heat_cool")}), detailText},
+		{"emergency_heat: no HVAC mode", "", cmd("climate.hall", "set_mode", map[string]platform.Value{"mode": ctxt("emergency_heat")}), detailText},
+		{"precooling: no HVAC mode", "", cmd("climate.hall", "set_mode", map[string]platform.Value{"mode": ctxt("precooling")}), detailText},
+		{"sleep: no HVAC mode", "", cmd("climate.hall", "set_mode", map[string]platform.Value{"mode": ctxt("sleep")}), detailText},
 		{"an empty HVAC mode", "", cmd("climate.hall", "set_mode", map[string]platform.Value{"mode": ctxt("")}), detailText},
 		{"an HVAC mode with control characters", "", cmd("climate.hall", "set_mode", map[string]platform.Value{"mode": ctxt("heat\r\n\x1b[0m")}), detailText},
 		{"an HVAC mode with a space", "", cmd("climate.hall", "set_mode", map[string]platform.Value{"mode": ctxt(" heat")}), detailText},
@@ -206,9 +226,10 @@ func TestTheExecutorRefusesWhatItDoesNotAllow(t *testing.T) {
 	}
 }
 
-// Every HVAC mode and every mode of arming on the adapter's allowlists is sent as given.
+// Every HVAC mode and every mode of arming on the adapter's allowlists is sent as given, on
+// an entity that reports no modes.
 func TestTheExecutorSendsEveryAllowedMode(t *testing.T) {
-	for _, mode := range []string{"off", "heat", "cool", "heat_cool", "auto", "dry", "fan_only"} {
+	for _, mode := range []string{"off", "heat", "cool", "auto", "dry", "fan_only"} {
 		e, caller := newTestExecutor("")
 		want := ServiceCall{"climate", "set_hvac_mode", "climate.hall", map[string]any{"hvac_mode": mode}}
 		r := e.Execute(context.Background(), cmd("climate.hall", "set_mode", map[string]platform.Value{"mode": ctxt(mode)}))
@@ -224,6 +245,62 @@ func TestTheExecutorSendsEveryAllowedMode(t *testing.T) {
 			t.Errorf("arming %s: %+v, sent %v", mode, r, calls)
 		}
 	}
+}
+
+// The vocabulary's auto is Home Assistant's heat_cool on an entity that offers heat_cool,
+// else auto (S4-F2); every other mode keeps its name. An entity that offers both is set to
+// heat_cool: Home Assistant's auto cannot be chosen until spec#263 is decided.
+func TestTheExecutorMapsAutoByTheEntitysModes(t *testing.T) {
+	tests := []struct {
+		name  string
+		modes []string
+		mode  string
+		want  string
+	}{
+		{"heat_cool offered", []string{"off", "heat_cool"}, "auto", "heat_cool"},
+		{"auto offered", []string{"off", "auto"}, "auto", "auto"},
+		{"both offered", []string{"auto", "heat_cool", "heat"}, "auto", "heat_cool"},
+		{"neither offered: Home Assistant decides", []string{"heat"}, "auto", "auto"},
+		{"modes unknown", nil, "auto", "auto"},
+		{"another mode on an entity with heat_cool", []string{"heat_cool", "heat"}, "heat", "heat"},
+		{"off on an entity with heat_cool", []string{"heat_cool"}, "off", "off"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			caller := &recordingCaller{connected: true}
+			e := NewExecutor(ExecutorConfig{Calls: caller,
+				Resources: withModes{execResources, map[string][]string{"climate.hall": tc.modes}}})
+			r := e.Execute(context.Background(), cmd("climate.hall", "set_mode", map[string]platform.Value{"mode": ctxt(tc.mode)}))
+			want := ServiceCall{"climate", "set_hvac_mode", "climate.hall", map[string]any{"hvac_mode": tc.want}}
+			if calls := caller.recorded(); r.Outcome != platform.OutcomeDone || len(calls) != 1 || !reflect.DeepEqual(calls[0], want) {
+				t.Errorf("%+v, sent %v, want %v", r, calls, want)
+			}
+		})
+	}
+}
+
+// The modes of another entity or another action do not count: auto on climate.hall with
+// heat_cool reported for set_temperature only, or for another entity, stays auto.
+func TestTheExecutorTakesTheModesOfTheEntityAndAction(t *testing.T) {
+	caller := &recordingCaller{connected: true}
+	e := NewExecutor(ExecutorConfig{Calls: caller, Resources: otherModes{execResources}})
+	r := e.Execute(context.Background(), cmd("climate.hall", "set_mode", map[string]platform.Value{"mode": ctxt("auto")}))
+	want := ServiceCall{"climate", "set_hvac_mode", "climate.hall", map[string]any{"hvac_mode": "auto"}}
+	if calls := caller.recorded(); r.Outcome != platform.OutcomeDone || len(calls) != 1 || !reflect.DeepEqual(calls[0], want) {
+		t.Errorf("%+v, sent %v, want %v", r, calls, want)
+	}
+}
+
+// otherModes reports heat_cool for every action but set_mode and for every other entity.
+type otherModes struct {
+	resourceMap
+}
+
+func (o otherModes) Modes(id, action string) []string {
+	if id == "climate.hall" && action == "set_mode" {
+		return []string{"auto", "heat"}
+	}
+	return []string{"heat_cool"}
 }
 
 // A command whose context or deadline ended is not sent.

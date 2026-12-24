@@ -7,8 +7,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"maps"
 	"math"
+	"strconv"
 	"time"
 
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
@@ -108,7 +108,7 @@ func (g *Gateway) askHuman(ctx context.Context, a agent.Agent, token string, d p
 
 	ref := newAgentRef()
 	req := approval.Request{ClientID: a.ClientID, Agent: a.DisplayName, EntityID: d.Resource.EntityID, Area: g.cfg.Catalog.Room(d.Resource.Areas),
-		Device: d.Resource.EntityID, Action: d.Action, Reason: reason, Params: shownParams(d, call), Critical: criticalRequest(d),
+		Device: d.Resource.EntityID, Action: d.Action, Reason: reason, Params: shownParams(call), Critical: criticalRequest(d),
 		Record: &approval.Record{Entry: g.entry(a, d, true, audit.Result{}), ParamsDigest: digest, AgentRef: ref, IdempotencyKey: key}}
 	if dev, ok := g.cfg.Catalog.Lookup(d.Resource.EntityID); ok {
 		if dev.Name != "" {
@@ -198,20 +198,55 @@ func (g *Gateway) settle(ctx context.Context, a agent.Agent, token string, d pdp
 }
 
 // shownParams is what the human sees of the call besides device and action: its
-// parameters as the agent named them, the mode of arming among them. A temperature
-// carries its unit, so that 70 is not taken for degrees Celsius.
-func shownParams(d pdp.Decision, call plannedCall) map[string]any {
-	unit := unitOf(d.Parameters)
-	if unit == "" {
+// parameters by the vocabulary's names, the mode of arming among them, each number as a
+// human reads it, with its unit (shownValue): temperature=21.5 °C, not 2150.
+func shownParams(call plannedCall) map[string]any {
+	if len(call.Params) == 0 {
 		return call.Params
 	}
-	data := maps.Clone(call.Params)
-	for name := range temperatureCallParams() {
-		if t, ok := data[name]; ok {
-			data[name] = fmt.Sprintf("%v %s", t, unit)
+	declared := vocabulary[call.Category][call.Action].params
+	data := make(map[string]any, len(call.Params))
+	for name, v := range call.Params {
+		data[name] = v
+		if n, ok := v.(int64); ok {
+			if p, ok := declared[name]; ok {
+				data[name] = shownValue(n, p.paramRule)
+			}
 		}
 	}
 	return data
+}
+
+// shownValue is n steps of the rule's unit as a human reads them: the exact decimal of
+// n / scale without float arithmetic, and the symbol of the unit (2150 hundredths are
+// "21.5 °C", 2105 "21.05 °C", 40 percent "40 %").
+func shownValue(n int64, rule paramRule) string {
+	text := strconv.FormatInt(n, 10)
+	if rule.scale == 100 {
+		text = hundredths(n)
+	}
+	if rule.symbol == "" {
+		return text
+	}
+	return text + " " + rule.symbol
+}
+
+// hundredths is n / 100 as an exact decimal without trailing zeros: 2150 is "21.5", 2100
+// "21", -5 "-0.05".
+func hundredths(n int64) string {
+	sign := ""
+	u := uint64(n)
+	if n < 0 {
+		sign, u = "-", uint64(-n)
+	}
+	whole, frac := u/100, u%100
+	switch {
+	case frac == 0:
+		return sign + strconv.FormatUint(whole, 10)
+	case frac%10 == 0:
+		return fmt.Sprintf("%s%d.%d", sign, whole, frac/10)
+	}
+	return fmt.Sprintf("%s%d.%02d", sign, whole, frac)
 }
 
 // approvalRef is the outcome of an approval request for its audit entry: the approval

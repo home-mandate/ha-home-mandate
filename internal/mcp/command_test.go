@@ -21,8 +21,8 @@ import (
 	"github.com/home-mandate/ha-home-mandate/platform/fake"
 )
 
-// Tests of the commands the core sends (#238 step 3): their shape, the translation of the
-// agent's names (commandnames.go), the outcomes as the core records them, and executors
+// Tests of the commands the core sends (#238 step 3): their shape, the parameters as the
+// agent gave them (#238 step 4), the outcomes as the core records them, and executors
 // that break the contract.
 
 // commandExecutor is an executor of the platform contract as the gateway's HA: Connected
@@ -57,7 +57,8 @@ func numberValue(n float64) platform.Value {
 }
 func textValue(s string) platform.Value { return platform.Value{Kind: platform.KindText, Text: s} }
 
-// The agent's names and values become the vocabulary's, in whole steps (commandnames.go).
+// The checked parameters go into the command as they are: the vocabulary's names, integers
+// as numbers of steps, texts as texts.
 func TestCommandParams(t *testing.T) {
 	tests := []struct {
 		name             string
@@ -68,22 +69,22 @@ func TestCommandParams(t *testing.T) {
 	}{
 		{"none", "light", "turn_on", celsius, nil, nil},
 		{"empty", "light", "turn_on", celsius, map[string]any{}, nil},
-		{"brightness", "light", "set", "", map[string]any{"brightness_pct": 40, "color_temp_kelvin": 2700},
+		{"brightness", "light", "set", "", map[string]any{"brightness": int64(40), "color_temp_kelvin": int64(2700)},
 			map[string]platform.Value{"brightness": numberValue(40), "color_temp_kelvin": numberValue(2700)}},
-		{"setpoint", "climate", "set_temperature", celsius, map[string]any{"temperature": 21.5},
+		{"setpoint", "climate", "set_temperature", celsius, map[string]any{"temperature": int64(2150)},
 			map[string]platform.Value{"temperature": numberValue(2150)}},
-		{"setpoint, unit unknown", "climate", "set_temperature", "", map[string]any{"temperature": -0.01},
+		{"setpoint, unit unknown", "climate", "set_temperature", "", map[string]any{"temperature": int64(-1)},
 			map[string]platform.Value{"temperature": numberValue(-1)}},
-		{"range", "climate", "set_temperature", celsius, map[string]any{"target_temp_low": 18.0, "target_temp_high": 22.33},
+		{"range", "climate", "set_temperature", celsius, map[string]any{"temperature_low": int64(1800), "temperature_high": int64(2233)},
 			map[string]platform.Value{"temperature_low": numberValue(1800), "temperature_high": numberValue(2233)}},
-		{"setpoint in Fahrenheit", "climate", "set_temperature", fahrenheit, map[string]any{"temperature": 70.5},
+		{"setpoint in Fahrenheit", "climate", "set_temperature", fahrenheit, map[string]any{"temperature_f": int64(7050)},
 			map[string]platform.Value{"temperature_f": numberValue(7050)}},
-		{"range in Fahrenheit", "climate", "set_temperature", fahrenheit, map[string]any{"target_temp_low": 64.0, "target_temp_high": 72.0},
+		{"range in Fahrenheit", "climate", "set_temperature", fahrenheit, map[string]any{"temperature_low_f": int64(6400), "temperature_high_f": int64(7200)},
 			map[string]platform.Value{"temperature_low_f": numberValue(6400), "temperature_high_f": numberValue(7200)}},
-		{"mode", "climate", "set_mode", "", map[string]any{"hvac_mode": "heat_cool"}, map[string]platform.Value{"mode": textValue("heat_cool")}},
-		{"position", "cover", "set_position", "", map[string]any{"position": 100}, map[string]platform.Value{"position": numberValue(100)}},
+		{"mode", "climate", "set_mode", "", map[string]any{"mode": "auto"}, map[string]platform.Value{"mode": textValue("auto")}},
+		{"position", "cover", "set_position", "", map[string]any{"position": int64(100)}, map[string]platform.Value{"position": numberValue(100)}},
 		{"arm", "alarm", "arm", "", map[string]any{"mode": "away"}, map[string]platform.Value{"mode": textValue("away")}},
-		{"volume", "media", "set_volume", "", map[string]any{"volume_level": 0.33}, map[string]platform.Value{"volume": numberValue(33)}},
+		{"volume", "media", "set_volume", "", map[string]any{"volume": int64(33)}, map[string]platform.Value{"volume": numberValue(33)}},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -94,9 +95,10 @@ func TestCommandParams(t *testing.T) {
 		})
 	}
 	for name, call := range map[string]plannedCall{
-		"a name the action does not take": {Category: "light", Action: "turn_on", Params: map[string]any{"brightness_pct": 50}},
-		"no whole step":                   {Category: "media", Action: "set_volume", Params: map[string]any{"volume_level": 0.333}},
-		"text for a number":               {Category: "cover", Action: "set_position", Params: map[string]any{"position": "50"}},
+		"a name the action does not take": {Category: "light", Action: "turn_on", Params: map[string]any{"brightness": int64(50)}},
+		"an old name":                     {Category: "light", Action: "set", Params: map[string]any{"brightness_pct": int64(50)}},
+		"a number not checked":            {Category: "media", Action: "set_volume", Params: map[string]any{"volume": 33.0}},
+		"a JSON number not checked":       {Category: "media", Action: "set_volume", Params: map[string]any{"volume": json.Number("33")}},
 		"number for a text":               {Category: "alarm", Action: "arm", Params: map[string]any{"mode": 1}},
 	} {
 		if got, err := commandParams(call); err == nil {
@@ -108,15 +110,15 @@ func TestCommandParams(t *testing.T) {
 // A parameter the action does not take is refused before any command is built, as
 // invalid_params (errInvalidParams): nothing reaches the adapter.
 func TestAParameterTheActionDoesNotTakeIsRefusedBeforeACommand(t *testing.T) {
-	if _, err := buildCall("light.kitchen", "", "light", "turn_on", map[string]any{"brightness_pct": 50}, celsius); !errors.Is(err, errInvalidParams) {
+	if _, err := buildCall("light.kitchen", "", "light", "turn_on", map[string]any{"brightness": 50}, celsius); !errors.Is(err, errInvalidParams) {
 		t.Errorf("buildCall = %v, want invalid_params", err)
 	}
 	h := newHarness(t, nil)
 	e := fake.NewExecutor()
 	h.useExecutor(e)
 	_, errText := h.call(h.session(), "perform_action", map[string]any{"entity_id": "light.kitchen", "action": "turn_on",
-		"params": map[string]any{"brightness_pct": 50}})
-	if errText != `invalid_params: unknown parameter "brightness_pct"` {
+		"params": map[string]any{"brightness": 50}})
+	if errText != `invalid_params: unknown parameter "brightness"` {
 		t.Errorf("perform_action = %q", errText)
 	}
 	if got := e.Commands(); len(got) != 0 {
@@ -140,8 +142,8 @@ func TestTheCoreSendsANeutralCommand(t *testing.T) {
 			h.useExecutor(ex)
 			before := time.Now()
 			calls := []map[string]any{
-				{"entity_id": "light.kitchen", "action": "set", "params": map[string]any{"brightness_pct": 40, "color_temp_kelvin": 2700}},
-				{"entity_id": "climate.living_room", "action": "set_temperature", "params": map[string]any{"temperature": 21.5}},
+				{"entity_id": "light.kitchen", "action": "set", "params": map[string]any{"brightness": 40, "color_temp_kelvin": 2700}},
+				{"entity_id": "climate.living_room", "action": "set_temperature", "params": map[string]any{"temperature": 2150}},
 				{"entity_id": "light.kitchen", "action": "turn_off"},
 			}
 			for _, args := range calls {
@@ -188,7 +190,7 @@ func TestATemperatureInFahrenheit(t *testing.T) {
 	e := fake.NewExecutor()
 	h.useExecutor(e)
 	if _, errText := h.call(h.session(), "perform_action", map[string]any{"entity_id": "climate.living_room", "action": "set_temperature",
-		"params": map[string]any{"target_temp_low": 64, "target_temp_high": 72.5}}); errText != "" {
+		"params": map[string]any{"temperature_low_f": 6400, "temperature_high_f": 7250}}); errText != "" {
 		t.Fatal(errText)
 	}
 	want := map[string]platform.Value{"temperature_low_f": numberValue(6400), "temperature_high_f": numberValue(7250)}
@@ -452,8 +454,8 @@ func TestTheCoreOverJSON(t *testing.T) {
 	h.useExecutor(fake.ExecutorJSON(t, h.adapter(h.ha)))
 	for _, args := range []map[string]any{
 		{"entity_id": "light.kitchen", "action": "turn_on"},
-		{"entity_id": "light.kitchen", "action": "set", "params": map[string]any{"brightness_pct": 40}},
-		{"entity_id": "climate.living_room", "action": "set_temperature", "params": map[string]any{"target_temp_low": 18, "target_temp_high": 22.5}},
+		{"entity_id": "light.kitchen", "action": "set", "params": map[string]any{"brightness": 40}},
+		{"entity_id": "climate.living_room", "action": "set_temperature", "params": map[string]any{"temperature_low": 1800, "temperature_high": 2250}},
 	} {
 		if out, errText := h.call(h.session(), "perform_action", args); errText != "" || out["status"] != statusExecuted {
 			t.Fatalf("%v: %v, %q", args, out, errText)
@@ -482,36 +484,48 @@ func TestTheCoreOverJSON(t *testing.T) {
 	}
 }
 
-// CommandFor is the command perform_action sends for the same request, and refuses with
-// the error the agent gets.
-func TestCommandFor(t *testing.T) {
+// PlanFor is the plan perform_action makes of the same request: the parameters of the
+// evaluation are the request's, the fingerprint is that of the call, the command carries
+// them; it refuses with the error the agent gets, before the decision and after it.
+func TestPlanFor(t *testing.T) {
 	due := time.Now().Add(time.Minute)
 	target := platform.Target{ID: "light.kitchen", Identity: "reg-1", Category: "light"}
-	c, err := CommandFor(target, "set", map[string]any{"brightness_pct": json.Number("40.0")}, celsius, due)
+	p, err := PlanFor(target, nil, "set", map[string]any{"brightness": json.Number("40.0")}, celsius, due)
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := platform.Command{ID: c.ID, Target: target, Action: "set", Deadline: due,
+	want := platform.Command{ID: p.Command.ID, Target: target, Action: "set", Deadline: due,
 		Params: map[string]platform.Value{"brightness": {Kind: platform.KindNumber, Number: 40}}}
-	if !reflect.DeepEqual(c, want) || !strings.HasPrefix(c.ID, "cmd_") {
-		t.Errorf("CommandFor = %+v, want %+v", c, want)
+	if !reflect.DeepEqual(p.Command, want) || !strings.HasPrefix(p.Command.ID, "cmd_") {
+		t.Errorf("command = %+v, want %+v", p.Command, want)
 	}
+	if !maps.Equal(p.Parameters, integers(map[string]int64{"brightness": 40})) {
+		t.Errorf("parameters = %v", p.Parameters)
+	}
+	call := plannedCall{EntityID: "light.kitchen", Category: "light", Action: "set", Params: map[string]any{"brightness": int64(40)}}
+	if p.Fingerprint == "" || p.Fingerprint != fingerprint(call) {
+		t.Errorf("fingerprint = %q, want %q", p.Fingerprint, fingerprint(call))
+	}
+	onOff := map[string]platform.ActionCap{"set": {Modes: []string{"onoff"}}}
 	for _, tc := range []struct {
+		target platform.Target
+		caps   map[string]platform.ActionCap
 		action string
 		params map[string]any
+		unit   string
 		want   error
 	}{
-		{"set", map[string]any{"brightness_pct": json.Number("101")}, errInvalidParams},
-		{"unlock", nil, errInvalidParams},
-		{"read", nil, errInvalidParams},
+		{target, nil, "set", map[string]any{"brightness": json.Number("101")}, celsius, errInvalidParams},
+		{target, nil, "set", map[string]any{"brightness_pct": json.Number("40")}, celsius, errInvalidParams},
+		{target, nil, "unlock", nil, celsius, errInvalidParams},
+		{target, nil, "read", nil, celsius, errInvalidParams},
+		{target, onOff, "set", map[string]any{"brightness": json.Number("40")}, celsius, errNotSupported},
+		{platform.Target{ID: "camera.porch", Category: "camera"}, nil, "snapshot", nil, celsius, errNotSupported},
+		{platform.Target{ID: "climate.hall", Category: "climate"}, nil, "set_temperature", map[string]any{"temperature": json.Number("2100")}, "", errTemperatureUnitUnknown},
 	} {
-		if _, err := CommandFor(target, tc.action, tc.params, celsius, due); !errors.Is(err, tc.want) {
-			t.Errorf("CommandFor(%s %v) = %v, want %v", tc.action, tc.params, err, tc.want)
+		if _, err := PlanFor(tc.target, tc.caps, tc.action, tc.params, tc.unit, due); !errors.Is(err, tc.want) {
+			t.Errorf("PlanFor(%s %v) = %v, want %v", tc.action, tc.params, err, tc.want)
 		}
-	}
-	camera := platform.Target{ID: "camera.porch", Category: "camera"}
-	if _, err := CommandFor(camera, "snapshot", nil, celsius, due); !errors.Is(err, errNotSupported) {
-		t.Errorf("CommandFor(camera snapshot) = %v, want %v", err, errNotSupported)
 	}
 }
 

@@ -133,7 +133,7 @@ func goldenAuditCases() []goldenAuditCase {
 		// executed
 		{"executed/direct", plainHarness(nil), func(_ *testing.T, h *harness) any { return goldenPerform(h, lightOn) }},
 		{"executed/direct_with_parameters", plainHarness(nil), func(_ *testing.T, h *harness) any {
-			return goldenPerform(h, map[string]any{"entity_id": "light.kitchen", "action": "set", "params": map[string]any{"brightness_pct": 40}})
+			return goldenPerform(h, map[string]any{"entity_id": "light.kitchen", "action": "set", "params": map[string]any{"brightness": 40}})
 		}},
 		{"executed/read", plainHarness(nil), func(_ *testing.T, h *harness) any {
 			return goldenAnswer(h.call(h.session(), "get_state", map[string]any{"entity_id": "light.kitchen"}))
@@ -164,10 +164,10 @@ func goldenAuditCases() []goldenAuditCase {
 			return goldenPerform(h, map[string]any{"entity_id": "light.nowhere", "action": "turn_on"})
 		}},
 		{"denied/mandate/no_match", plainHarness(nil), func(_ *testing.T, h *harness) any {
-			return goldenPerform(h, map[string]any{"entity_id": "climate.living_room", "action": "set_mode", "params": map[string]any{"hvac_mode": "heat"}})
+			return goldenPerform(h, map[string]any{"entity_id": "climate.living_room", "action": "set_mode", "params": map[string]any{"mode": "heat"}})
 		}},
 		{"denied/mandate/no_match_outside_limits", plainHarness(limitsMandate), func(_ *testing.T, h *harness) any {
-			return goldenPerform(h, map[string]any{"entity_id": "climate.living_room", "action": "set_temperature", "params": map[string]any{"temperature": 25.0}})
+			return goldenPerform(h, map[string]any{"entity_id": "climate.living_room", "action": "set_temperature", "params": map[string]any{"temperature": 2500}})
 		}},
 		{"denied/mandate/rule", plainHarness(nil), func(_ *testing.T, h *harness) any {
 			return goldenPerform(h, map[string]any{"entity_id": "alarm_control_panel.home", "action": "disarm"})
@@ -283,7 +283,7 @@ func goldenAuditCases() []goldenAuditCase {
 			return goldenPerform(h, lightOn)
 		}},
 		{"failed/invalid_params", plainHarness(nil), func(_ *testing.T, h *harness) any {
-			return goldenPerform(h, map[string]any{"entity_id": "light.kitchen", "action": "set", "params": map[string]any{"brightness_pct": 150}})
+			return goldenPerform(h, map[string]any{"entity_id": "light.kitchen", "action": "set", "params": map[string]any{"brightness": 150}})
 		}},
 		{"failed/not_supported_by_the_vocabulary", plainHarness(allowSnapshots), func(_ *testing.T, h *harness) any {
 			return goldenPerform(h, map[string]any{"entity_id": "camera.porch", "action": "snapshot"})
@@ -291,7 +291,7 @@ func goldenAuditCases() []goldenAuditCase {
 		{"failed/not_supported_by_the_device", plainHarness(nil), func(_ *testing.T, h *harness) any {
 			h.catalog.put(haDevice{EntityID: "light.kitchen", Category: "light", Areas: []string{"kitchen", "floor:ground"}, State: "off",
 				Attributes: map[string]any{"friendly_name": "Kitchen", "supported_color_modes": []any{"onoff"}}})
-			return goldenPerform(h, map[string]any{"entity_id": "light.kitchen", "action": "set", "params": map[string]any{"brightness_pct": 40}})
+			return goldenPerform(h, map[string]any{"entity_id": "light.kitchen", "action": "set", "params": map[string]any{"brightness": 40}})
 		}},
 		{"failed/already_in_state_before_asking", withApprover(approval.Result{Outcome: approval.OutcomeApproved, By: approverID, At: answeredAt}, nil),
 			func(_ *testing.T, h *harness) any {

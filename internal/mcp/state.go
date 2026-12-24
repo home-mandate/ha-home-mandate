@@ -38,24 +38,30 @@ const (
 type stateRule struct {
 	targets []string
 	reading string // reading holding the value set
-	param   string // parameter with the requested value
+	// params are the parameters with the requested value: one of them, the form of the
+	// household's unit (temperature or temperature_f).
+	params []string
+	// scale is how many steps of the vocabulary make one unit of the reading: the readings
+	// are as the platform reports them (a volume from 0 to 1, a setpoint in degrees).
+	scale float64
 }
 
 // targetStates is the table of ARCHITECTURE section 7, per category and action.
 var targetStates = map[string]map[string]stateRule{
-	"light":   {"turn_on": {targets: []string{"on"}}, "turn_off": {targets: []string{"off"}}},
-	"switch":  {"turn_on": {targets: []string{"on"}}, "turn_off": {targets: []string{"off"}}},
-	"climate": {"set_mode": {param: "hvac_mode"}, "set_temperature": {reading: "setpoint", param: "temperature"}},
+	"light":  {"turn_on": {targets: []string{"on"}}, "turn_off": {targets: []string{"off"}}},
+	"switch": {"turn_on": {targets: []string{"on"}}, "turn_off": {targets: []string{"off"}}},
+	"climate": {"set_mode": {params: []string{"mode"}},
+		"set_temperature": {reading: "setpoint", params: []string{"temperature", "temperature_f"}, scale: 100}},
 	"cover": {"open": {targets: []string{"open", "opening"}}, "close": {targets: []string{"closed", "closing"}},
-		"set_position": {reading: "position", param: "position"}},
+		"set_position": {reading: "position", params: []string{"position"}, scale: 1}},
 	"gate": {"open": {targets: []string{"open", "opening"}}, "close": {targets: []string{"closed", "closing"}}},
 	"lock": {"lock": {targets: []string{"locked", "locking"}}, "unlock": {targets: []string{"unlocked", "unlocking"}}},
 	// Arming reaches the state its mode names (reached); the mode is its parameter, so the
 	// rule applies with it (applies).
-	"alarm": {"arm": {param: "mode"}, "disarm": {targets: []string{"disarmed"}}},
+	"alarm": {"arm": {params: []string{"mode"}}, "disarm": {targets: []string{"disarmed"}}},
 	"media": {"turn_on": {targets: []string{"on", "idle", "playing", "paused", "buffering"}}, "turn_off": {targets: []string{"off"}},
 		"play": {targets: []string{"playing"}}, "pause": {targets: []string{"paused"}},
-		"set_volume": {reading: "volume", param: "volume_level"}},
+		"set_volume": {reading: "volume", params: []string{"volume"}, scale: 100}},
 }
 
 // Agent-facing code of a refusal by the state check, or of a busy device, for an agent
@@ -136,13 +142,15 @@ func reached(category, action string, rule stateRule, call plannedCall, dev cata
 		return mode != "" && state == "armed_"+mode
 	case category == "climate" && action == "set_temperature" && isRange(call):
 		// Both ends of the range are reached (readings setpoint_low and setpoint_high).
-		return readingEquals(dev, "setpoint_low", call.Params["target_temp_low"]) &&
-			readingEquals(dev, "setpoint_high", call.Params["target_temp_high"])
+		return readingEquals(dev, "setpoint_low", requested(call, "temperature_low", "temperature_low_f"), rule.scale) &&
+			readingEquals(dev, "setpoint_high", requested(call, "temperature_high", "temperature_high_f"), rule.scale)
 	case rule.reading != "":
-		return readingEquals(dev, rule.reading, call.Params[rule.param])
-	case rule.param != "":
-		want, _ := call.Params[rule.param].(string)
-		return want != "" && state == want
+		return readingEquals(dev, rule.reading, requested(call, rule.params...), rule.scale)
+	case category == "climate" && action == "set_mode":
+		// The device's HVAC mode as a mode of the vocabulary: heat_cool and auto are both
+		// auto (Home Assistant profile).
+		want, _ := call.Params["mode"].(string)
+		return want != "" && vocabularyMode(state) == want
 	case category == "cover" && action == "open":
 		// A cover stopped half way is "open" too; open_cover would open it fully.
 		if pos, ok := numberOf(dev, "position"); ok && pos < 100 {
@@ -152,11 +160,22 @@ func reached(category, action string, rule stateRule, call plannedCall, dev cata
 	return slices.Contains(rule.targets, state)
 }
 
-// readingEquals tells whether the number reading of dev is the requested value.
-func readingEquals(dev catalog.Device, reading string, requested any) bool {
-	want, ok1 := number(requested)
+// requested is the value of the first of names that call has; nil for none.
+func requested(call plannedCall, names ...string) any {
+	for _, name := range names {
+		if v, ok := call.Params[name]; ok {
+			return v
+		}
+	}
+	return nil
+}
+
+// readingEquals tells whether the number reading of dev is the requested value, an
+// integer of steps of which scale make one unit of the reading.
+func readingEquals(dev catalog.Device, reading string, requested any, scale float64) bool {
+	steps, ok1 := requested.(int64)
 	have, ok2 := numberOf(dev, reading)
-	return ok1 && ok2 && math.Abs(want-have) < valueTolerance
+	return ok1 && ok2 && math.Abs(float64(steps)/scale-have) < valueTolerance
 }
 
 // deviceState is the state of dev, Home Assistant's word for it (the reading "state"); empty
@@ -192,18 +211,5 @@ func reachedNow(category, action string, call plannedCall, dev catalog.Device) b
 // not for a call with parameters, whose effect goes beyond the state (a light turned on at
 // another brightness).
 func applies(rule stateRule, call plannedCall) bool {
-	return rule.reading != "" || rule.param != "" || len(call.Params) == 0
-}
-
-// number reads a numeric value as JSON or Home Assistant delivers it.
-func number(v any) (float64, bool) {
-	switch n := v.(type) {
-	case float64:
-		return n, true
-	case int:
-		return float64(n), true
-	case int64:
-		return float64(n), true
-	}
-	return 0, false
+	return rule.reading != "" || len(rule.params) > 0 || len(call.Params) == 0
 }

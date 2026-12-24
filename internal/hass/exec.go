@@ -22,7 +22,9 @@ import (
 //  3. the directory's last fetch has the entity, under the command's category and identity
 //     (empty equals empty);
 //  4. every parameter is one the action takes, of its kind, and a temperature is in the
-//     household's unit.
+//     household's unit;
+//  5. a mode of the vocabulary has an HVAC mode of Home Assistant (hvacModeOf): auto is
+//     heat_cool on an entity that offers heat_cool, otherwise auto.
 //
 // The service call then passes checkServiceCall, the last line before the wire.
 
@@ -32,10 +34,13 @@ type Caller interface {
 	Connected() bool
 }
 
-// Resources answers category and identity of an entity as the directory has it; Directory
-// is one.
+// Resources answers category and identity of an entity as the directory has it, and the
+// modes of an action the entity's last state reported (caps); Directory is one.
 type Resources interface {
 	Resource(id string) (category, identity string, ok bool)
+	// Modes returns the modes of action in the caps of the entity's last state sent to the
+	// core; nil if they do not say.
+	Modes(id, action string) []string
 }
 
 // ExecutorConfig configures NewExecutor.
@@ -133,8 +138,10 @@ var commandSpecs = map[string]map[string]commandSpec{
 			"temperature_low_f":  hundredthsParam("target_temp_low", fahrenheitOnly),
 			"temperature_high_f": hundredthsParam("target_temp_high", fahrenheitOnly),
 		}},
+		// The modes of the vocabulary that Home Assistant has an HVAC mode for (hvacModeOf);
+		// emergency_heat, precooling and sleep have none and are refused.
 		"set_mode": {service: "set_hvac_mode", params: map[string]commandParam{"mode": textParam("hvac_mode",
-			"off", "heat", "cool", "heat_cool", "auto", "dry", "fan_only")}},
+			"off", "heat", "cool", "auto", "dry", "fan_only")}},
 	},
 	"cover": {"open": {service: "open_cover"}, "close": {service: "close_cover"}, "stop": {service: "stop_cover"},
 		"set_position": {service: "set_cover_position", params: map[string]commandParam{"position": wholeParam("position")}}},
@@ -205,10 +212,26 @@ func (e *Executor) serviceCall(c platform.Command) (ServiceCall, string) {
 		return ServiceCall{}, refusal
 	}
 	call := ServiceCall{Domain: domain, Service: spec.service, EntityID: c.Target.ID, Data: data}
-	if c.Target.Category == "alarm" && c.Action == "arm" {
+	switch {
+	case c.Target.Category == "alarm" && c.Action == "arm":
 		return armCall(call)
+	case c.Target.Category == "climate" && c.Action == "set_mode":
+		mode, _ := data["hvac_mode"].(string)
+		data["hvac_mode"] = hvacModeOf(mode, e.resources.Modes(c.Target.ID, c.Action))
 	}
 	return call, ""
+}
+
+// hvacModeOf is the HVAC mode of Home Assistant for mode of the vocabulary on an entity
+// that offers modes (nil: unknown). The vocabulary's auto is Home Assistant's heat_cool or
+// auto (Home Assistant profile): heat_cool where the entity offers it, as it means Matter's
+// Auto, else auto. An entity that offers both cannot be set to Home Assistant's auto until
+// home-mandate/spec#263 is decided. Every other mode has the same name.
+func hvacModeOf(mode string, modes []string) string {
+	if mode == "auto" && slices.Contains(modes, "heat_cool") {
+		return "heat_cool"
+	}
+	return mode
 }
 
 // checkTarget compares the target with the directory's last fetch.
