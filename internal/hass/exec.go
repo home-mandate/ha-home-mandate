@@ -75,9 +75,11 @@ func (e *Executor) Connected() bool {
 	return e.calls.Connected()
 }
 
-// unitFahrenheit is the unit Home Assistant reports for temperatures in degrees
-// Fahrenheit.
-const unitFahrenheit = "°F"
+// The units Home Assistant reports for temperatures in degrees Celsius and Fahrenheit.
+const (
+	unitCelsius    = "°C"
+	unitFahrenheit = "°F"
+)
 
 // Which household unit a temperature parameter belongs to.
 const (
@@ -249,19 +251,22 @@ func (e *Executor) checkTarget(t platform.Target) string {
 }
 
 // serviceData returns the service data of the parameters, never nil: Home Assistant gets
-// {} for none. Whole numbers go as int, hundredths as the float64 of the value.
+// {} for none. Whole numbers go as int, hundredths as the float64 of the value. A
+// temperature goes only to a household whose unit is exactly its own: one in degrees
+// Celsius where Home Assistant reports °C, one in degrees Fahrenheit where it reports °F;
+// in any other unit, an unknown one included, it is refused.
 func (e *Executor) serviceData(spec commandSpec, params map[string]platform.Value) (map[string]any, string) {
 	data := make(map[string]any, len(params))
-	fahrenheit := false
+	household := ""
 	if len(params) > 0 {
-		fahrenheit = e.unit() == unitFahrenheit
+		household = e.unit()
 	}
 	for name, v := range params {
 		p, ok := spec.params[name]
 		if !ok || v.Kind != p.kind {
 			return nil, detailParam
 		}
-		if p.unit == celsiusOnly && fahrenheit || p.unit == fahrenheitOnly && !fahrenheit {
+		if p.unit == celsiusOnly && household != unitCelsius || p.unit == fahrenheitOnly && household != unitFahrenheit {
 			return nil, detailUnit
 		}
 		if p.kind == platform.KindText && !slices.Contains(p.texts, v.Text) {
