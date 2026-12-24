@@ -326,7 +326,8 @@ func FuzzCommand(f *testing.F) {
 }
 
 // checkDispatch fails t unless Dispatch hands c to an adapter with the same values, -0
-// made 0, and gives back Interpret of the adapter's answer r.
+// made 0 (a negative number keeps its sign), and gives back Interpret of the adapter's
+// answer r.
 func checkDispatch(t *testing.T, c Command, r Result) {
 	t.Helper()
 	c.Deadline = time.Now().Add(time.Minute)
@@ -341,7 +342,7 @@ func checkDispatch(t *testing.T, c Command, r Result) {
 		t.Fatalf("the adapter got %+v, sent %+v", got, c)
 	}
 	for n, v := range c.Params {
-		if g := got.Params[n]; g != v || math.Signbit(g.Number) {
+		if g := got.Params[n]; g != v || g.Number == 0 && math.Signbit(g.Number) {
 			t.Fatalf("param %q: the adapter got %+v, sent %+v", n, g, v)
 		}
 	}

@@ -1,0 +1,4 @@
+go test fuzz v1
+[]byte("{\"id\":\"0\",\"tArget\":{\"id\":\"0\",\"CAtegorY\":\"light\"},\"ACtion\":\"set\",\"pArAms\":{\"0\":{\"kind\":\"number\",\"numBer\":-1}},\"deAdline\":\"2026-12-22T11:00:01+01:00\"}")
+string("0")
+string("0")

@@ -28,8 +28,9 @@ func due(d time.Duration) Command {
 func TestDispatchHandsTheAdapterAPrivateCopy(t *testing.T) {
 	c := due(time.Minute)
 	c.Params["temperature"] = whole(math.Copysign(0, -1))
+	c.Params["temperature_low"] = whole(-1)
 	before := c
-	before.Params = map[string]Value{"brightness": whole(40), "temperature": whole(math.Copysign(0, -1))}
+	before.Params = map[string]Value{"brightness": whole(40), "temperature": whole(math.Copysign(0, -1)), "temperature_low": whole(-1)}
 	var got Command
 	r := Dispatch(t.Context(), executorFunc(func(_ context.Context, c Command) Result {
 		got = c
@@ -49,6 +50,9 @@ func TestDispatchHandsTheAdapterAPrivateCopy(t *testing.T) {
 	}
 	if n := got.Params["temperature"].Number; n != 0 || math.Signbit(n) {
 		t.Errorf("the adapter got %v, want 0 without a sign", n)
+	}
+	if got.Params["temperature_low"] != whole(-1) {
+		t.Errorf("the adapter got %+v, want -1", got.Params["temperature_low"])
 	}
 	if got.ID != c.ID || got.Target != c.Target || got.Action != c.Action || !got.Deadline.Equal(c.Deadline) {
 		t.Errorf("the adapter got %+v, want %+v", got, c)
