@@ -94,11 +94,11 @@ func newCommand(call plannedCall, deadline time.Time) (platform.Command, error) 
 		Action: call.Action, Params: params, Deadline: deadline}, nil
 }
 
-// deadline is when a command sent now ends: after CallTimeout, and not after expires if
-// set (the end of a confirmation's validity). It is on the real clock, which Dispatch
+// deadline is when a command sent at now ends: after CallTimeout, and not after expires
+// if set (the end of a confirmation's validity). It is on the real clock, which Dispatch
 // bounds the call by, as before commands.
-func (g *Gateway) deadline(expires time.Time) time.Time {
-	d := time.Now().Add(g.cfg.CallTimeout)
+func (g *Gateway) deadline(now, expires time.Time) time.Time {
+	d := now.Add(g.cfg.CallTimeout)
 	if !expires.IsZero() && expires.Before(d) {
 		return expires
 	}
@@ -113,16 +113,28 @@ const detailInvalidCommand = "the core built an invalid command"
 // and returns the command's ID and the outcome as Dispatch reads it. A command the core
 // cannot build, or one that fails platform.CheckCommand, is a bug: logged, and refused by
 // the adapter's rules, never sent. One whose deadline has passed is not sent (Dispatch).
+// The clock is read once, so that a deadline passing during the check is never taken for
+// an invalid command.
 func (g *Gateway) send(ctx context.Context, call plannedCall, expires time.Time) (string, platform.Result) {
-	c, err := newCommand(call, g.deadline(expires))
-	if err == nil && time.Now().Before(c.Deadline) {
-		err = platform.CheckCommand(c, coreVocabulary{}, time.Now())
+	now := time.Now()
+	c, err := newCommand(call, g.deadline(now, expires))
+	if err == nil {
+		err = checkUnlessEnded(c, now)
 	}
 	if err != nil {
 		g.cfg.Logger.Error("invalid command, not sent", "entity_id", call.EntityID, "category", call.Category, "action", call.Action, "error", err)
 		return c.ID, platform.Result{Outcome: platform.OutcomeRefusedByAdapter, Detail: detailInvalidCommand}
 	}
 	return c.ID, platform.Dispatch(ctx, g.cfg.HA, c)
+}
+
+// checkUnlessEnded checks c with platform.CheckCommand at now, unless its deadline has
+// passed by now: such a command is left to Dispatch, which does not send it.
+func checkUnlessEnded(c platform.Command, now time.Time) error {
+	if !now.Before(c.Deadline) {
+		return nil
+	}
+	return platform.CheckCommand(c, coreVocabulary{}, now)
 }
 
 // coreVocabulary is the core's vocabulary (vocabulary) as platform.CheckCommand reads it.

@@ -358,7 +358,9 @@ func TestAnInvalidCommandIsNotSent(t *testing.T) {
 	}
 	for name, call := range map[string]plannedCall{
 		"unknown category": {EntityID: "light.kitchen", Category: "toaster", Action: "turn_on"},
-		"no name":          {EntityID: "light.kitchen", Category: "light", Action: "turn_on", Params: map[string]any{"x": 1}},
+		"no name":          {EntityID: "light.kitchen", Category: "light", Action: "turn_on", Params: map[string]any{"x": paramMarker}},
+		"invalid value": {EntityID: "light.kitchen", Category: "light", Action: "set",
+			Params: map[string]any{"brightness_pct": paramMarker}},
 	} {
 		_, _, err = h.gw.execute(context.Background(), h.agent, d, call, approvalRef{}, guard{token: h.token})
 		if err == nil || err.Error() != codeFailed {
@@ -374,7 +376,13 @@ func TestAnInvalidCommandIsNotSent(t *testing.T) {
 	if !strings.Contains(buf.String(), "invalid command, not sent") {
 		t.Errorf("log: %s", buf.String())
 	}
+	if strings.Contains(buf.String(), paramMarker) {
+		t.Errorf("the log repeats a parameter value: %s", buf.String())
+	}
 }
+
+// paramMarker is a parameter value the log must not repeat.
+const paramMarker = "value-not-for-the-log-4711"
 
 // syncBuffer is a bytes.Buffer for concurrent writers.
 type syncBuffer struct {
@@ -400,14 +408,15 @@ func TestTheDeadlineOfACommand(t *testing.T) {
 	h := newHarness(t, nil)
 	e := fake.NewExecutor()
 	h.useExecutor(e)
-	expires := time.Now().Add(5 * time.Second)
-	if g := h.gw.deadline(expires); !g.Equal(expires) {
+	now := time.Now()
+	expires := now.Add(5 * time.Second)
+	if g := h.gw.deadline(now, expires); !g.Equal(expires) {
 		t.Errorf("deadline %v, want the confirmation's end %v", g, expires)
 	}
-	if g := h.gw.deadline(time.Now().Add(time.Hour)); g.After(time.Now().Add(testCallTimeout)) {
-		t.Errorf("deadline %v beyond CallTimeout", g)
+	if g := h.gw.deadline(now, now.Add(time.Hour)); !g.Equal(now.Add(testCallTimeout)) {
+		t.Errorf("deadline %v, want CallTimeout after now", g)
 	}
-	if g := h.gw.deadline(time.Time{}); g.After(time.Now().Add(testCallTimeout)) || g.Before(time.Now()) {
+	if g := h.gw.deadline(now, time.Time{}); !g.Equal(now.Add(testCallTimeout)) {
 		t.Errorf("deadline %v without a confirmation", g)
 	}
 	call := plannedCall{EntityID: "light.kitchen", Category: "light", Action: "turn_on"}
@@ -503,5 +512,48 @@ func TestCommandFor(t *testing.T) {
 	camera := platform.Target{ID: "camera.porch", Category: "camera"}
 	if _, err := CommandFor(camera, "snapshot", nil, celsius, due); !errors.Is(err, errNotSupported) {
 		t.Errorf("CommandFor(camera snapshot) = %v, want %v", err, errNotSupported)
+	}
+}
+
+// send reads the clock once: a command whose deadline has passed at that reading takes
+// the not-sent path (Dispatch, ha_unavailable), never the invalid-command one, even where
+// platform.CheckCommand would refuse it for its deadline.
+func TestAnEndedCommandIsNotCheckedAsInvalid(t *testing.T) {
+	now := time.Date(2026, 12, 24, 12, 0, 0, 0, time.UTC)
+	valid := platform.Command{ID: "cmd_1", Target: platform.Target{ID: "light.kitchen", Category: "light"}, Action: "turn_on"}
+	for name, tc := range map[string]struct {
+		c       platform.Command
+		invalid bool
+	}{
+		"ended at now":          {withDeadline(valid, now), false},
+		"ended before now":      {withDeadline(valid, now.Add(-time.Second)), false},
+		"ended, wrong category": {withDeadline(withCategory(valid, "toaster"), now), false},
+		"running":               {withDeadline(valid, now.Add(time.Second)), false},
+		"running, wrong":        {withDeadline(withCategory(valid, "toaster"), now.Add(time.Second)), true},
+	} {
+		if err := checkUnlessEnded(tc.c, now); (err != nil) != tc.invalid {
+			t.Errorf("%s: checkUnlessEnded = %v", name, err)
+		}
+	}
+	if platform.CheckCommand(withDeadline(valid, now), coreVocabulary{}, now) == nil {
+		t.Error("CheckCommand accepts a command that ended at now; the test no longer shows the race")
+	}
+}
+
+func withDeadline(c platform.Command, deadline time.Time) platform.Command {
+	c.Deadline = deadline
+	return c
+}
+
+func withCategory(c platform.Command, category string) platform.Command {
+	c.Target.Category = category
+	return c
+}
+
+// New sets its default logger before it lowers a CallTimeout above the horizon.
+func TestTheCallTimeoutIsLoweredWithoutALogger(t *testing.T) {
+	g := New(Config{CallTimeout: platform.MaxCommandHorizon + time.Second})
+	if g.cfg.CallTimeout != platform.MaxCommandHorizon {
+		t.Errorf("CallTimeout %v, want %v", g.cfg.CallTimeout, platform.MaxCommandHorizon)
 	}
 }
