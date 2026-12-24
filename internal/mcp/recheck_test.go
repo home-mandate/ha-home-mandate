@@ -189,7 +189,7 @@ func TestACommandThatWaitedSeesTheStop(t *testing.T) {
 	first := h.turnOn("light.kitchen")
 	within(t, "first call to Home Assistant", started)
 	second := h.turnOn("light.kitchen")
-	waitFor(t, func() bool { return h.intentCount() == 2 }) // the second waits for its turn
+	h.waitForTurnUsers("light.kitchen", 2) // the second waits for its turn
 	h.stop()
 	release()
 	if errText := within(t, "first call", first); errText != "" {
@@ -226,7 +226,7 @@ func TestARequestGivenUpWhileWaitingForItsTurn(t *testing.T) {
 			approvalRef{}, guard{token: h.token})
 		done <- err
 	}()
-	waitFor(t, func() bool { return h.intentCount() == 2 })
+	h.waitForTurnUsers("light.kitchen", 2)
 	cancel()
 	if err := within(t, "the request given up", done); err == nil || err.Error() != codeFailed {
 		t.Errorf("execute = %v", err)

@@ -26,6 +26,14 @@ func (h *harness) intentCount() int {
 	return n
 }
 
+// waitForTurnUsers waits until n commands hold or wait for entityID's turn. A command
+// writes its intent before it asks for the turn, so an intent count does not tell that it
+// waits: a command of the same agent that came first would take the waiting place.
+func (h *harness) waitForTurnUsers(entityID string, n int) {
+	h.t.Helper()
+	waitFor(h.t, func() bool { return h.gw.gates.users(entityID) == n })
+}
+
 // A direct action enters the intent store before Home Assistant is called and leaves it
 // with the entry that records the result, executed or failed (SPEC-v0 section 9).
 func TestADirectActionLeavesNoIntentBehind(t *testing.T) {

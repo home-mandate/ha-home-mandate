@@ -334,7 +334,7 @@ func TestNoDeviceOracleFromABusyDeviceDirect(t *testing.T) {
 	first := h.turnOn("light.kitchen")
 	within(t, "first call to Home Assistant", started)
 	second := h.turnOn("light.kitchen")
-	waitFor(t, func() bool { return h.intentCount() == 2 })
+	h.waitForTurnUsers("light.kitchen", 2)
 	if _, errText := h.call(h.session(), "perform_action", map[string]any{"entity_id": "light.kitchen", "action": "turn_on"}); errText != codeFailed+": "+errNotExecuted {
 		t.Errorf("third call = %q, want %q", errText, codeFailed+": "+errNotExecuted)
 	}
@@ -359,7 +359,7 @@ func TestOneWaitingCommandPerAgentAndDevice(t *testing.T) {
 	first := h.turnOn("light.kitchen")
 	within(t, "first call to Home Assistant", started)
 	second := h.turnOn("light.kitchen")
-	waitFor(t, func() bool { return h.intentCount() == 2 })
+	h.waitForTurnUsers("light.kitchen", 2)
 	if _, errText := keyedTurnOn(h, "light.kitchen", directKey); errText != codeFailed+": "+errDeviceBusy {
 		t.Errorf("third call = %q", errText)
 	}
@@ -376,7 +376,7 @@ func TestOneWaitingCommandPerAgentAndDevice(t *testing.T) {
 		_, errText := h.call(s, "perform_action", map[string]any{"entity_id": "light.kitchen", "action": "turn_on"})
 		otherDone <- errText
 	}()
-	waitFor(t, func() bool { return h.intentCount() == 3 })
+	h.waitForTurnUsers("light.kitchen", 3)
 	release()
 	for _, c := range []<-chan string{first, second, otherDone} {
 		if errText := within(t, "call", c); errText != "" {
@@ -820,7 +820,7 @@ func TestADirectCommandWaitingForItsTurnSeesTheCategoryChange(t *testing.T) {
 	stop := cover("stop")
 	within(t, "the slow command", started)
 	closing := cover("close")
-	waitFor(t, func() bool { return h.intentCount() == 2 })
+	h.waitForTurnUsers("cover.porch", 2)
 	becomesGarageDoor(h)
 	release()
 	if errText := within(t, "the slow command", stop); errText != "" {
@@ -856,7 +856,7 @@ func TestADirectCommandWaitingForItsTurnSeesTheUnitChange(t *testing.T) {
 	first := setTemperature(20)
 	within(t, "the slow command", started)
 	second := setTemperature(21)
-	waitFor(t, func() bool { return h.intentCount() == 2 })
+	h.waitForTurnUsers("climate.living_room", 2)
 	h.setUnit("°F")
 	release()
 	if errText := within(t, "the slow command", first); errText != "" {
@@ -887,7 +887,7 @@ func TestADirectCommandWaitingForItsTurnSeesTheDeviceGone(t *testing.T) {
 	first := h.turnOn("light.kitchen")
 	within(t, "the slow command", started)
 	second := h.turnOn("light.kitchen")
-	waitFor(t, func() bool { return h.intentCount() == 2 })
+	h.waitForTurnUsers("light.kitchen", 2)
 	h.removeDevice("light.kitchen")
 	release()
 	if errText := within(t, "the slow command", first); errText != "" {
