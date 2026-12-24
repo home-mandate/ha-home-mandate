@@ -5,7 +5,7 @@ import { paramsText } from './params.ts';
 
 describe('paramsText', () => {
   it('shows the service data as name=value pairs in the server’s order', () => {
-    expect(paramsText([{ name: 'brightness_pct', value: '100' }, { name: 'color_temp_kelvin', value: '2700' }])).toBe('brightness_pct=100, color_temp_kelvin=2700');
+    expect(paramsText([{ name: 'brightness', value: '100 %' }, { name: 'color_temp_kelvin', value: '2700 K' }])).toBe('brightness=100 %, color_temp_kelvin=2700 K');
   });
 
   it('is empty without service data', () => {

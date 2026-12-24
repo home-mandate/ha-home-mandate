@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 // Service data of an approval request (security review S1): the human sees in the UI what
-// the push shows on the phone, e.g. "brightness_pct=100". Names and values come from the
+// the push shows on the phone, e.g. "brightness=100 %". Names and values come from the
 // agent, so they are cleaned like other agent text and cut to the push's 80 characters.
 
 import type { ApprovalParam } from '../api/types.ts';
