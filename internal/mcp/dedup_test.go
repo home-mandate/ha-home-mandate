@@ -458,6 +458,11 @@ func TestAnEndedKeyGivesTheEarlierOutcome(t *testing.T) {
 	first, _ := call("lock.front_door", "order-0001")
 	f.end(fmt.Sprintf("%032x", 1), approvedNow(h))
 	waitFor(t, func() bool { return len(h.ha.recorded()) == 1 })
+	// Settled, not only sent: a repeat while the request still runs attaches to it.
+	waitFor(t, func() bool {
+		out, _ := h.call(h.session(), "approval_status", map[string]any{"approval_id": first["approval_id"]})
+		return out["status"] == "executed"
+	})
 	for _, when := range []string{"kept", "from the journal"} {
 		if when == "from the journal" {
 			h.now.advance(time.Hour)
