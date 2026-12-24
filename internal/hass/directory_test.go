@@ -27,9 +27,14 @@ type dirSource struct {
 	devices  []Device
 	areas    []Area
 	floors   []Floor
-	// fail is the call that fails: states, entities, devices, areas or floors.
+	// classes are the registry classes get_entries gives, by entity ID.
+	classes map[string]RegistryClass
+	// fail is the call that fails: states, entities, classes, devices, areas or floors.
 	fail  string
 	calls int
+	// classCalls counts the get_entries calls; lastAsked are the IDs of the last one.
+	classCalls int
+	lastAsked  []string
 	// during runs once inside GetStates, after the states were read.
 	during func()
 }
@@ -59,6 +64,30 @@ func (f *dirSource) ListEntities(context.Context) ([]EntityEntry, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return f.entities, f.failing("entities")
+}
+
+func (f *dirSource) EntityClasses(_ context.Context, ids []string) (map[string]RegistryClass, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.classCalls++
+	f.lastAsked = slices.Clone(ids)
+	if err := f.failing("classes"); err != nil {
+		return nil, err
+	}
+	out := map[string]RegistryClass{}
+	for _, id := range ids {
+		if c, ok := f.classes[id]; ok {
+			out[id] = c
+		}
+	}
+	return out, nil
+}
+
+// asked are the IDs of the last get_entries call, sorted.
+func (f *dirSource) asked() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Sorted(slices.Values(f.lastAsked))
 }
 
 func (f *dirSource) ListDevices(context.Context) ([]Device, error) {
@@ -219,7 +248,8 @@ func dirHouse() *dirSource {
 		areas: []Area{{AreaID: "kitchen", Name: "Küche", FloorID: "ground"}, {AreaID: "hallway", Name: "Flur", FloorID: "upstairs"},
 			{AreaID: "porch", Name: "Veranda"}, {AreaID: "garden", Name: "Garten", FloorID: "bad floor"}, {AreaID: "", Name: "broken"},
 			{AreaID: "kitchen", Name: "again"}},
-		floors: []Floor{{FloorID: "ground", Name: "Erdgeschoss"}},
+		floors:  []Floor{{FloorID: "ground", Name: "Erdgeschoss"}},
+		classes: map[string]RegistryClass{"cover.blinds": {EntityID: "cover.blinds", OriginalDeviceClass: "blind"}},
 	}
 }
 
@@ -272,14 +302,17 @@ func TestCategoriesFollowTheVocabulary(t *testing.T) {
 	}
 }
 
-// Covers that may close an entrance are gates: garage doors, gates, doors, and covers
-// without a class, which Home Assistant gives cover groups and many templates. Only the
-// classes that shade or close a window stay covers (decision of the owner).
+// Covers that may close an entrance are gates: garage doors, gates, doors, covers
+// without a class, which Home Assistant gives cover groups and many templates, and every
+// class not known to only shade or close a window. Only those classes, exactly as Home
+// Assistant writes them, are covers (#276).
 func TestCoversThatMayBeAnEntranceAreGates(t *testing.T) {
 	for class, want := range map[string]string{
 		"garage": "gate", "gate": "gate", "door": "gate", "": "gate",
 		"awning": "cover", "blind": "cover", "curtain": "cover", "damper": "cover",
 		"shade": "cover", "shutter": "cover", "window": "cover",
+		"unknown": "gate", "Garage": "gate", "BLIND": "gate", "Blind": "gate", " blind": "gate", "blind ": "gate",
+		"blinds": "gate", "window\x00": "gate",
 	} {
 		if got := Category("cover.x", class); got != want {
 			t.Errorf("Category(cover, %q) = %s, want %s", class, got, want)
@@ -288,8 +321,8 @@ func TestCoversThatMayBeAnEntranceAreGates(t *testing.T) {
 	if got := Category("switch.door", "door"); got != "switch" {
 		t.Errorf("a switch is no cover: %s", got)
 	}
-	if got := categoryOf(st("cover.x", "open", map[string]any{"device_class": 7})); got != "gate" {
-		t.Errorf("a device class that is no string counts as none: %s", got)
+	if got := Category("light.x", "blind"); got != "light" {
+		t.Errorf("the class does not change another domain: %s", got)
 	}
 }
 
@@ -552,7 +585,7 @@ func TestAFetchSendsTheSnapshotAfterTheRead(t *testing.T) {
 
 // A fetch that fails at any step sends nothing; the host keeps what it had.
 func TestAFailedFetchSendsNothing(t *testing.T) {
-	for _, call := range []string{"states", "entities", "devices", "areas", "floors"} {
+	for _, call := range []string{"states", "entities", "classes", "devices", "areas", "floors"} {
 		t.Run(call, func(t *testing.T) {
 			src := dirHouse()
 			src.fail = call
@@ -642,23 +675,24 @@ func TestEventsThatChangeTheDirectory(t *testing.T) {
 		// Not in the view: no decision can change, so it only asks for a fetch.
 		{"an entity appears", func(t *testing.T) Event { return stateEvent(t, "light.new", st("light.new", "on", nil)) }, false, true},
 		{"it changes its state", func(t *testing.T) Event { return stateEvent(t, "light.new", st("light.new", "off", nil)) }, false, true},
-		{"a cover changes its class", func(t *testing.T) Event {
+		// The class of a cover comes from the registry: its state cannot change the category.
+		{"a cover's state says another class", func(t *testing.T) Event {
 			return stateEvent(t, "cover.blinds", st("cover.blinds", "open", map[string]any{"device_class": "garage"}))
-		}, true, true},
+		}, false, false},
 		{"and back", func(t *testing.T) Event {
 			return stateEvent(t, "cover.blinds", st("cover.blinds", "open", map[string]any{"device_class": "blind"}))
-		}, true, true},
-		{"a class within the category", func(t *testing.T) Event {
-			return stateEvent(t, "cover.blinds", st("cover.blinds", "open", map[string]any{"device_class": "shutter"}))
+		}, false, false},
+		{"a gate's state says blind", func(t *testing.T) Event {
+			return stateEvent(t, "cover.garage_door", st("cover.garage_door", "open", map[string]any{"device_class": "blind"}))
 		}, false, false},
 		// A removal denies on its own (no state), so it only asks for a fetch.
 		{"an entity is removed", func(t *testing.T) Event { return stateEvent(t, "light.kitchen", nil) }, false, true},
 		{"removed again", func(t *testing.T) Event { return stateEvent(t, "light.kitchen", nil) }, false, true},
 		// The removed entity stays in the view: back with another category, it counts.
 		{"a cover is removed", func(t *testing.T) Event { return stateEvent(t, "cover.blinds", nil) }, false, true},
-		{"back with another category", func(t *testing.T) Event {
+		{"back with another class", func(t *testing.T) Event {
 			return stateEvent(t, "cover.blinds", st("cover.blinds", "open", map[string]any{"device_class": "garage"}))
-		}, true, true},
+		}, false, false},
 		{"back with its category", func(t *testing.T) Event { return stateEvent(t, "light.kitchen", st("light.kitchen", "on", kitchen)) }, false, false},
 		{"an unknown entity is removed", func(t *testing.T) Event { return stateEvent(t, "light.ghost", nil) }, false, false},
 		{"a disabled entity", func(t *testing.T) Event { return stateEvent(t, "switch.disabled", st("switch.disabled", "on", nil)) }, false, false},
@@ -901,31 +935,6 @@ func TestStatusDoesNotWaitForAFetch(t *testing.T) {
 	}
 }
 
-// A state event during a fetch may be newer than what the fetch read: the adapter keeps
-// it on top of the read, and a read that differs from it does not count as current. So an
-// event that undoes it later is counted as well (a cover flips to garage and back).
-func TestEventsDuringAFetchStayOnTopOfTheRead(t *testing.T) {
-	src := dirHouse()
-	d, r := newDir(t, src)
-	if err := d.Refresh(context.Background()); err != nil {
-		t.Fatal(err)
-	}
-	garage := st("cover.blinds", "open", map[string]any{"device_class": "garage"})
-	blind := st("cover.blinds", "open", map[string]any{"device_class": "blind"})
-	src.during = func() { d.HandleEvent(stateEvent(t, "cover.blinds", garage)) } // after the read
-	if err := d.Refresh(context.Background()); err != nil {
-		t.Fatal(err)
-	}
-	if got, rev := r.lastStatus().Behind, r.lastSnapshot().Rev; got != rev+2 || !requested(d) {
-		t.Errorf("behind %d after a snapshot of %d; want the event and the stale read counted, and a fetch", got, rev)
-	}
-	before := r.lastStatus().Behind
-	d.HandleEvent(stateEvent(t, "cover.blinds", blind))
-	if got := r.lastStatus().Behind; got != before+1 {
-		t.Errorf("the flip back was not counted: behind %d, before %d", got, before)
-	}
-}
-
 // Events during a fetch that agree with its read leave it current.
 func TestEventsDuringAFetchThatAgreeWithTheRead(t *testing.T) {
 	for name, during := range map[string]func(*Directory){
@@ -1024,7 +1033,7 @@ func TestTheSnapshotCarriesTheStates(t *testing.T) {
 	for _, res := range s.Resources {
 		for _, hs := range src.states {
 			if hs.EntityID == res.ID {
-				want = append(want, StateOf(hs, res.Category, "°F"))
+				want = append(want, StateOf(hs, res.Category, src.classes[res.ID].Class(), "°F"))
 			}
 		}
 	}
@@ -1054,8 +1063,8 @@ func TestStateEventsGoToTheHost(t *testing.T) {
 		{"a state", stateEvent(t, "light.kitchen", st("light.kitchen", "on", kitchen)), []string{"update light.kitchen=on"}},
 		{"removed", stateEvent(t, "light.kitchen", nil), []string{"update -light.kitchen"}},
 		{"back", stateEvent(t, "light.kitchen", st("light.kitchen", "off", kitchen)), []string{"update light.kitchen=off"}},
-		{"another category", stateEvent(t, "cover.blinds", st("cover.blinds", "closed", map[string]any{"device_class": "garage"})),
-			[]string{"status", "update cover.blinds=closed"}},
+		{"another class in the state", stateEvent(t, "cover.blinds", st("cover.blinds", "closed", map[string]any{"device_class": "garage"})),
+			[]string{"update cover.blinds=closed"}},
 		{"not in the snapshot", stateEvent(t, "light.new", st("light.new", "on", nil)), []string{}},
 		{"unknown removed", stateEvent(t, "light.ghost", nil), []string{}},
 		{"disabled", stateEvent(t, "switch.disabled", st("switch.disabled", "on", nil)), []string{}},
@@ -1069,7 +1078,7 @@ func TestStateEventsGoToTheHost(t *testing.T) {
 	}
 	// The state is mapped with the category the host has for the resource.
 	last := r.updates[len(r.updates)-1].States[0]
-	if want := StateOf(st("cover.blinds", "closed", map[string]any{"device_class": "garage"}), "cover", ""); !reflect.DeepEqual(last, want) {
+	if want := StateOf(st("cover.blinds", "closed", map[string]any{"device_class": "garage"}), "cover", "blind", ""); !reflect.DeepEqual(last, want) {
 		t.Errorf("state %+v, want %+v", last, want)
 	}
 }

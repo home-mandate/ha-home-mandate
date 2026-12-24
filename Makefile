@@ -19,6 +19,7 @@ GREMLINS    := github.com/go-gremlins/gremlins/cmd/gremlins@v0.6.0
 FUZZTIME     ?= 10m
 FUZZ_TARGETS := \
 	internal/hass:FuzzDecodeMessage \
+	internal/hass:FuzzCoverCategory \
 	platform:FuzzSnapshot \
 	platform:FuzzApply \
 	platform:FuzzStates \

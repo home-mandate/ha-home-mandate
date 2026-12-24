@@ -586,7 +586,10 @@ func (d haDevice) device() catalog.Device {
 // checkedState is the state s of the entity of category as the adapter sends it, with
 // the temperature unit of the tests, and as the catalog keeps it after platform's checks.
 func checkedState(id, category string, s hass.State) platform.State {
-	sent := hass.StateOf(s, category, testUnit)
+	// The registry gives a cover the class its state names, as in a house whose states
+	// nobody forged (#276).
+	registryClass, _ := s.Attributes["device_class"].(string)
+	sent := hass.StateOf(s, category, registryClass, testUnit)
 	out, _, err := platform.CheckStates(platform.StateUpdate{States: []platform.State{sent}},
 		func(string) (string, bool) { return category, true }, testVocabulary{})
 	if err != nil || len(out.States) != 1 {

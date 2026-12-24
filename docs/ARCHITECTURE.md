@@ -44,7 +44,7 @@ without restructuring.
 |---|---|
 | `cmd/home-mandate` | Entry point, configuration, starting the services |
 | `internal/config` | Reads `/data/options.json` (app mode) or environment variables (container mode) |
-| `internal/hass` | Client for the HA WebSocket API: states, entity/device/area registry, service calls, notifications, event subscriptions. The Home Assistant adapter: the rest of the gateway is cut loose from it step by step (#238, [Boundaries](#boundaries)). Its directory adapter (`hass.Directory`) maps entities, areas and floors to `platform` snapshots (category from domain and `device_class`, registry ID as identity, `floor:` areas), counts the changes it learns of from events and the connection, and runs the refresh loop. It sends the states the same way (`hass.StateOf`): in the snapshot and, between fetches, as state updates from `state_changed` events, with the gone ones of removed entities |
+| `internal/hass` | Client for the HA WebSocket API: states, entity/device/area registry, service calls, notifications, event subscriptions. The Home Assistant adapter: the rest of the gateway is cut loose from it step by step (#238, [Boundaries](#boundaries)). Its directory adapter (`hass.Directory`) maps entities, areas and floors to `platform` snapshots (category from the domain and, for covers, the class in the entity registry, registry ID as identity, `floor:` areas), counts the changes it learns of from events and the connection, and runs the refresh loop. It sends the states the same way (`hass.StateOf`): in the snapshot and, between fetches, as state updates from `state_changed` events, with the gone ones of removed entities |
 | `platform` | The contract between the gateway's core and its platform adapters: neutral types and interfaces, standard library only. So far the directory and the states: an adapter reports every resource and area as a snapshot, then what changed as an update with revision numbers; `Check` and `Apply` are the rules both sides use. States travel in the snapshot and as state updates, each in full: readings under neutral names fixed per category (numbers with their unit, in the platform's scale), their quality (reported, assumed, unknown), availability, and the caps of each action; `Check` and `CheckStates` leave out invalid readings, invalid caps and states of resources the directory does not have. The catalog takes them (#238 step 2b). `platform/fake` is an adapter for tests, also a hostile one (directory and states), that passes every message through JSON. The catalog is the core's host of the directory |
 | `internal/catalog` | The resource directory as the PEP sees it: takes the directory from an adapter as a `platform.Host` (checked with `platform.Check`, refused snapshots keep the last one and the catalog not ready), keeps the states it gets with the snapshot and as state updates (checked with `platform.CheckStates`), keeps the household's critical marks, reports renamed entities (by their identity) and devices that changed their areas |
 | `internal/mandate` | Storing, versioning and validating mandates; issues every version with issuer and version (SPEC-v0 section 3.5); returns the candidates for the selection. The **evaluation** comes from the reference library `home-mandate/spec/evaluator` (Go module, pinned version) |
@@ -194,13 +194,13 @@ every request is denied.
 
 Home Assistant has no revisions, so the adapter counts the changes it learns of and
 reports them as its status: every `*_registry_updated` event, a lost and a new connection,
-a malformed `state_changed` event, and a `state_changed` event that changes the category
-(`device_class`) of an entity the directory has. Only these may change a decision. A
-`state_changed` event for an entity the directory does not have yet, or one that removes
-an entity, does not count: the new entity is no device before the next snapshot, and a
-removed one has no state and is denied anyway; both only request a fetch. A removed entity
-stays in the adapter's view until that fetch, so if it comes back with another category
-first, that counts. A snapshot carries the count from when its fetch started; while the
+a malformed `state_changed` event, and more state events during a fetch than the adapter
+keeps. Only these may change a decision. A category comes from the domain and the entity
+registry only, so a `state_changed` event never changes it: a cover's new class comes
+with `entity_registry_updated`, which counts. A `state_changed` event for an entity the
+directory does not have yet, or one that removes an entity, does not count: the new
+entity is no device before the next snapshot, and a removed one has no state and is
+denied anyway; both only request a fetch, as a new name does. A snapshot carries the count from when its fetch started; while the
 count is ahead of it, nothing is decided and every request is refused as `unavailable`.
 Each change requests a fetch (0.5 s later, retried at
 growing intervals up to every 5 s while it fails, up to every minute while the catalog
@@ -209,13 +209,32 @@ when it starts. The registries
 are also read anew every 10 minutes, and a directory older than 30 minutes is not decided
 on: events cannot tell that none was missed.
 
-- **Category** comes from the domain and, for covers, the `device_class`: a cover that
-  may close an entrance is `gate`, whose `open` is critical (`garage`, `gate`, `door`, and
-  no class at all, which cover groups and many template covers have); blinds, shades,
-  shutters, curtains, awnings, windows and every other class stay `cover`. So a household
-  that allows `cover` for its blinds does not let an agent open a front door modelled as
-  a cover. Whoever can change a `device_class` in Home Assistant can still move a cover
-  between `cover` and `gate`; Home Assistant administrators are trusted.
+- **Category** comes from the domain and, for covers, the class in the entity registry
+  (#276): only `awning`, `blind`, `curtain`, `damper`, `shade`, `shutter` and `window`,
+  exactly so, are `cover`; every other cover is `gate`, whose `open` is critical:
+  `garage`, `gate`, `door`, no class at all (cover groups and many template covers), and
+  every class the list does not name, also an unknown or differently cased one. So a
+  household that allows `cover` for its blinds does not let an agent open a front door
+  modelled as a cover. The class is the registry entry's `device_class` (the user's
+  setting in the Home Assistant UI), else its `original_device_class` (the integration's),
+  read with `config/entity_registry/get_entries` for the covers of each fetch, at most
+  256 per call (`config/entity_registry/list` leaves the classes out); a failure fails
+  the fetch, which is retried. The `device_class` of the state attributes never counts,
+  neither in a snapshot nor in a `state_changed` event: whatever writes states
+  (integrations, MQTT discovery, templates, `POST /api/states`) can set it. A cover
+  without a registry entry has no class and is `gate`. The reading `class` of a cover
+  comes from the registry as well. A new class comes with `entity_registry_updated` and
+  the fetch after it. Whoever can change the registry in Home Assistant can still move a
+  cover between `cover` and `gate`; Home Assistant administrators are trusted.
+
+  The entity registry is the trust anchor for the class, but it cannot be relied on
+  blindly: integrations set `original_device_class`, MQTT discovery among them, so
+  whoever can publish a discovery message can name a garage door a shutter. The user's
+  setting (`device_class`) wins over it. A household that has devices like these marks
+  the critical ones explicitly (critical marks, below), which holds whatever the class.
+  The gateway logs which covers are gates without a gate class and why, and every change
+  of a cover's category between two fetches (`covers counted as gates`,
+  `cover category changed`, at Info).
 - **Critical marks.** The household marks entities as critical in the settings
   (`critical_entities`): every action on them except `read` is critical, whatever their
   category. Home-Mandate proposes candidates (names with door, gate, garage; covers of the
@@ -1023,7 +1042,7 @@ Decided by the maintainer on 2026-10-01.
    | Home-Mandate needs to | WebSocket command | Admin required |
    |---|---|---|
    | Read states | `get_states`, `subscribe_entities` | no |
-   | Catalog (entities, devices, areas, floors, labels) | `config/entity_registry/list`, `config/device_registry/list`, `config/area_registry/list`, `config/floor_registry/list`, `config/label_registry/list` | no (only modifying commands require admin) |
+   | Catalog (entities, devices, areas, floors, labels) | `config/entity_registry/list`, `config/entity_registry/get_entries` (the device classes of covers), `config/device_registry/list`, `config/area_registry/list`, `config/floor_registry/list`, `config/label_registry/list` | no (only modifying commands require admin) |
    | Track state and registry changes | `subscribe_events` with `state_changed`, `*_registry_updated` | no (on the allowlist) |
    | Perform an action, send a notification | `call_service` (e.g. `lock.unlock`, `notify.mobile_app_*`) | no |
    | Check the signed-in human (admin?) | `auth/current_user` | no |

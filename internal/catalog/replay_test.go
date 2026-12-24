@@ -524,23 +524,23 @@ func TestAStateEventWithNullNewStateRemovesTheEntity(t *testing.T) {
 	}
 }
 
-// A removed entity that comes back with another category before the next snapshot
-// would be decided under its old category: that makes the catalog not ready.
-func TestARemovedEntityBackWithAnotherCategory(t *testing.T) {
+// A removed garage door that comes back with the class of a blind in its state stays a
+// gate, before and after the next snapshot: the class comes from the registry (#276).
+func TestARemovedEntityBackWithAnotherClass(t *testing.T) {
 	src := house()
 	r := loaded(t, src)
 	r.handle(stateRemoved(t, "cover.garage_door"))
 	r.handle(stateChanged(t, state("cover.garage_door", "closed", map[string]any{"device_class": "blind"})))
-	if r.c.Ready() {
-		t.Error("ready while the directory has the old category")
+	if d, _ := r.c.Lookup("cover.garage_door"); !r.c.Ready() || d.Category != "gate" {
+		t.Errorf("back as %+v, ready %v; want the gate", d, r.c.Ready())
 	}
 	src.states = withState(withoutState(src.states, "cover.garage_door"),
 		state("cover.garage_door", "closed", map[string]any{"device_class": "blind"}))
 	if err := r.refresh(); err != nil || !r.c.Ready() {
 		t.Fatalf("refresh: %v, ready %v", err, r.c.Ready())
 	}
-	if d, _ := r.c.Lookup("cover.garage_door"); d.Category == "gate" {
-		t.Errorf("still the old category: %+v", d)
+	if d, _ := r.c.Lookup("cover.garage_door"); d.Category != "gate" {
+		t.Errorf("lowered by the snapshot: %+v", d)
 	}
 }
 

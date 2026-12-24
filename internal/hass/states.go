@@ -51,20 +51,22 @@ var temperatureReadings = map[string]bool{
 }
 
 // StateOf returns the state of the entity in state s, of category, as the platform
-// contract carries it; unit is Home Assistant's temperature unit, "" if not known. The
+// contract carries it; registryClass is its class in the entity registry
+// (RegistryClass.Class), unit is Home Assistant's temperature unit, "" if not known. The
 // state is the reading "state": Home Assistant's own word, for every category except
 // other, where only the domains of readOtherDomains have it. unavailable makes the state
 // not available, with a state reading nobody knows; unknown is such a reading of an
 // available state; assumed_state marks the state as assumed. A sensor's
-// unit_of_measurement is the unit of its state, device_class is the reading "class" in
-// every category. An attribute of the wrong JSON type gives no reading, a null one a
-// reading nobody knows. Caps: capsOf.
-func StateOf(s State, category, unit string) platform.State {
+// unit_of_measurement is the unit of its state. The reading "class" of a cover (category
+// cover or gate) is registryClass, none if that is "", as its category comes from it
+// (#276); in every other category it is the attribute device_class. An attribute of the
+// wrong JSON type gives no reading, a null one a reading nobody knows. Caps: capsOf.
+func StateOf(s State, category, registryClass, unit string) platform.State {
 	out := platform.State{ID: s.EntityID, Available: s.State != stateUnavailable, Readings: map[string]platform.Reading{}}
 	if r, ok := stateReading(s, category); ok {
 		out.Readings["state"] = r
 	}
-	if r, ok := attributeReading(category, "class", s.Attributes, "device_class"); ok {
+	if r, ok := classReading(s, category, registryClass); ok {
 		out.Readings["class"] = r
 	}
 	for _, m := range attributeReadings[category] {
@@ -79,6 +81,18 @@ func StateOf(s State, category, unit string) platform.State {
 	}
 	out.Caps = capsOf(category, s.Attributes)
 	return out
+}
+
+// classReading returns the reading "class" of s, of category: for a cover its class in
+// the registry, never the attribute device_class.
+func classReading(s State, category, registryClass string) (platform.Reading, bool) {
+	if category != "cover" && category != "gate" {
+		return attributeReading(category, "class", s.Attributes, "device_class")
+	}
+	if registryClass == "" {
+		return platform.Reading{}, false
+	}
+	return platform.Reading{Value: platform.Value{Kind: platform.KindText, Text: registryClass}, Quality: platform.QualityReported}, true
 }
 
 // stateReading returns the reading "state" of s, and whether the core gets one for an

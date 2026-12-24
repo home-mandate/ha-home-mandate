@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"time"
 )
 
@@ -32,6 +33,24 @@ type EntityEntry struct {
 	HiddenBy       string   `json:"hidden_by"`
 	HasEntityName  bool     `json:"has_entity_name"`
 	Labels         []string `json:"labels"`
+}
+
+// RegistryClass is the device class an entry of the entity registry gives its entity,
+// as config/entity_registry/get_entries returns it (config/entity_registry/list leaves it
+// out): DeviceClass is what the user set in Home Assistant, OriginalDeviceClass what the
+// integration gave it; "" for none (null).
+type RegistryClass struct {
+	EntityID            string `json:"entity_id"`
+	DeviceClass         string `json:"device_class"`
+	OriginalDeviceClass string `json:"original_device_class"`
+}
+
+// Class is the class of the entity: the user's setting, else the integration's.
+func (r RegistryClass) Class() string {
+	if r.DeviceClass != "" {
+		return r.DeviceClass
+	}
+	return r.OriginalDeviceClass
 }
 
 // Device is an entry of the device registry.
@@ -105,6 +124,56 @@ func (c *Client) GetStates(ctx context.Context) ([]State, error) {
 // ListEntities returns the entity registry.
 func (c *Client) ListEntities(ctx context.Context) ([]EntityEntry, error) {
 	return call[[]EntityEntry](ctx, c, "config/entity_registry/list")
+}
+
+// cmdGetEntries reads entries of the entity registry with their device classes.
+const cmdGetEntries = "config/entity_registry/get_entries"
+
+// maxClassesPerCall bounds the entities of one get_entries call, so that neither the
+// request nor the answer (about a kilobyte per entry) comes near the read limit.
+const maxClassesPerCall = 256
+
+// EntityClasses returns the registry classes of entityIDs, read with get_entries in
+// calls of at most maxClassesPerCall entities. An entity without a registry entry has
+// none in the map. An answer that names an entity not asked for, gives an entry of
+// another entity, or is no map of entries fails the read (ErrProtocol).
+func (c *Client) EntityClasses(ctx context.Context, entityIDs []string) (map[string]RegistryClass, error) {
+	out := make(map[string]RegistryClass, len(entityIDs))
+	for batch := range slices.Chunk(entityIDs, maxClassesPerCall) {
+		if err := c.entityClasses(ctx, batch, out); err != nil {
+			return nil, err
+		}
+	}
+	return out, nil
+}
+
+// entityClasses reads the classes of the entities of one batch into out.
+func (c *Client) entityClasses(ctx context.Context, batch []string, out map[string]RegistryClass) error {
+	raw, err := c.request(ctx, command{Type: cmdGetEntries, Fields: map[string]any{"entity_ids": batch}})
+	if err != nil {
+		return err
+	}
+	var entries map[string]*RegistryClass
+	if err := json.Unmarshal(raw, &entries); err != nil || entries == nil {
+		return fmt.Errorf("%w: %s result: not a map of entries", ErrProtocol, cmdGetEntries)
+	}
+	asked := make(map[string]bool, len(batch))
+	for _, id := range batch {
+		asked[id] = true
+	}
+	for id, e := range entries {
+		switch {
+		case !asked[id]:
+			return fmt.Errorf("%w: %s result: an entity not asked for", ErrProtocol, cmdGetEntries)
+		case e == nil:
+			// No registry entry.
+		case e.EntityID != id:
+			return fmt.Errorf("%w: %s result: an entry of another entity", ErrProtocol, cmdGetEntries)
+		default:
+			out[id] = *e
+		}
+	}
+	return nil
 }
 
 // ListDevices returns the device registry.

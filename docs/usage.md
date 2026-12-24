@@ -54,8 +54,8 @@ Home-Mandate takes a device's category from Home Assistant, never from the agent
 | Lights | `light.*` | read, turn on, turn off, set (brightness, colour temperature) |
 | Switch | `switch.*` | read, turn on, turn off |
 | Climate | `climate.*` | read, set temperature (a setpoint or a range), set mode |
-| Blinds | `cover.*` of other classes (blind, shade, shutter, curtain, awning, window …) | read, open, close, stop, set position |
-| Gate/garage | `cover.*` of the class garage, gate or door, **and covers without a class** | read, **open**, close |
+| Blinds | `cover.*` of the class awning, blind, curtain, damper, shade, shutter or window, and only these | read, open, close, stop, set position |
+| Gate/garage | every other `cover.*`: the class garage, gate or door, **covers without a class or without an entry in Home Assistant's entity registry, and every other class** | read, **open**, close |
 | Lock | `lock.*` | read, lock, **unlock**, **open** |
 | Alarm | `alarm_control_panel.*` | read, arm (home, away, night, vacation, custom bypass), **disarm** |
 | Camera | `camera.*` | read, **get snapshot** |
@@ -68,10 +68,35 @@ Home-Mandate takes a device's category from Home Assistant, never from the agent
 Actions in **bold** are critical (see below).
 
 **Covers as gates.** A cover that may close an entrance (garage door, gate, door) is a
-gate, and opening it is critical. Covers without a device class are gates too, because
-cover groups and many template covers have none and could be a front door. So a rule that
-allows "Blinds" never lets an agent open the garage. Give a blind without a class its
-class in Home Assistant (for example `blind`) to manage it as a blind.
+gate, and opening it is critical. Only covers of the classes awning, blind, curtain,
+damper, shade, shutter and window are blinds; every other cover is a gate: one without a
+device class, because cover groups and many template covers have none and could be a front
+door, and one of a class Home-Mandate does not know, or written in another case. So a rule
+that allows "Blinds" never lets an agent open the garage.
+
+Home-Mandate takes a cover's class from Home Assistant's entity registry: the class you set
+for the entity in the Home Assistant UI (Settings => Entities => the entity => Show as), else
+the one its integration gives it. It ignores the `device_class` in the cover's state, as
+anything that can write states (an integration, MQTT discovery, a template, the REST API)
+can set it. A cover without an entry in the entity registry (a YAML or template cover
+without `unique_id`) therefore has no class and is a gate. To manage a blind as a blind,
+give it a `unique_id` if it has none, and its class (for example `blind`) in Home
+Assistant.
+
+The gateway's log tells which covers became gates and why. After a directory fetch in
+which they changed, an Info line `covers counted as gates` gives their number and up to 20
+of them as `entity ID=reason`, among the covers that are gates without the class garage,
+gate or door: `no_registry_entry` (no entry in the entity registry), `no_class` (an entry
+without a class) or `unknown_class:` with the class. A cover whose category a fetch
+changes is logged as `cover category changed`, with the old and new category and its
+class.
+
+Home-Mandate reads the classes with the WebSocket command
+`config/entity_registry/get_entries`. If Home Assistant does not offer it, or refuses it
+for Home-Mandate's token, every directory fetch fails as long as there are covers in the
+entity registry: the log shows `directory refresh failed, retrying` with the error
+`hass: entity registry classes: …`, the directory is not loaded or gets stale, and
+requests are refused as unavailable until a fetch succeeds.
 
 In this version, camera snapshots and `set` on devices of the category Other are evaluated
 and logged but not executed.

@@ -20,6 +20,9 @@ import (
 type DirectorySource interface {
 	GetStates(ctx context.Context) ([]State, error)
 	ListEntities(ctx context.Context) ([]EntityEntry, error)
+	// EntityClasses returns the registry classes of the entities; one without a registry
+	// entry has none.
+	EntityClasses(ctx context.Context, entityIDs []string) (map[string]RegistryClass, error)
 	ListDevices(ctx context.Context) ([]Device, error)
 	ListAreas(ctx context.Context) ([]Area, error)
 	ListFloors(ctx context.Context) ([]Floor, error)
@@ -65,13 +68,14 @@ var ErrNeedFull = errors.New("hass: the core asks for a whole snapshot")
 var errNoHost = errors.New("hass: no host attached to the directory")
 
 // Directory is the Home Assistant adapter of the directory (platform.Adapter): it reads
-// the states and the four registries, sends them to the core as a whole snapshot with
-// the states of its resources, sends every later state of a resource as a state update,
-// and tells the core with a status when what it sent is outdated. Home Assistant has no
-// revisions; the adapter counts the changes it learns of (registry events, a lost or new
-// connection, state events that change the category of an entity, malformed state events,
-// and more state events during a fetch than it keeps) and fetches again after each, and
-// after a state event that adds or removes an entity or renames one.
+// the states, the four registries and the registry classes of the covers, sends them to
+// the core as a whole snapshot with the states of its resources, sends every later state
+// of a resource as a state update, and tells the core with a status when what it sent is
+// outdated. Home Assistant has no revisions; the adapter counts the changes it learns of
+// (registry events, a lost or new connection, malformed state events, and more state events
+// during a fetch than it keeps) and fetches again after each, and after a state event that
+// adds or removes an entity or renames one. A state event never changes a category: that
+// comes from the domain and the entity registry only (Category).
 type Directory struct {
 	src      DirectorySource
 	unit     func() string
@@ -93,13 +97,20 @@ type Directory struct {
 	// changes counts the changes learnt of: the Rev of a fetch is its value when the
 	// fetch starts, so a snapshot covers every change counted before.
 	changes uint64
-	// known is the category of every resource of the last fetch, kept current by state
-	// events; disabled are the disabled entities of the last fetch.
-	known    map[string]string
+	// known are the resources of the last fetch; an entity removed since stays until the
+	// next fetch. disabled are the disabled entities of the last fetch.
+	known    map[string]bool
 	disabled map[string]bool
-	// during are the categories state events gave entities while a fetch reads ("" for a
-	// removed entity); nil while none does. The fetch's own read may be older.
-	during map[string]string
+	// classes is the registry class of every cover of the last fetch that has one. State
+	// events map a cover with it, never with the class of their attributes, so they cannot
+	// change its category; a new class comes with entity_registry_updated and a fetch.
+	classes map[string]string
+	// during tells of every entity with a state event while a fetch reads whether it has a
+	// state (false: removed); nil while none reads. The fetch's own read may be older.
+	during map[string]bool
+	// gates are the covers of the last fetch taken that are gates for another reason than
+	// a gate class, with the reason (gateReasons); logged when they change.
+	gates map[string]string
 	// names are the names of the resources of the last fetch, kept current by state
 	// events: a new one asks for a fetch, as the name is part of the directory.
 	names map[string]string
@@ -221,10 +232,8 @@ func (d *Directory) stateEvent(id string, state *State) bool {
 	d.statusMu.Lock()
 	defer d.statusMu.Unlock()
 	d.mu.Lock()
-	count, fetch := d.stateChangesLocked(id, state)
-	if d.keepLocked(id, state) {
-		count = true
-	}
+	fetch := d.stateChangesLocked(id, state)
+	count := d.keepLocked(id, state)
 	if count {
 		d.changes++
 	}
@@ -291,65 +300,44 @@ func (d *Directory) updateLocked(id string, state *State, unit string) (platform
 	if state == nil {
 		return platform.StateUpdate{Gone: []string{id}}, true
 	}
-	return platform.StateUpdate{States: []platform.State{StateOf(*state, category, unit)}}, true
+	return platform.StateUpdate{States: []platform.State{StateOf(*state, category, d.classes[id], unit)}}, true
 }
 
-// stateChangesLocked tells what a state event means for the directory. count: an entity
-// of the adapter's view changes its category, so the catalog would decide on the old one
-// until the next snapshot. fetch: the event adds an entity the view does not have, removes
-// one it has, or gives one another name; the catalog decides on neither of the first two
-// until a snapshot (an entity it has no resource for is no device, a removed state removes
-// the device), and the name is only shown, so the directory only needs another fetch. A
-// removed entity stays in the view: if it comes back with another category before the
-// next fetch, that counts. The caller holds mu.
-func (d *Directory) stateChangesLocked(id string, state *State) (count, fetch bool) {
+// stateChangesLocked reports whether a state event needs a fetch: it adds an entity the
+// view does not have, removes one it has, or gives one another name. The catalog decides
+// on neither of the first two until a snapshot (an entity it has no resource for is no
+// device, a removed state removes the device), and the name is only shown, so none of them
+// counts as a change. A state event cannot change a category, so it never counts. A
+// removed entity stays in the view until the next fetch. The caller holds mu.
+func (d *Directory) stateChangesLocked(id string, state *State) (fetch bool) {
 	if d.disabled[id] {
-		return false, false
+		return false
 	}
-	before, had := d.known[id]
-	if state == nil {
-		if d.during != nil {
-			d.during[id] = ""
-		}
-		return false, had
-	}
-	category := categoryOf(*state)
+	had := d.known[id]
 	if d.during != nil {
-		d.during[id] = category
+		d.during[id] = state != nil
 	}
-	if !had {
-		return false, true
+	if state == nil || !had {
+		return state != nil || had
 	}
-	d.known[id] = category
 	name := nameOf(*state)
 	renamed := name != d.names[id]
 	d.names[id] = name
-	return before != category, renamed
+	return renamed
 }
 
-// takeLocked makes what a fetch read the adapter's view, with the categories that state
-// events during the fetch gave entities of the read on top: the read may be older than
-// they are. It reports stale if one of them differs from the read, so that the snapshot
-// does not count as current (an event that was counted could otherwise be undone by one
-// that the older read hides), and fetch if an event meanwhile added an entity the read
-// does not have or removed one it has. The view is updated before the host answers; a snapshot the host
-// refuses is fetched again. The caller holds mu.
-func (d *Directory) takeLocked(known map[string]string, disabled map[string]bool) (stale, fetch bool) {
-	for id, category := range d.during {
-		if disabled[id] {
-			continue
-		}
-		read, has := known[id]
-		switch {
-		case category == "" || !has:
-			fetch = fetch || has || category != ""
-		case read != category:
-			known[id] = category
-			stale = true
+// takeLocked makes what a fetch read the adapter's view. It reports fetch if a state event
+// during the fetch added an entity the read does not have or removed one it has: the read
+// may be older. The view is updated before the host answers; a snapshot the host refuses
+// is fetched again. The caller holds mu.
+func (d *Directory) takeLocked(known, disabled map[string]bool, classes map[string]string) (fetch bool) {
+	for id, present := range d.during {
+		if !disabled[id] && present != known[id] {
+			fetch = true
 		}
 	}
-	d.known, d.disabled, d.during = known, disabled, nil
-	return stale, fetch
+	d.known, d.disabled, d.classes, d.during = known, disabled, classes, nil
+	return fetch
 }
 
 // RequestRefresh schedules a fetch by Run; it never blocks.
@@ -382,7 +370,7 @@ func (d *Directory) Refresh(ctx context.Context) error {
 	d.mu.Lock()
 	h, rev := d.host, d.changes
 	if h != nil {
-		d.during = map[string]string{}
+		d.during = map[string]bool{}
 		d.phase, d.kept, d.overflow = phaseReading, map[string]*State{}, false
 	}
 	d.mu.Unlock()
@@ -399,6 +387,10 @@ func (d *Directory) Refresh(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("hass: entity registry: %w", err)
 	}
+	classes, err := d.classesOf(ctx, states, entities)
+	if err != nil {
+		return fmt.Errorf("hass: entity registry classes: %w", err)
+	}
 	devices, err := d.src.ListDevices(ctx)
 	if err != nil {
 		return fmt.Errorf("hass: device registry: %w", err)
@@ -411,21 +403,22 @@ func (d *Directory) Refresh(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("hass: floor registry: %w", err)
 	}
-	areas, resources, known, disabled, reshaped := directoryOf(states, entities, devices, areaList, floorList)
+	areas, resources, known, disabled, reshaped := directoryOf(states, entities, classes, devices, areaList, floorList)
 	if reshaped > 0 {
 		d.log.Warn("area or floor IDs that are no area identifiers reshaped", "count", reshaped)
 	}
 	unit := d.unit()
-	again := false
-	var snapshotStates []platform.State
-	d.learn(func() bool {
-		stale, fetch := d.takeLocked(known, disabled)
-		var renamed bool
-		snapshotStates, renamed = d.buildLocked(states, resources, unit)
-		again = stale || fetch || renamed
-		return stale
-	})
-	if again {
+	// statusMu as well, so that no state event's update is on its way meanwhile.
+	d.statusMu.Lock()
+	d.mu.Lock()
+	fetch := d.takeLocked(known, disabled, classes)
+	changed := d.coverChangesLocked(resources, classes)
+	snapshotStates, renamed := d.buildLocked(states, resources, unit)
+	gates, gatesChanged := d.gatesLocked(gateReasons(resources, entities, classes))
+	d.mu.Unlock()
+	d.statusMu.Unlock()
+	d.logCovers(changed, gates, gatesChanged)
+	if fetch || renamed {
 		d.RequestRefresh()
 	}
 	s := platform.Snapshot{Rev: rev, Started: started, Areas: areas, Resources: resources, States: snapshotStates}
@@ -433,6 +426,38 @@ func (d *Directory) Refresh(ctx context.Context) error {
 		return ErrNeedFull
 	}
 	return nil
+}
+
+// classesOf reads the registry class of every cover of a fetch: registered, not
+// disabled, with a state. It returns the class of each that has one; without such covers,
+// it asks nothing.
+func (d *Directory) classesOf(ctx context.Context, states []State, entities []EntityEntry) (map[string]string, error) {
+	hasState := make(map[string]bool, len(states))
+	for _, s := range states {
+		hasState[s.EntityID] = true
+	}
+	var covers []string
+	for _, e := range entities {
+		if strings.HasPrefix(e.EntityID, "cover.") && e.DisabledBy == "" && hasState[e.EntityID] {
+			covers = append(covers, e.EntityID)
+		}
+	}
+	slices.Sort(covers)
+	covers = slices.Compact(covers)
+	classes := map[string]string{}
+	if len(covers) == 0 {
+		return classes, nil
+	}
+	entries, err := d.src.EntityClasses(ctx, covers)
+	if err != nil {
+		return nil, err
+	}
+	for id, e := range entries {
+		if class := e.Class(); class != "" {
+			classes[id] = class
+		}
+	}
+	return classes, nil
 }
 
 // buildLocked returns the states of the resources a fetch read, with the states kept
@@ -467,7 +492,7 @@ func (d *Directory) buildLocked(read []State, resources []platform.Resource, uni
 		if _, kept := d.kept[r.ID]; kept && nameOf(s) != r.Name {
 			renamed = true
 		}
-		states = append(states, StateOf(s, r.Category, unit))
+		states = append(states, StateOf(s, r.Category, d.classes[r.ID], unit))
 	}
 	d.phase, d.kept, d.overflow = phaseSending, map[string]*State{}, false
 	return states, renamed
@@ -502,7 +527,7 @@ func (d *Directory) keptUpdateLocked(unit string) platform.StateUpdate {
 		case s == nil:
 			u.Gone = append(u.Gone, id)
 		default:
-			u.States = append(u.States, StateOf(*s, category, unit))
+			u.States = append(u.States, StateOf(*s, category, d.classes[id], unit))
 		}
 	}
 	return u

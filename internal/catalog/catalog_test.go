@@ -28,9 +28,11 @@ type fakeSource struct {
 	devices  []hass.Device
 	areas    []hass.Area
 	floors   []hass.Floor
-	err      error
-	areaErr  error
-	calls    int
+	// classes are the registry classes get_entries gives, by entity ID.
+	classes map[string]hass.RegistryClass
+	err     error
+	areaErr error
+	calls   int
 }
 
 func (f *fakeSource) ListAreas(context.Context) ([]hass.Area, error) {
@@ -59,6 +61,18 @@ func (f *fakeSource) ListEntities(context.Context) ([]hass.EntityEntry, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return f.entities, f.err
+}
+
+func (f *fakeSource) EntityClasses(_ context.Context, ids []string) (map[string]hass.RegistryClass, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	out := map[string]hass.RegistryClass{}
+	for _, id := range ids {
+		if c, ok := f.classes[id]; ok {
+			out[id] = c
+		}
+	}
+	return out, f.err
 }
 
 func (f *fakeSource) ListDevices(context.Context) ([]hass.Device, error) {
@@ -112,12 +126,22 @@ func house() *fakeSource {
 			{EntityID: "lock.front_door", DeviceID: "d-lock"},
 			{EntityID: "camera.porch", DeviceID: "d-cam", AreaID: "porch"},
 			{EntityID: "switch.disabled", DisabledBy: "user"},
+			{EntityID: "cover.living_room_blinds"},
+			{EntityID: "cover.garage_door"},
+			{EntityID: "cover.terrace_awning"},
 		},
 		devices: []hass.Device{
 			{ID: "d-lock", AreaID: "hallway"},
 			{ID: "d-cam", AreaID: "garden"},
 		},
 		areas: []hass.Area{{AreaID: "kitchen"}, {AreaID: "hallway"}, {AreaID: "porch"}, {AreaID: "garden"}},
+		// The covers' classes come from the registry (#276): the other covers have no entry,
+		// so they are gates whatever their states say.
+		classes: map[string]hass.RegistryClass{
+			"cover.living_room_blinds": {EntityID: "cover.living_room_blinds", OriginalDeviceClass: "blind"},
+			"cover.garage_door":        {EntityID: "cover.garage_door", OriginalDeviceClass: "garage"},
+			"cover.terrace_awning":     {EntityID: "cover.terrace_awning", DeviceClass: "awning", OriginalDeviceClass: "garage"},
+		},
 	}
 }
 
@@ -409,17 +433,23 @@ func TestStateChangedUpdatesStateOnly(t *testing.T) {
 	}
 }
 
-// A cover that changes its class to one of another category is not decided on until the
-// snapshot brings the new category.
+// A cover whose class the registry changes to one of another category is not decided on
+// until the snapshot brings the new category. A state that says another class changes
+// nothing: the class comes from the registry (#276).
 func TestACategoryChangeWaitsForTheSnapshot(t *testing.T) {
 	src := house()
 	r := loaded(t, src)
-	garage := state("cover.living_room_blinds", "open", map[string]any{"device_class": "garage"})
-	r.handle(stateChanged(t, garage))
+	r.handle(stateChanged(t, state("cover.garage_door", "open", map[string]any{"device_class": "blind"})))
+	if d, _ := r.c.Lookup("cover.garage_door"); !r.c.Ready() || d.Category != "gate" {
+		t.Errorf("a state lowered the gate: %+v, ready %v", d, r.c.Ready())
+	}
+	src.set(func(f *fakeSource) {
+		f.classes["cover.living_room_blinds"] = hass.RegistryClass{EntityID: "cover.living_room_blinds", DeviceClass: "garage"}
+	})
+	r.handle(event(t, "entity_registry_updated", map[string]any{"action": "update", "entity_id": "cover.living_room_blinds"}))
 	if r.c.Ready() {
 		t.Error("ready with the category changed")
 	}
-	src.set(func(f *fakeSource) { f.states = withState(f.states, garage) })
 	if err := r.refresh(); err != nil || !r.c.Ready() {
 		t.Fatalf("refresh: %v", err)
 	}
@@ -913,7 +943,7 @@ func TestSuggestCriticalAsBefore(t *testing.T) {
 					s := hass.State{EntityID: id, State: value, Attributes: attrs}
 					deviceClass, _ := class.(string)
 					category := hass.Category(id, deviceClass)
-					st := hass.StateOf(s, category, "")
+					st := hass.StateOf(s, category, deviceClass, "")
 					shown, _ := name.(string)
 					d := Device{EntityID: id, Name: shown, Category: category, Available: st.Available, Readings: st.Readings, Caps: st.Caps}
 					if got, want := SuggestCritical(d), oldSuggestCritical(id, category, attrs); got != want {
