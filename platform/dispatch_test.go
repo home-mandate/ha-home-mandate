@@ -173,7 +173,10 @@ func TestDispatchDropsAnAnswerAfterCtxEnded(t *testing.T) {
 
 // An adapter that learns of the end through ctx and answers that it sent nothing is
 // believed, also when its answer comes right after the end (answerGrace): the command was
-// not written. An answer that it may have been sent is not, then.
+// not written. An answer that it may have been sent is not, then. The adapter answers as
+// soon as it learns of the end, with no wait of its own: whether Dispatch takes the answer
+// before or during the grace, it reads it as an answer after the end, so the outcome does
+// not hang on the scheduler.
 func TestDispatchTakesANotSentAnswerAtTheEnd(t *testing.T) {
 	for name, tc := range map[string]struct {
 		answer Result
@@ -196,7 +199,6 @@ func TestDispatchTakesANotSentAnswerAtTheEnd(t *testing.T) {
 					cancel()
 				}
 				<-ctx.Done()
-				time.Sleep(answerGrace / 10)
 				return tc.answer
 			}), due(d))
 			cancel()
@@ -207,12 +209,16 @@ func TestDispatchTakesANotSentAnswerAtTheEnd(t *testing.T) {
 	}
 }
 
-// After the grace even "not sent" is unknown: the core does not wait longer for it.
+// After the grace even "not sent" is unknown: the core does not wait longer for it. The
+// adapter answers only once Dispatch has returned, so its answer cannot come within the
+// grace however slow the machine is.
 func TestDispatchWaitsNoLongerThanTheGrace(t *testing.T) {
 	c := due(20 * time.Millisecond)
+	release := make(chan struct{})
+	defer close(release)
 	got := Dispatch(t.Context(), executorFunc(func(ctx context.Context, _ Command) Result {
 		<-ctx.Done()
-		time.Sleep(answerGrace + 100*time.Millisecond)
+		<-release
 		return Result{Outcome: OutcomeNotSent}
 	}), c)
 	if got != (Result{Outcome: OutcomeUnknown, Detail: detailNoAnswer}) {
