@@ -9,6 +9,7 @@ import (
 	"reflect"
 	"slices"
 	"testing"
+	"time"
 	"unicode/utf8"
 )
 
@@ -261,4 +262,61 @@ func checkKeptStates(t *testing.T, states []State, category map[string]string) {
 			}
 		}
 	}
+}
+
+// FuzzCommand: whatever command reaches CheckCommand, it never panics; a command it takes
+// comes back from JSON the same, its deadline at the same instant, and is taken again.
+// Whatever an adapter answers, Interpret gives a known outcome and a detail of valid UTF-8
+// within MaxDetailBytes without control or format characters.
+func FuzzCommand(f *testing.F) {
+	for _, c := range []Command{
+		command(),
+		{ID: "c-2", Target: Target{ID: "climate.hall", Category: "climate"}, Action: "set_temperature",
+			Params: map[string]Value{"temperature": whole(2150), "mode": word("heat"), "on": {Kind: KindBool, Bool: true}}, Deadline: deadline},
+		{ID: "c-3", Target: Target{ID: "lock.door", Category: "lock"}, Action: "open", Params: map[string]Value{}, Deadline: deadline},
+		{ID: "c 4", Params: map[string]Value{"x": {Kind: KindNumber, Number: 0.5, Text: "y"}}},
+	} {
+		seed, _ := json.Marshal(c)
+		f.Add(seed, string(OutcomeDone), "ok")
+	}
+	f.Add([]byte(`{"id":"c","target":{"id":"light.a","category":"light"},"action":"set","params":{"brightness":{"kind":"number","number":-0}},"deadline":"2026-12-24T10:00:00.123456789+01:00"}`),
+		"maybe", "a\nb\x1b\xff\u202e")
+	f.Add([]byte(`{"id":"c","target":{"id":"light.a","category":"light"},"action":"set","params":{"brightness":{"kind":"number","number":9007199254740993}},"deadline":"2026-12-24T10:00:00Z"}`),
+		"", "")
+	f.Fuzz(func(t *testing.T, data []byte, outcome, detail string) {
+		got := Interpret(Result{Outcome: Outcome(outcome), Detail: detail})
+		if !slices.Contains([]Outcome{OutcomeDone, OutcomeNotSent, OutcomeRefusedByAdapter, OutcomeRefusedByPlatform, OutcomeUnknown}, got.Outcome) {
+			t.Fatalf("Interpret gave the outcome %q", got.Outcome)
+		}
+		if len(got.Detail) > MaxDetailBytes || !utf8.ValidString(got.Detail) || !printable(got.Detail) {
+			t.Fatalf("Interpret gave the detail %q", got.Detail)
+		}
+		var c Command
+		if json.Unmarshal(data, &c) != nil || CheckCommand(c, known) != nil {
+			return
+		}
+		encoded, err := json.Marshal(c)
+		if err != nil {
+			t.Fatalf("a command CheckCommand takes cannot be encoded: %v", err)
+		}
+		var back Command
+		if err := json.Unmarshal(encoded, &back); err != nil {
+			t.Fatalf("a command CheckCommand takes cannot be decoded: %v", err)
+		}
+		if err := CheckCommand(back, known); err != nil {
+			t.Fatalf("after JSON CheckCommand = %v", err)
+		}
+		if !back.Deadline.Equal(c.Deadline) {
+			t.Fatalf("deadline %v, sent %v", back.Deadline, c.Deadline)
+		}
+		back.Deadline, c.Deadline = time.Time{}, time.Time{}
+		if !reflect.DeepEqual(back, c) {
+			t.Fatalf("after JSON %+v, sent %+v", back, c)
+		}
+		for n, v := range c.Params {
+			if math.Float64bits(back.Params[n].Number) != math.Float64bits(v.Number) {
+				t.Fatalf("param %q: number %v, sent %v", n, back.Params[n].Number, v.Number)
+			}
+		}
+	})
 }

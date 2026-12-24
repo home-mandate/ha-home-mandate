@@ -2,7 +2,7 @@
 
 // Package platform is the contract between the gateway's core and the adapters that connect
 // it to a smart home platform such as Home Assistant. Its types arrive while the core is cut
-// loose from internal/hass (#238); so far it holds the directory and the states.
+// loose from internal/hass (#238); so far it holds the directory, the states and commands.
 //
 // The directory: an adapter reports every resource and area it knows as a Snapshot, then
 // what changed as an Update from one revision to the next, and its connection as a Status.
@@ -19,6 +19,13 @@
 // whether the device is available. Caps say what the resource can do with each action;
 // without them the core asks as before. Check and CheckStates leave out what is invalid:
 // a reading, the caps, or the state of a resource the directory does not have.
+//
+// Commands: the core decides on one action for one resource (Target, with the identity
+// the decision used) and sends it to an Executor as a Command, with parameters in the
+// vocabulary's names and units and a deadline. It is sent at most once and never after its
+// deadline; the adapter answers with an Outcome that says whether it may have been sent.
+// An adapter may only refuse: not allowed, another identity now, or not representable.
+// CheckCommand checks the shape, Interpret the answer; ranges stay the core's.
 //
 // The rules the package keeps:
 //   - Neutral types only: resources, their state, commands and answers in the vocabulary of

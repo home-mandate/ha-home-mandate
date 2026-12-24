@@ -4,6 +4,7 @@ package platform
 
 import (
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 )
@@ -60,5 +61,23 @@ func TestCheckAndCheckStatesTakeTheMostStatesTheyAllow(t *testing.T) {
 	out, rejected, err := CheckStates(StateUpdate{States: states}, categoryOf(resources[0]), known)
 	if err != nil || len(out.States) != 1 || len(rejected) != MaxResources-1 {
 		t.Fatalf("CheckStates of %d states = %d kept, %d rejected, %v", MaxResources, len(out.States), len(rejected), err)
+	}
+}
+
+func TestCheckCommandTakesTheMostItAllows(t *testing.T) {
+	params := make(map[string]Value, MaxCommandParams)
+	for i := range MaxCommandParams {
+		n := fmt.Sprintf("%02d%s", i, strings.Repeat("n", MaxTermLength-2))
+		params[n] = word(strings.Repeat("ü", MaxTextBytes/2))
+	}
+	c := Command{ID: strings.Repeat("i", MaxCommandIDLength),
+		Target: Target{ID: strings.Repeat("l", MaxIDLength), Identity: strings.Repeat("r", MaxIDLength), Category: "light"},
+		Action: "set", Params: params, Deadline: deadline}
+	if err := CheckCommand(c, known); err != nil {
+		t.Fatalf("CheckCommand of a command at every limit = %v", err)
+	}
+	detail := strings.Repeat("€", MaxDetailBytes/3) + "ab"
+	if got := Interpret(Result{Outcome: OutcomeDone, Detail: detail}); got.Detail != detail || len(detail) != MaxDetailBytes {
+		t.Fatalf("Interpret of a detail of %d bytes kept %d", len(detail), len(got.Detail))
 	}
 }

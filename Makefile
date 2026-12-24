@@ -23,6 +23,7 @@ FUZZ_TARGETS := \
 	platform:FuzzSnapshot \
 	platform:FuzzApply \
 	platform:FuzzStates \
+	platform:FuzzCommand \
 	internal/mcp:FuzzGatewayRequest \
 	internal/mcp:FuzzToolArguments \
 	internal/mcp:FuzzStateEquivalence \
