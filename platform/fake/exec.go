@@ -97,7 +97,9 @@ func cloneCommand(c platform.Command) platform.Command {
 // executorFunc is a function as a platform.Executor.
 type executorFunc func(ctx context.Context, c platform.Command) platform.Result
 
-func (f executorFunc) Execute(ctx context.Context, c platform.Command) platform.Result { return f(ctx, c) }
+func (f executorFunc) Execute(ctx context.Context, c platform.Command) platform.Result {
+	return f(ctx, c)
+}
 
 // HostileExecutors returns executors that break the contract, by name. The core must stay
 // safe with each: count a panic, a missing answer and an answer after the deadline as
