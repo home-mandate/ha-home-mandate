@@ -16,6 +16,14 @@ const (
 	detailNoReturn = "the adapter ended without an answer"
 )
 
+// answerGrace is how long Dispatch waits, once the deadline passed or ctx ended, for an
+// adapter's answer that the command was not sent. An adapter learns of the end through the
+// same context and answers "not sent" at that very moment; without the grace that answer
+// would race with the end and come out unknown at random, and a command that was never
+// written would keep its idempotency key and count as possibly sent. Small: it bounds how
+// much longer than the deadline the core waits for an adapter that hangs.
+const answerGrace = 250 * time.Millisecond
+
 // Dispatch is the one way the core calls an adapter: it carries out c with e and returns
 // the answer as Interpret reads it. c should have passed CheckCommand. Dispatch
 //   - calls nothing and answers OutcomeNotSent if ctx or the deadline ended already;
@@ -24,9 +32,13 @@ const (
 //     and with ctx;
 //   - counts a panic, whatever its value, and runtime.Goexit in Execute as OutcomeUnknown:
 //     the command may have been sent;
-//   - answers OutcomeUnknown once that context ends without an answer, and drops an answer
-//     that comes after its end. An adapter that ignores ctx leaks its own goroutine, which
-//     ends when Execute returns; the core is not blocked.
+//   - answers OutcomeUnknown once that context ends without an answer, unless within
+//     answerGrace after its end an answer comes that says the command was not sent
+//     (OutcomeNotSent, OutcomeRefusedByAdapter), which it takes; any other answer after
+//     the end, also within the grace, is dropped as unknown: it may have been sent and the
+//     platform's answer is not to be trusted after the deadline. An adapter that ignores
+//     ctx leaks its own goroutine, which ends when Execute returns; the core waits at most
+//     until the deadline and answerGrace after it.
 func Dispatch(ctx context.Context, e Executor, c Command) Result {
 	if ctx.Err() != nil || !time.Now().Before(c.Deadline) {
 		return Result{Outcome: OutcomeNotSent, Detail: detailNotSent}
@@ -40,8 +52,24 @@ func Dispatch(ctx context.Context, e Executor, c Command) Result {
 		if ctx.Err() == nil {
 			return Interpret(r)
 		}
-		// The answer came after the end: dropped.
+		return late(r)
 	case <-ctx.Done():
+	}
+	grace := time.NewTimer(answerGrace)
+	defer grace.Stop()
+	select {
+	case r := <-answer:
+		return late(r)
+	case <-grace.C:
+	}
+	return Result{Outcome: OutcomeUnknown, Detail: detailNoAnswer}
+}
+
+// late reads an answer that came after the end of the call: taken if it says that the
+// command was not sent, else OutcomeUnknown.
+func late(r Result) Result {
+	if r = Interpret(r); !r.Outcome.Sent() {
+		return r
 	}
 	return Result{Outcome: OutcomeUnknown, Detail: detailNoAnswer}
 }

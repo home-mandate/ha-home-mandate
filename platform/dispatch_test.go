@@ -166,3 +166,55 @@ func TestDispatchDropsAnAnswerAfterCtxEnded(t *testing.T) {
 		}
 	}
 }
+
+// An adapter that learns of the end through ctx and answers that it sent nothing is
+// believed, also when its answer comes right after the end (answerGrace): the command was
+// not written. An answer that it may have been sent is not, then.
+func TestDispatchTakesANotSentAnswerAtTheEnd(t *testing.T) {
+	for name, tc := range map[string]struct {
+		answer Result
+		want   Result
+	}{
+		"not sent":                {Result{Outcome: OutcomeNotSent, Detail: "ctx"}, Result{Outcome: OutcomeNotSent, Detail: "ctx"}},
+		"refused by the adapter":  {Result{Outcome: OutcomeRefusedByAdapter, Detail: "x\n"}, Interpret(Result{Outcome: OutcomeRefusedByAdapter, Detail: "x\n"})},
+		"done":                    {Result{Outcome: OutcomeDone}, Result{Outcome: OutcomeUnknown, Detail: detailNoAnswer}},
+		"refused by the platform": {Result{Outcome: OutcomeRefusedByPlatform}, Result{Outcome: OutcomeUnknown, Detail: detailNoAnswer}},
+		"unknown outcome":         {Result{Outcome: "maybe"}, Result{Outcome: OutcomeUnknown, Detail: detailNoAnswer}},
+	} {
+		for _, cancelled := range []bool{false, true} {
+			ctx, cancel := context.WithCancel(t.Context())
+			d := time.Minute
+			if !cancelled {
+				d = 20 * time.Millisecond
+			}
+			got := Dispatch(ctx, executorFunc(func(ctx context.Context, _ Command) Result {
+				if cancelled {
+					cancel()
+				}
+				<-ctx.Done()
+				time.Sleep(answerGrace / 10)
+				return tc.answer
+			}), due(d))
+			cancel()
+			if got != tc.want {
+				t.Errorf("%s (cancelled %v): %+v, want %+v", name, cancelled, got, tc.want)
+			}
+		}
+	}
+}
+
+// After the grace even "not sent" is unknown: the core does not wait longer for it.
+func TestDispatchWaitsNoLongerThanTheGrace(t *testing.T) {
+	c := due(20 * time.Millisecond)
+	got := Dispatch(t.Context(), executorFunc(func(ctx context.Context, _ Command) Result {
+		<-ctx.Done()
+		time.Sleep(answerGrace + 100*time.Millisecond)
+		return Result{Outcome: OutcomeNotSent}
+	}), c)
+	if got != (Result{Outcome: OutcomeUnknown, Detail: detailNoAnswer}) {
+		t.Errorf("Dispatch = %+v", got)
+	}
+	if late := time.Since(c.Deadline); late < answerGrace || late > answerGrace+5*time.Second {
+		t.Errorf("answered %v after the deadline, want the grace %v", late, answerGrace)
+	}
+}
