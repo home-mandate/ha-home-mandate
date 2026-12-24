@@ -376,7 +376,10 @@ func newGateway(ctx context.Context, s *state, logger *slog.Logger) (*gateway, e
 	}
 	// One verifier for the token endpoint and the MCP endpoint: one nonce key, one replay cache.
 	proofs := dpop.NewVerifier(time.Now)
-	gw := mcp.New(mcp.Config{Resource: resource, ResourceMetadataURL: metadata, Agents: s.agents, PDP: decider, Catalog: g.catalog, HA: client,
+	// The core sends commands; the adapter narrows them against its directory and calls
+	// Home Assistant (#238 step 3).
+	executor := hass.NewExecutor(hass.ExecutorConfig{Calls: client, Resources: g.directory, TemperatureUnit: g.temperatureUnit})
+	gw := mcp.New(mcp.Config{Resource: resource, ResourceMetadataURL: metadata, Agents: s.agents, PDP: decider, Catalog: g.catalog, HA: executor,
 		TemperatureUnit: g.temperatureUnit, TimeZone: g.householdTimeZone, ServiceUser: g.serviceUser,
 		Limiter: restoredLimiter(ctx, s.log, time.Now, logger), ApprovalLimit: s.cfg.ApprovalTimeout, ApprovalWait: s.cfg.ApprovalWait, Clock: s.log, Audit: s.log, Approvals: approvals, Journal: s.journal, Intents: s.intents, Keys: s.intents, Logger: logger, Version: version,
 		DPoPMode: s.cfg.DPoP, DPoP: proofs})

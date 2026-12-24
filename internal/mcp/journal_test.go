@@ -146,67 +146,95 @@ func (h *harness) revokeMandate() {
 	}
 }
 
-// The digest is that of the effective call: the same call however the numbers or keys
-// were written, another for other data.
-func TestCallDigest(t *testing.T) {
+// The fingerprint is that of the command (S3-F3): the same call however the numbers or
+// keys were written, another for another value, parameter, entity, category or action;
+// the identity is not part of it.
+func TestFingerprint(t *testing.T) {
 	var a, b map[string]any
-	if err := errors.Join(json.Unmarshal([]byte(`{"brightness_pct": 50, "transition": 2}`), &a),
-		json.Unmarshal([]byte(`{"transition": 2.0, "brightness_pct": 50.0}`), &b)); err != nil {
+	if err := errors.Join(json.Unmarshal([]byte(`{"brightness_pct": 50, "color_temp_kelvin": 2700}`), &a),
+		json.Unmarshal([]byte(`{"color_temp_kelvin": 2700.0, "brightness_pct": 50.0}`), &b)); err != nil {
 		t.Fatal(err)
 	}
-	call := func(data map[string]any) string {
-		return callDigest("light", "set", hass.ServiceCall{Domain: "light", Service: "turn_on", EntityID: "light.kitchen", Data: data})
+	call := func(data map[string]any) plannedCall {
+		return plannedCall{EntityID: "light.kitchen", Category: "light", Action: "set", Identity: "reg-1", Params: data}
 	}
-	if call(a) != call(b) || !strings.HasPrefix(call(a), "sha256:") || len(call(a)) != 71 {
-		t.Errorf("digests %s, %s", call(a), call(b))
+	fp := func(data map[string]any) string { return fingerprint(call(data)) }
+	if fp(a) != fp(b) || !strings.HasPrefix(fp(a), "sha256:") || len(fp(a)) != 71 {
+		t.Errorf("fingerprints %s, %s", fp(a), fp(b))
 	}
-	if call(a) == call(map[string]any{"brightness_pct": 51}) || call(nil) == call(a) {
-		t.Error("different calls share a digest")
+	other := call(a)
+	other.Identity = "reg-2"
+	if fingerprint(other) != fp(a) {
+		t.Error("the identity changes the fingerprint")
 	}
-	if callDigest("light", "set", hass.ServiceCall{Data: map[string]any{"x": func() {}}}) != "" {
-		t.Error("unencodable call has a digest")
+	for name, edit := range map[string]func(*plannedCall){
+		"another value":    func(c *plannedCall) { c.Params = map[string]any{"brightness_pct": 51, "color_temp_kelvin": 2700} },
+		"fewer parameters": func(c *plannedCall) { c.Params = map[string]any{"brightness_pct": 50} },
+		"none":             func(c *plannedCall) { c.Params = nil },
+		"another entity":   func(c *plannedCall) { c.EntityID = "light.hall" },
+		"another category": func(c *plannedCall) { c.Category = "switch" },
+		"another action":   func(c *plannedCall) { c.Action = "turn_on" },
+	} {
+		c := call(a)
+		edit(&c)
+		if fingerprint(c) == fp(a) {
+			t.Errorf("%s: the same fingerprint", name)
+		}
+	}
+	for name, data := range map[string]map[string]any{
+		"unencodable":           {"x": func() {}},
+		"no parameter of light": {"transition": 2},
+		"no whole step":         {"brightness_pct": 50.5},
+		"text for a number":     {"brightness_pct": "50"},
+	} {
+		if got := fp(data); got != "" {
+			t.Errorf("%s: fingerprint %s", name, got)
+		}
 	}
 }
 
-// A call carries Home Assistant units, its fingerprint whole steps of the vocabulary
-// (issue #108): 21.5 degrees counts as 2150 and a volume level of 0.4 as 40, so the
-// canonical form holds integers only. A number that is no whole step has no fingerprint,
-// and a call of whole numbers keeps the one it had.
-func TestCallDigestInSteps(t *testing.T) {
-	digest := func(v map[string]any) string {
+// A fingerprint counts whole steps of the vocabulary (issue #108) by the vocabulary's
+// names: 21.5 degrees count as 2150 and a volume level of 0.4 as 40, so the canonical
+// form holds integers and texts only; the names of a temperature follow the household's
+// unit. A number that is no whole step has no fingerprint.
+func TestFingerprintInSteps(t *testing.T) {
+	digest := func(id, category, action string, params map[string]any) string {
 		t.Helper()
-		d, err := jcs.Digest(v)
+		d, err := jcs.Digest(map[string]any{"id": id, "category": category, "action": action, "params": params})
 		if err != nil {
 			t.Fatal(err)
 		}
 		return d
 	}
-	climate := func(data map[string]any) string {
-		return callDigest("climate", "set_temperature", hass.ServiceCall{Domain: "climate", Service: "set_temperature", EntityID: "climate.hall", Data: data})
+	climate := func(unit string, data map[string]any) string {
+		return fingerprint(plannedCall{EntityID: "climate.hall", Category: "climate", Action: "set_temperature", Params: data, Unit: unit})
 	}
 	var written map[string]any
 	if err := json.Unmarshal([]byte(`{"temperature": 21.50}`), &written); err != nil {
 		t.Fatal(err)
 	}
-	half := climate(map[string]any{"temperature": 21.5})
-	if want := digest(map[string]any{"domain": "climate", "service": "set_temperature", "entity_id": "climate.hall",
-		"data": map[string]any{"temperature": json.Number("2150")}}); half != want || climate(written) != want {
-		t.Errorf("21.5 degrees: %q, %q, want %q", half, climate(written), want)
+	half := climate(celsius, map[string]any{"temperature": 21.5})
+	if want := digest("climate.hall", "climate", "set_temperature", map[string]any{"temperature": json.Number("2150")}); half != want ||
+		climate(celsius, written) != want || climate("", written) != want {
+		t.Errorf("21.5 degrees: %q, %q, want %q", half, climate(celsius, written), want)
 	}
-	if half == climate(map[string]any{"temperature": 21.51}) || climate(map[string]any{"temperature": 21.555}) != "" {
+	if want := digest("climate.hall", "climate", "set_temperature", map[string]any{"temperature_low_f": json.Number("6800"),
+		"temperature_high_f": json.Number("7250")}); climate(fahrenheit, map[string]any{"target_temp_low": 68, "target_temp_high": 72.5}) != want {
+		t.Error("a range in degrees Fahrenheit")
+	}
+	if half == climate(celsius, map[string]any{"temperature": 21.51}) || climate(celsius, map[string]any{"temperature": 21.555}) != "" {
 		t.Error("steps are not told apart, or a fraction of a step has a fingerprint")
 	}
-	volume := callDigest("media", "set_volume", hass.ServiceCall{Domain: "media_player", Service: "volume_set", EntityID: "media_player.kitchen",
-		Data: map[string]any{"volume_level": 0.4}})
-	if want := digest(map[string]any{"domain": "media_player", "service": "volume_set", "entity_id": "media_player.kitchen",
-		"data": map[string]any{"volume_level": json.Number("40")}}); volume != want {
+	volume := fingerprint(plannedCall{EntityID: "media_player.kitchen", Category: "media", Action: "set_volume", Params: map[string]any{"volume_level": 0.4}})
+	if want := digest("media_player.kitchen", "media", "set_volume", map[string]any{"volume": json.Number("40")}); volume != want {
 		t.Errorf("volume 0.4: %q, want %q", volume, want)
 	}
-	if got, want := callDigest("light", "set", hass.ServiceCall{Domain: "light", Service: "turn_on", EntityID: "light.kitchen",
-		Data: map[string]any{"brightness_pct": 50, "color_temp_kelvin": 2700.0}}),
-		digest(map[string]any{"domain": "light", "service": "turn_on", "entity_id": "light.kitchen",
-			"data": map[string]any{"brightness_pct": json.Number("50"), "color_temp_kelvin": json.Number("2700")}}); got != want {
-		t.Errorf("whole numbers: %s, before %s", got, want)
+	arm := fingerprint(plannedCall{EntityID: "alarm_control_panel.home", Category: "alarm", Action: "arm", Params: map[string]any{"mode": "night"}})
+	if want := digest("alarm_control_panel.home", "alarm", "arm", map[string]any{"mode": "night"}); arm != want {
+		t.Errorf("arm: %q, want %q", arm, want)
+	}
+	if got, want := fingerprint(readCall("lock.front_door", "lock")), digest("lock.front_door", "lock", "read", map[string]any{}); got != want {
+		t.Errorf("read: %q, want %q", got, want)
 	}
 }
 

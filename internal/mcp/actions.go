@@ -12,8 +12,6 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-
-	"github.com/home-mandate/ha-home-mandate/internal/hass"
 )
 
 var (
@@ -25,7 +23,7 @@ var (
 type param struct {
 	kind     string // "int", "number" or "enum"
 	min, max float64
-	// steps is how many steps of the vocabulary's unit make one unit of the service call
+	// steps is how many steps of the vocabulary's unit make one unit of the agent's value
 	// (100 for a volume level in percent); a number must be a whole step (SPEC-v0
 	// section 4.5). An int is a whole step of 1.
 	steps    float64
@@ -34,11 +32,12 @@ type param struct {
 	required bool
 }
 
-// actionSpec maps a vocabulary action to a Home Assistant service. An empty service
-// means the action is evaluated and logged but cannot be executed in v0.1.
+// actionSpec is a vocabulary action with the parameters agents give it. An action that is
+// not executable is evaluated and logged but never sent: no adapter has a safe mapping
+// for it.
 type actionSpec struct {
-	service string
-	params  map[string]param
+	executable bool
+	params     map[string]param
 	// oneOf: the call carries exactly one of these alternatives, each completely
 	// (vocabulary required_one_of): a temperature, or both ends of a range.
 	oneOf [][]string
@@ -56,50 +55,50 @@ var temperatureParams = []string{"temperature", "target_temp_low", "target_temp_
 // setpointAlternatives: a setpoint is temperature, or target_temp_low with target_temp_high.
 var setpointAlternatives = [][]string{{"temperature"}, {"target_temp_low", "target_temp_high"}}
 
-// armModes are the arming modes of the vocabulary; each is an arming service of Home
-// Assistant (alarm_arm_<mode>).
+// armModes are the arming modes of the vocabulary.
 var armModes = []string{"home", "away", "night", "vacation", "custom_bypass"}
 
-// vocabulary is SPEC-v0 section 5 with the services of the reference implementation.
-// "read" is answered by get_state and needs no service.
+// vocabulary is SPEC-v0 section 5 with the parameters as agents name them until #238
+// step 4 (commandnames.go translates them). "read" is answered by get_state and is no
+// command.
 var vocabulary = map[string]map[string]actionSpec{
 	"light": {
-		"read": {}, "turn_on": {service: "turn_on"}, "turn_off": {service: "turn_off"},
-		"set": {service: "turn_on", params: map[string]param{
+		"read": {}, "turn_on": {executable: true}, "turn_off": {executable: true},
+		"set": {executable: true, params: map[string]param{
 			"brightness_pct":    {kind: "int", min: 0, max: 100},
 			"color_temp_kelvin": {kind: "int", min: 1000, max: 12000},
 		}},
 	},
-	"switch": {"read": {}, "turn_on": {service: "turn_on"}, "turn_off": {service: "turn_off"}},
+	"switch": {"read": {}, "turn_on": {executable: true}, "turn_off": {executable: true}},
 	"climate": {
 		"read": {},
-		"set_temperature": {service: "set_temperature", params: map[string]param{
+		"set_temperature": {executable: true, params: map[string]param{
 			"temperature": celsiusTemperature, "target_temp_low": celsiusTemperature, "target_temp_high": celsiusTemperature,
 		}, oneOf: setpointAlternatives},
-		"set_mode": {service: "set_hvac_mode", params: map[string]param{"hvac_mode": {kind: "enum", required: true,
+		"set_mode": {executable: true, params: map[string]param{"hvac_mode": {kind: "enum", required: true,
 			values: []string{"off", "heat", "cool", "heat_cool", "auto", "dry", "fan_only"}}}},
 	},
 	"cover": {
-		"read": {}, "open": {service: "open_cover"}, "close": {service: "close_cover"}, "stop": {service: "stop_cover"},
-		"set_position": {service: "set_cover_position", params: map[string]param{"position": {kind: "int", min: 0, max: 100, required: true}}},
+		"read": {}, "open": {executable: true}, "close": {executable: true}, "stop": {executable: true},
+		"set_position": {executable: true, params: map[string]param{"position": {kind: "int", min: 0, max: 100, required: true}}},
 	},
-	"gate": {"read": {}, "open": {service: "open_cover"}, "close": {service: "close_cover"}},
-	"lock": {"read": {}, "lock": {service: "lock"}, "unlock": {service: "unlock"}, "open": {service: "open"}},
+	"gate": {"read": {}, "open": {executable: true}, "close": {executable: true}},
+	"lock": {"read": {}, "lock": {executable: true}, "unlock": {executable: true}, "open": {executable: true}},
 	"alarm": {
 		"read":   {},
-		"arm":    {service: "alarm_arm_", params: map[string]param{"mode": {kind: "enum", values: armModes, required: true}}},
-		"disarm": {service: "alarm_disarm"},
+		"arm":    {executable: true, params: map[string]param{"mode": {kind: "enum", values: armModes, required: true}}},
+		"disarm": {executable: true},
 	},
 	"camera": {"read": {}, "snapshot": {}}, // the image is only available over the HTTP API
 	"media": {
-		"read": {}, "turn_on": {service: "turn_on"}, "turn_off": {service: "turn_off"},
-		"play": {service: "media_play"}, "pause": {service: "media_pause"},
-		"set_volume": {service: "volume_set", params: map[string]param{"volume_level": {kind: "number", min: 0, max: 1, steps: 100, required: true,
+		"read": {}, "turn_on": {executable: true}, "turn_off": {executable: true},
+		"play": {executable: true}, "pause": {executable: true},
+		"set_volume": {executable: true, params: map[string]param{"volume_level": {kind: "number", min: 0, max: 1, steps: 100, required: true,
 			rule: "must be a whole percent, 0 to 1 in steps of 0.01 (e.g. 0.33)"}}},
 	},
 	"sensor": {"read": {}},
-	"scene":  {"read": {}, "activate": {service: "turn_on"}},
-	"script": {"read": {}, "run": {service: "turn_on"}},
+	"scene":  {"read": {}, "activate": {executable: true}},
+	"script": {"read": {}, "run": {executable: true}},
 	"other":  {"read": {}, "set": {}}, // arbitrary entities have no safe mapping
 }
 
@@ -142,33 +141,28 @@ func specFor(category, action, temperatureUnit string) (actionSpec, bool) {
 	return spec, ok
 }
 
-// buildCall turns an allowed action into exactly one service call on the entity; a
-// temperature is in the household's unit (temperatureUnit).
-func buildCall(entityID, category, action string, params map[string]any, temperatureUnit string) (hass.ServiceCall, error) {
+// buildCall checks an allowed action on the entity (with the identity the decision used)
+// and returns the call the core will send as one command; a temperature is in the
+// household's unit (temperatureUnit). An action no adapter can execute is errNotSupported,
+// decided before anything is sent.
+func buildCall(entityID, identity, category, action string, params map[string]any, temperatureUnit string) (plannedCall, error) {
 	spec, ok := specFor(category, action, temperatureUnit)
 	if !ok || action == "read" {
-		return hass.ServiceCall{}, fmt.Errorf("%w: action %q", errInvalidParams, action)
+		return plannedCall{}, fmt.Errorf("%w: action %q", errInvalidParams, action)
 	}
 	data, err := callData(category, action, spec, params)
 	if err != nil {
-		return hass.ServiceCall{}, err
+		return plannedCall{}, err
 	}
-	if spec.service == "" {
-		return hass.ServiceCall{}, errNotSupported
+	if !spec.executable {
+		return plannedCall{}, errNotSupported
 	}
-	domain, _, _ := strings.Cut(entityID, ".")
-	service := spec.service
-	if category == "alarm" && action == "arm" {
-		// The mode is required and checked; it is part of the service, not of the data.
-		mode, _ := data["mode"].(string)
-		service += mode
-		data = nil
-	}
-	return hass.ServiceCall{Domain: domain, Service: service, EntityID: entityID, Data: data}, nil
+	return plannedCall{EntityID: entityID, Identity: identity, Category: category, Action: action, Params: data,
+		Unit: temperatureUnit}, nil
 }
 
-// callData checks the parameters of a vocabulary action and returns the data of its
-// service call, every number as the canonical value of its step.
+// callData checks the parameters of a vocabulary action and returns them checked, every
+// number as the canonical value of its step.
 func callData(category, action string, spec actionSpec, params map[string]any) (map[string]any, error) {
 	data, err := checkParams(spec.params, params)
 	if err != nil {
@@ -283,7 +277,7 @@ func (p param) message() string {
 var jsonNumber = regexp.MustCompile(`^-?(0|[1-9][0-9]{0,30})(\.[0-9]{1,30})?([eE][+-]?[0-9]{1,2})?$`)
 
 // exactSteps returns value in steps of the vocabulary's unit (steps per unit of the
-// service call) and whether it is a whole number of them by its exact decimal value
+// agent's value) and whether it is a whole number of them by its exact decimal value
 // (SPEC-v0 section 4.5): 19.99 degrees are 1999 hundredths, 50.00000000000000000001
 // percent is no whole percent. Numbers arrive as json.Number from the agent's arguments;
 // a float64 counts by its shortest decimal form. The magnitude is at most 2^53 − 1 steps.

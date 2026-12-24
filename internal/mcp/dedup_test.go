@@ -11,7 +11,6 @@ import (
 	"time"
 
 	"github.com/home-mandate/ha-home-mandate/internal/approval"
-	"github.com/home-mandate/ha-home-mandate/internal/hass"
 )
 
 // Tests of repeated requests (issue #27 part C, SPEC-v0 section 11.1 items 2, 6 and 10).
@@ -459,6 +458,11 @@ func TestAnEndedKeyGivesTheEarlierOutcome(t *testing.T) {
 	first, _ := call("lock.front_door", "order-0001")
 	f.end(fmt.Sprintf("%032x", 1), approvedNow(h))
 	waitFor(t, func() bool { return len(h.ha.recorded()) == 1 })
+	// Settled, not only sent: a repeat while the request still runs attaches to it.
+	waitFor(t, func() bool {
+		out, _ := h.call(h.session(), "approval_status", map[string]any{"approval_id": first["approval_id"]})
+		return out["status"] == "executed"
+	})
 	for _, when := range []string{"kept", "from the journal"} {
 		if when == "from the journal" {
 			h.now.advance(time.Hour)
@@ -489,7 +493,7 @@ func TestNoRequestWithoutAFingerprint(t *testing.T) {
 		t.Fatal(err)
 	}
 	d := snap.Decide("lock.front_door", "unlock", nil)
-	call := hass.ServiceCall{Domain: "lock", Service: "unlock", EntityID: "lock.front_door", Data: map[string]any{"x": func() {}}}
+	call := plannedCall{EntityID: "lock.front_door", Category: "lock", Action: "unlock", Params: map[string]any{"x": func() {}}}
 	if _, _, err := h.gw.askHuman(context.Background(), h.agent, h.token, d, call, "", ""); err == nil || err.Error() != "failed" {
 		t.Errorf("askHuman = %v", err)
 	}

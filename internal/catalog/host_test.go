@@ -64,6 +64,10 @@ func TestDirectoryTakesASnapshot(t *testing.T) {
 	if d := devices["lock.b"]; d.Areas != nil || d.Category != "lock" {
 		t.Errorf("lock.b = %+v", d)
 	}
+	// The identity the decision used goes with the command (platform.Target).
+	if a, b := devices["light.a"].Identity, devices["lock.b"].Identity; a != "i-light" || b != "i-lock" {
+		t.Errorf("identities %q, %q; want i-light, i-lock", a, b)
+	}
 	want := []Area{{ID: "f1", Name: "Floor", Floor: true}, {ID: "r1", Name: "Room", FloorID: "f1"}, {ID: "r2", Name: "Inner", FloorID: "f1"},
 		{ID: "z1", Name: "Zone", FloorID: "f1"}}
 	if got := c.Areas(); !slices.Equal(got, want) {
@@ -360,6 +364,14 @@ func TestRenamesAreFoundByIdentity(t *testing.T) {
 	}
 	if f := c.aliases.Formers("lock.b"); len(f) != 0 {
 		t.Errorf("lock.b formers %v", f)
+	}
+	// The new device under the old ID has its own identity, so a command decided on the
+	// old one is refused by the adapter.
+	if d, ok := c.Lookup("lock.b"); !ok || d.Identity != "i-lock-2" || d.EntityID != "lock.b" {
+		t.Errorf("lock.b = %+v, %v; want identity i-lock-2", d, ok)
+	}
+	if d, _ := c.Lookup("light.renamed"); d.Identity != "i-light" {
+		t.Errorf("light.renamed identity %q; want i-light", d.Identity)
 	}
 }
 

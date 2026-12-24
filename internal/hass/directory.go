@@ -115,8 +115,9 @@ type Directory struct {
 	// events: a new one asks for a fetch, as the name is part of the directory.
 	names map[string]string
 	// sent is the category of every resource of the last snapshot sent: the states of
-	// these go to the host.
-	sent map[string]string
+	// these go to the host. identities are their identities, empty for one without.
+	sent       map[string]string
+	identities map[string]string
 	// phase is where a fetch is (phase…); kept are the state events of the fetch, the
 	// latest per entity (nil: removed), at most maxPending entities; overflow is set once
 	// one more came.
@@ -482,9 +483,10 @@ func (d *Directory) buildLocked(read []State, resources []platform.Resource, uni
 	}
 	states = make([]platform.State, 0, len(resources))
 	d.sent = make(map[string]string, len(resources))
+	d.identities = make(map[string]string, len(resources))
 	d.names = make(map[string]string, len(resources))
 	for _, r := range resources {
-		d.sent[r.ID], d.names[r.ID] = r.Category, r.Name
+		d.sent[r.ID], d.identities[r.ID], d.names[r.ID] = r.Category, r.Identity, r.Name
 		s, ok := byID[r.ID]
 		if !ok {
 			continue
@@ -496,6 +498,17 @@ func (d *Directory) buildLocked(read []State, resources []platform.Resource, uni
 	}
 	d.phase, d.kept, d.overflow = phaseSending, map[string]*State{}, false
 	return states, renamed
+}
+
+// Resource returns the category and the identity of the resource id as the last fetch
+// had it, and whether it had it: what the executor compares the target of a command with
+// (exec.go). An entity removed since stays until the next fetch, as it does for the
+// states.
+func (d *Directory) Resource(id string) (category, identity string, ok bool) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	category, ok = d.sent[id]
+	return category, d.identities[id], ok
 }
 
 // finish ends a fetch: the events kept since its snapshot was built go to the host as

@@ -13,6 +13,8 @@ import (
 	"time"
 
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"github.com/home-mandate/ha-home-mandate/platform"
 )
 
 // FuzzToolArguments: the arguments of perform_action as an agent sends them, through the
@@ -56,23 +58,28 @@ func FuzzToolArguments(f *testing.F) {
 		if evalErr != nil && !errors.Is(evalErr, errInvalidParams) && !errors.Is(evalErr, errTemperatureUnitUnknown) {
 			t.Fatalf("%s %s: undefined error %v", tg.category, tg.action, evalErr)
 		}
-		call, err := buildCall("x.fuzz", tg.category, tg.action, params, unit)
+		call, err := buildCall("x.fuzz", "", tg.category, tg.action, params, unit)
 		if err != nil {
 			if !errors.Is(err, errInvalidParams) && !errors.Is(err, errNotSupported) {
 				t.Fatalf("%s %s: undefined error %v", tg.category, tg.action, err)
 			}
 			return
 		}
-		if call.EntityID != "x.fuzz" || call.Domain != "x" || call.Service == "" {
+		if call.EntityID != "x.fuzz" || call.Category != tg.category || call.Action != tg.action || call.Unit != unit {
 			t.Fatalf("call %+v", call)
 		}
-		// Every call has a fingerprint, also one with a fractional number in Home Assistant
-		// units (21.5 degrees, a volume of 0.4; issue #108, the seed in testdata keeps it).
-		if callDigest(tg.category, tg.action, call) == "" {
+		// Every call has a fingerprint, also one with a fractional number in the agent's
+		// units (21.5 degrees, a volume of 0.4; issue #108, the seed in testdata keeps it),
+		// and a command of the contract's shape.
+		if fingerprint(call) == "" {
 			t.Fatalf("no fingerprint for %+v", call)
 		}
+		now := time.Now()
+		if c, err := newCommand(call, now.Add(time.Minute)); err != nil || platform.CheckCommand(c, coreVocabulary{}, now) != nil {
+			t.Fatalf("command of %+v: %+v, %v", call, c, err)
+		}
 		spec, _ := specFor(tg.category, tg.action, unit)
-		for name := range call.Data {
+		for name := range call.Params {
 			if _, declared := spec.params[name]; !declared {
 				t.Fatalf("undeclared parameter %q in %+v", name, call)
 			}
@@ -81,7 +88,7 @@ func FuzzToolArguments(f *testing.F) {
 			return // the decision refuses it (performAction passes evalErr on)
 		}
 		for callName, p := range evaluationParameterOf[tg.category][tg.action] {
-			value, present := call.Data[callName]
+			value, present := call.Params[callName]
 			if !present {
 				continue
 			}

@@ -44,8 +44,8 @@ without restructuring.
 |---|---|
 | `cmd/home-mandate` | Entry point, configuration, starting the services |
 | `internal/config` | Reads `/data/options.json` (app mode) or environment variables (container mode) |
-| `internal/hass` | Client for the HA WebSocket API: states, entity/device/area registry, service calls, notifications, event subscriptions. The Home Assistant adapter: the rest of the gateway is cut loose from it step by step (#238, [Boundaries](#boundaries)). Its directory adapter (`hass.Directory`) maps entities, areas and floors to `platform` snapshots (category from the domain and, for covers, the class in the entity registry, registry ID as identity, `floor:` areas), counts the changes it learns of from events and the connection, and runs the refresh loop. It sends the states the same way (`hass.StateOf`): in the snapshot and, between fetches, as state updates from `state_changed` events, with the gone ones of removed entities |
-| `platform` | The contract between the gateway's core and its platform adapters: neutral types and interfaces, standard library only. So far the directory, the states and commands: an adapter reports every resource and area as a snapshot, then what changed as an update with revision numbers; `Check` and `Apply` are the rules both sides use. States travel in the snapshot and as state updates, each in full: readings under neutral names fixed per category (numbers with their unit, in the platform's scale), their quality (reported, assumed, unknown), availability, and the caps of each action; `Check` and `CheckStates` leave out invalid readings, invalid caps and states of resources the directory does not have. The catalog takes them (#238 step 2b). A command is one action on one resource, with the identity the decision used, parameters in the vocabulary's names and units (whole numbers) and a deadline; an `Executor` sends it at most once and answers with an outcome (done, not sent, refused by the adapter, refused by the platform, unknown); `CheckCommand` checks its shape; `Dispatch`, the only way the core is to call an adapter, hands it a private copy, bounds the call by the deadline, counts a panic or a missing answer as unknown and reads the answer with `Interpret`. Nothing uses it yet: until #238 step 3b the core calls Home Assistant directly. `platform/fake` is an adapter for tests, also a hostile one (directory, states and commands), that passes every message through JSON. The catalog is the core's host of the directory |
+| `internal/hass` | Client for the HA WebSocket API: states, entity/device/area registry, service calls, notifications, event subscriptions. The Home Assistant adapter: the rest of the gateway is cut loose from it step by step (#238, [Boundaries](#boundaries)). Its directory adapter (`hass.Directory`) maps entities, areas and floors to `platform` snapshots (category from the domain and, for covers, the class in the entity registry, registry ID as identity, `floor:` areas), counts the changes it learns of from events and the connection, and runs the refresh loop. It sends the states the same way (`hass.StateOf`): in the snapshot and, between fetches, as state updates from `state_changed` events, with the gone ones of removed entities. Its executor (`hass.Executor`) carries out the core's commands: allowlist, the target checked against the last fetch, one service call each, the client's errors as outcomes |
+| `platform` | The contract between the gateway's core and its platform adapters: neutral types and interfaces, standard library only. So far the directory, the states and commands: an adapter reports every resource and area as a snapshot, then what changed as an update with revision numbers; `Check` and `Apply` are the rules both sides use. States travel in the snapshot and as state updates, each in full: readings under neutral names fixed per category (numbers with their unit, in the platform's scale), their quality (reported, assumed, unknown), availability, and the caps of each action; `Check` and `CheckStates` leave out invalid readings, invalid caps and states of resources the directory does not have. The catalog takes them (#238 step 2b). A command is one action on one resource, with the identity the decision used, parameters in the vocabulary's names and units (whole numbers) and a deadline; an `Executor` sends it at most once and answers with an outcome (done, not sent, refused by the adapter, refused by the platform, unknown); `CheckCommand` checks its shape; `Dispatch`, the only way the core calls an adapter, hands it a private copy, bounds the call by the deadline, counts a panic or a missing answer as unknown and reads the answer with `Interpret`. The core sends every action this way (#238 step 3b); the Home Assistant adapter's executor is `hass.Executor`. `platform/fake` is an adapter for tests, also a hostile one (directory, states and commands), that passes every message through JSON. The catalog is the core's host of the directory |
 | `internal/catalog` | The resource directory as the PEP sees it: takes the directory from an adapter as a `platform.Host` (checked with `platform.Check`, refused snapshots keep the last one and the catalog not ready), keeps the states it gets with the snapshot and as state updates (checked with `platform.CheckStates`), keeps the household's critical marks, reports renamed entities (by their identity) and devices that changed their areas |
 | `internal/mandate` | Storing, versioning and validating mandates; issues every version with issuer and version (SPEC-v0 section 3.5); returns the candidates for the selection. The **evaluation** comes from the reference library `home-mandate/spec/evaluator` (Go module, pinned version) |
 | `internal/pdp` | Selects the mandate (SPEC-v0 section 4.3) and evaluates; AuthZEN endpoint `POST /access/v1/evaluation`, bound to loopback only |
@@ -192,23 +192,50 @@ the first load, and
 after a lost connection until a fetch after the next one, the catalog is not ready and
 every request is denied.
 
-Commands are to take the same path the other way: core => `platform.Command` => adapter
-(#238 step 3). The contract is in place (`platform.Executor`, step 3a); until step 3b the
-core still builds the service call itself and calls Home Assistant directly
-(`hass.Client.CallService`). A command names exactly one target with the identity the
+Commands take the same path the other way: core => `platform.Command` => adapter (#238
+step 3). The core checks an action against the vocabulary as before and makes a command of
+it (`internal/mcp/command.go`): one translation table (`internal/mcp/commandnames.go`)
+turns the parameter names agents still use (`brightness_pct`, `target_temp_low`,
+`volume_level`, `hvac_mode`) into the vocabulary's names and whole steps (`brightness`,
+`temperature_low` or `temperature_low_f` in a household that uses degrees Fahrenheit,
+`volume` in percent, `mode`); a command ID is random, the deadline is the end of the call
+timeout or of the grant, whichever comes first (a call timeout above two minutes is
+lowered to two minutes at the start). The core checks the command with
+`platform.CheckCommand` and does not send one that fails. The Home Assistant adapter
+(`hass.Executor`) holds the allowlist of categories and actions and the mapping to one
+service call each (`light.set` => `light.turn_on`, `alarm.arm` => `alarm_arm_<mode>`,
+`volume` => `volume_level`, ...) with the text values it passes (the HVAC modes `off`,
+`heat`, `cool`, `heat_cool`, `auto`, `dry`, `fan_only`; the modes of arming `home`, `away`,
+`night`, `vacation`, `custom_bypass`; any other text is refused, the detail does not repeat
+it), checks that the entity is in the directory's last fetch with the category and identity
+of the command, and translates the client's errors into
+outcomes: not connected, cancelled or past the deadline => not sent; the client's own
+refusal (`ErrCommandNotAllowed`, `ErrNotEncodable`) => refused by the adapter; an error
+of Home Assistant => refused by the platform; `ErrOutcomeUnknown` => unknown. The core
+reads the outcome into the audit codes it had: not sent => `ha_unavailable`, refused by
+the adapter or the platform => `ha_error` (sent only for the platform), unknown =>
+`outcome_unknown`, not sent after the agent gave up => `abandoned`. A command names exactly one target with the identity the
 decision used, an action, parameters in the names and units of the vocabulary, every
 number a whole number of its unit within 2^53-1 (what I-JSON and JavaScript hold exactly),
 and a deadline at most two minutes ahead. The adapter sends it at most once and never
 after the deadline or the end of its context; it may only narrow: it refuses what it does
 not allow, a target whose identity or category is not the one it has now (or that has an
 identity now where the core knew none), and what it cannot put in the platform's terms,
-and sends nothing then. The outcome is a code: done (the platform acknowledged it, not
+and sends nothing then. So the Home Assistant adapter refuses (`ha_error`, nothing sent) a
+temperature when Home Assistant's temperature unit changed between the request and the
+call, and a target for the short moment in which the directory already has a newer
+identity than the catalog (fail-closed). An entity without identity (no entry in the entity
+registry) that is replaced under the same ID is not noticed by the identity check, as
+before commands. The outcome is a code: done (the platform acknowledged it, not
 that the device did it), refused by the platform and unknown may have been sent; not sent
 (only when the adapter is certain nothing left its process) and refused by the adapter
 were not. The core never sends a command again, whatever the outcome. It calls an adapter
 only through `platform.Dispatch`: the adapter gets a private copy of the command, in a
 goroutine of its own with a context that ends at the deadline; a panic, an adapter that
-ends its goroutine, no answer by the deadline or an answer after it count as unknown, and
+ends its goroutine and no answer by the deadline count as unknown; an answer within
+250 ms after the deadline or the end of the context is taken only if it says the command
+was not sent (the adapter learns of the end through the same context and answers at that
+moment), any other late answer counts as unknown, and
 an adapter that ignores its context leaks only its own goroutine. Every answer is read
 with `platform.Interpret`: an outcome the contract does not know counts as unknown and
 stays in the detail, the detail is cleaned and cut for a log, where it is one quoted
@@ -672,11 +699,17 @@ the stop are checked on every request.
 - **Repeated requests (issue #27, part C):** clients give up after about a minute and
   call again (observed with Claude Desktop: two requests, both confirmed, the light
   switched twice). The gateway cannot see that a client gave up, only that the same thing
-  is asked again. The fingerprint of a call is the digest of the effective call
-  (`params_digest`: domain, service, entity and data after the parameter check, RFC 8785,
-  SHA-256), so `50` and `50.0` or another key order are the same call. A number counts in
-  whole steps of the vocabulary's unit, as in the specification: 21.5 degrees is `2150`,
-  a volume level of 0.4 is `40`, so the canonical form holds integers only. The checks
+  is asked again. The fingerprint of a call is the digest of the command the core decided
+  (`params_digest`: entity, category, action and the parameters in the vocabulary's names
+  after the parameter check, RFC 8785, SHA-256; not the identity), so `50` and `50.0` or
+  another key order are the same call. A number counts in whole steps of the vocabulary's
+  unit, as in the specification: 21.5 degrees is `2150`, a volume level of 0.4 is `40`, so
+  the canonical form holds integers only. Up to v0.1.6 it was the digest of Home
+  Assistant's service call (domain, service, entity, data); FuzzFingerprint holds that the
+  same calls are the same under both. At the update to the first version with commands,
+  keys and journal rows of the previous version name other calls once: a repeat with an
+  old idempotency key is `idempotency_conflict` (nothing sent), and an old confirmation is
+  not replayed: the call is checked and, if needed, asked anew. The checks
   and the creation of a request run under a lock per agent and device (and per idempotency key),
   so concurrent identical calls make one request. The device locks are a fixed set of 256,
   chosen by hash; a key lock is one per exact key of an agent (`mcp/locks.go`), kept only

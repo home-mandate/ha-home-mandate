@@ -4,9 +4,7 @@ package mcp
 
 import (
 	"slices"
-	"strings"
 
-	"github.com/home-mandate/ha-home-mandate/internal/hass"
 	"github.com/home-mandate/ha-home-mandate/platform"
 )
 
@@ -30,7 +28,7 @@ var brightnessModes = []string{"brightness", "color_temp", "hs", "xy", "rgb", "r
 
 // canDo tells whether the entity with caps can carry out the call of action; true when
 // caps are nil.
-func canDo(category, action string, call hass.ServiceCall, caps map[string]platform.ActionCap) bool {
+func canDo(category, action string, call plannedCall, caps map[string]platform.ActionCap) bool {
 	if caps == nil {
 		return true
 	}
@@ -42,18 +40,19 @@ func canDo(category, action string, call hass.ServiceCall, caps map[string]platf
 	case c.Modes == nil:
 		return true
 	case category == "light" && action == "set":
-		if _, ok := call.Data["color_temp_kelvin"]; ok && !slices.Contains(c.Modes, "color_temp") {
+		if _, ok := call.Params["color_temp_kelvin"]; ok && !slices.Contains(c.Modes, "color_temp") {
 			return false
 		}
-		if _, ok := call.Data["brightness_pct"]; ok && !slices.ContainsFunc(c.Modes, func(m string) bool { return slices.Contains(brightnessModes, m) }) {
+		if _, ok := call.Params["brightness_pct"]; ok && !slices.ContainsFunc(c.Modes, func(m string) bool { return slices.Contains(brightnessModes, m) }) {
 			return false
 		}
 		return true
 	case category == "climate" && action == "set_mode":
-		mode, _ := call.Data["hvac_mode"].(string)
+		mode, _ := call.Params["hvac_mode"].(string)
 		return slices.Contains(c.Modes, mode)
 	case category == "alarm" && action == "arm":
-		return slices.Contains(c.Modes, strings.TrimPrefix(call.Service, vocabulary["alarm"]["arm"].service))
+		mode, _ := call.Params["mode"].(string)
+		return slices.Contains(c.Modes, mode)
 	case category == "climate" && action == "set_temperature":
 		// A range setpoint needs the range, a single one the other (spec #84).
 		if isRange(call) {
@@ -80,8 +79,8 @@ func canDoSome(category, action string, caps map[string]platform.ActionCap) bool
 	case !ok:
 		return false
 	case category == "light" && action == "set":
-		return canDo(category, action, hass.ServiceCall{Data: map[string]any{"brightness_pct": 0}}, caps) ||
-			canDo(category, action, hass.ServiceCall{Data: map[string]any{"color_temp_kelvin": 0}}, caps)
+		return canDo(category, action, plannedCall{Params: map[string]any{"brightness_pct": 0}}, caps) ||
+			canDo(category, action, plannedCall{Params: map[string]any{"color_temp_kelvin": 0}}, caps)
 	case category == "climate" && (action == "set_mode" || action == "set_temperature"), category == "alarm" && action == "arm":
 		return c.Modes == nil || len(c.Modes) > 0
 	}
@@ -96,7 +95,7 @@ const (
 
 // requestedForm names the action as requested: for set_temperature with the form of the
 // setpoint, which decides whether the thermostat can carry it out.
-func requestedForm(category, action string, call hass.ServiceCall) string {
+func requestedForm(category, action string, call plannedCall) string {
 	switch {
 	case category != "climate" || action != "set_temperature":
 		return action
@@ -125,7 +124,7 @@ func supportedForm(category, action string, caps map[string]platform.ActionCap) 
 }
 
 // isRange tells whether a set_temperature call sets a range of two temperatures.
-func isRange(call hass.ServiceCall) bool {
-	_, ok := call.Data["target_temp_low"]
+func isRange(call plannedCall) bool {
+	_, ok := call.Params["target_temp_low"]
 	return ok
 }

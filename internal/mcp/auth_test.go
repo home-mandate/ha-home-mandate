@@ -80,7 +80,7 @@ func TestEmergencyStopIsEnforcedByThePEP(t *testing.T) {
 	if _, err := h.db.Exec(`INSERT INTO settings (key, value, updated_at) VALUES ('emergency_stop', 'on', '2026-10-13T12:00:00Z')`); err != nil {
 		t.Fatal(err)
 	}
-	g := New(Config{Agents: h.agents, PDP: h.pdp, Catalog: h.catalog, HA: h.ha, Audit: h.log})
+	g := New(Config{Agents: h.agents, PDP: h.pdp, Catalog: h.catalog, HA: h.adapter(h.ha), Audit: h.log})
 	if _, err := g.enforce(context.Background(), h.agent, g.lookUp("light.kitchen"), "turn_on", nil, nil); err == nil || err.Error() != "denied: emergency_stop" {
 		t.Errorf("enforce = %v", err)
 	}
@@ -98,7 +98,7 @@ func TestEmergencyStopIsEnforcedByThePEP(t *testing.T) {
 // Lists are refused during the stop, and an unreadable stop counts as active.
 func TestEmergencyStopRefusesLists(t *testing.T) {
 	h := newHarness(t, nil)
-	g := New(Config{Agents: unreadableStop{h.agents}, PDP: h.pdp, Catalog: h.catalog, HA: h.ha, Audit: h.log})
+	g := New(Config{Agents: unreadableStop{h.agents}, PDP: h.pdp, Catalog: h.catalog, HA: h.adapter(h.ha), Audit: h.log})
 	if _, err := g.listSnapshot(context.Background(), requestFor(h.agent)); err == nil || err.Error() != "denied: emergency_stop" {
 		t.Errorf("listSnapshot = %v", err)
 	}

@@ -28,8 +28,9 @@ func due(d time.Duration) Command {
 func TestDispatchHandsTheAdapterAPrivateCopy(t *testing.T) {
 	c := due(time.Minute)
 	c.Params["temperature"] = whole(math.Copysign(0, -1))
+	c.Params["temperature_low"] = whole(-1)
 	before := c
-	before.Params = map[string]Value{"brightness": whole(40), "temperature": whole(math.Copysign(0, -1))}
+	before.Params = map[string]Value{"brightness": whole(40), "temperature": whole(math.Copysign(0, -1)), "temperature_low": whole(-1)}
 	var got Command
 	r := Dispatch(t.Context(), executorFunc(func(_ context.Context, c Command) Result {
 		got = c
@@ -49,6 +50,9 @@ func TestDispatchHandsTheAdapterAPrivateCopy(t *testing.T) {
 	}
 	if n := got.Params["temperature"].Number; n != 0 || math.Signbit(n) {
 		t.Errorf("the adapter got %v, want 0 without a sign", n)
+	}
+	if got.Params["temperature_low"] != whole(-1) {
+		t.Errorf("the adapter got %+v, want -1", got.Params["temperature_low"])
 	}
 	if got.ID != c.ID || got.Target != c.Target || got.Action != c.Action || !got.Deadline.Equal(c.Deadline) {
 		t.Errorf("the adapter got %+v, want %+v", got, c)
@@ -164,5 +168,63 @@ func TestDispatchDropsAnAnswerAfterCtxEnded(t *testing.T) {
 		if got != (Result{Outcome: OutcomeUnknown, Detail: detailNoAnswer}) {
 			t.Errorf("%s: %+v, want outcome unknown", name, got)
 		}
+	}
+}
+
+// An adapter that learns of the end through ctx and answers that it sent nothing is
+// believed, also when its answer comes right after the end (answerGrace): the command was
+// not written. An answer that it may have been sent is not, then. The adapter answers as
+// soon as it learns of the end, with no wait of its own: whether Dispatch takes the answer
+// before or during the grace, it reads it as an answer after the end, so the outcome does
+// not hang on the scheduler.
+func TestDispatchTakesANotSentAnswerAtTheEnd(t *testing.T) {
+	for name, tc := range map[string]struct {
+		answer Result
+		want   Result
+	}{
+		"not sent":                {Result{Outcome: OutcomeNotSent, Detail: "ctx"}, Result{Outcome: OutcomeNotSent, Detail: "ctx"}},
+		"refused by the adapter":  {Result{Outcome: OutcomeRefusedByAdapter, Detail: "x\n"}, Interpret(Result{Outcome: OutcomeRefusedByAdapter, Detail: "x\n"})},
+		"done":                    {Result{Outcome: OutcomeDone}, Result{Outcome: OutcomeUnknown, Detail: detailNoAnswer}},
+		"refused by the platform": {Result{Outcome: OutcomeRefusedByPlatform}, Result{Outcome: OutcomeUnknown, Detail: detailNoAnswer}},
+		"unknown outcome":         {Result{Outcome: "maybe"}, Result{Outcome: OutcomeUnknown, Detail: detailNoAnswer}},
+	} {
+		for _, cancelled := range []bool{false, true} {
+			ctx, cancel := context.WithCancel(t.Context())
+			d := time.Minute
+			if !cancelled {
+				d = 20 * time.Millisecond
+			}
+			got := Dispatch(ctx, executorFunc(func(ctx context.Context, _ Command) Result {
+				if cancelled {
+					cancel()
+				}
+				<-ctx.Done()
+				return tc.answer
+			}), due(d))
+			cancel()
+			if got != tc.want {
+				t.Errorf("%s (cancelled %v): %+v, want %+v", name, cancelled, got, tc.want)
+			}
+		}
+	}
+}
+
+// After the grace even "not sent" is unknown: the core does not wait longer for it. The
+// adapter answers only once Dispatch has returned, so its answer cannot come within the
+// grace however slow the machine is.
+func TestDispatchWaitsNoLongerThanTheGrace(t *testing.T) {
+	c := due(20 * time.Millisecond)
+	release := make(chan struct{})
+	defer close(release)
+	got := Dispatch(t.Context(), executorFunc(func(ctx context.Context, _ Command) Result {
+		<-ctx.Done()
+		<-release
+		return Result{Outcome: OutcomeNotSent}
+	}), c)
+	if got != (Result{Outcome: OutcomeUnknown, Detail: detailNoAnswer}) {
+		t.Errorf("Dispatch = %+v", got)
+	}
+	if late := time.Since(c.Deadline); late < answerGrace || late > answerGrace+5*time.Second {
+		t.Errorf("answered %v after the deadline, want the grace %v", late, answerGrace)
 	}
 }

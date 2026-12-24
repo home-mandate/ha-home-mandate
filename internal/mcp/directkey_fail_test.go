@@ -183,13 +183,13 @@ func TestAKeyClaimedAsTheAgentGivesUpIsNotLeftRunning(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	h.gw.mu.Lock()
 	h.gw.cfg.Keys = &boundedKeys{Keys: h.intents, giveUp: cancel}
-	h.gw.cfg.HA = ctxHA{h.ha}
+	h.gw.cfg.HA = h.adapter(ctxHA{h.ha})
 	h.gw.mu.Unlock()
 	d, err := h.gw.enforce(context.Background(), h.agent, h.gw.lookUp("light.kitchen"), "turn_on", nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, _, err = h.gw.executeOnce(ctx, h.agent, d, hass.ServiceCall{Domain: "light", Service: "turn_on", EntityID: "light.kitchen"},
+	_, _, err = h.gw.executeOnce(ctx, h.agent, d, plannedCall{EntityID: "light.kitchen", Category: "light", Action: "turn_on"},
 		directKey, guard{token: h.token})
 	if err == nil || err.Error() != codeFailed {
 		t.Errorf("executeOnce = %v", err)

@@ -14,6 +14,7 @@ import (
 	"github.com/home-mandate/spec/evaluator"
 
 	"github.com/home-mandate/ha-home-mandate/internal/approval"
+	"github.com/home-mandate/ha-home-mandate/platform"
 )
 
 // SPEC-v0 section 4.5: a value that cannot be expressed as an integer in the unit of the
@@ -133,18 +134,18 @@ func TestNumbersAreReadExactly(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			entity := tt.category + ".x"
-			call, err := buildCall(entity, tt.category, tt.action, map[string]any{tt.param: tt.sent}, "°C")
+			call, err := buildCall(entity, "", tt.category, tt.action, map[string]any{tt.param: tt.sent}, "°C")
 			if tt.want == nil {
 				if err == nil {
-					t.Fatalf("sent %v: %v, want refused", tt.sent, call.Data)
+					t.Fatalf("sent %v: %v, want refused", tt.sent, call.Params)
 				}
 				return
 			}
 			if err != nil {
 				t.Fatal(err)
 			}
-			if call.Data[tt.param] != tt.want {
-				t.Errorf("sent %v, want %v", call.Data[tt.param], tt.want)
+			if call.Params[tt.param] != tt.want {
+				t.Errorf("sent %v, want %v", call.Params[tt.param], tt.want)
 			}
 			got, err := requestParameters(tt.category, tt.action, map[string]any{tt.param: tt.sent}, "°C")
 			if err != nil {
@@ -167,9 +168,13 @@ func TestClimateModes(t *testing.T) {
 		if s, _ := got["mode"].AsString(); err != nil || s != want || len(got) != 1 {
 			t.Errorf("%s: %v, %v; want mode %s", mode, got, err, want)
 		}
-		call, err := buildCall("climate.x", "climate", "set_mode", map[string]any{"hvac_mode": mode}, "°C")
-		if err != nil || call.Data["hvac_mode"] != mode || call.Service != "set_hvac_mode" {
+		call, err := buildCall("climate.x", "", "climate", "set_mode", map[string]any{"hvac_mode": mode}, "°C")
+		if err != nil || call.Params["hvac_mode"] != mode || call.Action != "set_mode" {
 			t.Errorf("%s: call %+v, %v", mode, call, err)
+		}
+		params, err := commandParams(call)
+		if want := (map[string]platform.Value{"mode": {Kind: platform.KindText, Text: mode}}); err != nil || !maps.Equal(params, want) {
+			t.Errorf("%s: command params %v, %v", mode, params, err)
 		}
 	}
 	for _, mode := range []any{"eco", "Heat", 4, nil} {
@@ -209,10 +214,10 @@ func TestEvaluationParametersFailClosed(t *testing.T) {
 // A temperature is executed in the household's unit, within that unit's range: 101 °F is
 // a valid setting, 101 °C is not (spec #21 part B).
 func TestTemperatureRangePerUnit(t *testing.T) {
-	if _, err := buildCall("climate.living_room", "climate", "set_temperature", map[string]any{"temperature": 101.0}, "°F"); err != nil {
+	if _, err := buildCall("climate.living_room", "", "climate", "set_temperature", map[string]any{"temperature": 101.0}, "°F"); err != nil {
 		t.Errorf("101 °F: %v", err)
 	}
-	if _, err := buildCall("climate.living_room", "climate", "set_temperature", map[string]any{"temperature": 101.0}, "°C"); !errors.Is(err, errInvalidParams) {
+	if _, err := buildCall("climate.living_room", "", "climate", "set_temperature", map[string]any{"temperature": 101.0}, "°C"); !errors.Is(err, errInvalidParams) {
 		t.Errorf("101 °C: %v", err)
 	}
 }
@@ -338,9 +343,13 @@ func TestArmModeIsEvaluated(t *testing.T) {
 		if err != nil || len(got) != 1 || got["mode"] != evaluator.StringValue(mode) {
 			t.Errorf("%s: parameters = %v, %v", mode, got, err)
 		}
-		call, err := buildCall("alarm_control_panel.home", "alarm", "arm", map[string]any{"mode": mode}, "°C")
-		if err != nil || call.Service != "alarm_arm_"+mode || call.Data != nil {
+		call, err := buildCall("alarm_control_panel.home", "", "alarm", "arm", map[string]any{"mode": mode}, "°C")
+		if err != nil || call.Params["mode"] != mode || len(call.Params) != 1 {
 			t.Errorf("%s: call = %+v, %v", mode, call, err)
+		}
+		params, err := commandParams(call)
+		if want := (map[string]platform.Value{"mode": {Kind: platform.KindText, Text: mode}}); err != nil || !maps.Equal(params, want) {
+			t.Errorf("%s: command params %v, %v", mode, params, err)
 		}
 	}
 }
@@ -349,11 +358,17 @@ func TestArmModeIsEvaluated(t *testing.T) {
 // in the household's unit and its range: 101 °F is a valid upper end.
 func TestRangeSetpointIsExecutedInTheHouseholdsUnit(t *testing.T) {
 	params := map[string]any{"target_temp_low": 60.0, "target_temp_high": 101.0}
-	call, err := buildCall("climate.living_room", "climate", "set_temperature", params, "°F")
-	if err != nil || call.Service != "set_temperature" || call.Data["target_temp_low"] != 60.0 || call.Data["target_temp_high"] != 101.0 {
+	call, err := buildCall("climate.living_room", "", "climate", "set_temperature", params, "°F")
+	if err != nil || call.Params["target_temp_low"] != 60.0 || call.Params["target_temp_high"] != 101.0 {
 		t.Fatalf("°F: call = %+v, %v", call, err)
 	}
-	if _, err := buildCall("climate.living_room", "climate", "set_temperature", params, "°C"); !errors.Is(err, errInvalidParams) {
+	got, err := commandParams(call)
+	want := map[string]platform.Value{"temperature_low_f": {Kind: platform.KindNumber, Number: 6000},
+		"temperature_high_f": {Kind: platform.KindNumber, Number: 10100}}
+	if err != nil || !maps.Equal(got, want) {
+		t.Fatalf("°F: command params %v, %v", got, err)
+	}
+	if _, err := buildCall("climate.living_room", "", "climate", "set_temperature", params, "°C"); !errors.Is(err, errInvalidParams) {
 		t.Fatalf("°C: error = %v, want invalid_params", err)
 	}
 }

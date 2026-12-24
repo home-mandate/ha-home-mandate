@@ -165,7 +165,7 @@ func TestACallGivenUpWhileWaitingForItsKey(t *testing.T) {
 	}
 	done := make(chan error, 1)
 	go func() {
-		_, _, err := h.gw.executeOnce(ctx, h.agent, d, hass.ServiceCall{Domain: "light", Service: "turn_on", EntityID: "light.kitchen"},
+		_, _, err := h.gw.executeOnce(ctx, h.agent, d, plannedCall{EntityID: "light.kitchen", Category: "light", Action: "turn_on"},
 			directKey, guard{token: h.token})
 		done <- err
 	}()
@@ -334,7 +334,7 @@ func TestNoDeviceOracleFromABusyDeviceDirect(t *testing.T) {
 	first := h.turnOn("light.kitchen")
 	within(t, "first call to Home Assistant", started)
 	second := h.turnOn("light.kitchen")
-	waitFor(t, func() bool { return h.intentCount() == 2 })
+	h.waitForTurnUsers("light.kitchen", 2)
 	if _, errText := h.call(h.session(), "perform_action", map[string]any{"entity_id": "light.kitchen", "action": "turn_on"}); errText != codeFailed+": "+errNotExecuted {
 		t.Errorf("third call = %q, want %q", errText, codeFailed+": "+errNotExecuted)
 	}
@@ -359,7 +359,7 @@ func TestOneWaitingCommandPerAgentAndDevice(t *testing.T) {
 	first := h.turnOn("light.kitchen")
 	within(t, "first call to Home Assistant", started)
 	second := h.turnOn("light.kitchen")
-	waitFor(t, func() bool { return h.intentCount() == 2 })
+	h.waitForTurnUsers("light.kitchen", 2)
 	if _, errText := keyedTurnOn(h, "light.kitchen", directKey); errText != codeFailed+": "+errDeviceBusy {
 		t.Errorf("third call = %q", errText)
 	}
@@ -376,7 +376,7 @@ func TestOneWaitingCommandPerAgentAndDevice(t *testing.T) {
 		_, errText := h.call(s, "perform_action", map[string]any{"entity_id": "light.kitchen", "action": "turn_on"})
 		otherDone <- errText
 	}()
-	waitFor(t, func() bool { return h.intentCount() == 3 })
+	h.waitForTurnUsers("light.kitchen", 3)
 	release()
 	for _, c := range []<-chan string{first, second, otherDone} {
 		if errText := within(t, "call", c); errText != "" {
@@ -533,25 +533,34 @@ func (p *panickingHA) CallService(ctx context.Context, call hass.ServiceCall) er
 	return p.fakeHA.CallService(ctx, call)
 }
 
-// A panic during the call gives the device's turn back.
+// A panic during the call gives the device's turn back. platform.Dispatch catches it: the
+// command may have been sent, so it is outcome_unknown, and the panic goes no further.
 func TestAPanicGivesTheTurnBack(t *testing.T) {
 	h := newHarness(t, nil)
 	h.gw.mu.Lock()
-	h.gw.cfg.HA = &panickingHA{fakeHA: h.ha}
+	h.gw.cfg.HA = h.adapter(&panickingHA{fakeHA: h.ha})
 	h.gw.mu.Unlock()
 	ctx := context.Background()
 	d, err := h.gw.enforce(ctx, h.agent, h.gw.lookUp("light.kitchen"), "turn_on", nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	recovered := make(chan any, 1)
+	type answer struct {
+		recovered any
+		err       error
+	}
+	done := make(chan answer, 1)
 	go func() {
-		defer func() { recovered <- recover() }()
-		_, _, _ = h.gw.execute(ctx, h.agent, d, hass.ServiceCall{Domain: "light", Service: "turn_on", EntityID: "light.kitchen"},
+		var err error
+		defer func() { done <- answer{recover(), err} }()
+		_, _, err = h.gw.execute(ctx, h.agent, d, plannedCall{EntityID: "light.kitchen", Category: "light", Action: "turn_on"},
 			approvalRef{}, guard{token: h.token})
 	}()
-	if r := within(t, "the panic", recovered); r == nil {
-		t.Fatal("no panic")
+	if a := within(t, "the call", done); a.recovered != nil || a.err == nil || a.err.Error() != errLostAnswer {
+		t.Fatalf("execute = %v, panic %v; want %s and no panic", a.err, a.recovered, errLostAnswer)
+	}
+	if e := h.lastEntry(); path(e, "result", "error") != "outcome_unknown" {
+		t.Errorf("audit entry = %s", mustJSON(e))
 	}
 	if n := h.gw.gates.size(); n != 0 {
 		t.Errorf("%d turns held after the panic", n)
@@ -664,7 +673,7 @@ func TestAKeyReadAfterTheAgentGaveUpIsNoStoreFault(t *testing.T) {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	_, _, err = h.gw.executeOnce(ctx, h.agent, d, hass.ServiceCall{Domain: "light", Service: "turn_on", EntityID: "light.kitchen"},
+	_, _, err = h.gw.executeOnce(ctx, h.agent, d, plannedCall{EntityID: "light.kitchen", Category: "light", Action: "turn_on"},
 		directKey, guard{token: h.token})
 	if err == nil || err.Error() != codeFailed {
 		t.Errorf("executeOnce = %v", err)
@@ -811,7 +820,7 @@ func TestADirectCommandWaitingForItsTurnSeesTheCategoryChange(t *testing.T) {
 	stop := cover("stop")
 	within(t, "the slow command", started)
 	closing := cover("close")
-	waitFor(t, func() bool { return h.intentCount() == 2 })
+	h.waitForTurnUsers("cover.porch", 2)
 	becomesGarageDoor(h)
 	release()
 	if errText := within(t, "the slow command", stop); errText != "" {
@@ -847,7 +856,7 @@ func TestADirectCommandWaitingForItsTurnSeesTheUnitChange(t *testing.T) {
 	first := setTemperature(20)
 	within(t, "the slow command", started)
 	second := setTemperature(21)
-	waitFor(t, func() bool { return h.intentCount() == 2 })
+	h.waitForTurnUsers("climate.living_room", 2)
 	h.setUnit("°F")
 	release()
 	if errText := within(t, "the slow command", first); errText != "" {
@@ -878,7 +887,7 @@ func TestADirectCommandWaitingForItsTurnSeesTheDeviceGone(t *testing.T) {
 	first := h.turnOn("light.kitchen")
 	within(t, "the slow command", started)
 	second := h.turnOn("light.kitchen")
-	waitFor(t, func() bool { return h.intentCount() == 2 })
+	h.waitForTurnUsers("light.kitchen", 2)
 	h.removeDevice("light.kitchen")
 	release()
 	if errText := within(t, "the slow command", first); errText != "" {
@@ -968,7 +977,7 @@ func TestARequestGivenUpWhileWaitingForItsKey(t *testing.T) {
 	defer unlock()
 	done := make(chan error, 1)
 	go func() {
-		_, _, err := h.gw.askHuman(ctx, h.agent, h.token, d, hass.ServiceCall{Domain: "light", Service: "turn_on", EntityID: "light.kitchen"}, "", directKey)
+		_, _, err := h.gw.askHuman(ctx, h.agent, h.token, d, plannedCall{EntityID: "light.kitchen", Category: "light", Action: "turn_on"}, "", directKey)
 		done <- err
 	}()
 	waitFor(t, func() bool { return h.gw.keyLocks.users(h.agent.ClientID+"\x00"+directKey) == 2 })
@@ -1029,7 +1038,7 @@ func TestARequestWhoseKeyCannotBeReadSaysWhy(t *testing.T) {
 			h.gw.mu.Lock()
 			h.gw.cfg.Keys = keyReadFails{Keys: h.intents, err: tc.err, giveUp: cancel}
 			h.gw.mu.Unlock()
-			_, _, err = h.gw.askHuman(ctx, h.agent, h.token, d, hass.ServiceCall{Domain: "light", Service: "turn_on", EntityID: "light.kitchen"}, "", directKey)
+			_, _, err = h.gw.askHuman(ctx, h.agent, h.token, d, plannedCall{EntityID: "light.kitchen", Category: "light", Action: "turn_on"}, "", directKey)
 			if err == nil || err.Error() != tc.answer {
 				t.Errorf("askHuman = %v", err)
 			}

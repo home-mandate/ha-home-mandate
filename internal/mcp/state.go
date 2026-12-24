@@ -5,10 +5,8 @@ package mcp
 import (
 	"math"
 	"slices"
-	"strings"
 
 	"github.com/home-mandate/ha-home-mandate/internal/catalog"
-	"github.com/home-mandate/ha-home-mandate/internal/hass"
 	"github.com/home-mandate/ha-home-mandate/platform"
 )
 
@@ -50,9 +48,11 @@ var targetStates = map[string]map[string]stateRule{
 	"climate": {"set_mode": {param: "hvac_mode"}, "set_temperature": {reading: "setpoint", param: "temperature"}},
 	"cover": {"open": {targets: []string{"open", "opening"}}, "close": {targets: []string{"closed", "closing"}},
 		"set_position": {reading: "position", param: "position"}},
-	"gate":  {"open": {targets: []string{"open", "opening"}}, "close": {targets: []string{"closed", "closing"}}},
-	"lock":  {"lock": {targets: []string{"locked", "locking"}}, "unlock": {targets: []string{"unlocked", "unlocking"}}},
-	"alarm": {"arm": {}, "disarm": {targets: []string{"disarmed"}}},
+	"gate": {"open": {targets: []string{"open", "opening"}}, "close": {targets: []string{"closed", "closing"}}},
+	"lock": {"lock": {targets: []string{"locked", "locking"}}, "unlock": {targets: []string{"unlocked", "unlocking"}}},
+	// Arming reaches the state its mode names (reached); the mode is its parameter, so the
+	// rule applies with it (applies).
+	"alarm": {"arm": {param: "mode"}, "disarm": {targets: []string{"disarmed"}}},
 	"media": {"turn_on": {targets: []string{"on", "idle", "playing", "paused", "buffering"}}, "turn_off": {targets: []string{"off"}},
 		"play": {targets: []string{"playing"}}, "pause": {targets: []string{"paused"}},
 		"set_volume": {reading: "volume", param: "volume_level"}},
@@ -100,7 +100,7 @@ func shownState(category, state string) string {
 
 // stateCheck compares the device now (exists: found in the directory) with the state
 // recorded when the request was made; empty if the action may be executed.
-func stateCheck(category, action string, call hass.ServiceCall, recorded string, now catalog.Device, exists bool) string {
+func stateCheck(category, action string, call plannedCall, recorded string, now catalog.Device, exists bool) string {
 	rule, ok := targetStates[category][action]
 	if !ok || recorded == "" || !applies(rule, call) {
 		return ""
@@ -128,19 +128,20 @@ func repeatable(category string) bool {
 
 // reached tells whether the device is in the state the action leads to. Only readings
 // with a value count, reported or assumed: a state nobody knows never reached anything.
-func reached(category, action string, rule stateRule, call hass.ServiceCall, dev catalog.Device) bool {
+func reached(category, action string, rule stateRule, call plannedCall, dev catalog.Device) bool {
 	state := deviceState(dev)
 	switch {
 	case category == "alarm" && action == "arm":
-		return state == "armed_"+strings.TrimPrefix(call.Service, vocabulary["alarm"]["arm"].service)
+		mode, _ := call.Params["mode"].(string)
+		return mode != "" && state == "armed_"+mode
 	case category == "climate" && action == "set_temperature" && isRange(call):
 		// Both ends of the range are reached (readings setpoint_low and setpoint_high).
-		return readingEquals(dev, "setpoint_low", call.Data["target_temp_low"]) &&
-			readingEquals(dev, "setpoint_high", call.Data["target_temp_high"])
+		return readingEquals(dev, "setpoint_low", call.Params["target_temp_low"]) &&
+			readingEquals(dev, "setpoint_high", call.Params["target_temp_high"])
 	case rule.reading != "":
-		return readingEquals(dev, rule.reading, call.Data[rule.param])
+		return readingEquals(dev, rule.reading, call.Params[rule.param])
 	case rule.param != "":
-		want, _ := call.Data[rule.param].(string)
+		want, _ := call.Params[rule.param].(string)
 		return want != "" && state == want
 	case category == "cover" && action == "open":
 		// A cover stopped half way is "open" too; open_cover would open it fully.
@@ -175,23 +176,23 @@ func numberOf(dev catalog.Device, reading string) (float64, bool) {
 }
 
 // hasStateCheck tells whether the action has a state check (a row of targetStates).
-func hasStateCheck(category, action string, call hass.ServiceCall) bool {
+func hasStateCheck(category, action string, call plannedCall) bool {
 	rule, ok := targetStates[category][action]
 	return ok && applies(rule, call)
 }
 
 // reachedNow tells whether the device is in the state the call leads to now; false for
 // actions without a state check.
-func reachedNow(category, action string, call hass.ServiceCall, dev catalog.Device) bool {
+func reachedNow(category, action string, call plannedCall, dev catalog.Device) bool {
 	rule, ok := targetStates[category][action]
 	return ok && applies(rule, call) && shownState(category, deviceState(dev)) != "" && reached(category, action, rule, call, dev)
 }
 
 // applies tells whether a rule says anything about call: a rule by the state alone does
-// not for a call with data, whose effect goes beyond the state (a light turned on at
+// not for a call with parameters, whose effect goes beyond the state (a light turned on at
 // another brightness).
-func applies(rule stateRule, call hass.ServiceCall) bool {
-	return rule.reading != "" || rule.param != "" || len(call.Data) == 0
+func applies(rule stateRule, call plannedCall) bool {
+	return rule.reading != "" || rule.param != "" || len(call.Params) == 0
 }
 
 // number reads a numeric value as JSON or Home Assistant delivers it.

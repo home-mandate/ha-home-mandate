@@ -27,8 +27,8 @@
 // have been sent. An adapter may only refuse: not allowed, another identity or category
 // now, or not representable. CheckCommand checks the shape; Dispatch, the only way the
 // core calls an adapter, hands it a private copy, bounds the call by the deadline, counts
-// a panic or a missing answer as unknown and reads the answer with Interpret. Ranges stay
-// the core's.
+// a panic or a missing answer as unknown (an answer right after the end only if it says
+// the command was not sent) and reads the answer with Interpret. Ranges stay the core's.
 //
 // The rules the package keeps:
 //   - Neutral types only: resources, their state, commands and answers in the vocabulary of

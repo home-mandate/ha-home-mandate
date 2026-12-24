@@ -16,7 +16,6 @@ import (
 
 	"github.com/home-mandate/ha-home-mandate/internal/agent"
 	"github.com/home-mandate/ha-home-mandate/internal/audit"
-	"github.com/home-mandate/ha-home-mandate/internal/hass"
 	"github.com/home-mandate/ha-home-mandate/internal/intent"
 	"github.com/home-mandate/ha-home-mandate/internal/pdp"
 )
@@ -99,7 +98,7 @@ type repeated struct {
 }
 
 // findRepeat applies the idempotency key and layers 1 and 2 for a call of agent a.
-func (g *Gateway) findRepeat(ctx context.Context, clientID, entityID, action string, call hass.ServiceCall, digest, key string) (*repeated, error) {
+func (g *Gateway) findRepeat(ctx context.Context, clientID, entityID, action string, call plannedCall, digest, key string) (*repeated, error) {
 	if r, err := g.keyRepeat(ctx, clientID, entityID, digest, key); r != nil || err != nil {
 		return r, err
 	}

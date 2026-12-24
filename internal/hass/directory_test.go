@@ -1311,3 +1311,59 @@ func TestAMalformedStateEventIsLoggedWithItsError(t *testing.T) {
 		t.Errorf("log %q", out)
 	}
 }
+
+// Resource answers from the last fetch: what the executor compares a command's target
+// with. A removed entity, a new identity under the same ID, an entity without a registry
+// entry (no identity) and a changed category are each what the next fetch says; before
+// the first fetch nothing is known.
+func TestResourceIsTheLastFetch(t *testing.T) {
+	src := dirHouse()
+	d, _ := newDir(t, src)
+	if _, _, ok := d.Resource("light.kitchen"); ok {
+		t.Error("known before the first fetch")
+	}
+	if err := d.Refresh(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	type answer struct {
+		category, identity string
+		ok                 bool
+	}
+	lookup := func(id string) answer {
+		category, identity, ok := d.Resource(id)
+		return answer{category, identity, ok}
+	}
+	for id, want := range map[string]answer{
+		"light.kitchen":     {"light", "reg-kitchen", true},
+		"switch.pool_pump":  {"switch", "", true},
+		"cover.garage_door": {"gate", "", true},
+		"cover.blinds":      {"cover", "", true}, // a registry ID that is no identifier: none
+		"switch.disabled":   {},
+		"light.no_state":    {},
+		"light.unknown":     {},
+	} {
+		if got := lookup(id); got != want {
+			t.Errorf("Resource(%q) = %+v, want %+v", id, got, want)
+		}
+	}
+	src.set(func(f *dirSource) {
+		f.states = slices.DeleteFunc(slices.Clone(f.states), func(s State) bool { return s.EntityID == "switch.pool_pump" })
+		f.entities = slices.Clone(f.entities)
+		f.entities[0].ID = "reg-kitchen-2" // another device under the same ID
+		f.entities = append(f.entities, EntityEntry{ID: "reg-blinds", EntityID: "cover.blinds"})
+		f.entities[5] = EntityEntry{ID: "bad registry id", EntityID: "cover.blinds-old"}
+		f.classes = map[string]RegistryClass{"cover.blinds": {EntityID: "cover.blinds", OriginalDeviceClass: "garage"}}
+	})
+	if err := d.Refresh(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	for id, want := range map[string]answer{
+		"light.kitchen":    {"light", "reg-kitchen-2", true},
+		"switch.pool_pump": {},
+		"cover.blinds":     {"gate", "reg-blinds", true},
+	} {
+		if got := lookup(id); got != want {
+			t.Errorf("after the change: Resource(%q) = %+v, want %+v", id, got, want)
+		}
+	}
+}
