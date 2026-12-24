@@ -113,19 +113,19 @@ func TestClimateRangeSetpoint(t *testing.T) {
 	}))
 	ready(t, s)
 	rangeArgs := func(entity string) map[string]any {
-		return map[string]any{"entity_id": entity, "action": "set_temperature", "params": map[string]any{"target_temp_low": 20.0, "target_temp_high": 25.5}}
+		return map[string]any{"entity_id": entity, "action": "set_temperature", "params": map[string]any{"temperature_low": 2000, "temperature_high": 2550}}
 	}
 	for name, tc := range map[string]struct {
 		args    map[string]any
 		errText string
 	}{
-		"half a range":       {map[string]any{"entity_id": "climate.ecobee", "action": "set_temperature", "params": map[string]any{"target_temp_low": 20.0}}, "invalid_params: target_temp_low and target_temp_high go together"},
-		"setpoint and range": {map[string]any{"entity_id": "climate.ecobee", "action": "set_temperature", "params": map[string]any{"temperature": 21.0, "target_temp_low": 20.0, "target_temp_high": 25.0}}, "invalid_params: temperature or target_temp_low with target_temp_high, not both"},
-		"nothing":            {map[string]any{"entity_id": "climate.ecobee", "action": "set_temperature"}, "invalid_params: temperature, or target_temp_low with target_temp_high, is required"},
+		"half a range":       {map[string]any{"entity_id": "climate.ecobee", "action": "set_temperature", "params": map[string]any{"temperature_low": 2000}}, "invalid_params: temperature_low and temperature_high go together"},
+		"setpoint and range": {map[string]any{"entity_id": "climate.ecobee", "action": "set_temperature", "params": map[string]any{"temperature": 2100, "temperature_low": 2000, "temperature_high": 2500}}, "invalid_params: temperature or temperature_low with temperature_high, not both"},
+		"nothing":            {map[string]any{"entity_id": "climate.ecobee", "action": "set_temperature"}, "invalid_params: temperature, or temperature_low with temperature_high, is required"},
 		"range on a single-setpoint thermostat": {rangeArgs("climate.heatpump"),
-			"not_supported: climate.heatpump cannot set_temperature with target_temp_low and target_temp_high; it can: set_temperature with temperature"},
-		"setpoint on a range thermostat": {map[string]any{"entity_id": "climate.ecobee", "action": "set_temperature", "params": map[string]any{"temperature": 21.0}},
-			"not_supported: climate.ecobee cannot set_temperature with temperature; it can: set_temperature with target_temp_low and target_temp_high"},
+			"not_supported: climate.heatpump cannot set_temperature with temperature_low and temperature_high; it can: set_temperature with temperature"},
+		"setpoint on a range thermostat": {map[string]any{"entity_id": "climate.ecobee", "action": "set_temperature", "params": map[string]any{"temperature": 2100}},
+			"not_supported: climate.ecobee cannot set_temperature with temperature; it can: set_temperature with temperature_low and temperature_high"},
 	} {
 		if _, errText := call(t, s, "perform_action", tc.args); errText != tc.errText {
 			t.Errorf("%s: %q, want %q", name, errText, tc.errText)
@@ -136,7 +136,7 @@ func TestClimateRangeSetpoint(t *testing.T) {
 	result := callAsync(t, s, "perform_action", rangeArgs("climate.ecobee"))
 	n := nextApproval(t, notes)
 	env.secrets = append(env.secrets, strings.TrimPrefix(n.Actions[0], "HM_APPROVE_"))
-	if !strings.Contains(n.Message, "target_temp_high=25.5 °C") || !strings.Contains(n.Message, "target_temp_low=20 °C") {
+	if !strings.Contains(n.Message, "temperature_high=25.5 °C") || !strings.Contains(n.Message, "temperature_low=20 °C") {
 		t.Errorf("the request does not show both ends with the unit: %q", n.Message)
 	}
 	answer(t, adminApprover, n.Actions[0])
@@ -152,7 +152,7 @@ func TestClimateRangeSetpoint(t *testing.T) {
 	}
 
 	// A single setpoint keeps working on a thermostat that takes one.
-	result = callAsync(t, s, "perform_action", map[string]any{"entity_id": "climate.hvac", "action": "set_temperature", "params": map[string]any{"temperature": 23.5}})
+	result = callAsync(t, s, "perform_action", map[string]any{"entity_id": "climate.hvac", "action": "set_temperature", "params": map[string]any{"temperature": 2350}})
 	n = nextApproval(t, notes)
 	env.secrets = append(env.secrets, strings.TrimPrefix(n.Actions[0], "HM_APPROVE_"))
 	if !strings.Contains(n.Message, "temperature=23.5 °C") {
