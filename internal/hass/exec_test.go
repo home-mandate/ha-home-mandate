@@ -286,28 +286,45 @@ func TestTheExecutorMapsAutoByTheEntitysModes(t *testing.T) {
 	}
 }
 
-// The modes of another entity or another action do not count: auto on climate.hall with
-// heat_cool reported for set_temperature only, or for another entity, stays auto.
+// The modes of another entity or another action do not count, in both directions: auto on
+// climate.hall that offers auto stays auto while heat_cool is reported for every other
+// entity and action, and auto on climate.hall that offers heat_cool is heat_cool while
+// every other entity and action reports auto only. A lookup that ignored the entity or the
+// action would send the other mode.
 func TestTheExecutorTakesTheModesOfTheEntityAndAction(t *testing.T) {
-	caller := &recordingCaller{connected: true}
-	e := NewExecutor(ExecutorConfig{Calls: caller, Resources: otherModes{execResources}})
-	r := e.Execute(context.Background(), cmd("climate.hall", "set_mode", map[string]platform.Value{"mode": ctxt("auto")}))
-	want := ServiceCall{"climate", "set_hvac_mode", "climate.hall", map[string]any{"hvac_mode": "auto"}}
-	if calls := caller.recorded(); r.Outcome != platform.OutcomeDone || len(calls) != 1 || !reflect.DeepEqual(calls[0], want) {
-		t.Errorf("%+v, sent %v, want %v", r, calls, want)
+	tests := []struct {
+		name          string
+		target, other []string
+		want          string
+	}{
+		{"the entity offers auto, all others heat_cool", []string{"auto", "heat"}, []string{"heat_cool"}, "auto"},
+		{"the entity offers heat_cool, all others auto", []string{"heat_cool", "heat"}, []string{"auto"}, "heat_cool"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			caller := &recordingCaller{connected: true}
+			e := NewExecutor(ExecutorConfig{Calls: caller, Resources: otherModes{execResources, tc.target, tc.other}})
+			r := e.Execute(context.Background(), cmd("climate.hall", "set_mode", map[string]platform.Value{"mode": ctxt("auto")}))
+			want := ServiceCall{"climate", "set_hvac_mode", "climate.hall", map[string]any{"hvac_mode": tc.want}}
+			if calls := caller.recorded(); r.Outcome != platform.OutcomeDone || len(calls) != 1 || !reflect.DeepEqual(calls[0], want) {
+				t.Errorf("%+v, sent %v, want %v", r, calls, want)
+			}
+		})
 	}
 }
 
-// otherModes reports heat_cool for every action but set_mode and for every other entity.
+// otherModes reports target for set_mode of climate.hall, and other for every other action
+// and every other entity.
 type otherModes struct {
 	resourceMap
+	target, other []string
 }
 
 func (o otherModes) Modes(id, action string) []string {
 	if id == "climate.hall" && action == "set_mode" {
-		return []string{"auto", "heat"}
+		return o.target
 	}
-	return []string{"heat_cool"}
+	return o.other
 }
 
 // A command whose context or deadline ended is not sent.
