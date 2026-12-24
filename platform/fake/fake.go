@@ -2,7 +2,9 @@
 
 // Package fake is an adapter for tests: it sends a script of messages to the core, can be
 // hostile on purpose (Hostile, HostileStates), and passes every message through JSON on the way (JSON),
-// as the wire to an adapter in another process will.
+// as the wire to an adapter in another process will. Executor carries out commands from a
+// script; HostileExecutors and HostileResults break the command contract, and ExecutorJSON
+// passes commands and results through JSON.
 package fake
 
 import (

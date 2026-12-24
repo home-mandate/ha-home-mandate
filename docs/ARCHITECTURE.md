@@ -45,7 +45,7 @@ without restructuring.
 | `cmd/home-mandate` | Entry point, configuration, starting the services |
 | `internal/config` | Reads `/data/options.json` (app mode) or environment variables (container mode) |
 | `internal/hass` | Client for the HA WebSocket API: states, entity/device/area registry, service calls, notifications, event subscriptions. The Home Assistant adapter: the rest of the gateway is cut loose from it step by step (#238, [Boundaries](#boundaries)). Its directory adapter (`hass.Directory`) maps entities, areas and floors to `platform` snapshots (category from the domain and, for covers, the class in the entity registry, registry ID as identity, `floor:` areas), counts the changes it learns of from events and the connection, and runs the refresh loop. It sends the states the same way (`hass.StateOf`): in the snapshot and, between fetches, as state updates from `state_changed` events, with the gone ones of removed entities |
-| `platform` | The contract between the gateway's core and its platform adapters: neutral types and interfaces, standard library only. So far the directory and the states: an adapter reports every resource and area as a snapshot, then what changed as an update with revision numbers; `Check` and `Apply` are the rules both sides use. States travel in the snapshot and as state updates, each in full: readings under neutral names fixed per category (numbers with their unit, in the platform's scale), their quality (reported, assumed, unknown), availability, and the caps of each action; `Check` and `CheckStates` leave out invalid readings, invalid caps and states of resources the directory does not have. The catalog takes them (#238 step 2b). `platform/fake` is an adapter for tests, also a hostile one (directory and states), that passes every message through JSON. The catalog is the core's host of the directory |
+| `platform` | The contract between the gateway's core and its platform adapters: neutral types and interfaces, standard library only. So far the directory, the states and commands: an adapter reports every resource and area as a snapshot, then what changed as an update with revision numbers; `Check` and `Apply` are the rules both sides use. States travel in the snapshot and as state updates, each in full: readings under neutral names fixed per category (numbers with their unit, in the platform's scale), their quality (reported, assumed, unknown), availability, and the caps of each action; `Check` and `CheckStates` leave out invalid readings, invalid caps and states of resources the directory does not have. The catalog takes them (#238 step 2b). A command is one action on one resource, with the identity the decision used, parameters in the vocabulary's names and units (whole numbers) and a deadline; an `Executor` sends it at most once and answers with an outcome (done, not sent, refused by the adapter, refused by the platform, unknown); `CheckCommand` checks its shape; `Dispatch`, the only way the core is to call an adapter, hands it a private copy, bounds the call by the deadline, counts a panic or a missing answer as unknown and reads the answer with `Interpret`. Nothing uses it yet: until #238 step 3b the core calls Home Assistant directly. `platform/fake` is an adapter for tests, also a hostile one (directory, states and commands), that passes every message through JSON. The catalog is the core's host of the directory |
 | `internal/catalog` | The resource directory as the PEP sees it: takes the directory from an adapter as a `platform.Host` (checked with `platform.Check`, refused snapshots keep the last one and the catalog not ready), keeps the states it gets with the snapshot and as state updates (checked with `platform.CheckStates`), keeps the household's critical marks, reports renamed entities (by their identity) and devices that changed their areas |
 | `internal/mandate` | Storing, versioning and validating mandates; issues every version with issuer and version (SPEC-v0 section 3.5); returns the candidates for the selection. The **evaluation** comes from the reference library `home-mandate/spec/evaluator` (Go module, pinned version) |
 | `internal/pdp` | Selects the mandate (SPEC-v0 section 4.3) and evaluates; AuthZEN endpoint `POST /access/v1/evaluation`, bound to loopback only |
@@ -191,6 +191,30 @@ unit, and read keeps to the listed domains of category other in the core as well
 the first load, and
 after a lost connection until a fetch after the next one, the catalog is not ready and
 every request is denied.
+
+Commands are to take the same path the other way: core => `platform.Command` => adapter
+(#238 step 3). The contract is in place (`platform.Executor`, step 3a); until step 3b the
+core still builds the service call itself and calls Home Assistant directly
+(`hass.Client.CallService`). A command names exactly one target with the identity the
+decision used, an action, parameters in the names and units of the vocabulary, every
+number a whole number of its unit within 2^53-1 (what I-JSON and JavaScript hold exactly),
+and a deadline at most two minutes ahead. The adapter sends it at most once and never
+after the deadline or the end of its context; it may only narrow: it refuses what it does
+not allow, a target whose identity or category is not the one it has now (or that has an
+identity now where the core knew none), and what it cannot put in the platform's terms,
+and sends nothing then. The outcome is a code: done (the platform acknowledged it, not
+that the device did it), refused by the platform and unknown may have been sent; not sent
+(only when the adapter is certain nothing left its process) and refused by the adapter
+were not. The core never sends a command again, whatever the outcome. It calls an adapter
+only through `platform.Dispatch`: the adapter gets a private copy of the command, in a
+goroutine of its own with a context that ends at the deadline; a panic, an adapter that
+ends its goroutine, no answer by the deadline or an answer after it count as unknown, and
+an adapter that ignores its context leaks only its own goroutine. Every answer is read
+with `platform.Interpret`: an outcome the contract does not know counts as unknown and
+stays in the detail, the detail is cleaned and cut for a log, where it is one quoted
+attribute, and never shown to agents or people. A wire between processes, later, must
+match answers to command IDs itself. Ranges and parameter rules stay in the core;
+`platform.CheckCommand` checks the shape only.
 
 Home Assistant has no revisions, so the adapter counts the changes it learns of and
 reports them as its status: every `*_registry_updated` event, a lost and a new connection,
