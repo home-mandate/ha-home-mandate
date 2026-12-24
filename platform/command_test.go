@@ -3,10 +3,14 @@
 package platform
 
 import (
+	"bytes"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"math"
 	"reflect"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -38,7 +42,7 @@ func manyParams(n int) map[string]Value {
 }
 
 func TestCheckCommand(t *testing.T) {
-	maxWhole := float64(1 << 53)
+	maxWhole := float64(1<<53 - 1)
 	for _, tc := range []struct {
 		name   string
 		change func(c *Command)
@@ -66,16 +70,24 @@ func TestCheckCommand(t *testing.T) {
 		{"action of another category", func(c *Command) { c.Action = "unlock" }, false},
 		{"action no identifier", func(c *Command) { c.Action = "set " }, false},
 		{"no deadline", func(c *Command) { c.Deadline = time.Time{} }, false},
+		{"deadline now", func(c *Command) { c.Deadline = started }, false},
+		{"deadline passed", func(c *Command) { c.Deadline = started.Add(-time.Second) }, false},
+		{"deadline just after now", func(c *Command) { c.Deadline = started.Add(time.Nanosecond) }, true},
+		{"deadline at the horizon", func(c *Command) { c.Deadline = started.Add(MaxCommandHorizon) }, true},
+		{"deadline beyond the horizon", func(c *Command) { c.Deadline = started.Add(MaxCommandHorizon + time.Nanosecond) }, false},
+		{"deadline in the year 10000", func(c *Command) { c.Deadline = time.Date(10000, 1, 1, 0, 0, 0, 0, time.UTC) }, false},
+		{"deadline in the year 0", func(c *Command) { c.Deadline = time.Date(0, 1, 1, 0, 0, 0, 0, time.UTC) }, false},
 		{"most params", func(c *Command) { c.Params = manyParams(MaxCommandParams) }, true},
 		{"one param too many", func(c *Command) { c.Params = manyParams(MaxCommandParams + 1) }, false},
 		{"name of the longest length", func(c *Command) { c.Params = map[string]Value{strings.Repeat("n", MaxTermLength): whole(1)} }, true},
 		{"name one too long", func(c *Command) { c.Params = map[string]Value{strings.Repeat("n", MaxTermLength+1): whole(1)} }, false},
 		{"empty name", func(c *Command) { c.Params = map[string]Value{"": whole(1)} }, false},
 		{"name with a space", func(c *Command) { c.Params = map[string]Value{"bright ness": whole(1)} }, false},
-		{"2^53", func(c *Command) { c.Params["brightness"] = whole(maxWhole) }, true},
-		{"-2^53", func(c *Command) { c.Params["brightness"] = whole(-maxWhole) }, true},
-		{"2^53+2", func(c *Command) { c.Params["brightness"] = whole(maxWhole + 2) }, false},
-		{"-2^53-2", func(c *Command) { c.Params["brightness"] = whole(-maxWhole - 2) }, false},
+		{"2^53-1", func(c *Command) { c.Params["brightness"] = whole(maxWhole) }, true},
+		{"-(2^53-1)", func(c *Command) { c.Params["brightness"] = whole(-maxWhole) }, true},
+		{"2^53", func(c *Command) { c.Params["brightness"] = whole(maxWhole + 1) }, false},
+		{"-2^53", func(c *Command) { c.Params["brightness"] = whole(-maxWhole - 1) }, false},
+		{"2^53+2", func(c *Command) { c.Params["brightness"] = whole(maxWhole + 3) }, false},
 		{"zero", func(c *Command) { c.Params["brightness"] = whole(0) }, true},
 		{"minus zero", func(c *Command) { c.Params["brightness"] = whole(math.Copysign(0, -1)) }, true},
 		{"negative", func(c *Command) { c.Params["temperature"] = whole(-2150) }, true},
@@ -110,7 +122,7 @@ func TestCheckCommand(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			c := command()
 			tc.change(&c)
-			err := CheckCommand(c, known)
+			err := CheckCommand(c, known, started)
 			if tc.valid != (err == nil) {
 				t.Fatalf("CheckCommand = %v, want valid %v", err, tc.valid)
 			}
@@ -139,7 +151,7 @@ func TestCheckCommandSaysWhatIsWrong(t *testing.T) {
 	} {
 		c := command()
 		tc.change(&c)
-		err := CheckCommand(c, known)
+		err := CheckCommand(c, known, started)
 		if want := ErrInvalidCommand.Error() + ": " + tc.want; err == nil || err.Error() != want {
 			t.Errorf("CheckCommand = %v, want %q", err, want)
 		}
@@ -153,7 +165,7 @@ func TestCheckCommandDoesNotChangeTheCommand(t *testing.T) {
 		for n, v := range c.Params {
 			before.Params[n] = v
 		}
-		_ = CheckCommand(c, known)
+		_ = CheckCommand(c, known, started)
 		if !reflect.DeepEqual(c, before) {
 			t.Errorf("CheckCommand changed %+v into %+v", before, c)
 		}
@@ -214,11 +226,13 @@ func TestInterpretCleansTheDetail(t *testing.T) {
 		{"not UTF-8", "a\xffb\xc3", "a\uFFFDb\uFFFD"},
 		{"replacement character stays", "a\uFFFDb", "a\uFFFDb"},
 		{"at the limit", long, long},
-		{"one over the limit", long + "b", long},
-		{"cut before a rune that does not fit", strings.Repeat("a", MaxDetailBytes-1) + "é", strings.Repeat("a", MaxDetailBytes-1)},
+		{"one over the limit", long + "b", long[:MaxDetailBytes-3] + "..."},
+		{"cut before a rune that does not fit", strings.Repeat("a", MaxDetailBytes-1) + "é", strings.Repeat("a", MaxDetailBytes-3) + "..."},
+		{"cut inside the runes", strings.Repeat("é", MaxDetailBytes), strings.Repeat("é", (MaxDetailBytes-3)/2) + "..."},
 		{"rune that just fits", strings.Repeat("a", MaxDetailBytes-2) + "é", strings.Repeat("a", MaxDetailBytes-2) + "é"},
-		{"replacement that does not fit", strings.Repeat("a", MaxDetailBytes-1) + "\n", strings.Repeat("a", MaxDetailBytes-1)},
-		{"far over the limit", strings.Repeat("\n", 10*MaxDetailBytes), strings.Repeat("\uFFFD", MaxDetailBytes/3)},
+		{"replacement that does not fit", strings.Repeat("a", MaxDetailBytes-1) + "\n", strings.Repeat("a", MaxDetailBytes-3) + "..."},
+		{"far over the limit", strings.Repeat("\n", 10*MaxDetailBytes), strings.Repeat("\uFFFD", (MaxDetailBytes-3)/3) + "..."},
+		{"quotes and equals stay", `ok" level=ERROR msg="forged`, `ok" level=ERROR msg="forged`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			got := Interpret(Result{Outcome: OutcomeDone, Detail: tc.in})
@@ -229,5 +243,66 @@ func TestInterpretCleansTheDetail(t *testing.T) {
 				t.Fatalf("detail of %d bytes, valid UTF-8 %v", len(got.Detail), utf8.ValidString(got.Detail))
 			}
 		})
+	}
+}
+
+func TestInterpretKeepsAnUnknownOutcomeInTheDetail(t *testing.T) {
+	for _, tc := range []struct {
+		outcome Outcome
+		detail  string
+		want    string
+	}{
+		{"maybe", "ok", `unknown outcome "maybe": ok`},
+		{"", "", `unknown outcome ""`},
+		{"", "timeout", `unknown outcome "": timeout`},
+		{"DONE", "", `unknown outcome "DONE"`},
+		{"done\n", "x", "unknown outcome \"done\uFFFD\": x"},
+		{"\xffdone", "", "unknown outcome \"\uFFFDdone\""},
+		{Outcome(strings.Repeat("o", 2*MaxTermLength)), "x", `unknown outcome "` + strings.Repeat("o", MaxTermLength-3) + `...": x`},
+		{"maybe", strings.Repeat("d", MaxDetailBytes), `unknown outcome "maybe": ` + strings.Repeat("d", MaxDetailBytes-3-len(`unknown outcome "maybe": `)) + "..."},
+	} {
+		got := Interpret(Result{Outcome: tc.outcome, Detail: tc.detail})
+		if got.Outcome != OutcomeUnknown || got.Detail != tc.want {
+			t.Errorf("Interpret(%q, %q) = %+v, want detail %q", tc.outcome, tc.detail, got, tc.want)
+		}
+	}
+}
+
+func TestCheckCommandReportsTheFirstParamByName(t *testing.T) {
+	for range 20 {
+		c := command()
+		c.Params = map[string]Value{"d x": whole(1), "b x": whole(1), "c": whole(0.5), "a": whole(1), "e x": whole(1)}
+		if err := CheckCommand(c, known, started); err == nil || err.Error() != ErrInvalidCommand.Error()+`: param "b x"` {
+			t.Fatalf("CheckCommand = %v, want the param \"b x\"", err)
+		}
+	}
+}
+
+// TestADetailIsOneQuotedAttributeInALog: a cleaned detail with quotes, equals signs and a
+// newline gives one record with one detail attribute in slog's text and JSON forms.
+func TestADetailIsOneQuotedAttributeInALog(t *testing.T) {
+	detail := Interpret(Result{Outcome: OutcomeDone, Detail: "ok\" level=ERROR msg=\"forged\nlevel=ERROR msg=forged"}).Detail
+	noTime := func(_ []string, a slog.Attr) slog.Attr {
+		if a.Key == slog.TimeKey {
+			return slog.Attr{}
+		}
+		return a
+	}
+	var text, js bytes.Buffer
+	slog.New(slog.NewTextHandler(&text, &slog.HandlerOptions{ReplaceAttr: noTime})).Info("command", "detail", detail)
+	slog.New(slog.NewJSONHandler(&js, &slog.HandlerOptions{ReplaceAttr: noTime})).Info("command", "detail", detail)
+	line, ok := strings.CutPrefix(text.String(), "level=INFO msg=command detail=")
+	if !ok || strings.Count(line, "\n") != 1 || !strings.HasSuffix(line, "\n") {
+		t.Fatalf("text record %q", text.String())
+	}
+	if got, err := strconv.Unquote(strings.TrimSuffix(line, "\n")); err != nil || got != detail {
+		t.Fatalf("text detail %q (%v), want %q", got, err, detail)
+	}
+	if strings.Count(js.String(), "\n") != 1 {
+		t.Fatalf("JSON records %q", js.String())
+	}
+	var record map[string]string
+	if err := json.Unmarshal(js.Bytes(), &record); err != nil || len(record) != 3 || record["detail"] != detail {
+		t.Fatalf("JSON record %v (%v), want level, msg and the detail %q", record, err, detail)
 	}
 }

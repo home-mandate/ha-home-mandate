@@ -22,10 +22,13 @@
 //
 // Commands: the core decides on one action for one resource (Target, with the identity
 // the decision used) and sends it to an Executor as a Command, with parameters in the
-// vocabulary's names and units and a deadline. It is sent at most once and never after its
-// deadline; the adapter answers with an Outcome that says whether it may have been sent.
-// An adapter may only refuse: not allowed, another identity now, or not representable.
-// CheckCommand checks the shape, Interpret the answer; ranges stay the core's.
+// vocabulary's names and units and a deadline. It is sent at most once, never again, and
+// never after its deadline; the adapter answers with an Outcome that says whether it may
+// have been sent. An adapter may only refuse: not allowed, another identity or category
+// now, or not representable. CheckCommand checks the shape; Dispatch, the only way the
+// core calls an adapter, hands it a private copy, bounds the call by the deadline, counts
+// a panic or a missing answer as unknown and reads the answer with Interpret. Ranges stay
+// the core's.
 //
 // The rules the package keeps:
 //   - Neutral types only: resources, their state, commands and answers in the vocabulary of

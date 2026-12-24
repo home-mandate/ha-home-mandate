@@ -73,7 +73,7 @@ func TestCheckCommandTakesTheMostItAllows(t *testing.T) {
 	c := Command{ID: strings.Repeat("i", MaxCommandIDLength),
 		Target: Target{ID: strings.Repeat("l", MaxIDLength), Identity: strings.Repeat("r", MaxIDLength), Category: "light"},
 		Action: "set", Params: params, Deadline: deadline}
-	if err := CheckCommand(c, known); err != nil {
+	if err := CheckCommand(c, known, started); err != nil {
 		t.Fatalf("CheckCommand of a command at every limit = %v", err)
 	}
 	detail := strings.Repeat("€", MaxDetailBytes/3) + "ab"

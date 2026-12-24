@@ -4,6 +4,7 @@ package platform
 
 import (
 	"cmp"
+	"context"
 	"encoding/json"
 	"math"
 	"reflect"
@@ -265,7 +266,9 @@ func checkKeptStates(t *testing.T, states []State, category map[string]string) {
 }
 
 // FuzzCommand: whatever command reaches CheckCommand, it never panics; a command it takes
-// comes back from JSON the same, its deadline at the same instant, and is taken again.
+// comes back from JSON the same, its deadline at the same instant, and is taken again, and
+// Dispatch hands it to an adapter with the same values, -0 made 0, and gives back what
+// Interpret makes of the answer.
 // Whatever an adapter answers, Interpret gives a known outcome and a detail of valid UTF-8
 // within MaxDetailBytes without control or format characters.
 func FuzzCommand(f *testing.F) {
@@ -279,9 +282,9 @@ func FuzzCommand(f *testing.F) {
 		seed, _ := json.Marshal(c)
 		f.Add(seed, string(OutcomeDone), "ok")
 	}
-	f.Add([]byte(`{"id":"c","target":{"id":"light.a","category":"light"},"action":"set","params":{"brightness":{"kind":"number","number":-0}},"deadline":"2026-12-24T10:00:00.123456789+01:00"}`),
+	f.Add([]byte(`{"id":"c","target":{"id":"light.a","category":"light"},"action":"set","params":{"brightness":{"kind":"number","number":-0}},"deadline":"2026-12-22T11:00:30.123456789+01:00"}`),
 		"maybe", "a\nb\x1b\xff\u202e")
-	f.Add([]byte(`{"id":"c","target":{"id":"light.a","category":"light"},"action":"set","params":{"brightness":{"kind":"number","number":9007199254740993}},"deadline":"2026-12-24T10:00:00Z"}`),
+	f.Add([]byte(`{"id":"c","target":{"id":"light.a","category":"light"},"action":"set","params":{"brightness":{"kind":"number","number":9007199254740992}},"deadline":"2026-12-22T10:01:00Z"}`),
 		"", "")
 	f.Fuzz(func(t *testing.T, data []byte, outcome, detail string) {
 		got := Interpret(Result{Outcome: Outcome(outcome), Detail: detail})
@@ -292,7 +295,7 @@ func FuzzCommand(f *testing.F) {
 			t.Fatalf("Interpret gave the detail %q", got.Detail)
 		}
 		var c Command
-		if json.Unmarshal(data, &c) != nil || CheckCommand(c, known) != nil {
+		if json.Unmarshal(data, &c) != nil || CheckCommand(c, known, started) != nil {
 			return
 		}
 		encoded, err := json.Marshal(c)
@@ -303,7 +306,7 @@ func FuzzCommand(f *testing.F) {
 		if err := json.Unmarshal(encoded, &back); err != nil {
 			t.Fatalf("a command CheckCommand takes cannot be decoded: %v", err)
 		}
-		if err := CheckCommand(back, known); err != nil {
+		if err := CheckCommand(back, known, started); err != nil {
 			t.Fatalf("after JSON CheckCommand = %v", err)
 		}
 		if !back.Deadline.Equal(c.Deadline) {
@@ -318,5 +321,28 @@ func FuzzCommand(f *testing.F) {
 				t.Fatalf("param %q: number %v, sent %v", n, back.Params[n].Number, v.Number)
 			}
 		}
+		checkDispatch(t, c, Result{Outcome: Outcome(outcome), Detail: detail})
 	})
+}
+
+// checkDispatch fails t unless Dispatch hands c to an adapter with the same values, -0
+// made 0, and gives back Interpret of the adapter's answer r.
+func checkDispatch(t *testing.T, c Command, r Result) {
+	t.Helper()
+	c.Deadline = time.Now().Add(time.Minute)
+	var got Command
+	if res := Dispatch(context.Background(), executorFunc(func(_ context.Context, c Command) Result {
+		got = c
+		return r
+	}), c); res != Interpret(r) {
+		t.Fatalf("Dispatch = %+v, want %+v", res, Interpret(r))
+	}
+	if len(got.Params) != len(c.Params) || got.ID != c.ID || got.Target != c.Target || got.Action != c.Action {
+		t.Fatalf("the adapter got %+v, sent %+v", got, c)
+	}
+	for n, v := range c.Params {
+		if g := got.Params[n]; g != v || math.Signbit(g.Number) {
+			t.Fatalf("param %q: the adapter got %+v, sent %+v", n, g, v)
+		}
+	}
 }

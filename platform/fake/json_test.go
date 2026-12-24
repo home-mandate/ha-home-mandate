@@ -78,7 +78,7 @@ func TestExecutorJSONPassesCommandAndResultThroughAndBack(t *testing.T) {
 	c.Deadline = time.Now().In(time.FixedZone("CET", 3600)).Add(time.Minute) // monotonic reading, another zone
 	c.Params = map[string]platform.Value{
 		"temperature": {Kind: platform.KindNumber, Number: -2150},
-		"big":         {Kind: platform.KindNumber, Number: 1 << 53},
+		"big":         {Kind: platform.KindNumber, Number: 1<<53 - 1},
 		"zero":        {Kind: platform.KindNumber, Number: math.Copysign(0, -1)},
 		"mode":        {Kind: platform.KindText, Text: "wärme"},
 		"on":          {Kind: platform.KindBool, Bool: true},
