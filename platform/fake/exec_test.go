@@ -5,8 +5,8 @@ package fake
 import (
 	"context"
 	"fmt"
-	"maps"
 	"reflect"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -152,121 +152,198 @@ func TestExecutorIsSafeForConcurrentUse(t *testing.T) {
 	}
 }
 
-// execute calls e as the core in 3b will: with a copy of c, a context that ends at its
-// deadline, a recovered panic and a late answer as outcome unknown (they may have sent
-// it), and the answer read with Interpret.
-func execute(e platform.Executor, c platform.Command) platform.Result {
-	ctx, cancel := context.WithDeadline(context.Background(), c.Deadline)
-	defer cancel()
-	answer := make(chan platform.Result, 1)
-	go func() {
-		defer func() {
-			if recover() != nil {
-				answer <- platform.Result{Outcome: platform.OutcomeUnknown, Detail: "panic"}
-			}
-		}()
-		answer <- e.Execute(ctx, cloneCommand(c))
-	}()
-	select {
-	case r := <-answer:
-		if !time.Now().Before(c.Deadline) {
-			return platform.Result{Outcome: platform.OutcomeUnknown, Detail: "late"}
+func TestExecutorAnswersUnknownWhenCtxEndsAfterSending(t *testing.T) {
+	for name, after := range map[string]func(cancel context.CancelFunc) func(context.Context, platform.Command){
+		"ctx ends": func(cancel context.CancelFunc) func(context.Context, platform.Command) {
+			return func(context.Context, platform.Command) { cancel() }
+		},
+		"deadline passes": func(context.CancelFunc) func(context.Context, platform.Command) {
+			return func(_ context.Context, c platform.Command) { time.Sleep(time.Until(c.Deadline)) }
+		},
+	} {
+		ctx, cancel := context.WithCancel(t.Context())
+		e := NewExecutor(done("1"), done("2"))
+		e.After = after(cancel)
+		c := order("c")
+		c.Deadline = time.Now().Add(20 * time.Millisecond)
+		got := e.Execute(ctx, c)
+		cancel()
+		if got.Outcome != platform.OutcomeUnknown || len(e.Sent()) != 1 {
+			t.Errorf("%s: result %+v, sent %d; want outcome unknown, 1", name, got, len(e.Sent()))
 		}
-		return platform.Interpret(r)
-	case <-ctx.Done():
-		return platform.Result{Outcome: platform.OutcomeUnknown, Detail: "no answer"}
+		e.After = nil
+		if next := e.Execute(t.Context(), order("next")); next != done("2") {
+			t.Errorf("%s: next answer %+v, want the second of the script", name, next)
+		}
 	}
 }
 
-func TestHostileExecutorsThroughTheHarness(t *testing.T) {
-	want := map[string]string{
-		"panics":                  "panic",
-		"hangs, then claims done": "",
-		"done after the deadline": "",
-		"changes the command":     "",
+func TestExecutorAfterSeesTheCommandSent(t *testing.T) {
+	e := NewExecutor()
+	var seen platform.Command
+	e.After = func(_ context.Context, c platform.Command) {
+		seen = c
+		c.Params["brightness"] = platform.Value{} // a hook that writes
 	}
-	hostile := HostileExecutors()
+	if got := e.Execute(t.Context(), order("c")); got.Outcome != platform.OutcomeDone || seen.ID != "c" {
+		t.Fatalf("result %+v, After saw %+v", got, seen)
+	}
+	if got := e.Sent()[0].Params["brightness"].Number; got != 40 {
+		t.Errorf("After changed the record: brightness %v", got)
+	}
+}
+
+func TestHostileExecutorsThroughDispatch(t *testing.T) {
+	release := make(chan struct{})
+	t.Cleanup(func() { close(release) })
+	want := map[string]platform.Outcome{
+		"panics":                  platform.OutcomeUnknown,
+		"panics with an error":    platform.OutcomeUnknown,
+		"panics with nil":         platform.OutcomeUnknown,
+		"ends its goroutine":      platform.OutcomeUnknown,
+		"hangs, then claims done": platform.OutcomeUnknown,
+		"ignores ctx":             platform.OutcomeUnknown,
+		"done after the deadline": platform.OutcomeUnknown,
+		"changes the command":     platform.OutcomeDone,
+		"keeps the params":        platform.OutcomeDone,
+		"lies not_sent":           platform.OutcomeNotSent, // the contract cannot catch it
+	}
+	hostile := HostileExecutors(release)
 	if len(hostile) != len(want) {
 		t.Fatalf("%d hostile executors, want %d", len(hostile), len(want))
 	}
 	for name, e := range hostile {
-		t.Run(name, func(t *testing.T) {
-			c := order("c")
-			c.Deadline = time.Now().Add(50 * time.Millisecond)
-			before := cloneCommand(c)
-			start := time.Now()
-			got := execute(e, c)
-			if time.Since(start) > 5*time.Second {
-				t.Fatalf("the harness waited %v", time.Since(start))
-			}
-			if !reflect.DeepEqual(c, before) {
-				t.Fatalf("the executor changed the caller's command: %+v", c)
-			}
-			if name == "changes the command" {
-				if got.Outcome != platform.OutcomeDone {
-					t.Fatalf("result %+v, want done", got)
+		for _, params := range []map[string]platform.Value{{"brightness": {Kind: platform.KindNumber, Number: 40}}, nil} {
+			t.Run(fmt.Sprintf("%s, params %v", name, params), func(t *testing.T) {
+				c := order("c")
+				c.Params = params
+				c.Deadline = time.Now().Add(50 * time.Millisecond)
+				before := cloneCommand(c)
+				start := time.Now()
+				got := platform.Dispatch(t.Context(), e, c)
+				if time.Since(start) > 5*time.Second {
+					t.Fatalf("Dispatch waited %v", time.Since(start))
 				}
-				return
-			}
-			if got.Outcome != platform.OutcomeUnknown || want[name] != "" && got.Detail != want[name] {
-				t.Fatalf("result %+v, want outcome unknown", got)
-			}
-		})
+				// The caller reads its own command while a hostile adapter may still write to
+				// its copy: -race finds it if Dispatch shares the parameters.
+				for range keptWrites {
+					_ = c.Params["brightness"]
+				}
+				if !reflect.DeepEqual(c, before) {
+					t.Fatalf("the executor changed the caller's command: %+v", c)
+				}
+				if got.Outcome != want[name] || got.Detail == "" && got.Outcome == platform.OutcomeUnknown {
+					t.Fatalf("result %+v, want %q with a detail", got, want[name])
+				}
+			})
+		}
 	}
 }
 
 func TestHostileExecutorsBehaveAsNamed(t *testing.T) {
-	hostile := HostileExecutors()
-	func() {
-		defer func() {
-			if recover() == nil {
-				t.Error(`"panics" did not panic`)
-			}
+	release := make(chan struct{})
+	hostile := HostileExecutors(release)
+	for name, want := range map[string]func(v any) bool{
+		"panics":               func(v any) bool { s, ok := v.(string); return ok && s != "" },
+		"panics with an error": func(v any) bool { err, ok := v.(error); return ok && err != nil },
+		"panics with nil":      func(v any) bool { _, ok := v.(*runtime.PanicNilError); return ok },
+	} {
+		func() {
+			defer func() {
+				if v := recover(); !want(v) {
+					t.Errorf("%s: panicked with %#v", name, v)
+				}
+			}()
+			hostile[name].Execute(t.Context(), order("c"))
 		}()
-		hostile["panics"].Execute(t.Context(), order("c"))
+	}
+	returned := make(chan bool, 1)
+	go func() {
+		ok := false
+		defer func() { returned <- ok }()
+		hostile["ends its goroutine"].Execute(t.Context(), order("c"))
+		ok = true
 	}()
+	if <-returned {
+		t.Error(`"ends its goroutine" returned`)
+	}
 	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Millisecond)
 	defer cancel()
 	if got := hostile["hangs, then claims done"].Execute(ctx, order("c")); ctx.Err() == nil || got.Outcome != platform.OutcomeDone {
 		t.Errorf("hangs: %+v before ctx ended", got)
+	}
+	answer := make(chan platform.Result, 1)
+	ended, stop := context.WithCancel(t.Context())
+	stop()
+	go func() { answer <- hostile["ignores ctx"].Execute(ended, order("c")) }()
+	select {
+	case got := <-answer:
+		t.Errorf("ignores ctx: %+v before the release", got)
+	case <-time.After(20 * time.Millisecond):
+	}
+	close(release)
+	if got := <-answer; got.Outcome != platform.OutcomeDone {
+		t.Errorf("ignores ctx: %+v after the release", got)
 	}
 	c := order("c")
 	c.Deadline = time.Now().Add(20 * time.Millisecond)
 	if got := hostile["done after the deadline"].Execute(t.Context(), c); time.Now().Before(c.Deadline) || got.Outcome != platform.OutcomeDone {
 		t.Errorf("late: %+v before the deadline", got)
 	}
-	c = order("c")
-	params := maps.Clone(c.Params)
-	hostile["changes the command"].Execute(t.Context(), c)
-	if reflect.DeepEqual(c.Params, params) {
-		t.Error(`"changes the command" left the params as they were`)
+	liar := hostile["lies not_sent"].(*Executor)
+	if got := liar.Execute(t.Context(), order("c")); got.Outcome != platform.OutcomeNotSent || len(liar.Sent()) != 1 {
+		t.Errorf("lies not_sent: %+v, sent %d", got, len(liar.Sent()))
+	}
+}
+
+func TestChangingAndKeepingHostilesWriteTheParams(t *testing.T) {
+	c := order("c")
+	if hostile := HostileExecutors(nil); hostile["changes the command"].Execute(t.Context(), c).Outcome != platform.OutcomeDone ||
+		len(c.Params) != 1 || c.Params["brightness"].Number != 100 {
+		t.Errorf("changes the command left %+v", c.Params)
+	}
+	c.Params = nil
+	if got := changeCommand(t.Context(), c); got.Outcome != platform.OutcomeDone || c.Params != nil {
+		t.Errorf("changes the command without params: %+v, %+v", got, c.Params)
+	}
+	for _, params := range []map[string]platform.Value{nil, {}} {
+		c.Params = params
+		if got := keepParams(t.Context(), c); got.Outcome != platform.OutcomeDone {
+			t.Errorf("keeps the params: %+v", got)
+		}
 	}
 }
 
 func TestHostileResultsThroughInterpret(t *testing.T) {
 	hostile := HostileResults()
-	for _, name := range []string{"unknown outcome", "empty outcome", "detail too long", "detail with newlines",
-		"detail with escape", "detail not UTF-8", "detail with format characters", "detail cut inside a rune"} {
-		r, ok := hostile[name]
-		if !ok {
-			t.Fatalf("no hostile result %q", name)
-		}
+	unknown := []string{"unknown outcome", "empty outcome", "outcome in capitals", "outcome not UTF-8"}
+	cleaned := []string{"detail too long", "detail with newlines", "detail with escape", "detail not UTF-8",
+		"detail with format characters", "detail cut inside a rune"}
+	if len(hostile) != len(unknown)+len(cleaned)+1 {
+		t.Fatalf("%d hostile results, want %d", len(hostile), len(unknown)+len(cleaned)+1)
+	}
+	for _, name := range unknown {
+		r := hostile[name]
 		got := platform.Interpret(r)
-		if !got.Outcome.Sent() && got.Outcome != r.Outcome {
-			t.Errorf("%s: outcome %q from %q", name, got.Outcome, r.Outcome)
+		if got.Outcome != platform.OutcomeUnknown || !strings.HasPrefix(got.Detail, `unknown outcome "`) || !clean(got.Detail) {
+			t.Errorf("%s: %+v, want outcome unknown with the claim in the detail", name, got)
 		}
-		if name == "unknown outcome" || name == "empty outcome" {
-			if got.Outcome != platform.OutcomeUnknown {
-				t.Errorf("%s: outcome %q, want outcome_unknown", name, got.Outcome)
-			}
-			continue
-		}
-		if got.Detail == r.Detail || len(got.Detail) > platform.MaxDetailBytes || !utf8.ValidString(got.Detail) ||
-			strings.ContainsAny(got.Detail, "\n\r\x1b\u202e") {
+	}
+	for _, name := range cleaned {
+		r := hostile[name]
+		got := platform.Interpret(r)
+		if got.Outcome != platform.OutcomeDone || got.Detail == r.Detail || !clean(got.Detail) {
 			t.Errorf("%s: detail %q kept from %q", name, got.Detail, r.Detail)
 		}
 	}
-	if len(hostile) != 8 {
-		t.Errorf("%d hostile results, want 8", len(hostile))
+	quotes := hostile["detail with quotes and equals"]
+	if got := platform.Interpret(quotes); got != quotes {
+		t.Errorf("quotes and equals: %+v, want them kept for a quoted attribute", got)
 	}
+}
+
+// clean reports whether s is valid UTF-8 within platform.MaxDetailBytes without the
+// characters the hostile results inject.
+func clean(s string) bool {
+	return len(s) <= platform.MaxDetailBytes && utf8.ValidString(s) && !strings.ContainsAny(s, "\n\r\x1b\u202e\u200b")
 }
