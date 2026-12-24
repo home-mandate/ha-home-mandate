@@ -182,9 +182,15 @@ func TestTheExecutorRefusesWhatItDoesNotAllow(t *testing.T) {
 		{"Fahrenheit, unit unknown", "", cmd("climate.hall", "set_temperature", map[string]platform.Value{"temperature_low_f": cnum(7000)}), detailUnit},
 		{"Celsius in Fahrenheit", "°F", cmd("climate.hall", "set_temperature", map[string]platform.Value{"temperature_high": cnum(2000)}), detailUnit},
 		{"arm without a mode", "", cmd("alarm_control_panel.home", "arm", nil), detailNoMode},
-		{"arm with an empty mode", "", cmd("alarm_control_panel.home", "arm", map[string]platform.Value{"mode": ctxt("")}), detailNoMode},
-		{"arm with a mode that is no service", "", cmd("alarm_control_panel.home", "arm", map[string]platform.Value{"mode": ctxt("everything")}),
-			detailClientRefuse + "home assistant: command not allowed: service alarm_control_panel.alarm_arm_everything"},
+		{"arm with an empty mode", "", cmd("alarm_control_panel.home", "arm", map[string]platform.Value{"mode": ctxt("")}), detailText},
+		{"arm with a mode that is no service", "", cmd("alarm_control_panel.home", "arm", map[string]platform.Value{"mode": ctxt("everything")}), detailText},
+		{"arm with a state for a mode", "", cmd("alarm_control_panel.home", "arm", map[string]platform.Value{"mode": ctxt("armed_home")}), detailText},
+		{"arm with control characters", "", cmd("alarm_control_panel.home", "arm", map[string]platform.Value{"mode": ctxt("home\n\x00")}), detailText},
+		{"arm with a mode in capitals", "", cmd("alarm_control_panel.home", "arm", map[string]platform.Value{"mode": ctxt("HOME")}), detailText},
+		{"an HVAC mode it does not know", "", cmd("climate.hall", "set_mode", map[string]platform.Value{"mode": ctxt("eco")}), detailText},
+		{"an empty HVAC mode", "", cmd("climate.hall", "set_mode", map[string]platform.Value{"mode": ctxt("")}), detailText},
+		{"an HVAC mode with control characters", "", cmd("climate.hall", "set_mode", map[string]platform.Value{"mode": ctxt("heat\r\n\x1b[0m")}), detailText},
+		{"an HVAC mode with a space", "", cmd("climate.hall", "set_mode", map[string]platform.Value{"mode": ctxt(" heat")}), detailText},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -197,6 +203,26 @@ func TestTheExecutorRefusesWhatItDoesNotAllow(t *testing.T) {
 				t.Errorf("sent %v", calls)
 			}
 		})
+	}
+}
+
+// Every HVAC mode and every mode of arming on the adapter's allowlists is sent as given.
+func TestTheExecutorSendsEveryAllowedMode(t *testing.T) {
+	for _, mode := range []string{"off", "heat", "cool", "heat_cool", "auto", "dry", "fan_only"} {
+		e, caller := newTestExecutor("")
+		want := ServiceCall{"climate", "set_hvac_mode", "climate.hall", map[string]any{"hvac_mode": mode}}
+		r := e.Execute(context.Background(), cmd("climate.hall", "set_mode", map[string]platform.Value{"mode": ctxt(mode)}))
+		if calls := caller.recorded(); r.Outcome != platform.OutcomeDone || len(calls) != 1 || !reflect.DeepEqual(calls[0], want) {
+			t.Errorf("HVAC mode %s: %+v, sent %v", mode, r, calls)
+		}
+	}
+	for _, mode := range []string{"home", "away", "night", "vacation", "custom_bypass"} {
+		e, caller := newTestExecutor("")
+		want := ServiceCall{"alarm_control_panel", "alarm_arm_" + mode, "alarm_control_panel.home", nil}
+		r := e.Execute(context.Background(), cmd("alarm_control_panel.home", "arm", map[string]platform.Value{"mode": ctxt(mode)}))
+		if calls := caller.recorded(); r.Outcome != platform.OutcomeDone || len(calls) != 1 || !reflect.DeepEqual(calls[0], want) {
+			t.Errorf("arming %s: %+v, sent %v", mode, r, calls)
+		}
 	}
 }
 

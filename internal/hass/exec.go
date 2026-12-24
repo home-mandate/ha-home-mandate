@@ -5,6 +5,7 @@ package hass
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
 
 	"github.com/home-mandate/ha-home-mandate/platform"
@@ -88,6 +89,8 @@ type commandParam struct {
 	// 1 sends the whole number as an int, 100 sends hundredths as a float64.
 	scale int64
 	unit  int // anyUnit, celsiusOnly or fahrenheitOnly
+	// texts, for a text, are the values the adapter passes on; any other is refused.
+	texts []string
 }
 
 // commandSpec maps an action of the vocabulary to a service.
@@ -96,7 +99,8 @@ type commandSpec struct {
 	params  map[string]commandParam
 }
 
-// wholeParam, hundredthsParam and textParam are the forms of the parameters.
+// wholeParam, hundredthsParam and textParam are the forms of the parameters. A text
+// parameter takes only the values given.
 func wholeParam(data string) commandParam {
 	return commandParam{data: data, kind: platform.KindNumber, scale: 1}
 }
@@ -105,7 +109,9 @@ func hundredthsParam(data string, unit int) commandParam {
 	return commandParam{data: data, kind: platform.KindNumber, scale: 100, unit: unit}
 }
 
-func textParam(data string) commandParam { return commandParam{data: data, kind: platform.KindText} }
+func textParam(data string, values ...string) commandParam {
+	return commandParam{data: data, kind: platform.KindText, texts: values}
+}
 
 // armService begins the service of arming; the mode ends it (alarm_arm_<mode>).
 const armService = "alarm_arm_"
@@ -127,14 +133,16 @@ var commandSpecs = map[string]map[string]commandSpec{
 			"temperature_low_f":  hundredthsParam("target_temp_low", fahrenheitOnly),
 			"temperature_high_f": hundredthsParam("target_temp_high", fahrenheitOnly),
 		}},
-		"set_mode": {service: "set_hvac_mode", params: map[string]commandParam{"mode": textParam("hvac_mode")}},
+		"set_mode": {service: "set_hvac_mode", params: map[string]commandParam{"mode": textParam("hvac_mode",
+			"off", "heat", "cool", "heat_cool", "auto", "dry", "fan_only")}},
 	},
 	"cover": {"open": {service: "open_cover"}, "close": {service: "close_cover"}, "stop": {service: "stop_cover"},
 		"set_position": {service: "set_cover_position", params: map[string]commandParam{"position": wholeParam("position")}}},
 	"gate": {"open": {service: "open_cover"}, "close": {service: "close_cover"}},
 	"lock": {"lock": {service: "lock"}, "unlock": {service: "unlock"}, "open": {service: "open"}},
 	// The mode of arming is part of the service, not of the data (armCall).
-	"alarm": {"arm": {service: armService, params: map[string]commandParam{"mode": textParam("mode")}},
+	"alarm": {"arm": {service: armService, params: map[string]commandParam{"mode": textParam("mode",
+		"home", "away", "night", "vacation", "custom_bypass")}},
 		"disarm": {service: "alarm_disarm"}},
 	"media": {"turn_on": {service: "turn_on"}, "turn_off": {service: "turn_off"},
 		"play": {service: "media_play"}, "pause": {service: "media_pause"},
@@ -158,6 +166,7 @@ const (
 	detailIdentity     = "refused: the directory has the entity under another identity"
 	detailParam        = "refused: a parameter the action does not take, or of another kind"
 	detailUnit         = "refused: a temperature in another unit than the household's"
+	detailText         = "refused: a text the action does not take"
 	detailNoMode       = "refused: arming without a mode"
 	detailEnded        = "not sent: ctx or deadline ended before the call"
 	detailClientRefuse = "refused by the client: "
@@ -231,6 +240,9 @@ func (e *Executor) serviceData(spec commandSpec, params map[string]platform.Valu
 		}
 		if p.unit == celsiusOnly && fahrenheit || p.unit == fahrenheitOnly && !fahrenheit {
 			return nil, detailUnit
+		}
+		if p.kind == platform.KindText && !slices.Contains(p.texts, v.Text) {
+			return nil, detailText
 		}
 		data[p.data] = p.value(v)
 	}
