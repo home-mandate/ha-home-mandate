@@ -167,7 +167,7 @@ func TestLightReportedInItsTargetStateIsSent(t *testing.T) {
 func TestTheToleranceOfAValue(t *testing.T) {
 	with := func(category, reading string, n float64) catalog.Device {
 		return catalog.Device{Category: category, Available: true, Readings: map[string]platform.Reading{
-			"state":  {Value: platform.Value{Kind: platform.KindText, Text: "on"}, Quality: platform.QualityReported},
+			"state": {Value: platform.Value{Kind: platform.KindText, Text: "on"}, Quality: platform.QualityReported},
 			reading: {Value: platform.Value{Kind: platform.KindNumber, Number: n}, Quality: platform.QualityReported}}}
 	}
 	for _, tc := range []struct {
