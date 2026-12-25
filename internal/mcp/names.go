@@ -58,11 +58,9 @@ const classBlockBits = 8
 // are about a mebibyte. A block two goroutines derive at once is the same either way.
 var classBlocks [(utf8.MaxRune >> classBlockBits) + 1]atomic.Pointer[[1 << classBlockBits]runeClass]
 
-// classOfRune is the class of r, from classBlocks.
+// classOfRune is the class of r, a code point of a string (at most utf8.MaxRune), from
+// classBlocks.
 func classOfRune(r rune) runeClass {
-	if r < 0 || r > utf8.MaxRune {
-		return runeForbidden
-	}
 	slot := &classBlocks[r>>classBlockBits]
 	block := slot.Load()
 	if block == nil {
