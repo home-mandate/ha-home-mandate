@@ -45,7 +45,7 @@ without restructuring.
 | `cmd/home-mandate` | Entry point, configuration, starting the services |
 | `internal/config` | Reads `/data/options.json` (app mode) or environment variables (container mode) |
 | `internal/hass` | Client for the HA WebSocket API: states, entity/device/area registry, service calls, notifications, event subscriptions. The Home Assistant adapter: the rest of the gateway is cut loose from it step by step (#238, [Boundaries](#boundaries)). Its directory adapter (`hass.Directory`) maps entities, areas and floors to `platform` snapshots (category from the domain and, for covers, the class in the entity registry, registry ID as identity, `floor:` areas), counts the changes it learns of from events and the connection, and runs the refresh loop. It sends the states the same way (`hass.StateOf`): in the snapshot and, between fetches, as state updates from `state_changed` events, with the gone ones of removed entities. Its executor (`hass.Executor`) carries out the core's commands: allowlist, the target checked against the last fetch, one service call each, the client's errors as outcomes |
-| `platform` | The contract between the gateway's core and its platform adapters: neutral types and interfaces, standard library only. So far the directory, the states and commands: an adapter reports every resource and area as a snapshot, then what changed as an update with revision numbers; `Check` and `Apply` are the rules both sides use. States travel in the snapshot and as state updates, each in full: readings under neutral names fixed per category (numbers with their unit, in the platform's scale), their quality (reported, assumed, unknown), availability, and the caps of each action; `Check` and `CheckStates` leave out invalid readings, invalid caps and states of resources the directory does not have. The catalog takes them (#238 step 2b). A command is one action on one resource, with the identity the decision used, parameters in the vocabulary's names and units (whole numbers) and a deadline; an `Executor` sends it at most once and answers with an outcome (done, not sent, refused by the adapter, refused by the platform, unknown); `CheckCommand` checks its shape; `Dispatch`, the only way the core calls an adapter, hands it a private copy, bounds the call by the deadline, counts a panic or a missing answer as unknown and reads the answer with `Interpret`. The core sends every action this way (#238 step 3b); the Home Assistant adapter's executor is `hass.Executor`. `platform/fake` is an adapter for tests, also a hostile one (directory, states and commands), that passes every message through JSON. The catalog is the core's host of the directory |
+| `platform` | The contract between the gateway's core and its platform adapters: neutral types and interfaces, standard library only. So far the directory, the states and commands: an adapter reports every resource and area as a snapshot, then what changed as an update with revision numbers; `Check` and `Apply` are the rules both sides use. States travel in the snapshot and as state updates, each in full: readings under neutral names fixed per category (numbers in the vocabulary's units, temperatures in degrees of the household's unit with that unit), their quality (reported, assumed, unknown), availability, and the caps of each action; `Check` and `CheckStates` leave out invalid readings, invalid caps and states of resources the directory does not have. The catalog takes them (#238 step 2b). A command is one action on one resource, with the identity the decision used, parameters in the vocabulary's names and units (whole numbers) and a deadline; an `Executor` sends it at most once and answers with an outcome (done, not sent, refused by the adapter, refused by the platform, unknown); `CheckCommand` checks its shape; `Dispatch`, the only way the core calls an adapter, hands it a private copy, bounds the call by the deadline, counts a panic or a missing answer as unknown and reads the answer with `Interpret`. The core sends every action this way (#238 step 3b); the Home Assistant adapter's executor is `hass.Executor`. `platform/fake` is an adapter for tests, also a hostile one (directory, states and commands), that passes every message through JSON. The catalog is the core's host of the directory |
 | `internal/catalog` | The resource directory as the PEP sees it: takes the directory from an adapter as a `platform.Host` (checked with `platform.Check`, refused snapshots keep the last one and the catalog not ready), keeps the states it gets with the snapshot and as state updates (checked with `platform.CheckStates`), keeps the household's critical marks, reports renamed entities (by their identity) and devices that changed their areas |
 | `internal/mandate` | Storing, versioning and validating mandates; issues every version with issuer and version (SPEC-v0 section 3.5); returns the candidates for the selection. The **evaluation** comes from the reference library `home-mandate/spec/evaluator` (Go module, pinned version) |
 | `internal/pdp` | Selects the mandate (SPEC-v0 section 4.3) and evaluates; AuthZEN endpoint `POST /access/v1/evaluation`, bound to loopback only |
@@ -174,8 +174,11 @@ of a resource it has sent, and names a resource whose entity was removed as gone
 that come while a fetch reads are put on top of what it read, and those that come while
 the snapshot is on its way are sent after it, in one state update, so a state never goes
 back. The contract (`platform.State`, `Host.States`, `platform.CheckStates`): capabilities
-travel with the state, reading names are neutral and fixed per category, scales stay those
-of the platform with a unit, and each reading has a quality (reported, assumed, unknown)
+travel with the state, reading names are neutral and fixed per category, numbers are in
+the vocabulary's units (#238 step 4b: the adapter turns Home Assistant's brightness of 0 to
+255 and volume of 0 to 1 into percent, unrounded; positions are percent and color
+temperatures kelvin already; temperatures stay degrees of the household's unit, with the
+unit), so the core knows no platform's scale, and each reading has a quality (reported, assumed, unknown)
 apart from availability; invalid caps are dropped as a whole, which is safe because they
 only keep people from being asked for what a device cannot do. Text and units carry no
 control or format characters. A resource that comes back under its ID with another
@@ -183,11 +186,16 @@ identity or category has no state until the adapter sends one. A state update th
 refused as a whole makes the catalog not ready; the adapter counts it as a change and
 fetches. States left out of one are dropped, and logged as a warning when the rejections
 of a resource change. A unit the contract refuses is dropped by the adapter, the reading
-stays. The core (`internal/mcp`) reads only readings and caps. Agents still see the
-attribute names of Home Assistant (`get_state`, the state check, what a device can do):
-one translation table in `internal/mcp/agentnames.go` turns the neutral names back, until
-#238 step 4b shows them the vocabulary's names too (they send them since step 4a); they are told the household's temperature
-unit, and read keeps to the listed domains of category other in the core as well. Until
+stays. The core (`internal/mcp`) reads only readings and caps. Agents read the names and
+units of the vocabulary (#238 step 4b), the same as the parameters they send since step
+4a: one table in `internal/mcp/agentnames.go` gives the attributes per category, whole
+percent, whole kelvin and whole hundredths of a degree under the names of
+`set_temperature` (`_f` in a °F household, none while the unit is unknown), a thermostat's
+mode and modes as the vocabulary's (docs/agents.md "What read returns"); every other state
+word stays the platform's. They are told the household's temperature unit, and read keeps
+to the listed domains of category other in the core as well. Names of devices and areas
+reach agents cleaned by the Specification's display text list and cut to 64 code points
+(`internal/mcp/names.go`); entity IDs and areas follow SPEC-v0 section 3.4. Until
 the first load, and
 after a lost connection until a fetch after the next one, the catalog is not ready and
 every request is denied.
@@ -779,15 +787,15 @@ the stop are checked on every request.
      | light | `set` | no check: brightness and colour temperature are converted and rounded by Home Assistant |
      | climate | `set_mode` | state, as a mode of the vocabulary (`heat_cool` and `auto` are `auto`), equals `mode` |
      | climate | `set_temperature` | reading `setpoint` equals `temperature` (`temperature_f`); for a range, `setpoint_low` and `setpoint_high` both equal theirs |
-     | cover, gate | `open` / `close` | `open` (a cover with `current_position` only at 100), `opening` / `closed`, `closing` |
-     | cover | `set_position` | attribute `current_position` equals the value |
+     | cover, gate | `open` / `close` | `open` (a cover with reading `position` only at 100), `opening` / `closed`, `closing` |
+     | cover | `set_position` | reading `position` equals the value |
      | cover | `stop` | no check (acts on every call) |
      | lock | `lock` / `unlock` | `locked`, `locking` / `unlocked`, `unlocking` |
      | lock | `open` | no check (unlatches on every call) |
      | alarm | `arm` / `disarm` | `armed_<mode>` / `disarmed` |
      | media | `turn_on` / `turn_off` | `on`, `idle`, `playing`, `paused`, `buffering` / `off` |
      | media | `play` / `pause` | `playing` / `paused` |
-     | media | `set_volume` | reading `volume` equals `volume` |
+     | media | `set_volume` | reading `volume` (percent) equals `volume`, within 0.0001 % (the tolerance of 0.000001 it had as a level of 0 to 1) |
      | scene, script | `activate`, `run` | no check (act on every call); layers 1 and 2 protect them |
 
      A value setter whose attribute is missing is not "already reached"; it is still

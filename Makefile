@@ -28,6 +28,8 @@ FUZZ_TARGETS := \
 	internal/mcp:FuzzToolArguments \
 	internal/mcp:FuzzStateEquivalence \
 	internal/mcp:FuzzFingerprint \
+	internal/mcp:FuzzAgentName \
+	internal/mcp:FuzzReadView \
 	cmd/home-mandate:FuzzVocabularyParams \
 	internal/approval:FuzzHandleEvent \
 	internal/api:FuzzWriteRequests \

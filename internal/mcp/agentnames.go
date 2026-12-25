@@ -58,29 +58,25 @@ var agentAttributes = map[string][]agentAttribute{
 	"other":  nil,
 }
 
-// fromReading is the attribute name with the value of the reading as it is; null if
-// nobody knows it.
+// fromReading is the attribute name with the value of the reading as it is, a text or a
+// boolean; null if nobody knows it, none if it is of another kind than the contract gives
+// the reading (which the platform's checks already keep out of the catalog).
 func fromReading(name, reading string) agentAttribute {
 	return agentAttribute{name: name, value: func(dev catalog.Device) (any, bool) {
 		r, ok := dev.Readings[reading]
-		if !ok {
+		kind, known := platform.ReadingKind(dev.Category, reading)
+		switch {
+		case !ok || !known:
 			return nil, false
+		case r.Quality == platform.QualityUnknown:
+			return nil, true
+		case r.Value.Kind != kind:
+			return nil, false
+		case kind == platform.KindBool:
+			return r.Value.Bool, true
 		}
-		return readingValue(r)
+		return r.Value.Text, kind == platform.KindText
 	}}
-}
-
-// readingValue is the value of r as JSON shows it; nil for a reading nobody knows.
-func readingValue(r platform.Reading) (any, bool) {
-	switch r.Value.Kind {
-	case platform.KindNumber:
-		return r.Value.Number, true
-	case platform.KindText:
-		return r.Value.Text, true
-	case platform.KindBool:
-		return r.Value.Bool, true
-	}
-	return nil, r.Quality == platform.QualityUnknown
 }
 
 // percent is the attribute name with the number reading in whole percent.
