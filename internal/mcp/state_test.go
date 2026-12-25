@@ -7,6 +7,7 @@ import (
 
 	"github.com/home-mandate/ha-home-mandate/internal/approval"
 	"github.com/home-mandate/ha-home-mandate/internal/catalog"
+	"github.com/home-mandate/ha-home-mandate/platform"
 )
 
 // SPEC-v0 section 11.1 item 10 (issue #27, layer 3): the state the request started from
@@ -157,5 +158,32 @@ func TestLightReportedInItsTargetStateIsSent(t *testing.T) {
 	}
 	if asked := f.requests(); len(asked) != 2 {
 		t.Errorf("asked %d times", len(asked))
+	}
+}
+
+// A reading counts as the requested value only closer than the tolerance of its rule: a
+// volume (percent) within 0.0001, a position within 0.000001; exactly the tolerance away is
+// not reached.
+func TestTheToleranceOfAValue(t *testing.T) {
+	with := func(category, reading string, n float64) catalog.Device {
+		return catalog.Device{Category: category, Available: true, Readings: map[string]platform.Reading{
+			"state":  {Value: platform.Value{Kind: platform.KindText, Text: "on"}, Quality: platform.QualityReported},
+			reading: {Value: platform.Value{Kind: platform.KindNumber, Number: n}, Quality: platform.QualityReported}}}
+	}
+	for _, tc := range []struct {
+		category, action, reading, param string
+		have                             float64
+		want                             bool
+	}{
+		{"media", "set_volume", "volume", "volume", volumeTolerance / 2, true},
+		{"media", "set_volume", "volume", "volume", volumeTolerance, false},
+		{"cover", "set_position", "position", "position", valueTolerance / 2, true},
+		{"cover", "set_position", "position", "position", valueTolerance, false},
+	} {
+		rule := targetStates[tc.category][tc.action]
+		call := plannedCall{Params: map[string]any{tc.param: int64(0)}}
+		if got := reached(tc.category, tc.action, rule, call, with(tc.category, tc.reading, tc.have)); got != tc.want {
+			t.Errorf("%s %s 0 with %s %v: reached %v, want %v", tc.category, tc.action, tc.reading, tc.have, got, tc.want)
+		}
 	}
 }

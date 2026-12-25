@@ -72,13 +72,11 @@ func classOfRune(r rune) runeClass {
 // at most maxAgentName code points. Empty if nothing displayable is left: the agent then
 // gets no name, only the ID.
 func agentName(name string) string {
-	out := make([]rune, 0, min(len(name), 4*maxAgentName))
+	var out []rune
 	space := false
-	for i := 0; i < len(name); {
-		r, size := utf8.DecodeRuneInString(name[i:])
-		i += size
+	for i, r := range name {
 		switch {
-		case r == utf8.RuneError && size == 1:
+		case r == utf8.RuneError && !validAt(name, i):
 			continue
 		case unicode.IsSpace(r):
 			space = true
@@ -88,7 +86,7 @@ func agentName(name string) string {
 		if class == runeForbidden || class == runeJoiner && len(out) > 0 && !space && classOfRune(out[len(out)-1]) == runeJoiner {
 			continue
 		}
-		if space && len(out) > 0 {
+		if space { // a space at the start goes with trimEdges
 			out = append(out, ' ')
 		}
 		space = false
@@ -96,13 +94,20 @@ func agentName(name string) string {
 	}
 	out = trimEdges(out)
 	if len(out) > maxAgentName {
-		out = append(out[:maxAgentName-1:maxAgentName-1], nameEllipsis)
+		out = append(out[:maxAgentName-1], nameEllipsis)
 	}
 	s := string(out)
 	if displaytext.Check(s) != nil {
 		return ""
 	}
 	return s
+}
+
+// validAt reports whether s holds a valid code point at byte i, not a byte that is no
+// UTF-8 (which ranging over s also gives as utf8.RuneError).
+func validAt(s string, i int) bool {
+	_, size := utf8.DecodeRuneInString(s[i:])
+	return size > 1
 }
 
 // trimEdges drops from the start what may not begin a displayed text (a space, a joiner, a

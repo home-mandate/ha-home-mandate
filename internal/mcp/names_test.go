@@ -26,6 +26,7 @@ func TestAgentName(t *testing.T) {
 		{"zero width space", "Kit\u200bchen", "Kitchen"},
 		{"control characters", "\x1b[31mred\x00", "[31mred"},
 		{"not UTF-8", "Kü\xffche", "Küche"},
+		{"the replacement character itself stays", "K\ufffdche", "K\ufffdche"},
 		{"joiner between two others", "👨\u200d👩", "👨\u200d👩"},
 		{"joiner at the start", "\u200dLamp", "Lamp"},
 		{"joiner at the end", "Lamp\u200c", "Lamp"},
@@ -55,7 +56,7 @@ func TestAgentName(t *testing.T) {
 func TestRuneClasses(t *testing.T) {
 	for r, want := range map[rune]runeClass{
 		'a': runeOrdinary, ' ': runeOrdinary, 'ä': runeOrdinary, '…': runeOrdinary, '💡': runeOrdinary,
-		0x00: runeForbidden, 0x1b: runeForbidden, 0x7f: runeForbidden, 0x202e: runeForbidden, 0x200b: runeForbidden,
+		0x00: runeForbidden, 0x1b: runeForbidden, 0x7f: runeForbidden, 0x80: runeForbidden, 0x9f: runeForbidden, 0x202e: runeForbidden, 0x200b: runeForbidden,
 		0x200c: runeJoiner, 0x200d: runeJoiner,
 		0x0301: runeNotFirst,
 	} {
