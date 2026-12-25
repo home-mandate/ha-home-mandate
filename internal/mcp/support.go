@@ -43,13 +43,15 @@ func canDo(category, action string, call plannedCall, caps map[string]platform.A
 		if _, ok := call.Params["color_temp_kelvin"]; ok && !slices.Contains(c.Modes, "color_temp") {
 			return false
 		}
-		if _, ok := call.Params["brightness_pct"]; ok && !slices.ContainsFunc(c.Modes, func(m string) bool { return slices.Contains(brightnessModes, m) }) {
+		if _, ok := call.Params["brightness"]; ok && !slices.ContainsFunc(c.Modes, func(m string) bool { return slices.Contains(brightnessModes, m) }) {
 			return false
 		}
 		return true
 	case category == "climate" && action == "set_mode":
-		mode, _ := call.Params["hvac_mode"].(string)
-		return slices.Contains(c.Modes, mode)
+		// The device's HVAC modes as modes of the vocabulary: auto if it offers heat_cool or
+		// auto. A mode Home Assistant has none for (emergency_heat) is never among them.
+		mode, _ := call.Params["mode"].(string)
+		return slices.ContainsFunc(c.Modes, func(m string) bool { return vocabularyMode(m) == mode })
 	case category == "alarm" && action == "arm":
 		mode, _ := call.Params["mode"].(string)
 		return slices.Contains(c.Modes, mode)
@@ -79,7 +81,7 @@ func canDoSome(category, action string, caps map[string]platform.ActionCap) bool
 	case !ok:
 		return false
 	case category == "light" && action == "set":
-		return canDo(category, action, plannedCall{Params: map[string]any{"brightness_pct": 0}}, caps) ||
+		return canDo(category, action, plannedCall{Params: map[string]any{"brightness": 0}}, caps) ||
 			canDo(category, action, plannedCall{Params: map[string]any{"color_temp_kelvin": 0}}, caps)
 	case category == "climate" && (action == "set_mode" || action == "set_temperature"), category == "alarm" && action == "arm":
 		return c.Modes == nil || len(c.Modes) > 0
@@ -87,44 +89,66 @@ func canDoSome(category, action string, caps map[string]platform.ActionCap) bool
 	return true
 }
 
-// Parameter forms of set_temperature as the agent names them.
+// Parameter forms of set_temperature as the agent names them, per household unit.
 const (
-	singleSetpoint = "set_temperature with temperature"
-	rangeSetpoint  = "set_temperature with target_temp_low and target_temp_high"
+	singleSetpoint  = "set_temperature with temperature"
+	rangeSetpoint   = "set_temperature with temperature_low and temperature_high"
+	singleSetpointF = "set_temperature with temperature_f"
+	rangeSetpointF  = "set_temperature with temperature_low_f and temperature_high_f"
 )
+
+// setpointForms are the forms of the setpoint in a household that uses unit: single and
+// range.
+func setpointForms(unit string) (single, ranged string) {
+	if unit == fahrenheit {
+		return singleSetpointF, rangeSetpointF
+	}
+	return singleSetpoint, rangeSetpoint
+}
 
 // requestedForm names the action as requested: for set_temperature with the form of the
 // setpoint, which decides whether the thermostat can carry it out.
 func requestedForm(category, action string, call plannedCall) string {
-	switch {
-	case category != "climate" || action != "set_temperature":
+	if category != "climate" || action != "set_temperature" {
 		return action
-	case isRange(call):
-		return rangeSetpoint
 	}
-	return singleSetpoint
+	single, ranged := setpointForms(call.Unit)
+	if isRange(call) {
+		return ranged
+	}
+	return single
 }
 
-// supportedForm names the action an entity can carry out: for set_temperature the one
-// form of the setpoint the thermostat takes, or the bare action when it takes both or the
-// caps do not say.
-func supportedForm(category, action string, caps map[string]platform.ActionCap) string {
+// supportedForm names the action an entity can carry out in a household that uses unit:
+// for set_temperature the one form of the setpoint the thermostat takes, or the bare
+// action when it takes both or the caps do not say.
+func supportedForm(category, action string, caps map[string]platform.ActionCap, unit string) string {
 	modes := caps[action].Modes
 	if category != "climate" || action != "set_temperature" || modes == nil {
 		return action
 	}
 	single, ranged := slices.Contains(modes, modeSetpoint), slices.Contains(modes, modeSetpointRange)
+	singleForm, rangeForm := setpointForms(unit)
 	switch {
 	case single && !ranged:
-		return singleSetpoint
+		return singleForm
 	case ranged && !single:
-		return rangeSetpoint
+		return rangeForm
 	}
 	return action
 }
 
 // isRange tells whether a set_temperature call sets a range of two temperatures.
 func isRange(call plannedCall) bool {
-	_, ok := call.Params["target_temp_low"]
-	return ok
+	return requested(call, "temperature_low", "temperature_low_f") != nil
+}
+
+// vocabularyMode is an HVAC mode of Home Assistant as a mode of the vocabulary (Home
+// Assistant profile): heat_cool is auto, every other mode is its own name (off, heat, cool,
+// auto, dry, fan_only; a mode the vocabulary does not have matches no request).
+func vocabularyMode(hvacMode string) string {
+	if hvacMode == "heat_cool" {
+		return "auto"
+	}
+	return hvacMode
 }

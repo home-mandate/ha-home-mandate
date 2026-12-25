@@ -129,6 +129,42 @@
       }
     }
   },
+  "climate/set_mode_auto_unsupported": {
+    "result": {
+      "_meta": {
+        "io.modelcontextprotocol/serverInfo": {
+          "name": "home-mandate",
+          "version": "test"
+        }
+      },
+      "content": [
+        {
+          "text": "not_supported: climate.living_room cannot set_mode; it can: set_mode, set_temperature with temperature",
+          "type": "text"
+        }
+      ],
+      "isError": true,
+      "resultType": "complete"
+    }
+  },
+  "climate/set_mode_old_name": {
+    "result": {
+      "_meta": {
+        "io.modelcontextprotocol/serverInfo": {
+          "name": "home-mandate",
+          "version": "test"
+        }
+      },
+      "content": [
+        {
+          "text": "invalid_params: hvac_mode is no parameter of climate.set_mode; use mode (heat_cool is auto)",
+          "type": "text"
+        }
+      ],
+      "isError": true,
+      "resultType": "complete"
+    }
+  },
   "climate/set_mode_unknown": {
     "result": {
       "_meta": {
@@ -139,7 +175,7 @@
       },
       "content": [
         {
-          "text": "invalid_params: hvac_mode must be one of off, heat, cool, heat_cool, auto, dry, fan_only",
+          "text": "invalid_params: mode must be one of off, auto, cool, heat, emergency_heat, precooling, fan_only, dry, sleep",
           "type": "text"
         }
       ],
@@ -195,6 +231,60 @@
       }
     }
   },
+  "climate/set_temperature_below_the_thermostat": {
+    "result": {
+      "_meta": {
+        "io.modelcontextprotocol/serverInfo": {
+          "name": "home-mandate",
+          "version": "test"
+        }
+      },
+      "content": [
+        {
+          "text": "invalid_params: temperature 600 is outside this thermostat's range 700 to 3500 (0.01 °C)",
+          "type": "text"
+        }
+      ],
+      "isError": true,
+      "resultType": "complete"
+    }
+  },
+  "climate/set_temperature_in_degrees": {
+    "result": {
+      "_meta": {
+        "io.modelcontextprotocol/serverInfo": {
+          "name": "home-mandate",
+          "version": "test"
+        }
+      },
+      "content": [
+        {
+          "text": "invalid_params: temperature is in hundredths of a degree Celsius: 21.5 °C is 2150",
+          "type": "text"
+        }
+      ],
+      "isError": true,
+      "resultType": "complete"
+    }
+  },
+  "climate/set_temperature_in_whole_degrees": {
+    "result": {
+      "_meta": {
+        "io.modelcontextprotocol/serverInfo": {
+          "name": "home-mandate",
+          "version": "test"
+        }
+      },
+      "content": [
+        {
+          "text": "invalid_params: temperature 21 is outside this thermostat's range 700 to 3500 (0.01 °C); the unit is hundredths of a degree: 21 °C is 2100",
+          "type": "text"
+        }
+      ],
+      "isError": true,
+      "resultType": "complete"
+    }
+  },
   "climate/set_temperature_out_of_range": {
     "result": {
       "_meta": {
@@ -205,7 +295,7 @@
       },
       "content": [
         {
-          "text": "invalid_params: temperature must be a number between -50 and 100 in steps of 0.01 degrees",
+          "text": "invalid_params: temperature must be an integer between -5000 and 10000 (hundredths of a degree Celsius)",
           "type": "text"
         }
       ],
@@ -223,7 +313,7 @@
       },
       "content": [
         {
-          "text": "not_supported: climate.living_room cannot set_temperature with target_temp_low and target_temp_high; it can: set_mode, set_temperature with temperature",
+          "text": "not_supported: climate.living_room cannot set_temperature with temperature_low and temperature_high; it can: set_mode, set_temperature with temperature",
           "type": "text"
         }
       ],
@@ -327,7 +417,7 @@
       },
       "content": [
         {
-          "text": "invalid_params: position must be an integer between 0 and 100",
+          "text": "invalid_params: position must be an integer between 0 and 100 (percent)",
           "type": "text"
         }
       ],
@@ -485,6 +575,24 @@
       }
     }
   },
+  "light/set_brightness_old_name": {
+    "result": {
+      "_meta": {
+        "io.modelcontextprotocol/serverInfo": {
+          "name": "home-mandate",
+          "version": "test"
+        }
+      },
+      "content": [
+        {
+          "text": "invalid_params: brightness_pct is no parameter of light.set; use brightness (percent, 0 to 100)",
+          "type": "text"
+        }
+      ],
+      "isError": true,
+      "resultType": "complete"
+    }
+  },
   "light/set_brightness_out_of_range": {
     "result": {
       "_meta": {
@@ -495,7 +603,7 @@
       },
       "content": [
         {
-          "text": "invalid_params: brightness_pct must be an integer between 0 and 100",
+          "text": "invalid_params: brightness must be an integer between 0 and 100 (percent)",
           "type": "text"
         }
       ],
@@ -531,7 +639,7 @@
       },
       "content": [
         {
-          "text": "invalid_params: set needs brightness_pct or color_temp_kelvin",
+          "text": "invalid_params: set needs brightness or color_temp_kelvin",
           "type": "text"
         }
       ],
@@ -763,6 +871,24 @@
       }
     }
   },
+  "media/set_volume_as_a_level": {
+    "result": {
+      "_meta": {
+        "io.modelcontextprotocol/serverInfo": {
+          "name": "home-mandate",
+          "version": "test"
+        }
+      },
+      "content": [
+        {
+          "text": "invalid_params: volume is in percent: a level of 0.33 is 33",
+          "type": "text"
+        }
+      ],
+      "isError": true,
+      "resultType": "complete"
+    }
+  },
   "media/set_volume_out_of_range": {
     "result": {
       "_meta": {
@@ -773,7 +899,7 @@
       },
       "content": [
         {
-          "text": "invalid_params: volume_level must be a whole percent, 0 to 1 in steps of 0.01 (e.g. 0.33)",
+          "text": "invalid_params: volume must be an integer between 0 and 100 (percent)",
           "type": "text"
         }
       ],

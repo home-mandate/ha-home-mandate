@@ -41,25 +41,25 @@ func TestMembersOfSpecV02AgainstHomeAssistant(t *testing.T) {
 	s := session(t, newAgent(t, "Spec v0.2 helper", v02Rules))
 	ready(t, s)
 
-	const limits = `"limits":{"set_temperature":[{"temperature":{"none_of":[25],"unit":"°C"}}]}`
+	const limits = `"limits":{"set_temperature":[{"temperature":{"none_of":[2500],"unit":"0.01 °C"}}]}`
 	perms, errText := call(t, s, "list_my_permissions", map[string]any{"category": "climate"})
 	if errText != "" || !strings.Contains(string(mustJSON(t, perms)), limits) {
 		t.Fatalf("list_my_permissions = %s, %q", mustJSON(t, perms), errText)
 	}
-	setpoint := func(entity string, celsius float64) map[string]any {
-		return map[string]any{"entity_id": entity, "action": "set_temperature", "params": map[string]any{"temperature": celsius}}
+	setpoint := func(entity string, hundredths int) map[string]any {
+		return map[string]any{"entity_id": entity, "action": "set_temperature", "params": map[string]any{"temperature": hundredths}}
 	}
-	const refusal = "denied: no_match: allowed only with temperature except 25 °C"
-	if _, errText := call(t, s, "perform_action", setpoint(v02HeatPump, 25)); errText != refusal {
+	const refusal = "denied: no_match: allowed only with temperature except 2500 (0.01 °C)"
+	if _, errText := call(t, s, "perform_action", setpoint(v02HeatPump, 2500)); errText != refusal {
 		t.Fatalf("25 °C = %q, want %q", errText, refusal)
 	}
-	if out, errText := call(t, s, "perform_action", setpoint(v02HeatPump, 21)); errText != "" || out["status"] != "executed" {
+	if out, errText := call(t, s, "perform_action", setpoint(v02HeatPump, 2100)); errText != "" || out["status"] != "executed" {
 		t.Fatalf("21 °C = %v, %q", out, errText)
 	}
 	eventually(t, "heat pump at 21 °C", 15*time.Second, func() bool { return haAttributes(t, v02HeatPump)["temperature"] == 21.0 })
 
 	before := haAttributes(t, v02Hvac)["temperature"]
-	if _, errText := call(t, s, "perform_action", setpoint(v02Hvac, 22)); errText != "denied: no_match" {
+	if _, errText := call(t, s, "perform_action", setpoint(v02Hvac, 2200)); errText != "denied: no_match" {
 		t.Fatalf("HVAC under an expired rule and past dates = %q", errText)
 	}
 	if after := haAttributes(t, v02Hvac)["temperature"]; after != before {

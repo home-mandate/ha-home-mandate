@@ -504,7 +504,7 @@
             },
             "params": {
               "additionalProperties": true,
-              "description": "parameters of the action, e.g. brightness_pct",
+              "description": "parameters of the action as whole numbers, by the names of the vocabulary: light set: brightness 0-100 %, color_temp_kelvin; climate set_temperature: temperature, or temperature_low and temperature_high, in 0.01 °C (temperature_f, temperature_low_f, temperature_high_f in 0.01 °F where the household uses Fahrenheit); set_mode: mode (off, auto, cool, heat, dry, fan_only); cover set_position: position 0-100 %; media set_volume: volume 0-100 %; alarm arm: mode",
               "type": "object"
             },
             "reason": {

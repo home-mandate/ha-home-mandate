@@ -316,7 +316,7 @@ func TestAuditModeNamesNoLimits(t *testing.T) {
 		t.Errorf("permissions in audit mode = %s; no limits may be named", got)
 	}
 	out, errText := h.call(s, "perform_action", map[string]any{"entity_id": "climate.living_room", "action": "set_temperature",
-		"params": map[string]any{"temperature": 25.0}})
+		"params": map[string]any{"temperature": 2500}})
 	if strings.Contains(mustJSON(out)+errText, "16") || strings.Contains(mustJSON(out)+errText, "23") {
 		t.Errorf("perform_action in audit mode = %v %q; no limits may be named", out, errText)
 	}

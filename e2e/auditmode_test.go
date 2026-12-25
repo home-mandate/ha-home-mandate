@@ -86,9 +86,9 @@ func setEnforce(ui *uiClient, m mandateDetail, enforce bool) mandateDetail {
 	return out
 }
 
-// heatTo asks for a setpoint on the heat pump.
-func heatTo(celsius float64) map[string]any {
-	return map[string]any{"entity_id": auditHeatPump, "action": "set_temperature", "params": map[string]any{"temperature": celsius}}
+// heatTo asks for a setpoint on the heat pump, in hundredths of a degree Celsius.
+func heatTo(hundredths int) map[string]any {
+	return map[string]any{"entity_id": auditHeatPump, "action": "set_temperature", "params": map[string]any{"temperature": hundredths}}
 }
 
 func TestAuditModeProposalAndLimits(t *testing.T) {
@@ -98,13 +98,13 @@ func TestAuditModeProposalAndLimits(t *testing.T) {
 	ready(t, s)
 
 	// Enforced: the agent learns its limits, and 25 °C is refused with them.
-	const limits = `"limits":{"set_temperature":[{"temperature":{"max":23,"min":16,"unit":"°C"}}]}`
+	const limits = `"limits":{"set_temperature":[{"temperature":{"max":2300,"min":1600,"unit":"0.01 °C"}}]}`
 	perms, errText := call(t, s, "list_my_permissions", map[string]any{"category": "climate"})
 	if errText != "" || !strings.Contains(string(mustJSON(t, perms)), limits) {
 		t.Fatalf("list_my_permissions while enforced = %s, %q", mustJSON(t, perms), errText)
 	}
-	const refusal = "denied: no_match: allowed only with temperature 16 to 23 °C"
-	if _, errText := call(t, s, "perform_action", heatTo(25)); errText != refusal {
+	const refusal = "denied: no_match: allowed only with temperature 1600 to 2300 (0.01 °C)"
+	if _, errText := call(t, s, "perform_action", heatTo(2500)); errText != refusal {
 		t.Fatalf("25 °C while enforced = %q, want %q", errText, refusal)
 	}
 
@@ -125,7 +125,7 @@ func TestAuditModeProposalAndLimits(t *testing.T) {
 	if !hasLine(auditLog(t), `"event":"mandate.proposed"`, `"`+m.Summary.ID+`"`, `"`+m.Pending.Digest+`"`) {
 		t.Error("no mandate.proposed in the audit log")
 	}
-	if _, errText := call(t, s, "perform_action", heatTo(25)); errText != refusal {
+	if _, errText := call(t, s, "perform_action", heatTo(2500)); errText != refusal {
 		t.Errorf("25 °C while only proposed = %q, want %q", errText, refusal)
 	}
 
@@ -145,7 +145,7 @@ func TestAuditModeProposalAndLimits(t *testing.T) {
 	if got := string(mustJSON(t, perms)); errText != "" || strings.Contains(got, "limits") || strings.Contains(got, "23") {
 		t.Errorf("list_my_permissions in audit mode = %s, %q; no limits may be named", got, errText)
 	}
-	out, errText := call(t, s, "perform_action", heatTo(25))
+	out, errText := call(t, s, "perform_action", heatTo(2500))
 	if got := string(mustJSON(t, out)) + errText; errText != "" || out["status"] != "executed" || strings.Contains(got, "16") || strings.Contains(got, "23") {
 		t.Fatalf("25 °C in audit mode = %v, %q; want executed without limits", out, errText)
 	}

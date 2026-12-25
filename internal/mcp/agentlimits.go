@@ -12,41 +12,41 @@ import (
 	"github.com/home-mandate/spec/evaluator"
 )
 
-// limitOut is one limit of the agent's mandate on a parameter, in the units the agent
-// uses in perform_action: degrees in the household's unit, percent, a volume level.
+// limitOut is one limit of the agent's mandate on a parameter, by the name and in the unit
+// the agent uses in perform_action, the vocabulary's: hundredths of a degree in the
+// household's unit, percent, kelvin.
 type limitOut struct {
 	Min *float64 `json:"min,omitempty"`
 	Max *float64 `json:"max,omitempty"`
-	// OneOf are the only values allowed, in the agent's terms (numbers or strings).
+	// OneOf are the only values allowed (numbers or strings).
 	OneOf []any `json:"one_of,omitempty"`
-	// NoneOf are the values excluded, in the agent's terms (spec v0.2): every other value of
-	// the parameter is allowed.
+	// NoneOf are the values excluded (spec v0.2): every other value of the parameter is
+	// allowed.
 	NoneOf []any  `json:"none_of,omitempty"`
 	Unit   string `json:"unit,omitempty"`
 }
 
 // agentLimits turns the limits of the allow rules that could allow an action (one map per
-// rule, pdp.Snapshot.Limits) into the agent's parameters. A rule limiting a value the
-// agent cannot give in this household (a temperature in the other unit, or any while the
-// unit is unknown) never applies and is left out; a rule without limits is an empty map.
+// rule, pdp.Snapshot.Limits) into limits of the parameters the agent gives, which have the
+// same names and units. A rule limiting a value the agent cannot give in this household (a
+// temperature in the other unit, or any while the unit is unknown) never applies and is
+// left out; a rule without limits is an empty map.
 func agentLimits(rules []map[string]evaluator.Limit, category, action, unit string) []map[string]limitOut {
+	spec, _ := specFor(category, action, unit)
 	var out []map[string]limitOut
 	for _, rule := range rules {
 		limits := map[string]limitOut{}
 		usable := true
 		for name, l := range rule {
-			p, callName, ok := agentParameter(category, action, name, unit)
-			if !ok {
+			p, ok := spec.params[name]
+			if !ok || p.unit != "" && p.unit != unit {
 				usable = false
 				break
 			}
-			lim := limitOut{Unit: unitLabel(callName, unit)}
-			if p.scale != 0 {
-				lim.Min, lim.Max = scaled(l.Min, p.scale), scaled(l.Max, p.scale)
-			}
+			lim := limitOut{Unit: unitLabel(p.paramRule), Min: asFloat(l.Min), Max: asFloat(l.Max)}
 			if l.OneOf != nil {
-				// A value the agent cannot give here (a mode Home Assistant has none for)
-				// is left out; a rule without one never applies.
+				// A value the agent cannot give (none of the parameter's) is left out; a rule
+				// without one never applies.
 				if lim.OneOf = agentValues(p, l.OneOf); len(lim.OneOf) == 0 {
 					usable = false
 					break
@@ -59,7 +59,7 @@ func agentLimits(rules []map[string]evaluator.Limit, category, action, unit stri
 					continue
 				}
 			}
-			limits[callName] = lim
+			limits[name] = lim
 		}
 		if usable {
 			out = append(out, limits)
@@ -68,64 +68,42 @@ func agentLimits(rules []map[string]evaluator.Limit, category, action, unit stri
 	return out
 }
 
-// agentParameter is the parameter of perform_action that the evaluation parameter name
-// comes from in this household, with its mapping.
-func agentParameter(category, action, name, unit string) (evaluationParameter, string, bool) {
-	for callName, p := range evaluationParameterOf[category][action] {
-		evaluated := p.name
-		if p.perUnit != nil {
-			evaluated = p.perUnit[unit]
-		}
-		if evaluated != "" && evaluated == name {
-			return p, callName, true
-		}
-	}
-	return evaluationParameter{}, "", false
-}
-
-// agentValues are the permitted values in the agent's terms: a number in the unit of
-// perform_action, or every value of the service call that maps to a permitted string
-// (heat_cool and auto for auto), sorted.
-func agentValues(p evaluationParameter, values []evaluator.Value) []any {
+// agentValues are the values of a limit the agent can give: integers for an integer
+// parameter in the order of the limit, permitted texts for a text, sorted.
+func agentValues(p param, values []evaluator.Value) []any {
 	var out []any
-	if p.values != nil {
-		var names []string
-		for callValue, mapped := range p.values {
-			if slices.Contains(values, evaluator.StringValue(mapped)) {
-				names = append(names, callValue)
-			}
-		}
-		slices.Sort(names)
-		for _, n := range names {
-			out = append(out, n)
-		}
-		return out
-	}
+	var texts []string
 	for _, v := range values {
-		if n, ok := v.AsInteger(); ok {
-			out = append(out, float64(n)/p.scale)
+		if n, ok := v.AsInteger(); ok && p.kind == kindInt {
+			out = append(out, float64(n))
 		}
+		if s, ok := v.AsString(); ok && p.kind == kindEnum && slices.Contains(p.values, s) {
+			texts = append(texts, s)
+		}
+	}
+	slices.Sort(texts)
+	for _, s := range texts {
+		out = append(out, s)
 	}
 	return out
 }
 
-func scaled(v *int64, scale float64) *float64 {
+// asFloat is the limit v as JSON shows it; nil if it is not given.
+func asFloat(v *int64) *float64 {
 	if v == nil {
 		return nil
 	}
-	f := float64(*v) / scale
+	f := float64(*v)
 	return &f
 }
 
-// unitLabel is the unit an agent's parameter is given in; none for a volume level (0 to 1).
-func unitLabel(callName, temperatureUnit string) string {
-	switch callName {
-	case "temperature", "target_temp_low", "target_temp_high":
-		return temperatureUnit
-	case "brightness_pct", "position":
-		return "%"
+// unitLabel is the unit of a parameter in a limit: "0.01 °C" for hundredths of a degree,
+// "%", "K"; none for a text.
+func unitLabel(rule paramRule) string {
+	if rule.scale == 100 {
+		return "0.01 " + rule.symbol
 	}
-	return ""
+	return rule.symbol
 }
 
 // unlimited tells whether one of the rules allows the action with any value.
@@ -147,7 +125,10 @@ func limitsText(limits []map[string]limitOut) string {
 		for _, name := range slices.Sorted(maps.Keys(rule)) {
 			l := rule[name]
 			unit := ""
-			if l.Unit != "" {
+			switch {
+			case strings.Contains(l.Unit, " "):
+				unit = " (" + l.Unit + ")" // temperature 1600 to 2300 (0.01 °C)
+			case l.Unit != "":
 				unit = " " + l.Unit
 			}
 			switch {

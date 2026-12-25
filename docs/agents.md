@@ -222,7 +222,7 @@ token later or from somewhere else.
 | `list_devices` | optional `area`, `category`, `search`, `cursor`, `limit` | Lists the devices the agent may read (decision *allow* for `read`), with `entity_id`, name, category, `areas` (the room and, if it is on a floor, the floor, whose ID begins with `floor:`) and state, one page at a time (below). The filter `area` takes a room or a floor. The first page without filters also lists `areas` (`id`, `name`, `floor` for a floor, `count`) and `categories` (`name`, `count`) of all devices the agent may read, so it can filter. |
 | `get_state` | `entity_id`, optional `reason` | Returns the state of one device and only the attributes the Home Assistant profile of the specification lists for its category (for example `brightness` of a light, `current_temperature` of a climate device, `unit_of_measurement` of a sensor); every other attribute stays in Home Assistant, pictures, stream tokens, code formats and who used a code among them. For category *other* the state comes only for `fan`, `vacuum`, `valve`, `humidifier`, `water_heater`, `siren`, `input_boolean`, `input_number`, `input_select`, `number` and `select`, and nothing for other domains such as `person`, `device_tracker`, `text` or `update`. A state that is longer than 64 characters or looks like an address, credentials or a key (`//`, `@`, a backslash, one long word of key characters) is left out, in `list_devices` as well; `state` is then empty. Attribute strings longer than 32 characters or with `:`, `?` or `=` and lists of more than 32 items are left out too. The name of a device is in `list_devices`, not in the attributes. For a climate device it also gives `temperature_unit` (`°C` or `°F`), the unit of all its temperature attributes; its `state` is the operating mode (`heat`, `cool`, `off`, …), not whether it is heating right now, which the attribute `hvac_action` tells (`heating`, `idle`, …). Both tool descriptions say so. If reading the device needs a confirmation (decision *ask* for `read`), a human is asked as for an action; `reason` is shown to them. Without an answer within 45 seconds it returns `{"status": "pending", …}` without a state, and `approval_status` later gives the state. |
 | `perform_action` | `entity_id`, `action`, optional `params`, optional `reason`, optional `idempotency_key` | Performs an action on one device. On success it returns `{"status": "executed"}`. If a human must confirm, the call waits up to 45 seconds for the answer, then returns `{"status": "pending", …}` (below). `reason` (up to 1000 characters; the human sees the first 200) is shown to the approver as the agent's unverified claim. |
-| `list_my_permissions` | optional `area`, `category`, `search`, `cursor`, `limit` | Lists the actions that are `allow` or `ask` on the devices the agent may read, as `groups`: devices of one category with the same permissions share one entry (`category`, `actions`, `entity_ids`, and `limits` for actions allowed only within limits, e.g. `{"set_temperature": [{"temperature": {"min": 16, "max": 23, "unit": "°C"}}]}` or `{"set_mode": [{"hvac_mode": {"one_of": ["auto", "heat", "heat_cool"]}}]}`, and `none_of` for excluded values, e.g. `{"temperature": {"none_of": [25], "unit": "°C"}}`: one entry per rule that could allow it, in the units and values of `perform_action`; a mandate's mode `auto` stands for `heat_cool` and `auto`). Paged like `list_devices`. |
+| `list_my_permissions` | optional `area`, `category`, `search`, `cursor`, `limit` | Lists the actions that are `allow` or `ask` on the devices the agent may read, as `groups`: devices of one category with the same permissions share one entry (`category`, `actions`, `entity_ids`, and `limits` for actions allowed only within limits, e.g. `{"set_temperature": [{"temperature": {"min": 1600, "max": 2300, "unit": "0.01 °C"}}]}` or `{"set_mode": [{"mode": {"one_of": ["auto", "heat"]}}]}`, and `none_of` for excluded values, e.g. `{"temperature": {"none_of": [2500], "unit": "0.01 °C"}}`: one entry per rule that could allow it, by the names, in the units and with the values `perform_action` takes; a limit on a temperature of the other unit is left out). Paged like `list_devices`. |
 | `approval_status` | `approval_id` | The outcome of the agent's own pending request: `{"status": "executed"}` (for a read, with the state read after the confirmation in `read`: `entity_id`, `state`, `attributes`), the refusal as the error `perform_action` or `get_state` would have given, or `{"status": "pending", …}` again. Waits up to 45 seconds for the outcome. |
 | `approval_cancel` | `approval_id` | Withdraws the agent's own pending request; it is then never executed (`{"status": "withdrawn"}`). An answered request cannot be withdrawn (`conflict`). |
 
@@ -244,31 +244,62 @@ Actions and their parameters (`params`):
 
 | Category | Actions | Parameters |
 |---|---|---|
-| `light` | `turn_on`, `turn_off`, `set` | `set`: `brightness_pct` 0–100 and/or `color_temp_kelvin` 1000–12000 (integers) |
+| `light` | `turn_on`, `turn_off`, `set` | `set`: `brightness` 0–100 (percent) and/or `color_temp_kelvin` 1000–12000 (kelvin) |
 | `switch` | `turn_on`, `turn_off` | – |
-| `climate` | `set_temperature`, `set_mode` | `temperature`, or `target_temp_low` with `target_temp_high` for a range (exactly one of the two forms): in the household's unit, °C, −50 to 100, or °F, −58 to 212, in steps of 0.01; `hvac_mode`: `off`, `heat`, `cool`, `heat_cool`, `auto`, `dry`, `fan_only` (required; a mandate names `heat_cool` and `auto` together as `auto`) |
-| `cover` | `open`, `close`, `stop`, `set_position` | `position` 0–100, an integer (required) |
+| `climate` | `set_temperature`, `set_mode` | `temperature`, or `temperature_low` with `temperature_high` for a range (exactly one of the two forms), in hundredths of a degree Celsius, −5000 to 10000 (21.5 °C is 2150); in a household that uses °F `temperature_f`, or `temperature_low_f` with `temperature_high_f`, in hundredths of a degree Fahrenheit, −5800 to 21200 (70.5 °F is 7050); `set_mode`: `mode` `off`, `heat`, `cool`, `auto`, `dry`, `fan_only` (required; below) |
+| `cover` | `open`, `close`, `stop`, `set_position` | `position` 0–100, percent (required) |
 | `gate` | `open`, `close` | – |
 | `lock` | `lock`, `unlock`, `open` | – |
 | `alarm` | `arm`, `disarm` | `arm`: `mode` `home`, `away`, `night`, `vacation` or `custom_bypass` (required) |
 | `camera` | `snapshot` (evaluated and logged, not executed) | – |
-| `media` | `turn_on`, `turn_off`, `play`, `pause`, `set_volume` | `volume_level` 0–1 in steps of 0.01, a whole percent (required) |
+| `media` | `turn_on`, `turn_off`, `play`, `pause`, `set_volume` | `volume` 0–100, percent (required) |
 | `scene` | `activate` | – |
 | `script` | `run` | – |
 | `other` | `set` (evaluated and logged, not executed) | – |
 
 Reading is `get_state`, not an action of `perform_action`.
 
-A number must be a whole step of its parameter: `volume_level` 0.33 is 33 percent, 0.335
-is refused (`invalid_params: volume_level must be a whole percent, 0 to 1 in steps of 0.01
-(e.g. 0.33)`), as is a temperature of 21.555 degrees. Home-Mandate never rounds: what it
-checks against the mandate is what Home Assistant receives. Values such as 0.29, which
-binary numbers cannot hold exactly, count as the step they stand for. The check comes
-before the mandate's decision, so the agent learns the real reason; for a device it may
-not read the answer stays `not_found`.
+The parameters are those of the vocabulary of the Specification, by its names and in its
+units, and every number is a whole number of its unit: a volume of 33 percent is `33`, a
+temperature of 21.5 °C is `2150`. A fraction is refused with the unit and an example
+(`invalid_params: temperature is in hundredths of a degree Celsius: 21.5 °C is 2150`,
+`invalid_params: volume is in percent: a level of 0.33 is 33`). Whole numbers are in the
+same units: `temperature` 21 is 0.21 °C, not 21 °C, and `volume` 1 is 1 percent, not full
+volume. Where the thermostat reports its own setpoint range, a temperature outside it is
+refused (`invalid_params: temperature 21 is outside this thermostat's range 700 to 3500
+(0.01 °C); the unit is hundredths of a degree: 21 °C is 2100`); without a known range only
+the range above applies. Home-Mandate never rounds: what it checks against the mandate is
+what Home Assistant receives. A temperature is in
+the household's unit: `temperature` in a household that uses °C, `temperature_f` in one
+that uses °F; the other one is refused, naming the one to use. The check comes before the
+mandate's decision, so the agent learns the real reason; for a device it may not read the
+answer stays `not_found`.
+
+`mode` of `set_mode` is a mode of the vocabulary. Home Assistant's `heat_cool` and `auto`
+are both `auto`: Home-Mandate sends `heat_cool` to a thermostat that offers `heat_cool`,
+else `auto`. So a thermostat that offers both cannot be set to Home Assistant's `auto`
+through Home-Mandate until the Specification tells them apart (home-mandate/spec#263). The
+modes `emergency_heat`, `precooling` and `sleep` of the vocabulary have no HVAC mode in
+Home Assistant; a request with one is checked against the mandate and then refused by the
+adapter. A mode the thermostat does not offer is `not_supported`.
+
+For mandate authors: `light.set` with `brightness` 0 switches the light off in Home
+Assistant. A rule that allows `set` with a brightness from 0 also allows switching the
+light off; a minimum of 1 does not.
+
+**Changed after v0.1.6:** agents send the parameters by the names and in the units of the
+vocabulary. The names before are refused with the new one, e.g. `invalid_params:
+brightness_pct is no parameter of light.set; use brightness (percent, 0 to 100)`:
+`brightness_pct` => `brightness`; `target_temp_low`, `target_temp_high` =>
+`temperature_low`, `temperature_high` (`_f` in a °F household); a temperature in degrees =>
+in hundredths (`temperature` 21.5 => 2150, `temperature_f` in a °F household); `hvac_mode`
+=> `mode`, with `heat_cool` as `auto`; `volume_level` 0.33 => `volume` 33. The approval
+request shows each value with its unit (`temperature=21.5 °C`, `brightness=40 %`).
+`list_my_permissions` gives the limits by the same names and in the same units. What
+`get_state` shows is unchanged.
 
 **Changed in v0.1.0-rc.3:** an agent that sent a value finer than its step under a rule
-without a limit (`volume_level` 0.335) got it executed until rc.2; it now gets
+without a limit (a volume level of 0.335) got it executed until rc.2; it now gets
 `invalid_params`.
 
 **Changed in v0.1.0-rc.4:** temperatures in a household that uses °F are accepted in °F
@@ -276,9 +307,9 @@ and checked against limits in °F; rc.3 refused them.
 
 **Changed after v0.1.0-rc.10:** `arm` requires `mode`; until rc.10 an agent that named none
 armed `away`. `mode` also takes `vacation` and `custom_bypass`. `set_temperature` takes a
-range, `target_temp_low` with `target_temp_high`, on a thermostat that supports one; a
-mandate limits the ends as `temperature_low` and `temperature_high` (`_f` in a °F
-household). `unavailable` also answers a request Home-Mandate could not record: nothing is
+range on a thermostat that supports one (then named `target_temp_low` with
+`target_temp_high`); a mandate limits the ends as `temperature_low` and `temperature_high`
+(`_f` in a °F household). `unavailable` also answers a request Home-Mandate could not record: nothing is
 executed before its audit entry can be written (SPEC-v0 section 9).
 
 ## Actions that need a confirmation
@@ -377,7 +408,7 @@ Tool errors are short codes without internal details. Every refusal is in the au
 | `failed: result_gone` (from `approval_status`) | A read was confirmed, but its state was read more than 15 minutes ago or before a restart; Home-Mandate keeps it only in memory, never in its database. | Call `get_state` again; it asks again. |
 | `rate_limited` | The mandate's requests per hour are used up (60 per hour for an agent without a usable mandate); for `approval_status` and `approval_cancel`, their own limit of 120 per hour. | Wait; raise the rate limit of the mandate. |
 | `unavailable` | Home-Mandate cannot decide right now: Home Assistant disconnected, its configuration (time zone, temperature unit) not read yet, the device directory refreshing, the host clock behind the audit log, or the audit log cannot be written (the request is then recorded as denied by the audit log once it can, and nothing was executed). From `approval_status` more than 15 minutes after the end or after a restart, it can also stand for Home Assistant dropping during the execution (the call itself said `failed` then). | Usually passes within seconds; see [troubleshooting.md](troubleshooting.md#agents-get-unavailable). |
-| `invalid_params` (with the parameter) | Arguments that are not I-JSON (a lone surrogate, a noncharacter, a repeated member name; without a parameter name), malformed entity ID or action, unknown or out-of-range parameter, or a value that is no whole step of its parameter, for example `invalid_params: volume_level must be a whole percent, 0 to 1 in steps of 0.01 (e.g. 0.33)`, `invalid_params: temperature must be a number between -50 and 100 in steps of 0.01 degrees`, `invalid_params: brightness_pct must be an integer between 0 and 100`. | Fix the call. |
+| `invalid_params` (with the parameter) | Arguments that are not I-JSON (a lone surrogate, a noncharacter, a repeated member name; without a parameter name), malformed entity ID or action, unknown or out-of-range parameter, or a value that is no whole step of its parameter, for example `invalid_params: volume is in percent: a level of 0.33 is 33`, `invalid_params: temperature must be an integer between -5000 and 10000 (hundredths of a degree Celsius)`, `invalid_params: temperature 21 is outside this thermostat's range 700 to 3500 (0.01 °C); the unit is hundredths of a degree: 21 °C is 2100`, `invalid_params: brightness_pct is no parameter of light.set; use brightness (percent, 0 to 100)`. | Fix the call. |
 | `not_supported` | The action is evaluated but cannot be executed in this version (camera snapshot, `set` on `other`). | – |
 | `failed` | Home Assistant reported an error or did not answer when executing. | Look at the audit entry ("Home Assistant reports: …"). |
 

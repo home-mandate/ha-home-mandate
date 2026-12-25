@@ -861,7 +861,7 @@ export type ApprovalOutcome = 'approved' | 'rejected' | 'timeout' | 'invalid_res
  */
 export type ApprovalCause = 'withdrawn' | 'revoked' | 'emergency_stop' | 'interrupted';
 
-/** One service data field of a request, e.g. brightness_pct=100; sorted by name by the server. */
+/** One service data field of a request, e.g. brightness=100 %; sorted by name by the server. */
 export interface ApprovalParam {
   name: string;
   /** The value as text, sanitized by the server like the push; untrusted. */

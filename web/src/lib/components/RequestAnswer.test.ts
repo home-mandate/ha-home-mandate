@@ -38,11 +38,11 @@ describe('RequestAnswer', () => {
   });
 
   it('repeats the values and the critical marker in the confirmation (security S1, S9)', async () => {
-    show({ critical: true, params: [{ name: 'brightness_pct', value: '100' }] });
+    show({ critical: true, params: [{ name: 'brightness', value: '100 %' }] });
     await fireEvent.click(screen.getByRole('button', { name: 'Approve' }));
     const group = screen.getByRole('group', { name: 'Confirm approval' });
     expect(within(group).getByText('Critical')).toBeTruthy();
-    expect(within(group).getByText(/With these values:/).textContent?.replace(/\s+/g, ' ')).toBe('With these values: brightness_pct=100');
+    expect(within(group).getByText(/With these values:/).textContent?.replace(/\s+/g, ' ')).toBe('With these values: brightness=100 %');
   });
 
   it('shows the confirmation as not yet ready during the arming delay (review a11y L9)', async () => {

@@ -15,7 +15,7 @@ import (
 )
 
 // The core's call before commands (#238 step 3), frozen as it was in v0.1.6: buildCall made
-// a service call of Home Assistant on its own. FuzzCommandEquivalence holds the core's
+// a service call of Home Assistant on its own. FuzzVocabularyParams holds the core's
 // command and the adapter's mapping against it: together they must make exactly this call.
 // A copy of internal/mcp/oldcall_test.go without the digest, its errors and constants
 // frozen with it; nothing here may change.

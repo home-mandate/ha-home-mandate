@@ -235,7 +235,7 @@ function hostileState(state: State): State {
     reason: WORST_REASON,
     // Service data from the agent: shown cleaned, as hostile as the name.
     params: [
-      { name: 'brightness_pct', value: '100' },
+      { name: 'brightness', value: '100 %' },
       { name: WORST_NAME, value: WORST_REASON },
     ],
     critical: false,

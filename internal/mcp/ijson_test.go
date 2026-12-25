@@ -22,7 +22,7 @@ func TestArgumentsThatAreNotIJSONAreRejected(t *testing.T) {
 		"noncharacter, raw":        {"get_state", "{\"entity_id\":\"light.kitchen\",\"reason\":\"a﷐\"}"},
 		"lone surrogate in reason": {"get_state", `{"entity_id":"light.kitchen","reason":"a\ud800"}`},
 		"duplicate member":         {"get_state", `{"entity_id":"light.kitchen","entity_id":"lock.front_door"}`},
-		"noncharacter in a param":  {"perform_action", `{"entity_id":"light.kitchen","action":"set","params":{"brightness_pct":50,"x":"￿"}}`},
+		"noncharacter in a param":  {"perform_action", `{"entity_id":"light.kitchen","action":"set","params":{"brightness":50,"x":"￿"}}`},
 		"lone surrogate in a list": {"list_devices", `{"search":"\udc00"}`},
 	} {
 		res, err := s.CallTool(context.Background(), &sdk.CallToolParams{Name: tc.tool, Arguments: json.RawMessage(tc.args)})

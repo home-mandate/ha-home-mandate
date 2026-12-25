@@ -28,7 +28,7 @@ FUZZ_TARGETS := \
 	internal/mcp:FuzzToolArguments \
 	internal/mcp:FuzzStateEquivalence \
 	internal/mcp:FuzzFingerprint \
-	cmd/home-mandate:FuzzCommandEquivalence \
+	cmd/home-mandate:FuzzVocabularyParams \
 	internal/approval:FuzzHandleEvent \
 	internal/api:FuzzWriteRequests \
 	internal/pdp:FuzzEvaluationEndpoint \

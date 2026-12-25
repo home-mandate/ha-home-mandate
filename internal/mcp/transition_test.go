@@ -54,23 +54,19 @@ func fuzzParams(data []byte) (map[string]any, bool) {
 }
 
 // sameRefusal tells whether the old and the new core refused alike: the same kind of
-// error, and the same text when there is at most one parameter (with more, both name the
-// first wrong one in the random order of a map).
-func sameRefusal(old, now error, params int) bool {
-	switch {
-	case old == nil || now == nil:
+// error. The texts differ: the old core named the parameters as agents did before.
+func sameRefusal(old, now error) bool {
+	if old == nil || now == nil {
 		return old == nil && now == nil
-	case params <= 1:
-		return old.Error() == now.Error()
-	default:
-		return errors.Is(old, errInvalidParams) == errors.Is(now, errInvalidParams) &&
-			errors.Is(old, errNotSupported) == errors.Is(now, errNotSupported)
 	}
+	return errors.Is(old, errInvalidParams) == errors.Is(now, errInvalidParams) &&
+		errors.Is(old, errNotSupported) == errors.Is(now, errNotSupported)
 }
 
 // FuzzFingerprint: for two requests of an agent on the same entity, category and action
-// in the same household unit, the old digest is equal exactly when the new fingerprint is,
-// and the old and the new core refuse the same requests with the same error.
+// in the same household unit, by the names before and sent by the names of the vocabulary
+// now (asNew), the old digest is equal exactly when the new fingerprint is, and the old and
+// the new core refuse the same requests alike.
 func FuzzFingerprint(f *testing.F) {
 	actions := fuzzActions()
 	units := []string{celsius, fahrenheit, ""}
@@ -78,7 +74,7 @@ func FuzzFingerprint(f *testing.F) {
 		{`{"brightness_pct":40}`, `{"brightness_pct":40.0}`}, {`{"brightness_pct":40}`, `{"color_temp_kelvin":2700}`},
 		{`{"temperature":21.5}`, `{"temperature":21.50}`}, {`{"temperature":21.5}`, `{"temperature":21.51}`},
 		{`{"target_temp_low":18,"target_temp_high":22}`, `{"target_temp_high":22.0,"target_temp_low":18}`},
-		{`{"hvac_mode":"heat_cool"}`, `{"hvac_mode":"auto"}`}, {`{"mode":"night"}`, `{"mode":"away"}`},
+		{`{"hvac_mode":"heat"}`, `{"hvac_mode":"auto"}`}, {`{"mode":"night"}`, `{"mode":"away"}`},
 		{`{"volume_level":0.4}`, `{"volume_level":0.40}`}, {`{"position":0}`, `{"position":-0}`}, {`{}`, `null`},
 		{`{"brightness_pct":1e1}`, `{"brightness_pct":10}`}, {`{"volume_level":0.333}`, `{"volume_level":0.33}`},
 	} {
@@ -97,10 +93,14 @@ func FuzzFingerprint(f *testing.F) {
 			return
 		}
 		digest := func(params map[string]any) (old, now string, ok bool) {
+			newParams, ok := asNew(category, action, params, unit, nil)
+			if !ok {
+				return "", "", false
+			}
 			oldCall, oldErr := oldBuildCall(entity, category, action, params, unit)
-			call, err := buildCall(entity, "reg-x", category, action, params, unit)
-			if !sameRefusal(oldErr, err, len(params)) {
-				t.Fatalf("%s %s %v in %q: old %v, now %v", category, action, params, unit, oldErr, err)
+			call, err := buildCall(entity, "reg-x", category, action, newParams, unit)
+			if !sameRefusal(oldErr, err) {
+				t.Fatalf("%s %s %v (now %v) in %q: old %v, now %v", category, action, params, newParams, unit, oldErr, err)
 			}
 			if err != nil {
 				return "", "", false

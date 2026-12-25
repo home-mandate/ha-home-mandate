@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -503,9 +504,9 @@ func countRequests(f *fakeNotifier, service string) int {
 // The human sees the service data that will be sent, not only the action.
 func TestParametersAreShown(t *testing.T) {
 	req := request()
-	req.Params = map[string]any{"temperature": 21.5, "hvac_mode": "heat", "note": "**x** https://evil.example.org"}
+	req.Params = map[string]any{"temperature": "21.5 °C", "mode": "heat", "brightness": "40 %", "note": "**x** https://evil.example.org"}
 	msg := buildRequest(i18n.EN, req, "00112233445566778899aabbccddeeff").Message
-	if !strings.Contains(msg, "Parameters: hvac_mode=heat, note=x https evil.example.org, temperature=21.5") {
+	if !strings.Contains(msg, "Parameters: brightness=40 %, mode=heat, note=x https evil.example.org, temperature=21.5 °C") {
 		t.Errorf("message = %q", msg)
 	}
 	if strings.Contains(buildRequest(i18n.EN, request(), "00112233445566778899aabbccddeeff").Message, "Parameters") {
@@ -585,10 +586,27 @@ func TestOnOpenedAndResultID(t *testing.T) {
 	}
 }
 
+// A request stored before agents sent the vocabulary's parameters (#238 step 4) still shows
+// its parameters as they were: the names and numbers of the service call.
+func TestAnOldRequestStillShowsItsParameters(t *testing.T) {
+	old := map[string]any{"brightness_pct": 100, "temperature": 21.5, "hvac_mode": "heat_cool", "volume_level": 0.33}
+	got := ShownParams(old)
+	want := []Param{{"brightness_pct", "100"}, {"hvac_mode", "heat_cool"}, {"temperature", "21.5"}, {"volume_level", "0.33"}}
+	if !slices.Equal(got, want) {
+		t.Errorf("ShownParams = %+v, want %+v", got, want)
+	}
+	req := request()
+	req.Params = old
+	msg := buildRequest(i18n.EN, req, "00112233445566778899aabbccddeeff").Message
+	if !strings.Contains(msg, "Parameters: brightness_pct=100, hvac_mode=heat_cool, temperature=21.5, volume_level=0.33") {
+		t.Errorf("message = %q", msg)
+	}
+}
+
 // The UI shows the service data and the reason exactly as the push does (S1).
 func TestShownParamsAndText(t *testing.T) {
-	got := ShownParams(map[string]any{"temperature": 21.5, "brightness_pct": 100, "x<script>": "[link](https://evil)"})
-	if len(got) != 3 || got[0] != (Param{"brightness_pct", "100"}) || got[1] != (Param{"temperature", "21.5"}) ||
+	got := ShownParams(map[string]any{"temperature": "21.5 °C", "brightness": "100 %", "x<script>": "[link](https://evil)"})
+	if len(got) != 3 || got[0] != (Param{"brightness", "100 %"}) || got[1] != (Param{"temperature", "21.5 °C"}) ||
 		got[2].Name != "x script" || strings.Contains(got[2].Value, "://") || strings.ContainsAny(got[2].Value, "[]()") {
 		t.Errorf("ShownParams = %+v", got)
 	}

@@ -118,6 +118,10 @@ type Directory struct {
 	// these go to the host. identities are their identities, empty for one without.
 	sent       map[string]string
 	identities map[string]string
+	// caps are the caps of the last state of each resource sent to the host, what the core
+	// decided on: the executor takes the modes of an action from them (Modes). A state
+	// event that removes the state removes its caps.
+	caps map[string]map[string]platform.ActionCap
 	// phase is where a fetch is (phase…); kept are the state events of the fetch, the
 	// latest per entity (nil: removed), at most maxPending entities; overflow is set once
 	// one more came.
@@ -299,9 +303,29 @@ func (d *Directory) updateLocked(id string, state *State, unit string) (platform
 		return platform.StateUpdate{}, false
 	}
 	if state == nil {
+		d.goneLocked(id)
 		return platform.StateUpdate{Gone: []string{id}}, true
 	}
-	return platform.StateUpdate{States: []platform.State{StateOf(*state, category, d.classes[id], unit)}}, true
+	return platform.StateUpdate{States: []platform.State{d.sentStateLocked(id, *state, category, unit)}}, true
+}
+
+// goneLocked forgets the caps of the resource id whose state is gone, so that Modes
+// answers nothing for it. Its category and identity stay until the next fetch (Resource),
+// as the resource does: a state event that brings it back goes to the host at once, with
+// its caps. The caller holds mu.
+func (d *Directory) goneLocked(id string) {
+	delete(d.caps, id)
+}
+
+// sentStateLocked is the state s of the resource id for the host, its caps kept for Modes. The caller
+// holds mu.
+func (d *Directory) sentStateLocked(id string, s State, category, unit string) platform.State {
+	st := StateOf(s, category, d.classes[id], unit)
+	if d.caps == nil {
+		d.caps = map[string]map[string]platform.ActionCap{}
+	}
+	d.caps[id] = st.Caps
+	return st
 }
 
 // stateChangesLocked reports whether a state event needs a fetch: it adds an entity the
@@ -485,6 +509,7 @@ func (d *Directory) buildLocked(read []State, resources []platform.Resource, uni
 	d.sent = make(map[string]string, len(resources))
 	d.identities = make(map[string]string, len(resources))
 	d.names = make(map[string]string, len(resources))
+	d.caps = make(map[string]map[string]platform.ActionCap, len(resources))
 	for _, r := range resources {
 		d.sent[r.ID], d.identities[r.ID], d.names[r.ID] = r.Category, r.Identity, r.Name
 		s, ok := byID[r.ID]
@@ -494,7 +519,7 @@ func (d *Directory) buildLocked(read []State, resources []platform.Resource, uni
 		if _, kept := d.kept[r.ID]; kept && nameOf(s) != r.Name {
 			renamed = true
 		}
-		states = append(states, StateOf(s, r.Category, d.classes[r.ID], unit))
+		states = append(states, d.sentStateLocked(r.ID, s, r.Category, unit))
 	}
 	d.phase, d.kept, d.overflow = phaseSending, map[string]*State{}, false
 	return states, renamed
@@ -509,6 +534,15 @@ func (d *Directory) Resource(id string) (category, identity string, ok bool) {
 	defer d.mu.Unlock()
 	category, ok = d.sent[id]
 	return category, d.identities[id], ok
+}
+
+// Modes returns the modes of action in the caps of the last state of the resource id sent
+// to the host; nil if it had none, they do not say, or its state is gone since. The
+// executor maps a mode of the vocabulary with them (exec.go).
+func (d *Directory) Modes(id, action string) []string {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return slices.Clone(d.caps[id][action].Modes)
 }
 
 // finish ends a fetch: the events kept since its snapshot was built go to the host as
@@ -538,9 +572,10 @@ func (d *Directory) keptUpdateLocked(unit string) platform.StateUpdate {
 		switch s := d.kept[id]; {
 		case !ok:
 		case s == nil:
+			d.goneLocked(id)
 			u.Gone = append(u.Gone, id)
 		default:
-			u.States = append(u.States, StateOf(*s, category, d.classes[id], unit))
+			u.States = append(u.States, d.sentStateLocked(id, *s, category, unit))
 		}
 	}
 	return u

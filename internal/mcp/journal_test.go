@@ -151,12 +151,17 @@ func (h *harness) revokeMandate() {
 // the identity is not part of it.
 func TestFingerprint(t *testing.T) {
 	var a, b map[string]any
-	if err := errors.Join(json.Unmarshal([]byte(`{"brightness_pct": 50, "color_temp_kelvin": 2700}`), &a),
-		json.Unmarshal([]byte(`{"color_temp_kelvin": 2700.0, "brightness_pct": 50.0}`), &b)); err != nil {
+	if err := errors.Join(json.Unmarshal([]byte(`{"brightness": 50, "color_temp_kelvin": 2700}`), &a),
+		json.Unmarshal([]byte(`{"color_temp_kelvin": 2700.0, "brightness": 5e1}`), &b)); err != nil {
 		t.Fatal(err)
 	}
 	call := func(data map[string]any) plannedCall {
-		return plannedCall{EntityID: "light.kitchen", Category: "light", Action: "set", Identity: "reg-1", Params: data}
+		t.Helper()
+		c, err := buildCall("light.kitchen", "reg-1", "light", "set", data, celsius)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return c
 	}
 	fp := func(data map[string]any) string { return fingerprint(call(data)) }
 	if fp(a) != fp(b) || !strings.HasPrefix(fp(a), "sha256:") || len(fp(a)) != 71 {
@@ -168,8 +173,10 @@ func TestFingerprint(t *testing.T) {
 		t.Error("the identity changes the fingerprint")
 	}
 	for name, edit := range map[string]func(*plannedCall){
-		"another value":    func(c *plannedCall) { c.Params = map[string]any{"brightness_pct": 51, "color_temp_kelvin": 2700} },
-		"fewer parameters": func(c *plannedCall) { c.Params = map[string]any{"brightness_pct": 50} },
+		"another value": func(c *plannedCall) {
+			c.Params = map[string]any{"brightness": int64(51), "color_temp_kelvin": int64(2700)}
+		},
+		"fewer parameters": func(c *plannedCall) { c.Params = map[string]any{"brightness": int64(50)} },
 		"none":             func(c *plannedCall) { c.Params = nil },
 		"another entity":   func(c *plannedCall) { c.EntityID = "light.hall" },
 		"another category": func(c *plannedCall) { c.Category = "switch" },
@@ -183,20 +190,19 @@ func TestFingerprint(t *testing.T) {
 	}
 	for name, data := range map[string]map[string]any{
 		"unencodable":           {"x": func() {}},
-		"no parameter of light": {"transition": 2},
-		"no whole step":         {"brightness_pct": 50.5},
-		"text for a number":     {"brightness_pct": "50"},
+		"no parameter of light": {"transition": int64(2)},
+		"not checked":           {"brightness": 50.0},
+		"text for a number":     {"brightness": "50"},
 	} {
-		if got := fp(data); got != "" {
+		if got := fingerprint(plannedCall{EntityID: "light.kitchen", Category: "light", Action: "set", Params: data}); got != "" {
 			t.Errorf("%s: fingerprint %s", name, got)
 		}
 	}
 }
 
 // A fingerprint counts whole steps of the vocabulary (issue #108) by the vocabulary's
-// names: 21.5 degrees count as 2150 and a volume level of 0.4 as 40, so the canonical
-// form holds integers and texts only; the names of a temperature follow the household's
-// unit. A number that is no whole step has no fingerprint.
+// names, as the agent gives them since #238 step 4: 21.5 degrees are 2150 and a volume of
+// 40 percent 40, so the canonical form holds integers and texts only.
 func TestFingerprintInSteps(t *testing.T) {
 	digest := func(id, category, action string, params map[string]any) string {
 		t.Helper()
@@ -206,32 +212,37 @@ func TestFingerprintInSteps(t *testing.T) {
 		}
 		return d
 	}
-	climate := func(unit string, data map[string]any) string {
-		return fingerprint(plannedCall{EntityID: "climate.hall", Category: "climate", Action: "set_temperature", Params: data, Unit: unit})
+	planned := func(category, action, unit string, data map[string]any) string {
+		t.Helper()
+		c, err := buildCall(category+".x", "", category, action, data, unit)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return fingerprint(c)
 	}
 	var written map[string]any
-	if err := json.Unmarshal([]byte(`{"temperature": 21.50}`), &written); err != nil {
+	if err := json.Unmarshal([]byte(`{"temperature": 2150.00}`), &written); err != nil {
 		t.Fatal(err)
 	}
-	half := climate(celsius, map[string]any{"temperature": 21.5})
-	if want := digest("climate.hall", "climate", "set_temperature", map[string]any{"temperature": json.Number("2150")}); half != want ||
-		climate(celsius, written) != want || climate("", written) != want {
-		t.Errorf("21.5 degrees: %q, %q, want %q", half, climate(celsius, written), want)
+	half := planned("climate", "set_temperature", celsius, map[string]any{"temperature": json.Number("2150")})
+	if want := digest("climate.x", "climate", "set_temperature", map[string]any{"temperature": json.Number("2150")}); half != want ||
+		planned("climate", "set_temperature", celsius, written) != want || planned("climate", "set_temperature", "", written) != want {
+		t.Errorf("21.5 degrees: %q, want %q", half, want)
 	}
-	if want := digest("climate.hall", "climate", "set_temperature", map[string]any{"temperature_low_f": json.Number("6800"),
-		"temperature_high_f": json.Number("7250")}); climate(fahrenheit, map[string]any{"target_temp_low": 68, "target_temp_high": 72.5}) != want {
+	if want := digest("climate.x", "climate", "set_temperature", map[string]any{"temperature_low_f": json.Number("6800"),
+		"temperature_high_f": json.Number("7250")}); planned("climate", "set_temperature", fahrenheit,
+		map[string]any{"temperature_low_f": json.Number("6800"), "temperature_high_f": json.Number("7250")}) != want {
 		t.Error("a range in degrees Fahrenheit")
 	}
-	if half == climate(celsius, map[string]any{"temperature": 21.51}) || climate(celsius, map[string]any{"temperature": 21.555}) != "" {
-		t.Error("steps are not told apart, or a fraction of a step has a fingerprint")
+	if half == planned("climate", "set_temperature", celsius, map[string]any{"temperature": json.Number("2151")}) {
+		t.Error("steps are not told apart")
 	}
-	volume := fingerprint(plannedCall{EntityID: "media_player.kitchen", Category: "media", Action: "set_volume", Params: map[string]any{"volume_level": 0.4}})
-	if want := digest("media_player.kitchen", "media", "set_volume", map[string]any{"volume": json.Number("40")}); volume != want {
-		t.Errorf("volume 0.4: %q, want %q", volume, want)
+	if want := digest("media.x", "media", "set_volume", map[string]any{"volume": json.Number("40")}); planned("media", "set_volume", celsius,
+		map[string]any{"volume": json.Number("40")}) != want {
+		t.Error("volume 40")
 	}
-	arm := fingerprint(plannedCall{EntityID: "alarm_control_panel.home", Category: "alarm", Action: "arm", Params: map[string]any{"mode": "night"}})
-	if want := digest("alarm_control_panel.home", "alarm", "arm", map[string]any{"mode": "night"}); arm != want {
-		t.Errorf("arm: %q, want %q", arm, want)
+	if want := digest("alarm.x", "alarm", "arm", map[string]any{"mode": "night"}); planned("alarm", "arm", celsius, map[string]any{"mode": "night"}) != want {
+		t.Error("arm")
 	}
 	if got, want := fingerprint(readCall("lock.front_door", "lock")), digest("lock.front_door", "lock", "read", map[string]any{}); got != want {
 		t.Errorf("read: %q, want %q", got, want)

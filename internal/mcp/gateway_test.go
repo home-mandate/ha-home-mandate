@@ -183,6 +183,16 @@ func (a adapterDirectory) Resource(id string) (category, identity string, ok boo
 	return d.Category, identity, ok
 }
 
+// Modes are the modes of action in the caps of the catalog's device, as the adapter has
+// them.
+func (a adapterDirectory) Modes(id, action string) []string {
+	d, ok := a.h.catalog.resource(id)
+	if !ok {
+		return nil
+	}
+	return d.device().Caps[action].Modes
+}
+
 // setAdapterIdentity makes the adapter know id under identity from now on, while the
 // catalog keeps what it had: another device under the same ID, as the adapter sees it
 // before the core does.
@@ -714,18 +724,25 @@ func TestParametersAreChecked(t *testing.T) {
 		args map[string]any
 		want string
 	}{
-		{map[string]any{"entity_id": "light.kitchen", "action": "set", "params": map[string]any{"brightness_pct": 40}}, ""},
-		{map[string]any{"entity_id": "light.kitchen", "action": "set", "params": map[string]any{"brightness_pct": 150}}, "invalid_params: brightness_pct must be an integer between 0 and 100"},
-		{map[string]any{"entity_id": "light.kitchen", "action": "set", "params": map[string]any{"brightness_pct": 40.5}}, "invalid_params: brightness_pct must be an integer between 0 and 100"},
+		{map[string]any{"entity_id": "light.kitchen", "action": "set", "params": map[string]any{"brightness": 40}}, ""},
+		{map[string]any{"entity_id": "light.kitchen", "action": "set", "params": map[string]any{"brightness": 150}}, "invalid_params: brightness must be an integer between 0 and 100 (percent)"},
+		{map[string]any{"entity_id": "light.kitchen", "action": "set", "params": map[string]any{"brightness": 40.5}}, "invalid_params: brightness must be an integer between 0 and 100 (percent)"},
 		// Read by the exact value the agent sent, not as floating point (SPEC-v0 section 4.5).
-		{map[string]any{"entity_id": "light.kitchen", "action": "set", "params": map[string]any{"brightness_pct": json.Number("50.00000000000000000001")}}, "invalid_params: brightness_pct must be an integer between 0 and 100"},
-		{map[string]any{"entity_id": "light.kitchen", "action": "set", "params": map[string]any{"brightness_pct": json.Number("2e1")}}, ""},
+		{map[string]any{"entity_id": "light.kitchen", "action": "set", "params": map[string]any{"brightness": json.Number("50.00000000000000000001")}}, "invalid_params: brightness must be an integer between 0 and 100 (percent)"},
+		{map[string]any{"entity_id": "light.kitchen", "action": "set", "params": map[string]any{"brightness": json.Number("2e1")}}, ""},
+		// The names of Home Assistant are refused with the new ones (S4-F1).
+		{map[string]any{"entity_id": "light.kitchen", "action": "set", "params": map[string]any{"brightness_pct": 40}},
+			"invalid_params: brightness_pct is no parameter of light.set; use brightness (percent, 0 to 100)"},
 		{map[string]any{"entity_id": "light.kitchen", "action": "set", "params": map[string]any{"entity_id": "lock.front_door"}}, "invalid_params"},
 		{map[string]any{"entity_id": "light.kitchen", "action": "set"}, "invalid_params"},
 		{map[string]any{"entity_id": "climate.living_room", "action": "set_temperature"}, "invalid_params"},
-		{map[string]any{"entity_id": "climate.living_room", "action": "set_mode", "params": map[string]any{"hvac_mode": "sauna"}}, "invalid_params"},
-		{map[string]any{"entity_id": "climate.living_room", "action": "set_temperature", "params": map[string]any{"temperature": 21.5}}, ""},
-		{map[string]any{"entity_id": "climate.living_room", "action": "set_mode", "params": map[string]any{"hvac_mode": "heat_cool"}}, ""},
+		{map[string]any{"entity_id": "climate.living_room", "action": "set_mode", "params": map[string]any{"mode": "sauna"}}, "invalid_params"},
+		{map[string]any{"entity_id": "climate.living_room", "action": "set_temperature", "params": map[string]any{"temperature": 2150}}, ""},
+		{map[string]any{"entity_id": "climate.living_room", "action": "set_temperature", "params": map[string]any{"temperature": 21.5}},
+			"invalid_params: temperature is in hundredths of a degree Celsius: 21.5 °C is 2150"},
+		{map[string]any{"entity_id": "climate.living_room", "action": "set_mode", "params": map[string]any{"mode": "auto"}}, ""},
+		{map[string]any{"entity_id": "climate.living_room", "action": "set_mode", "params": map[string]any{"hvac_mode": "heat_cool"}},
+			"invalid_params: hvac_mode is no parameter of climate.set_mode; use mode (heat_cool is auto)"},
 		{map[string]any{"entity_id": "alarm_control_panel.home", "action": "arm", "params": map[string]any{"mode": "night"}}, ""},
 		{map[string]any{"entity_id": "camera.porch", "action": "snapshot"}, "not_supported"},
 		{map[string]any{"entity_id": "number.wallbox", "action": "set"}, "not_supported"},
@@ -738,10 +755,11 @@ func TestParametersAreChecked(t *testing.T) {
 	}
 	calls := h.ha.recorded()
 	if len(calls) != 5 || calls[0].Data["brightness_pct"] != 40 || calls[1].Data["brightness_pct"] != 20 ||
-		calls[3].Data["hvac_mode"] != "heat_cool" || calls[4].Service != "alarm_arm_night" {
+		calls[2].Data["temperature"] != 21.5 || calls[3].Data["hvac_mode"] != "auto" || calls[4].Service != "alarm_arm_night" {
 		t.Errorf("HA calls = %+v", calls)
 	}
-	// The mode is evaluated and logged as the vocabulary has it; Home Assistant got its own.
+	// The mode is evaluated and logged as the agent gave it; Home Assistant got its own
+	// (auto: the thermostat reports no modes).
 	entries := h.entries()
 	var logged []any
 	for _, e := range entries {
@@ -966,7 +984,7 @@ func TestUnreadableDevicesAreNeitherListedNorMentioned(t *testing.T) {
 	}
 	for _, args := range []map[string]any{
 		{"entity_id": "light.kitchen", "action": "turn_off"}, // ask: nobody is asked
-		{"entity_id": "light.kitchen", "action": "set", "params": map[string]any{"brightness_pct": 10}},
+		{"entity_id": "light.kitchen", "action": "set", "params": map[string]any{"brightness": 10}},
 		{"entity_id": "camera.porch", "action": "snapshot"},
 	} {
 		_, unreadable := h.call(s, "perform_action", args)
@@ -1076,7 +1094,7 @@ func TestUnknownTemperatureUnitIsUnavailable(t *testing.T) {
 	h.setUnit("")
 	s := h.session()
 	_, errText := h.call(s, "perform_action", map[string]any{"entity_id": "climate.living_room", "action": "set_temperature",
-		"params": map[string]any{"temperature": 20.0}})
+		"params": map[string]any{"temperature": 2000}})
 	if errText != "unavailable" {
 		t.Fatalf("20 with an unknown unit: %q, want unavailable", errText)
 	}
@@ -1102,10 +1120,10 @@ func (h *harness) addDevice(d haDevice) {
 
 // A value that the unit of the vocabulary cannot express is refused before the decision,
 // also under a rule without a limit (SPEC-v0 section 4.5, #44): with the reason for a
-// device the agent may read, as not_found for any other. A value off a whole step only by
-// binary noise is accepted, and its canonical value is what Home Assistant receives.
+// device the agent may read, as not_found for any other. A whole number of steps is
+// accepted, and its value in Home Assistant's unit is what Home Assistant receives.
 func TestParameterValuesTheUnitCannotExpress(t *testing.T) {
-	const volumeRule = "invalid_params: volume_level must be a whole percent, 0 to 1 in steps of 0.01 (e.g. 0.33)"
+	const volumeRule = "invalid_params: volume is in percent: a level of 0.33 is 33"
 	h := newHarness(t, func(d map[string]any) {
 		d["rules"] = []any{
 			map[string]any{"id": "r-hidden", "resource": map[string]any{"entity_id": "media_player.bedroom"}, "actions": []any{"read"}, "decision": "deny"},
@@ -1126,20 +1144,23 @@ func TestParameterValuesTheUnitCannotExpress(t *testing.T) {
 		wantSent float64 // the value Home Assistant receives when executed
 		unknown  bool    // the device does not exist: denied by the mandate as always
 	}{
-		{name: "finer than a percent, readable", entity: "media_player.kitchen", params: map[string]any{"volume_level": 0.335}, wantErr: volumeRule},
-		{name: "finer than a percent, not readable", entity: "media_player.bedroom", params: map[string]any{"volume_level": 0.335}, wantErr: "not_found"},
-		{name: "finer than a percent, missing device", entity: "media_player.nowhere", params: map[string]any{"volume_level": 0.335}, wantErr: "not_found", unknown: true},
-		{name: "float noise", entity: "media_player.kitchen", params: map[string]any{"volume_level": 0.29}, wantSent: 0.29},
-		{name: "full volume", entity: "media_player.kitchen", params: map[string]any{"volume_level": 1.0}, wantSent: 1.0},
-		{name: "silence", entity: "media_player.kitchen", params: map[string]any{"volume_level": 0.0}, wantSent: 0.0},
-		{name: "temperature finer than the unit", entity: "climate.living_room", params: map[string]any{"temperature": 21.555},
-			wantErr: "invalid_params: temperature must be a number between -50 and 100 in steps of 0.01 degrees"},
+		{name: "a level, readable", entity: "media_player.kitchen", params: map[string]any{"volume": 0.335}, wantErr: volumeRule},
+		{name: "a level, not readable", entity: "media_player.bedroom", params: map[string]any{"volume": 0.335}, wantErr: "not_found"},
+		{name: "a level, missing device", entity: "media_player.nowhere", params: map[string]any{"volume": 0.335}, wantErr: "not_found", unknown: true},
+		{name: "a percent", entity: "media_player.kitchen", params: map[string]any{"volume": 29}, wantSent: 0.29},
+		{name: "full volume", entity: "media_player.kitchen", params: map[string]any{"volume": 100}, wantSent: 1.0},
+		{name: "silence", entity: "media_player.kitchen", params: map[string]any{"volume": 0}, wantSent: 0.0},
+		{name: "temperature finer than the unit", entity: "climate.living_room", params: map[string]any{"temperature": 2155.5},
+			wantErr: "invalid_params: temperature is in hundredths of a degree Celsius: 21.5 °C is 2150"},
 		// Spec #21 part B: executed in the household's unit, evaluated as temperature_f.
-		{name: "temperature in a Fahrenheit household", entity: "climate.living_room", params: map[string]any{"temperature": 70.0}, unit: "°F", wantSent: 70.0},
-		{name: "Fahrenheit above the Celsius range", entity: "climate.living_room", params: map[string]any{"temperature": 101.0}, unit: "°F", wantSent: 101.0},
-		{name: "Fahrenheit finer than the unit", entity: "climate.living_room", params: map[string]any{"temperature": 70.005}, unit: "°F",
-			wantErr: "invalid_params: temperature must be a number between -58 and 212 in steps of 0.01 degrees"},
-		{name: "temperature in °C", entity: "climate.living_room", params: map[string]any{"temperature": 21.5}, wantSent: 21.5},
+		{name: "temperature in a Fahrenheit household", entity: "climate.living_room", params: map[string]any{"temperature_f": 7000}, unit: "°F", wantSent: 70.0},
+		{name: "Fahrenheit above the Celsius range", entity: "climate.living_room", params: map[string]any{"temperature_f": 10100}, unit: "°F", wantSent: 101.0},
+		{name: "Fahrenheit finer than the unit", entity: "climate.living_room", params: map[string]any{"temperature_f": 7000.5}, unit: "°F",
+			wantErr: "invalid_params: temperature_f is in hundredths of a degree Fahrenheit: 70.5 °F is 7050"},
+		{name: "Celsius in a Fahrenheit household", entity: "climate.living_room", params: map[string]any{"temperature": 2100}, unit: "°F",
+			wantErr: "invalid_params: temperature is in hundredths of a degree Celsius, and this household uses °F: use temperature_f"},
+		{name: "temperature in °C", entity: "climate.living_room", params: map[string]any{"temperature": 2150}, wantSent: 21.5},
+		{name: "hundredths in °C", entity: "climate.living_room", params: map[string]any{"temperature": 1999}, wantSent: 19.99},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -1187,7 +1208,7 @@ func TestParameterValuesTheUnitCannotExpress(t *testing.T) {
 }
 
 // A limit on the volume admits a whole percent within it; the evaluated percent is in the
-// audit log and its canonical value goes to Home Assistant.
+// audit log and goes to Home Assistant as its level.
 func TestConstraintsLimitTheVolume(t *testing.T) {
 	h := newHarness(t, func(d map[string]any) {
 		d["rules"] = []any{
@@ -1200,11 +1221,11 @@ func TestConstraintsLimitTheVolume(t *testing.T) {
 	s := h.session()
 	set := func(value float64) string {
 		_, errText := h.call(s, "perform_action", map[string]any{"entity_id": "media_player.kitchen", "action": "set_volume",
-			"params": map[string]any{"volume_level": value}})
+			"params": map[string]any{"volume": value}})
 		return errText
 	}
-	if errText := set(0.33); errText != "" {
-		t.Fatalf("0.33 within the limit: %q", errText)
+	if errText := set(33); errText != "" {
+		t.Fatalf("33 within the limit: %q", errText)
 	}
 	if e := h.lastEntry(); path(e, "request", "parameters", "volume") != float64(33) || path(e, "evaluation", "rule_id") != "r-media" {
 		t.Errorf("audit entry = %v", e)
@@ -1212,8 +1233,8 @@ func TestConstraintsLimitTheVolume(t *testing.T) {
 	if calls := h.ha.recorded(); len(calls) != 1 || calls[0].Data["volume_level"] != 0.33 {
 		t.Errorf("HA calls = %+v", calls)
 	}
-	if errText := set(0.6); !strings.HasPrefix(errText, "denied") {
-		t.Errorf("0.6 above the limit: %q, want denied", errText)
+	if errText := set(60); !strings.HasPrefix(errText, "denied") {
+		t.Errorf("60 above the limit: %q, want denied", errText)
 	}
 }
 
@@ -1233,7 +1254,7 @@ func TestConstraintsLimitParameters(t *testing.T) {
 			"params": map[string]any{"temperature": value}})
 		return errText
 	}
-	if errText := set(21.5); errText != "" {
+	if errText := set(2150); errText != "" {
 		t.Fatalf("21.5 degrees within the limits: %q", errText)
 	}
 	e := h.lastEntry()
@@ -1243,7 +1264,7 @@ func TestConstraintsLimitParameters(t *testing.T) {
 	if calls := h.ha.recorded(); len(calls) != 1 || calls[0].Data["temperature"] != 21.5 {
 		t.Errorf("HA calls = %+v", calls)
 	}
-	for _, value := range []any{23.5, 15.0} {
+	for _, value := range []any{2350, 1500} {
 		if errText := set(value); !strings.HasPrefix(errText, "denied") {
 			t.Errorf("%v degrees: %q, want denied", value, errText)
 		}
@@ -1252,7 +1273,7 @@ func TestConstraintsLimitParameters(t *testing.T) {
 		}
 	}
 	// Finer than the unit: refused with the reason, not denied (#44).
-	if errText := set(21.555); !strings.HasPrefix(errText, "invalid_params: temperature") {
+	if errText := set(2155.5); !strings.HasPrefix(errText, "invalid_params: temperature") {
 		t.Errorf("21.555 degrees: %q, want invalid_params", errText)
 	}
 	if calls := h.ha.recorded(); len(calls) != 1 {

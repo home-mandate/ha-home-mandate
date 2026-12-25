@@ -186,26 +186,36 @@ of a resource change. A unit the contract refuses is dropped by the adapter, the
 stays. The core (`internal/mcp`) reads only readings and caps. Agents still see the
 attribute names of Home Assistant (`get_state`, the state check, what a device can do):
 one translation table in `internal/mcp/agentnames.go` turns the neutral names back, until
-#238 step 4 gives agents names of their own; they are told the household's temperature
+#238 step 4b shows them the vocabulary's names too (they send them since step 4a); they are told the household's temperature
 unit, and read keeps to the listed domains of category other in the core as well. Until
 the first load, and
 after a lost connection until a fetch after the next one, the catalog is not ready and
 every request is denied.
 
 Commands take the same path the other way: core => `platform.Command` => adapter (#238
-step 3). The core checks an action against the vocabulary as before and makes a command of
-it (`internal/mcp/command.go`): one translation table (`internal/mcp/commandnames.go`)
-turns the parameter names agents still use (`brightness_pct`, `target_temp_low`,
-`volume_level`, `hvac_mode`) into the vocabulary's names and whole steps (`brightness`,
-`temperature_low` or `temperature_low_f` in a household that uses degrees Fahrenheit,
-`volume` in percent, `mode`); a command ID is random, the deadline is the end of the call
+step 3). Agents send the parameters by the names and in the units of the vocabulary, as
+whole numbers (#238 step 4): `brightness` and `volume` in percent, `temperature`,
+`temperature_low`, `temperature_high` in hundredths of a degree Celsius, or their `_f`
+forms in hundredths of a degree Fahrenheit in a household that uses it, `mode`. The core
+takes the parameters, their ranges and the permitted texts from the vocabulary file of the
+Specification (`internal/mcp/vocabparams.go`, which adds only what the file does not say:
+the unit as agents are told it, and a range for a temperature); there is no translation
+table between agents, the evaluation and the command any more. A name agents used before
+(`brightness_pct`, `target_temp_low`, `hvac_mode`, `volume_level`) is refused with the new
+one, a number in the old unit with an example (`internal/mcp/paramtexts.go`). The core
+checks an action against the vocabulary and makes a command of it
+(`internal/mcp/command.go`), the values as they were evaluated; a command ID is random, the deadline is the end of the call
 timeout or of the grant, whichever comes first (a call timeout above two minutes is
 lowered to two minutes at the start). The core checks the command with
 `platform.CheckCommand` and does not send one that fails. The Home Assistant adapter
 (`hass.Executor`) holds the allowlist of categories and actions and the mapping to one
 service call each (`light.set` => `light.turn_on`, `alarm.arm` => `alarm_arm_<mode>`,
-`volume` => `volume_level`, ...) with the text values it passes (the HVAC modes `off`,
-`heat`, `cool`, `heat_cool`, `auto`, `dry`, `fan_only`; the modes of arming `home`, `away`,
+`volume` => `volume_level`, ...) with the text values it passes (the modes `off`, `heat`,
+`cool`, `auto`, `dry`, `fan_only`, `auto` sent as `heat_cool` to an entity whose caps last
+sent to the core offer `heat_cool` (`Directory.Modes`), else as `auto`; so a thermostat
+that offers both cannot be set to Home Assistant's `auto` until home-mandate/spec#263; the
+modes `emergency_heat`, `precooling`, `sleep` have no HVAC mode and are refused; the modes
+of arming `home`, `away`,
 `night`, `vacation`, `custom_bypass`; any other text is refused, the detail does not repeat
 it), checks that the entity is in the directory's last fetch with the category and identity
 of the command, and translates the client's errors into
@@ -767,8 +777,8 @@ the stop are checked on every request.
      |---|---|---|
      | light, switch | `turn_on` / `turn_off` | state `on` / `off` |
      | light | `set` | no check: brightness and colour temperature are converted and rounded by Home Assistant |
-     | climate | `set_mode` | state equals `hvac_mode` |
-     | climate | `set_temperature` | attribute `temperature` equals the value; for a range, `target_temp_low` and `target_temp_high` both equal theirs |
+     | climate | `set_mode` | state, as a mode of the vocabulary (`heat_cool` and `auto` are `auto`), equals `mode` |
+     | climate | `set_temperature` | reading `setpoint` equals `temperature` (`temperature_f`); for a range, `setpoint_low` and `setpoint_high` both equal theirs |
      | cover, gate | `open` / `close` | `open` (a cover with `current_position` only at 100), `opening` / `closed`, `closing` |
      | cover | `set_position` | attribute `current_position` equals the value |
      | cover | `stop` | no check (acts on every call) |
@@ -777,7 +787,7 @@ the stop are checked on every request.
      | alarm | `arm` / `disarm` | `armed_<mode>` / `disarmed` |
      | media | `turn_on` / `turn_off` | `on`, `idle`, `playing`, `paused`, `buffering` / `off` |
      | media | `play` / `pause` | `playing` / `paused` |
-     | media | `set_volume` | attribute `volume_level` equals the value |
+     | media | `set_volume` | reading `volume` equals `volume` |
      | scene, script | `activate`, `run` | no check (act on every call); layers 1 and 2 protect them |
 
      A value setter whose attribute is missing is not "already reached"; it is still

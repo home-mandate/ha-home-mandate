@@ -72,7 +72,11 @@ func TestCanDo(t *testing.T) {
 		{"switch needs nothing", "switch", "turn_on", hass.ServiceCall{}, map[string]any{"supported_features": float64(0)}, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := canDo(tc.category, tc.action, planned(tc.category, tc.action, tc.call), capsFor(tc.category, tc.attrs)); got != tc.want {
+			p, ok := planned(tc.category, tc.action, tc.call)
+			if !ok {
+				t.Fatalf("no request of the vocabulary for %+v", tc.call)
+			}
+			if got := canDo(tc.category, tc.action, p, capsFor(tc.category, tc.attrs)); got != tc.want {
 				t.Errorf("canDo = %v, want %v", got, tc.want)
 			}
 		})
@@ -124,10 +128,10 @@ func TestSetpointFormTheThermostatCannotTake(t *testing.T) {
 		params   map[string]any
 		want     string
 	}{
-		"single setpoint on a range-only thermostat": {2, map[string]any{"temperature": 21.0},
-			"not_supported: climate.living_room cannot set_temperature with temperature; it can: set_temperature with target_temp_low and target_temp_high"},
-		"range on a single-setpoint thermostat": {1, map[string]any{"target_temp_low": 18.0, "target_temp_high": 22.0},
-			"not_supported: climate.living_room cannot set_temperature with target_temp_low and target_temp_high; it can: set_temperature with temperature"},
+		"single setpoint on a range-only thermostat": {2, map[string]any{"temperature": 2100},
+			"not_supported: climate.living_room cannot set_temperature with temperature; it can: set_temperature with temperature_low and temperature_high"},
+		"range on a single-setpoint thermostat": {1, map[string]any{"temperature_low": 1800, "temperature_high": 2200},
+			"not_supported: climate.living_room cannot set_temperature with temperature_low and temperature_high; it can: set_temperature with temperature"},
 	} {
 		h, f := pendingHarness(t)
 		h.setAttrs("climate.living_room", map[string]any{"supported_features": tc.features})
@@ -630,7 +634,9 @@ func differences(dev haDevice, values []float64) []string {
 		if got, want := canDoSome(dev.Category, action, now.Caps), oldCanDoSome(dev.Category, action, dev.Attributes); got != want {
 			out = append(out, fmt.Sprintf("%s: can do some = %v, want %v", action, got, want))
 		}
-		if got, want := supportedForm(dev.Category, action, now.Caps), oldSupportedForm(dev.Category, action, dev.Attributes); got != want {
+		// The forms by the vocabulary's names (testUnit is °C).
+		want := strings.ReplaceAll(oldSupportedForm(dev.Category, action, dev.Attributes), "target_temp_", "temperature_")
+		if got := supportedForm(dev.Category, action, now.Caps, testUnit); got != want {
 			out = append(out, fmt.Sprintf("%s: supported form = %q, want %q", action, got, want))
 		}
 		for _, call := range callForms(dev, action, values) {
@@ -644,18 +650,22 @@ func differences(dev haDevice, values []float64) []string {
 // carry it out, and the state check at the execution from each state recorded.
 func callDifferences(dev haDevice, now catalog.Device, action string, call hass.ServiceCall) []string {
 	var out []string
-	p := planned(dev.Category, action, call)
-	if got, want := canDo(dev.Category, action, p, now.Caps), oldCanDo(dev.Category, action, call, dev.Attributes); got != want {
+	p, ok := planned(dev.Category, action, call)
+	if !ok {
+		return nil // a value no request of the vocabulary has (a fraction of a step)
+	}
+	canDoAlike, reachedAlike := autoAlike(dev, call)
+	if got, want := canDo(dev.Category, action, p, now.Caps), oldCanDo(dev.Category, action, call, dev.Attributes); got != want && canDoAlike {
 		out = append(out, fmt.Sprintf("%s %v: can do = %v, want %v", action, call, got, want))
 	}
 	if got, want := hasStateCheck(dev.Category, action, p), oldHasStateCheck(dev.Category, action, call); got != want {
 		out = append(out, fmt.Sprintf("%s %v: has a state check = %v, want %v", action, call, got, want))
 	}
-	if got, want := reachedNow(dev.Category, action, p, now), oldReachedNow(dev.Category, action, call, dev); got != want {
+	if got, want := reachedNow(dev.Category, action, p, now), oldReachedNow(dev.Category, action, call, dev); got != want && reachedAlike {
 		out = append(out, fmt.Sprintf("%s %v: reached now = %v, want %v", action, call, got, want))
 	}
 	for _, recorded := range recordedStates(dev) {
-		if got, want := stateCheck(dev.Category, action, p, recorded, now, true), oldStateCheck(dev.Category, action, call, recorded, dev, true); got != want {
+		if got, want := stateCheck(dev.Category, action, p, recorded, now, true), oldStateCheck(dev.Category, action, call, recorded, dev, true); got != want && reachedAlike {
 			out = append(out, fmt.Sprintf("%s %v from %q: state check = %q, want %q", action, call, recorded, got, want))
 		}
 	}
@@ -668,11 +678,11 @@ func recordedStates(dev haDevice) []string {
 	return append([]string{"", oldShownState(dev.Category, dev.State)}, oldKnownStates[dev.Category]...)
 }
 
-// callForms are the calls of action the agent can make (vocabulary), with the values of
-// the attributes of dev and values as numbers.
+// callForms are the calls of action the agent could make before #238 step 4
+// (oldVocabulary), with the values of the attributes of dev and values as numbers.
 func callForms(dev haDevice, action string, values []float64) []hass.ServiceCall {
-	spec := vocabulary[dev.Category][action]
-	if action == "read" || !spec.executable {
+	spec := oldVocabulary[dev.Category][action]
+	if action == "read" || spec.service == "" {
 		return []hass.ServiceCall{{}}
 	}
 	for _, v := range dev.Attributes {
@@ -685,7 +695,7 @@ func callForms(dev haDevice, action string, values []float64) []hass.ServiceCall
 	with := func(data map[string]any) { out = append(out, hass.ServiceCall{Data: data}) }
 	switch {
 	case dev.Category == "alarm" && action == "arm":
-		for _, m := range armModes {
+		for _, m := range oldArmModes {
 			out = append(out, hass.ServiceCall{Service: "alarm_arm_" + m})
 		}
 	case dev.Category == "climate" && action == "set_mode":
@@ -711,7 +721,7 @@ func callForms(dev haDevice, action string, values []float64) []hass.ServiceCall
 }
 
 // keysIn tells whether every key of data is a parameter of the action.
-func keysIn(data map[string]any, params map[string]param) bool {
+func keysIn(data map[string]any, params map[string]oldParam) bool {
 	for k := range data {
 		if _, ok := params[k]; !ok {
 			return false
@@ -942,13 +952,62 @@ func oldIsRange(call hass.ServiceCall) bool {
 	return ok
 }
 
-// planned is the call of the core (#238 step 3) for a service call of the time before
-// commands: the same parameters, and the mode of arming among them instead of in the
-// service. It lets the frozen functions above judge the new ones.
-func planned(category, action string, call hass.ServiceCall) plannedCall {
-	p := plannedCall{Category: category, Action: action, Params: call.Data}
+// planned is the call of the core for a service call of the time before commands: the
+// same parameters by the vocabulary's names and in its steps (#238 step 4), and the mode
+// of arming among them instead of in the service; false if a value is no whole step. It
+// lets the frozen functions above judge the new ones.
+func planned(category, action string, call hass.ServiceCall) (plannedCall, bool) {
+	p := plannedCall{Category: category, Action: action, Unit: testUnit}
 	if category == "alarm" && action == "arm" {
 		p.Params = map[string]any{"mode": strings.TrimPrefix(call.Service, "alarm_arm_")}
+		return p, true
 	}
-	return p
+	if call.Data == nil {
+		return p, true
+	}
+	p.Params = map[string]any{}
+	for name, value := range call.Data {
+		to, ok := vocabularyNames[name]
+		if !ok {
+			return plannedCall{}, false
+		}
+		if to.steps == 0 {
+			mode, _ := value.(string)
+			p.Params[to.name] = vocabularyMode(mode)
+			continue
+		}
+		n, ok := exactSteps(value, to.steps)
+		if !ok {
+			return plannedCall{}, false
+		}
+		p.Params[to.name] = n
+	}
+	return p, true
+}
+
+// vocabularyNames are the names of the service data in a request of the vocabulary, in a
+// household that uses degrees Celsius (testUnit), with the steps of one unit of the data;
+// zero for the HVAC mode, which becomes a mode of the vocabulary.
+var vocabularyNames = map[string]struct {
+	name  string
+	steps int64
+}{
+	"brightness_pct": {"brightness", 1}, "color_temp_kelvin": {"color_temp_kelvin", 1}, "temperature": {"temperature", 100},
+	"target_temp_low": {"temperature_low", 100}, "target_temp_high": {"temperature_high", 100}, "position": {"position", 1},
+	"volume_level": {"volume", 100}, "hvac_mode": {"mode", 0},
+}
+
+// autoAlike tells where the core must decide a set_mode call of Home Assistant's heat_cool
+// or auto alike with the oracle: the vocabulary has one auto for both (S4-F2), so the core
+// can do it where the entity offers either form, and has reached it in either state
+// (TestAutoIsEitherForm pins that). Where the entity offers or is in the other form only,
+// the two part on purpose; every other call is decided alike.
+func autoAlike(dev haDevice, call hass.ServiceCall) (canDoAlike, reachedAlike bool) {
+	mode, _ := call.Data["hvac_mode"].(string)
+	other := map[string]string{"heat_cool": "auto", "auto": "heat_cool"}[mode]
+	if dev.Category != "climate" || other == "" {
+		return true, true
+	}
+	modes, _ := dev.Attributes["hvac_modes"].([]any)
+	return !slices.Contains(modes, any(other)), dev.State != other
 }
