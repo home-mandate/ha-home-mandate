@@ -320,10 +320,10 @@ func New(cfg Config) *Gateway {
 }
 
 // readUnitsHint tells an agent that read uses the names and units of the parameters it
-// sends (#238 step 4b).
+// sends (#238 step 4b), and why a thermostat may show no temperature.
 const readUnitsHint = "The attributes have the names and units of perform_action's parameters, as whole numbers: " +
 	"brightness, position and volume in percent, temperatures in 0.01 °C, or under names ending in _f in 0.01 °F where " +
-	"the household uses Fahrenheit."
+	"the household uses Fahrenheit; while the household's unit is unknown, temperatures are left out."
 
 // climateStateHint explains the state of a climate device, which models take for "heating
 // now" (acceptance test 2026-10-13).

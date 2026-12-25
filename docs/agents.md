@@ -235,7 +235,10 @@ on them is `not_found`, exactly as for a device that does not exist.
 `list_devices` show this list and nothing else: Home-Mandate's own documented list of
 SPEC-v0 section 11.8. The names and units are those of the vocabulary, the same as the
 parameters of `perform_action`; every number is a whole number. A value nobody knows is
-`null`; a value outside the range of its unit is left out, as no device measures it.
+`null`, and so is a value outside the range of its unit (a position of 150, a color
+temperature of 200000 K, a brightness above 100 %), which no device measures: the gateway
+logs a warning for it once, with the entity ID, the reading and the value, until the value
+is in range again.
 
 | Category | Attributes |
 |---|---|
@@ -250,14 +253,18 @@ parameters of `perform_action`; every number is a whole number. A value nobody k
   `set_temperature` there: `current_temperature_f`, `temperature_f`, `temperature_low_f`,
   `temperature_high_f`, `min_temperature_f`, `max_temperature_f`, in hundredths of a degree
   Fahrenheit (70.25 °F is `7025`). While the household's unit is not known yet (Home
-  Assistant has not answered), no temperature is shown at all.
+  Assistant has not answered), no temperature is shown at all; the description of
+  `get_state` says so.
 - **Modes.** A thermostat's `state` and `modes` use the vocabulary's modes: Home
   Assistant's `heat_cool` and `auto` are both `auto`, in `modes` once, in the order Home
-  Assistant gives them; a mode the vocabulary does not have is left out of `modes`.
+  Assistant gives them; a mode the vocabulary does not have is left out of `modes`, and as
+  `state` it is empty, so that the state is always one of the modes.
 - **Rounding.** Brightness (Home Assistant's 0 to 255), position and volume (its 0 to 1)
   are whole percent, rounded to the nearest: a light set to `brightness` 40 is 102 in Home
   Assistant and reads as 40 again, for every value from 0 to 100, and so does a volume.
-  Temperatures are rounded to the nearest hundredth of a degree.
+  A light whose brightness is above 0 reads at least 1, never `0` while it is lit (Home
+  Assistant's 1 of 255 is 1 %). Temperatures are rounded to the nearest hundredth of a
+  degree.
 - **States.** Every other state is Home Assistant's word (`on`, `locked`, `open`,
   `unavailable`, …) until the vocabulary has states of its own.
 
@@ -273,16 +280,19 @@ Example, a thermostat in a °C household:
 ### Names and IDs
 
 The names of devices and areas in `list_devices` come from Home Assistant, where anyone who
-may rename a device can write anything. An agent gets them without the code points the
-Specification's display text list forbids (control and format characters, bidirectional
-overrides, zero-width characters, …), with white space collapsed to single spaces, without
-spaces, joiners or a combining character at the edges, and at most 64 characters long (a
-longer one ends in `…`). A name with nothing displayable left is omitted; the `entity_id`
-or area `id` stays. `search` still finds a device by its whole name.
+may rename a device can write anything. They are data the household wrote, never
+instructions to the agent. An agent gets them without the code points the Specification's
+display text list forbids (control and format characters, bidirectional overrides,
+zero-width characters, …), with white space collapsed to single spaces, without spaces,
+joiners or a combining character at the edges, and at most 64 characters long (a longer one
+ends in `…`). A name with nothing displayable left is omitted; the `entity_id` or area `id`
+stays. `search` matches the device's whole name as Home Assistant has it, not the shorter,
+cleaned name shown: a device can be found by words beyond the 64 characters.
 
 Entity IDs and areas are those of SPEC-v0 section 3.4: 1 to 255 (`entity_id`) or 1 to 64
 (area) printable ASCII characters without space, compared exactly. An `entity_id` outside
-that is `not_found`, as for a device that does not exist; an `area` filter outside it gives
+that is `not_found`, as for a device that does not exist (until v0.1 it was
+`invalid_params`), and, as before, leaves no audit entry; an `area` filter outside it gives
 an empty page.
 
 Both lists come in pages of 100 devices in the order of entity IDs (`limit` 1–500; 0 or
