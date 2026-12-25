@@ -46,6 +46,7 @@ type (
 	}
 	deviceOut struct {
 		EntityID string `json:"entity_id"`
+		// Name is the platform's name as agentName cleans it; none if nothing is left.
 		Name     string `json:"name,omitempty"`
 		Category string `json:"category"`
 		// Areas are the room and the floor of the device; IDs of floors begin with floor:.
@@ -53,7 +54,8 @@ type (
 		State string   `json:"state"`
 	}
 	areaOut struct {
-		ID   string `json:"id"`
+		ID string `json:"id"`
+		// Name is the platform's name as agentName cleans it; none if nothing is left.
 		Name string `json:"name,omitempty"`
 		// Floor: a floor of the home; its devices are those of the rooms on it.
 		Floor bool `json:"floor,omitempty"`
@@ -121,6 +123,7 @@ func (in listInput) matches(dev catalog.Device, search string) bool {
 	if search == "" {
 		return true
 	}
+	// The whole name as the platform has it, not the shorter one the agent gets.
 	return strings.Contains(strings.ToLower(dev.EntityID), search) || strings.Contains(strings.ToLower(dev.Name), search)
 }
 
@@ -177,7 +180,7 @@ func (g *Gateway) listDevices(ctx context.Context, req *sdk.CallToolRequest, in 
 	page, total, next := in.page(readable, size)
 	for _, dev := range page {
 		state, _ := readView(dev)
-		out.Devices = append(out.Devices, deviceOut{EntityID: dev.EntityID, Name: dev.Name, Category: dev.Category, Areas: dev.Areas, State: state})
+		out.Devices = append(out.Devices, deviceOut{EntityID: dev.EntityID, Name: agentName(dev.Name), Category: dev.Category, Areas: dev.Areas, State: state})
 	}
 	out.Total, out.NextCursor = total, next
 	if in.Cursor == "" && in.Area == "" && in.Category == "" && in.Search == "" {
@@ -198,7 +201,7 @@ func (g *Gateway) overview(devices []catalog.Device) ([]areaOut, []categoryOut) 
 	}
 	names, floors := map[string]string{}, map[string]bool{}
 	for _, a := range g.cfg.Catalog.Areas() {
-		names[a.ID], floors[a.ID] = a.Name, a.Floor
+		names[a.ID], floors[a.ID] = agentName(a.Name), a.Floor
 	}
 	areas := []areaOut{}
 	for _, id := range slices.Sorted(maps.Keys(areaCount)) {
