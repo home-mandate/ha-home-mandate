@@ -189,6 +189,23 @@ protection class, expired, not yet valid) needs its own named test.
     and the page of the request give the reason (`TestHouseholdDeviceBecomesCriticalWhileARequestWaits`); Home Assistant
     restarts => the agent switches again without signing in
     (`TestHouseholdSwitchesAfterHomeAssistantRestarts`).
+16. What an agent sends and reads (#238 steps 4 and 4b, `e2e/vocabulary_test.go`,
+    `TestAgentSendsAndReadsTheVocabulary`), on the demo devices, each set back afterwards:
+    `brightness` 1, 40, 99 and 100 and a `color_temp_kelvin` in the light's range read back
+    as set; `brightness_pct`, `hvac_mode` and `volume_level` => `invalid_params` naming the
+    new name and unit, nothing changes in Home Assistant; a thermostat's temperatures read
+    as Home Assistant's × 100 and its modes as the vocabulary's, `temperature` 2150 => 21.5
+    in Home Assistant and 2150 read, 21 => `invalid_params` with `21 °C is 2100`, 21.5 =>
+    `invalid_params` with the example, Home Assistant unchanged; `mode` `auto` => `heat_cool`
+    where the thermostat offers it (the demo has none with `auto` alone), read as `auto`, and
+    Home Assistant's own `auto` reads as `auto`; a range read back in hundredths; `volume`
+    33 => 0.33 and 33 read, `position` 40 => 40 read; a device and an area renamed in Home
+    Assistant with U+202E, U+200B, a newline, runs of spaces and more than 64 characters =>
+    the cleaned name, cut to 63 and `…`, the area's long ID shortened, search by a word of
+    the cut-off tail still finds the device; an `entity_id` with a space, of 256 characters
+    or non-ASCII => `not_found` without an audit entry, an unknown one => `not_found`; the
+    household switched to °F => `_f` names in `get_state` and `set_temperature`, `temperature`
+    refused naming `temperature_f`.
 
 ## 4. Negative test catalog
 
