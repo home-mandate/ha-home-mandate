@@ -3,8 +3,7 @@
 package mcp
 
 import (
-	"slices"
-	"sync"
+	"sync/atomic"
 	"unicode"
 	"unicode/utf8"
 
@@ -49,21 +48,32 @@ func classOf(r rune) runeClass {
 	return runeOrdinary
 }
 
-// asciiClasses are the classes of the ASCII code points, derived once: most names are
-// ASCII.
-var asciiClasses = sync.OnceValue(func() [utf8.RuneSelf]runeClass {
-	var out [utf8.RuneSelf]runeClass
-	for r := range rune(utf8.RuneSelf) {
-		out[r] = classOf(r)
-	}
-	return out
-})
+// classBlockBits is the size of a block of code points whose classes are derived
+// together, as a power of two.
+const classBlockBits = 8
 
+// classBlocks holds the classes of the code points, a block of 1<<classBlockBits at a time,
+// each derived on first use: a name costs displaytext.Check calls only for blocks no
+// name has touched before, never in proportion to its length, and all blocks together
+// are about a mebibyte. A block two goroutines derive at once is the same either way.
+var classBlocks [(utf8.MaxRune >> classBlockBits) + 1]atomic.Pointer[[1 << classBlockBits]runeClass]
+
+// classOfRune is the class of r, from classBlocks.
 func classOfRune(r rune) runeClass {
-	if r < utf8.RuneSelf {
-		return asciiClasses()[r]
+	if r < 0 || r > utf8.MaxRune {
+		return runeForbidden
 	}
-	return classOf(r)
+	slot := &classBlocks[r>>classBlockBits]
+	block := slot.Load()
+	if block == nil {
+		block = new([1 << classBlockBits]runeClass)
+		first := r &^ (1<<classBlockBits - 1)
+		for i := range block {
+			block[i] = classOf(first + rune(i))
+		}
+		slot.Store(block)
+	}
+	return block[r&(1<<classBlockBits-1)]
 }
 
 // agentName is name as an agent gets it: without the code points displaytext forbids and
@@ -71,9 +81,14 @@ func classOfRune(r rune) runeClass {
 // end, no combining character at the start, a joiner only between two other code points;
 // at most maxAgentName code points. Empty if nothing displayable is left: the agent then
 // gets no name, only the ID.
+//
+// It keeps no more than maxAgentName code points: what may not begin a name is dropped
+// before the first one that may, and once a code point that may end a name would be the
+// next beyond the limit, the name is cut for certain and the rest is not looked at. Its
+// cost does not grow with the length of name beyond reading it once.
 func agentName(name string) string {
-	var out []rune
-	space := false
+	out := make([]rune, 0, maxAgentName)
+	space, cut := false, false
 	for i, r := range name {
 		switch {
 		case r == utf8.RuneError && !validAt(name, i):
@@ -83,18 +98,38 @@ func agentName(name string) string {
 			continue
 		}
 		class := classOfRune(r)
-		if class == runeForbidden || class == runeJoiner && len(out) > 0 && !space && classOfRune(out[len(out)-1]) == runeJoiner {
+		switch {
+		case class == runeForbidden:
+			continue
+		case len(out) == 0:
+			// The start: a space, a joiner or a combining character would be trimmed.
+			space = false
+			if class == runeOrdinary {
+				out = append(out, r)
+			}
+			continue
+		case class == runeJoiner && !space && classOfRune(out[len(out)-1]) == runeJoiner:
 			continue
 		}
-		if space { // a space at the start goes with trimEdges
+		if space && len(out) < maxAgentName {
 			out = append(out, ' ')
 		}
 		space = false
+		if len(out) == maxAgentName {
+			// Beyond the limit: a joiner may yet be trimmed from the end, anything else
+			// stays and makes the name too long.
+			if class != runeJoiner {
+				cut = true
+				break
+			}
+			continue
+		}
 		out = append(out, r)
 	}
-	out = trimEdges(out)
-	if len(out) > maxAgentName {
+	if cut {
 		out = append(out[:maxAgentName-1], nameEllipsis)
+	} else {
+		out = trimEnd(out)
 	}
 	s := string(out)
 	if displaytext.Check(s) != nil {
@@ -110,20 +145,10 @@ func validAt(s string, i int) bool {
 	return size > 1
 }
 
-// trimEdges drops from the start what may not begin a displayed text (a space, a joiner, a
-// combining character) and from the end what may not end one (a space, a joiner), until
-// neither edge has any.
-func trimEdges(out []rune) []rune {
-	for len(out) > 0 {
-		first, last := classOfRune(out[0]), classOfRune(out[len(out)-1])
-		switch {
-		case out[0] == ' ' || first == runeJoiner || first == runeNotFirst:
-			out = out[1:]
-		case out[len(out)-1] == ' ' || last == runeJoiner:
-			out = out[:len(out)-1]
-		default:
-			return slices.Clip(out)
-		}
+// trimEnd drops from the end what may not end a displayed text: a space, a joiner.
+func trimEnd(out []rune) []rune {
+	for len(out) > 0 && (out[len(out)-1] == ' ' || classOfRune(out[len(out)-1]) == runeJoiner) {
+		out = out[:len(out)-1]
 	}
 	return out
 }
