@@ -151,10 +151,10 @@ func reached(category, action string, rule stateRule, call plannedCall, dev cata
 		return mode != "" && state == "armed_"+mode
 	case category == "climate" && action == "set_temperature" && isRange(call):
 		// Both ends of the range are reached (readings setpoint_low and setpoint_high).
-		return readingEquals(dev, "setpoint_low", requested(call, "temperature_low", "temperature_low_f"), rule) &&
-			readingEquals(dev, "setpoint_high", requested(call, "temperature_high", "temperature_high_f"), rule)
+		return readingEquals(dev, "setpoint_low", category, action, call, rule, "temperature_low", "temperature_low_f") &&
+			readingEquals(dev, "setpoint_high", category, action, call, rule, "temperature_high", "temperature_high_f")
 	case rule.reading != "":
-		return readingEquals(dev, rule.reading, requested(call, rule.params...), rule)
+		return readingEquals(dev, rule.reading, category, action, call, rule, rule.params...)
 	case category == "climate" && action == "set_mode":
 		// The device's HVAC mode as a mode of the vocabulary: heat_cool and auto are both
 		// auto (Home Assistant profile).
@@ -171,20 +171,33 @@ func reached(category, action string, rule stateRule, call plannedCall, dev cata
 
 // requested is the value of the first of names that call has; nil for none.
 func requested(call plannedCall, names ...string) any {
-	for _, name := range names {
-		if v, ok := call.Params[name]; ok {
-			return v
-		}
-	}
-	return nil
+	v, _ := requestedParam(call, names...)
+	return v
 }
 
-// readingEquals tells whether the number reading of dev is the requested value, an
-// integer of steps of which rule.scale make one unit of the reading, within rule.tolerance.
-func readingEquals(dev catalog.Device, reading string, requested any, rule stateRule) bool {
-	steps, ok1 := requested.(int64)
+// requestedParam is the value of the first of names that call has, and that name; nil and
+// empty for none.
+func requestedParam(call plannedCall, names ...string) (any, string) {
+	for _, name := range names {
+		if v, ok := call.Params[name]; ok {
+			return v, name
+		}
+	}
+	return nil, ""
+}
+
+// readingEquals tells whether the number reading of dev is the value call, of action on a
+// device of category, requests by the first of params it has, an integer of steps of which rule.scale make one unit of the
+// reading, within rule.tolerance. A parameter with a unit (a temperature in degrees
+// Celsius or Fahrenheit) is compared only with a reading in that unit: a reading in
+// another unit or none, for example one from before the household changed its unit,
+// has not reached it.
+func readingEquals(dev catalog.Device, reading, category, action string, call plannedCall, rule stateRule, params ...string) bool {
+	value, param := requestedParam(call, params...)
+	steps, ok1 := value.(int64)
 	have, ok2 := numberOf(dev, reading)
-	return ok1 && ok2 && math.Abs(float64(steps)/rule.scale-have) < rule.tolerance
+	unit := coreParams[category][action][param].unit
+	return ok1 && ok2 && dev.Readings[reading].Unit == unit && math.Abs(float64(steps)/rule.scale-have) < rule.tolerance
 }
 
 // deviceState is the state of dev, Home Assistant's word for it (the reading "state"); empty

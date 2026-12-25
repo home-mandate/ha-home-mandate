@@ -3,6 +3,7 @@
 package mcp
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -577,6 +578,8 @@ type haDevice struct {
 	Formers    []string
 	State      string
 	Attributes map[string]any
+	// Unit is the household's temperature unit; empty: testUnit.
+	Unit string
 }
 
 // device is d as the catalog holds it since #238 step 2b: the adapter maps the state of
@@ -584,7 +587,8 @@ type haDevice struct {
 // checks it.
 func (d haDevice) device() catalog.Device {
 	name, _ := d.Attributes["friendly_name"].(string)
-	st := checkedState(d.EntityID, d.Category, hass.State{EntityID: d.EntityID, State: d.State, Attributes: d.Attributes})
+	unit := cmp.Or(d.Unit, testUnit)
+	st := checkedStateIn(d.EntityID, d.Category, unit, hass.State{EntityID: d.EntityID, State: d.State, Attributes: d.Attributes})
 	return catalog.Device{EntityID: d.EntityID, Name: name, Category: d.Category, Identity: d.Identity, Areas: slices.Clone(d.Areas), Critical: d.Critical,
 		Formers: slices.Clone(d.Formers), Available: st.Available, Readings: st.Readings, Caps: st.Caps}
 }
@@ -592,10 +596,15 @@ func (d haDevice) device() catalog.Device {
 // checkedState is the state s of the entity of category as the adapter sends it, with
 // the temperature unit of the tests, and as the catalog keeps it after platform's checks.
 func checkedState(id, category string, s hass.State) platform.State {
+	return checkedStateIn(id, category, testUnit, s)
+}
+
+// checkedStateIn is checkedState in a household of unit.
+func checkedStateIn(id, category, unit string, s hass.State) platform.State {
 	// The registry gives a cover the class its state names, as in a house whose states
 	// nobody forged (#276).
 	registryClass, _ := s.Attributes["device_class"].(string)
-	sent := hass.StateOf(s, category, registryClass, testUnit)
+	sent := hass.StateOf(s, category, registryClass, unit)
 	out, _, err := platform.CheckStates(platform.StateUpdate{States: []platform.State{sent}},
 		func(string) (string, bool) { return category, true }, coreVocabulary{})
 	if err != nil || len(out.States) != 1 {
