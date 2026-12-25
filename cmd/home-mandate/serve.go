@@ -37,6 +37,7 @@ import (
 	"github.com/home-mandate/ha-home-mandate/internal/oauth"
 	"github.com/home-mandate/ha-home-mandate/internal/pdp"
 	"github.com/home-mandate/ha-home-mandate/internal/tlscert"
+	"github.com/home-mandate/ha-home-mandate/internal/untrusted"
 	"github.com/home-mandate/ha-home-mandate/internal/webui"
 	"github.com/home-mandate/spec/ratelimit"
 )
@@ -296,7 +297,7 @@ func newGateway(ctx context.Context, s *state, logger *slog.Logger) (*gateway, e
 	// The adapter reads the directory and the states and sends both to the catalog
 	// through the platform contract (#238).
 	g.directory = hass.NewDirectory(hass.DirectoryConfig{Source: client, TemperatureUnit: g.temperatureUnit,
-		Debounce: catalogDebounce, Running: haStarted(client), Logger: logger})
+		Debounce: catalogDebounce, Running: haStarted(client, logger), Logger: logger})
 	// The entities the household marked as critical are part of the resource directory.
 	marks, err := catalog.LoadMarks(ctx, s.store.DB())
 	if err != nil {
@@ -699,13 +700,21 @@ func writeTimeout(wait time.Duration) time.Duration {
 	return max(minWriteTimeout, wait+mcp.AnswerGrace+approvalSlack)
 }
 
+// maxStateShown bounds what the log shows of a core state Home Assistant gave.
+const maxStateShown = 32
+
 // haStarted asks Home Assistant whether it has finished starting, for the directory
-// adapter: before, a fetch would take only the entities loaded so far.
-func haStarted(client *hass.Client) func(context.Context) (bool, error) {
+// adapter: before, a fetch would take only the entities loaded so far. A state it does not
+// know counts as started, with a warning: the gateway does not wait for what it cannot
+// read, and the log says so.
+func haStarted(client *hass.Client, log *slog.Logger) func(context.Context) (bool, error) {
 	return func(ctx context.Context) (bool, error) {
 		cfg, err := client.GetConfig(ctx)
 		if err != nil {
 			return false, err
+		}
+		if !cfg.KnownState() {
+			log.Warn("home assistant did not say whether it has started; not waiting for it", "state", untrusted.Clean(cfg.State, maxStateShown))
 		}
 		return !cfg.Starting(), nil
 	}

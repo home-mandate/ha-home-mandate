@@ -207,6 +207,41 @@ func TestTheWaitEndsWithTheContext(t *testing.T) {
 	}
 }
 
+// Before the first connection is confirmed nothing is taken, not even after startWait:
+// the fetch fails, and Run tries again.
+func TestNoFetchBeforeTheFirstConnection(t *testing.T) {
+	src := dirHouse()
+	script := &startScript{answers: []bool{true}}
+	r := &recorder{}
+	d := NewDirectory(DirectoryConfig{Source: src, Running: script.running})
+	d.Attach(r)
+	if err := d.Refresh(context.Background()); !errors.Is(err, errNoConnection) {
+		t.Fatalf("Refresh = %v, want %v", err, errNoConnection)
+	}
+	if n, reads := snapshotCount(r), readCount(src); n != 0 || reads != 0 || script.count() != 0 {
+		t.Errorf("%d snapshots, %d reads, %d questions before the first connection", n, reads, script.count())
+	}
+}
+
+// One question has a deadline of its own, so a silent Home Assistant fails the fetch.
+func TestAQuestionHasItsOwnDeadline(t *testing.T) {
+	var left time.Duration
+	script := &startScript{answers: []bool{true}}
+	d, _, _ := startDir(t, dirHouse(), script)
+	d.running = func(ctx context.Context) (bool, error) {
+		deadline, ok := ctx.Deadline()
+		if !ok {
+			t.Error("no deadline")
+		}
+		left = time.Until(deadline)
+		return true, nil
+	}
+	refreshed(t, d)
+	if left <= 0 || left > startAskTimeout {
+		t.Errorf("deadline in %v, want within %v", left, startAskTimeout)
+	}
+}
+
 // Without Running, Home Assistant counts as started.
 func TestWithoutRunningNothingWaits(t *testing.T) {
 	d, r := newDir(t, dirHouse())
@@ -217,12 +252,14 @@ func TestWithoutRunningNothingWaits(t *testing.T) {
 }
 
 func TestHAConfigStarting(t *testing.T) {
-	for state, want := range map[string]bool{
-		"NOT_RUNNING": true, "STARTING": true,
-		"RUNNING": false, "STOPPING": false, "FINAL_WRITE": false, "STOPPED": false, "": false, "starting": false,
+	for state, want := range map[string][2]bool{ // Starting, KnownState
+		"NOT_RUNNING": {true, true}, "STARTING": {true, true},
+		"RUNNING": {false, true}, "STOPPING": {false, true}, "FINAL_WRITE": {false, true}, "STOPPED": {false, true},
+		"": {false, false}, "starting": {false, false}, "LOADING": {false, false},
 	} {
-		if got := (HAConfig{State: state}).Starting(); got != want {
-			t.Errorf("Starting(%q) = %v, want %v", state, got, want)
+		c := HAConfig{State: state}
+		if got := [2]bool{c.Starting(), c.KnownState()}; got != want {
+			t.Errorf("%q: Starting, KnownState = %v, want %v", state, got, want)
 		}
 	}
 }

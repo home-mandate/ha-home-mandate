@@ -61,7 +61,14 @@ const (
 	startWait = 5 * time.Minute
 	// startPoll is how often a fetch that waits asks Home Assistant whether it has started.
 	startPoll = time.Second
+	// startAskTimeout bounds one such question, so that a silent Home Assistant fails the
+	// fetch, which Run retries, instead of holding it.
+	startAskTimeout = 10 * time.Second
 )
+
+// errNoConnection: a fetch before the first connection was confirmed (Reconnected); Run
+// tries again.
+var errNoConnection = errors.New("hass: no confirmed connection to home assistant yet")
 
 // The phases of a fetch for the state events (Refresh).
 const (
@@ -480,9 +487,13 @@ func (d *Directory) Refresh(ctx context.Context) error {
 // startPoll, once per connection: a fetch while integrations still load would take a part
 // of the directory, and a device not loaded yet would be not_found to an agent. Meanwhile
 // the core's snapshot stays behind the connection, so agents hear ha_unavailable. After
-// startWait since the connection the directory is taken as it is, with a warning: a
-// household whose start never ends still gets its devices. A failed question fails the
-// fetch, which Run retries.
+// startWait since the connection was confirmed the directory is taken as it is, with a
+// warning: a household whose start never ends still gets its devices. Before the first
+// connection is confirmed, and when a question fails or takes longer than
+// startAskTimeout, the fetch fails, and Run retries it; Home Assistant that never answers
+// get_config is never taken for started (the gateway decides nothing without its
+// configuration either). The caller holds fetchMu, so further fetches wait meanwhile;
+// state events and statuses do not.
 func (d *Directory) awaitStart(ctx context.Context) error {
 	if d.running == nil {
 		return nil
@@ -492,10 +503,15 @@ func (d *Directory) awaitStart(ctx context.Context) error {
 		d.mu.Lock()
 		conn, started, since := d.conn, d.startedConn == d.conn, d.since
 		d.mu.Unlock()
+		if conn == 0 {
+			return errNoConnection
+		}
 		if started {
 			return nil
 		}
-		ok, err := d.running(ctx)
+		askCtx, cancel := context.WithTimeout(ctx, startAskTimeout)
+		ok, err := d.running(askCtx)
+		cancel()
 		if err != nil {
 			return fmt.Errorf("hass: whether home assistant has started: %w", err)
 		}

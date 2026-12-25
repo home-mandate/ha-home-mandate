@@ -72,9 +72,9 @@ func loadSigner(ctx context.Context, st settings, path string, create bool) (*au
 	if err != nil {
 		return nil, fmt.Errorf("audit checkpoint key %s: %w", path, err)
 	}
-	// Once only: the gateway signs its checkpoints with the log ID it took, and a command
-	// of the command line that loads the key on the first start must take the same one,
-	// or the next verification refuses those checkpoints (#286).
+	// Once only: the gateway signs its checkpoints with the log ID it took, and a CLI
+	// command that loads the key during the first start must take the same one, or the
+	// next verification refuses those checkpoints (#286).
 	logID, err := st.SettingOnce(ctx, settingLogID, newUUID())
 	if err != nil {
 		return nil, err
@@ -132,8 +132,10 @@ func checkKeyFile(info fs.FileInfo) error {
 }
 
 // createKey writes a new seed to path atomically: into a temporary file readable by its
-// owner only in the same directory, synced, then renamed into place, so that a crash
-// never leaves a partial key behind.
+// owner only in the same directory, synced, then linked into place, so that a crash
+// never leaves a partial key behind. A link never replaces a file: if another process
+// created the key meanwhile, that key is read and returned, so that both sign with the
+// same one (#286).
 func createKey(path string) (ed25519.PrivateKey, error) {
 	seed := make([]byte, ed25519.SeedSize)
 	_, _ = rand.Read(seed) // crypto/rand.Read never fails (Go ≥ 1.24)
@@ -150,7 +152,9 @@ func createKey(path string) (ed25519.PrivateKey, error) {
 	if err := errors.Join(err, f.Close()); err != nil {
 		return nil, err
 	}
-	if err := os.Rename(f.Name(), path); err != nil {
+	if err := os.Link(f.Name(), path); errors.Is(err, fs.ErrExist) {
+		return readKey(path)
+	} else if err != nil {
 		return nil, err
 	}
 	return ed25519.NewKeyFromSeed(seed), syncDir(dir)

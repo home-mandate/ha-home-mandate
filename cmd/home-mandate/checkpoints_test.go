@@ -79,6 +79,42 @@ func TestTwoProcessesTakeTheSameLogID(t *testing.T) {
 	}
 }
 
+// Two processes that both find no key create one at once: the key that is in place
+// first is the one both sign with, never one that another replaces.
+func TestTwoProcessesCreateOneKey(t *testing.T) {
+	ctx := context.Background()
+	for round := range 20 {
+		st, dir := testStore(t)
+		path := keyPath(dir, noEnv)
+		var keys [2]*audit.Signer
+		var wg sync.WaitGroup
+		for i := range keys {
+			wg.Go(func() {
+				signer, err := loadSigner(ctx, st, path, true)
+				if err != nil {
+					t.Error(err)
+					return
+				}
+				keys[i] = signer
+			})
+		}
+		wg.Wait()
+		if t.Failed() {
+			return
+		}
+		onDisk, err := readKey(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !keys[0].Key.Equal(keys[1].Key) || !keys[0].Key.Equal(onDisk) {
+			t.Fatalf("round %d: the two processes and the file hold different keys", round)
+		}
+		if left, _ := filepath.Glob(filepath.Join(dir, ".audit-key-*")); len(left) != 0 {
+			t.Fatalf("round %d: temporary files left: %v", round, left)
+		}
+	}
+}
+
 func TestLoadSignerCreatesTheKeyOnceAndKeepsTheLogID(t *testing.T) {
 	st, dir := testStore(t)
 	ctx := context.Background()

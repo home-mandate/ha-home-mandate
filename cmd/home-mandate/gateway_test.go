@@ -584,7 +584,7 @@ func TestTheDirectoryIsReadOnceHomeAssistantHasStarted(t *testing.T) {
 	}
 	asked := fake.askedSoFar()
 	states, running := slices.Index(asked, "get_states"), slices.Index(asked, "get_config:RUNNING")
-	if starting := slices.Index(asked, "get_config:STARTING"); starting < 0 || running < 0 || states < running {
+	if starting := slices.Index(asked, "get_config:STARTING"); starting < 0 || running < 0 || states < 0 || states < running {
 		t.Errorf("get_states at %d, get_config STARTING at %d and RUNNING at %d: %v", states, starting, running, asked)
 	}
 }

@@ -102,6 +102,15 @@ type HAConfig struct {
 	UnitSystem   map[string]string `json:"unit_system"`
 }
 
+// KnownState reports whether State is one of Home Assistant's core states.
+func (c HAConfig) KnownState() bool {
+	switch c.State {
+	case "NOT_RUNNING", "STARTING", "RUNNING", "STOPPING", "FINAL_WRITE", "STOPPED":
+		return true
+	}
+	return false
+}
+
 // Starting reports whether Home Assistant is still starting: its integrations, and so
 // its entities, may not all be loaded yet. One that does not say counts as started.
 func (c HAConfig) Starting() bool {
