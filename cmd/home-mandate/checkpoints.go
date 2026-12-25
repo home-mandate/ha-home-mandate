@@ -46,6 +46,9 @@ const (
 type settings interface {
 	Setting(ctx context.Context, key string) (string, bool, error)
 	SetSetting(ctx context.Context, key, value string) error
+	// SettingOnce stores value under key unless the key exists, and returns the stored
+	// value, also when two processes start at once.
+	SettingOnce(ctx context.Context, key, value string) (string, error)
 }
 
 // keyPath is the file of the key for the checkpoints. It lies in the data directory by
@@ -69,15 +72,12 @@ func loadSigner(ctx context.Context, st settings, path string, create bool) (*au
 	if err != nil {
 		return nil, fmt.Errorf("audit checkpoint key %s: %w", path, err)
 	}
-	logID, found, err := st.Setting(ctx, settingLogID)
+	// Once only: the gateway signs its checkpoints with the log ID it took, and a command
+	// of the command line that loads the key on the first start must take the same one,
+	// or the next verification refuses those checkpoints (#286).
+	logID, err := st.SettingOnce(ctx, settingLogID, newUUID())
 	if err != nil {
 		return nil, err
-	}
-	if !found {
-		logID = newUUID()
-		if err := st.SetSetting(ctx, settingLogID, logID); err != nil {
-			return nil, err
-		}
 	}
 	sum := sha256.Sum256(key.Public().(ed25519.PublicKey))
 	return &audit.Signer{LogID: logID, KeyID: "log-" + hex.EncodeToString(sum[:8]), Key: key}, nil

@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -33,6 +34,50 @@ func testStore(t *testing.T) (*store.Store, string) {
 }
 
 func noEnv(string) string { return "" }
+
+// On the first start the gateway creates the key and then the log ID; a command of the
+// command line may load the key in between, from another process. Both must take the
+// same log ID: the gateway signs its checkpoints with its own, and a verification with
+// another refuses them (#286).
+func TestTwoProcessesTakeTheSameLogID(t *testing.T) {
+	ctx := context.Background()
+	for round := range 20 {
+		dir := t.TempDir()
+		path := keyPath(dir, noEnv)
+		if _, err := createKey(path); err != nil {
+			t.Fatal(err)
+		}
+		var stores [2]*store.Store
+		for i := range stores {
+			st, err := store.Open(ctx, filepath.Join(dir, databaseFile)) // a connection of its own, as another process has
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = st.Close() })
+			stores[i] = st
+		}
+		var ids [2]string
+		var wg sync.WaitGroup
+		for i, st := range stores {
+			wg.Go(func() {
+				signer, err := loadSigner(ctx, st, path, i == 0)
+				if err != nil {
+					t.Error(err)
+					return
+				}
+				ids[i] = signer.LogID
+			})
+		}
+		wg.Wait()
+		stored, _, err := stores[0].Setting(ctx, settingLogID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if ids[0] != ids[1] || ids[0] != stored {
+			t.Fatalf("round %d: log IDs %q and %q, stored %q", round, ids[0], ids[1], stored)
+		}
+	}
+}
 
 func TestLoadSignerCreatesTheKeyOnceAndKeepsTheLogID(t *testing.T) {
 	st, dir := testStore(t)
