@@ -170,8 +170,9 @@ func TestLightReportedInItsTargetStateIsSent(t *testing.T) {
 
 // A reading counts as the requested value only closer than the tolerance of its rule: a
 // volume (percent) within 0.0001, a position within 0.000001, a temperature (degrees, the
-// request in hundredths) within 0.000001 degree; twice the tolerance away is not reached.
-// The requests are not 0, so that a wrong scale fails too.
+// request in hundredths) within 0.000001 degree; exactly the tolerance away from 0, or twice
+// it away from another value, is not reached. Most requests are not 0, so that a wrong scale
+// fails too.
 func TestTheToleranceOfAValue(t *testing.T) {
 	with := func(category, reading, unit string, n float64) catalog.Device {
 		return catalog.Device{Category: category, Available: true, Readings: map[string]platform.Reading{
@@ -185,6 +186,7 @@ func TestTheToleranceOfAValue(t *testing.T) {
 		want                                   bool
 	}{
 		{"media", "set_volume", "volume", "volume", "", 0, volumeTolerance / 2, true},
+		{"media", "set_volume", "volume", "volume", "", 0, volumeTolerance, false},
 		{"media", "set_volume", "volume", "volume", "", 0, 2 * volumeTolerance, false},
 		{"media", "set_volume", "volume", "volume", "", 35, 35, true},
 		{"media", "set_volume", "volume", "volume", "", 35, 35.00001, true},
@@ -193,6 +195,7 @@ func TestTheToleranceOfAValue(t *testing.T) {
 		{"media", "set_volume", "volume", "volume", "", 35, 0.35, false},
 		{"media", "set_volume", "volume", "volume", "", 35, 36, false},
 		{"cover", "set_position", "position", "position", "", 0, valueTolerance / 2, true},
+		{"cover", "set_position", "position", "position", "", 0, valueTolerance, false},
 		{"cover", "set_position", "position", "position", "", 0, 2 * valueTolerance, false},
 		{"cover", "set_position", "position", "position", "", 35, 35 + valueTolerance/2, true},
 		{"cover", "set_position", "position", "position", "", 35, 35 + 2*valueTolerance, false},
