@@ -88,15 +88,24 @@ type Label struct {
 	Name    string `json:"name"`
 }
 
-// HAConfig is the part of get_config Home-Mandate uses: household time zone, language
-// and units.
+// HAConfig is the part of get_config Home-Mandate uses: household time zone, language,
+// units, and whether Home Assistant has finished starting.
 type HAConfig struct {
+	// State is Home Assistant's core state: NOT_RUNNING, STARTING, RUNNING, STOPPING,
+	// FINAL_WRITE or STOPPED.
+	State        string            `json:"state"`
 	Version      string            `json:"version"`
 	LocationName string            `json:"location_name"`
 	TimeZone     string            `json:"time_zone"`
 	Language     string            `json:"language"`
 	Country      string            `json:"country"`
 	UnitSystem   map[string]string `json:"unit_system"`
+}
+
+// Starting reports whether Home Assistant is still starting: its integrations, and so
+// its entities, may not all be loaded yet. One that does not say counts as started.
+func (c HAConfig) Starting() bool {
+	return c.State == "NOT_RUNNING" || c.State == "STARTING"
 }
 
 // Event is an event delivered to a subscription.

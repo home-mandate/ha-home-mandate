@@ -5,6 +5,7 @@
 package e2e
 
 import (
+	"context"
 	"net/http"
 	"strings"
 	"testing"
@@ -168,6 +169,28 @@ func TestHouseholdSwitchesAfterHomeAssistantRestarts(t *testing.T) {
 		t.Fatalf("%s after the restart = %v, %q", action, out, errText)
 	}
 	shows(t, householdLight, action)
+	// The gateway takes the directory only once Home Assistant says so (get_config state).
+	if state := haCoreState(t); state != "RUNNING" {
+		t.Errorf("Home Assistant's state = %q, want RUNNING", state)
+	}
+}
+
+// haCoreState returns the state get_config gives: whether Home Assistant has started.
+func haCoreState(t *testing.T) string {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	c, err := dialHA(ctx, env.haToken)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.conn.CloseNow()
+	cfg, err := c.command(ctx, map[string]any{"type": "get_config"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	state, _ := cfg.(map[string]any)["state"].(string)
+	return state
 }
 
 // pendingResult is the pending answer for the request id, to wait for its end (settled).

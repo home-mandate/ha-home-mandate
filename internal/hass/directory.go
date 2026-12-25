@@ -37,7 +37,11 @@ type DirectoryConfig struct {
 	// Debounce is the wait after a request, so that a burst of registry events causes
 	// one fetch; it is also the first wait before a failed fetch is tried again.
 	Debounce time.Duration
-	Logger   *slog.Logger
+	// Running reports whether Home Assistant has finished starting. Its WebSocket API
+	// answers while integrations still load, so the first fetch of every connection
+	// waits until it has (awaitStart). nil: Home Assistant counts as started.
+	Running func(ctx context.Context) (bool, error)
+	Logger  *slog.Logger
 }
 
 const (
@@ -52,6 +56,11 @@ const (
 	maxRefusedDelay = time.Minute
 	// maxPending bounds the entities whose state events one fetch keeps.
 	maxPending = 10000
+	// startWait bounds how long the first fetch of a connection waits for Home Assistant
+	// to finish starting; after it, the directory is taken as it is (awaitStart).
+	startWait = 5 * time.Minute
+	// startPoll is how often a fetch that waits asks Home Assistant whether it has started.
+	startPoll = time.Second
 )
 
 // The phases of a fetch for the state events (Refresh).
@@ -84,6 +93,9 @@ type Directory struct {
 	refresh  chan struct{}
 	now      func() time.Time
 	resync   time.Duration
+	running  func(ctx context.Context) (bool, error)
+	// startWait and startPoll are the constants of the same name; tests shorten them.
+	startWait, startPoll time.Duration
 
 	// fetchMu lets one fetch run at a time. statusMu orders the statuses sent, so the
 	// host never sees an older one after a newer; it is taken before mu.
@@ -94,6 +106,11 @@ type Directory struct {
 	// connected is set by Reconnected and cleared by Disconnected; false until the
 	// subscriptions of the first connection are confirmed.
 	connected bool
+	// conn counts the connections (Reconnected), since is when the last one was
+	// confirmed, and startedConn is the connection on which Home Assistant was seen
+	// started: until it is conn, a fetch waits (awaitStart).
+	conn, startedConn uint64
+	since             time.Time
 	// changes counts the changes learnt of: the Rev of a fetch is its value when the
 	// fetch starts, so a snapshot covers every change counted before.
 	changes uint64
@@ -143,7 +160,7 @@ func NewDirectory(cfg DirectoryConfig) *Directory {
 		unit = func() string { return "" }
 	}
 	return &Directory{src: cfg.Source, unit: unit, log: log, debounce: cfg.Debounce, refresh: make(chan struct{}, 1),
-		now: time.Now, resync: directoryResync}
+		now: time.Now, resync: directoryResync, running: cfg.Running, startWait: startWait, startPoll: startPoll}
 }
 
 // Attach makes h the host of the directory and sends it the status. Run does this; call
@@ -192,10 +209,13 @@ func (d *Directory) Disconnected() {
 
 // Reconnected is called once the subscriptions of a new connection, also the first,
 // are confirmed: a fetch that started before may lack the changes made until then, so
-// it counts as a change, and a fetch is requested.
+// it counts as a change, and a fetch is requested. Home Assistant may have restarted
+// meanwhile: the fetch waits until it has started again (awaitStart).
 func (d *Directory) Reconnected() {
 	d.learn(func() bool {
 		d.connected = true
+		d.conn++
+		d.since = d.now()
 		return true
 	})
 	d.RequestRefresh()
@@ -392,6 +412,9 @@ func (d *Directory) RequestRefresh() {
 func (d *Directory) Refresh(ctx context.Context) error {
 	d.fetchMu.Lock()
 	defer d.fetchMu.Unlock()
+	if err := d.awaitStart(ctx); err != nil {
+		return err
+	}
 	d.mu.Lock()
 	h, rev := d.host, d.changes
 	if h != nil {
@@ -451,6 +474,55 @@ func (d *Directory) Refresh(ctx context.Context) error {
 		return ErrNeedFull
 	}
 	return nil
+}
+
+// awaitStart returns once Home Assistant has finished starting, asking it every
+// startPoll, once per connection: a fetch while integrations still load would take a part
+// of the directory, and a device not loaded yet would be not_found to an agent. Meanwhile
+// the core's snapshot stays behind the connection, so agents hear ha_unavailable. After
+// startWait since the connection the directory is taken as it is, with a warning: a
+// household whose start never ends still gets its devices. A failed question fails the
+// fetch, which Run retries.
+func (d *Directory) awaitStart(ctx context.Context) error {
+	if d.running == nil {
+		return nil
+	}
+	waiting := false
+	for {
+		d.mu.Lock()
+		conn, started, since := d.conn, d.startedConn == d.conn, d.since
+		d.mu.Unlock()
+		if started {
+			return nil
+		}
+		ok, err := d.running(ctx)
+		if err != nil {
+			return fmt.Errorf("hass: whether home assistant has started: %w", err)
+		}
+		if !ok && d.now().Sub(since) >= d.startWait {
+			d.log.Warn("home assistant has not finished starting; taking its directory as it is", "waited", d.startWait.String())
+			ok = true
+		}
+		if ok {
+			if waiting {
+				d.log.Info("home assistant has started")
+			}
+			d.mu.Lock()
+			// Only for the connection asked on: after a new one, Home Assistant is asked again.
+			d.startedConn = max(d.startedConn, conn)
+			d.mu.Unlock()
+			continue
+		}
+		if !waiting {
+			d.log.Info("waiting for home assistant to finish starting")
+			waiting = true
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(d.startPoll):
+		}
+	}
 }
 
 // classesOf reads the registry class of every cover of a fetch: registered, not

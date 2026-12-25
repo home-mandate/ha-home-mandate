@@ -296,7 +296,7 @@ func newGateway(ctx context.Context, s *state, logger *slog.Logger) (*gateway, e
 	// The adapter reads the directory and the states and sends both to the catalog
 	// through the platform contract (#238).
 	g.directory = hass.NewDirectory(hass.DirectoryConfig{Source: client, TemperatureUnit: g.temperatureUnit,
-		Debounce: catalogDebounce, Logger: logger})
+		Debounce: catalogDebounce, Running: haStarted(client), Logger: logger})
 	// The entities the household marked as critical are part of the resource directory.
 	marks, err := catalog.LoadMarks(ctx, s.store.DB())
 	if err != nil {
@@ -697,6 +697,18 @@ func tokenPurgeCutoff(now time.Time, approvalTimeout time.Duration) time.Time {
 // approvals continue through approval_status.
 func writeTimeout(wait time.Duration) time.Duration {
 	return max(minWriteTimeout, wait+mcp.AnswerGrace+approvalSlack)
+}
+
+// haStarted asks Home Assistant whether it has finished starting, for the directory
+// adapter: before, a fetch would take only the entities loaded so far.
+func haStarted(client *hass.Client) func(context.Context) (bool, error) {
+	return func(ctx context.Context) (bool, error) {
+		cfg, err := client.GetConfig(ctx)
+		if err != nil {
+			return false, err
+		}
+		return !cfg.Starting(), nil
+	}
 }
 
 // directoryEvent passes a state or registry event to the directory adapter, which sends
