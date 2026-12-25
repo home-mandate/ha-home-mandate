@@ -114,11 +114,13 @@ var commonReadings = map[string]Kind{
 	"class": KindText, // what kind of device it is within its category, e.g. "dimmer"
 }
 
-// categoryReadings are the readings of one category, beyond commonReadings. Scales are
-// as the platform reports them, the unit with the reading.
+// categoryReadings are the readings of one category, beyond commonReadings. Numbers are
+// in the units of the vocabulary (SPEC-v0 section 5), not in the platform's scale: the
+// adapter converts them, so the core knows no platform's scales. Temperatures are the
+// exception: degrees in the household's unit, the unit with the reading.
 var categoryReadings = map[string]map[string]Kind{
 	"light": {
-		"brightness":        KindNumber, // brightness as the platform reports it (Home Assistant: 0 to 255)
+		"brightness":        KindNumber, // brightness in percent, 0 to 100 (not rounded)
 		"color_mode":        KindText,   // the color mode it is in, e.g. "color_temp"
 		"color_temp_kelvin": KindNumber, // color temperature in kelvin
 	},
@@ -138,7 +140,7 @@ var categoryReadings = map[string]map[string]Kind{
 		"position": KindNumber, // how far open, in percent
 	},
 	"media": {
-		"volume": KindNumber, // volume as the platform reports it (Home Assistant: 0 to 1)
+		"volume": KindNumber, // volume in percent, 0 to 100 (not rounded)
 		"muted":  KindBool,   // whether it is muted
 	},
 }

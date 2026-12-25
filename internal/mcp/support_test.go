@@ -3,6 +3,7 @@
 package mcp
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"maps"
@@ -619,7 +620,7 @@ func differences(dev haDevice, values []float64) []string {
 	now := dev.device()
 	dev = withoutRefusedUnit(dev)
 	var out []string
-	oldState, oldAttrs := oldReadView(dev)
+	oldState, oldAttrs := oldReadInVocabulary(dev, testUnit)
 	newState, newAttrs := readView(now)
 	if oldState != newState || mustJSON(oldAttrs) != mustJSON(newAttrs) {
 		out = append(out, fmt.Sprintf("read: %q %s, want %q %s", newState, mustJSON(newAttrs), oldState, mustJSON(oldAttrs)))
@@ -940,7 +941,7 @@ func TestARefusedUnitIsDroppedAndTheStateStays(t *testing.T) {
 			t.Errorf("%q: %s", unit, d)
 		}
 		state, attrs := readView(dev.device())
-		if _, shown := attrs["unit_of_measurement"]; state != "12" || shown || attrs["device_class"] != "power" {
+		if _, shown := attrs["unit"]; state != "12" || shown || attrs["class"] != "power" {
 			t.Errorf("%q: read %q %v; want the state and the class without the unit", unit, state, attrs)
 		}
 	}
@@ -1011,3 +1012,67 @@ func autoAlike(dev haDevice, call hass.ServiceCall) (canDoAlike, reachedAlike bo
 	modes, _ := dev.Attributes["hvac_modes"].([]any)
 	return !slices.Contains(modes, any(other)), dev.State != other
 }
+
+// deviceIn is d as the catalog holds it in a household of unit ("" while it is unknown).
+func deviceIn(d haDevice, unit string) catalog.Device {
+	sent := hass.StateOf(hass.State{EntityID: d.EntityID, State: d.State, Attributes: d.Attributes}, d.Category, "", unit)
+	out, _, err := platform.CheckStates(platform.StateUpdate{States: []platform.State{sent}},
+		func(string) (string, bool) { return d.Category, true }, coreVocabulary{})
+	if err != nil || len(out.States) != 1 {
+		panic(fmt.Sprint("deviceIn: ", err))
+	}
+	st := out.States[0]
+	return catalog.Device{EntityID: d.EntityID, Category: d.Category, Available: st.Available, Readings: st.Readings, Caps: st.Caps}
+}
+
+// The round trip: what an agent sets it reads back, for every brightness and volume of
+// the vocabulary, through the adapter's command and the state Home Assistant then reports
+// (a brightness_pct becomes a brightness of 0 to 255, rounded half to even as Python does,
+// or half up; a volume_level is kept as sent).
+func TestWhatAnAgentSetsItReadsBack(t *testing.T) {
+	for p := int64(0); p <= 100; p++ {
+		data := executed(t, "light", "light.x", "set", "brightness", p)
+		pct, _ := data["brightness_pct"].(int)
+		for _, round := range []func(float64) float64{math.RoundToEven, math.Round} {
+			b := round(float64(pct) * 255 / 100)
+			_, attrs := readView(deviceIn(haDevice{EntityID: "light.x", Category: "light", State: "on", Attributes: map[string]any{"brightness": b}}, celsius))
+			if attrs["brightness"] != p {
+				t.Errorf("brightness %d => %v => %v => read %v", p, data, b, attrs["brightness"])
+			}
+		}
+		data = executed(t, "media", "media_player.x", "set_volume", "volume", p)
+		_, attrs := readView(deviceIn(haDevice{EntityID: "media_player.x", Category: "media", State: "on", Attributes: map[string]any{"volume_level": data["volume_level"]}}, celsius))
+		if attrs["volume"] != p {
+			t.Errorf("volume %d => %v => read %v", p, data, attrs["volume"])
+		}
+	}
+}
+
+// executed is the service data the adapter sends for action on id with param set to p.
+func executed(t *testing.T, category, id, action, param string, p int64) map[string]any {
+	t.Helper()
+	rec := &recordingCaller{}
+	e := hass.NewExecutor(hass.ExecutorConfig{Calls: rec, Resources: oneEntity{id: id, category: category}, TemperatureUnit: func() string { return celsius }})
+	r := e.Execute(t.Context(), platform.Command{ID: "c1", Target: platform.Target{ID: id, Category: category}, Action: action,
+		Params: map[string]platform.Value{param: {Kind: platform.KindNumber, Number: float64(p)}}, Deadline: time.Now().Add(time.Minute)})
+	if r.Outcome != platform.OutcomeDone || len(rec.calls) != 1 {
+		t.Fatalf("%s %s %d: %+v, %d calls", action, param, p, r, len(rec.calls))
+	}
+	return rec.calls[0].Data
+}
+
+// recordingCaller records the service calls of the adapter and does nothing.
+type recordingCaller struct{ calls []hass.ServiceCall }
+
+func (r *recordingCaller) CallService(_ context.Context, call hass.ServiceCall) error {
+	r.calls = append(r.calls, call)
+	return nil
+}
+
+func (r *recordingCaller) Connected() bool { return true }
+
+// oneEntity is the directory of one entity without an identity or caps.
+type oneEntity struct{ id, category string }
+
+func (o oneEntity) Resource(id string) (string, string, bool) { return o.category, "", id == o.id }
+func (o oneEntity) Modes(string, string) []string             { return nil }

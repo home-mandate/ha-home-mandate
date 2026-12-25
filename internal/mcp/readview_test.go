@@ -36,17 +36,17 @@ func TestReadViewReturnsOnlyTheProfileValues(t *testing.T) {
 			"friendly_name": "Kitchen", "brightness": 180.0, "color_mode": "color_temp", "color_temp_kelvin": 2700.0,
 			"supported_color_modes": []any{"color_temp", "hs"}, "rgb_color": []any{255.0, 200.0, 150.0}, "effect_list": []any{"rainbow"},
 			"supported_features": 44.0, "entity_picture": "/api/image/x?token=abc",
-		}}, "on", map[string]any{"brightness": 180.0, "color_mode": "color_temp", "color_temp_kelvin": 2700.0, "supported_color_modes": []any{"color_temp", "hs"}}},
+		}}, "on", map[string]any{"brightness": 71, "color_mode": "color_temp", "color_temp_kelvin": 2700, "color_modes": []any{"color_temp", "hs"}}},
 		{"switch", haDevice{EntityID: "switch.pump", Category: "switch", State: "off", Attributes: map[string]any{"friendly_name": "Pump", "current_power_w": 3.0}}, "off", nil},
 		{"climate", haDevice{EntityID: "climate.living_room", Category: "climate", State: "heat_cool", Attributes: map[string]any{
 			"hvac_action": "heating", "current_temperature": 20.5, "temperature": nil, "target_temp_low": 19.0, "target_temp_high": 23.0,
 			"hvac_modes": []any{"off", "heat_cool"}, "min_temp": 7.0, "max_temp": 35.0, "preset_modes": []any{"eco"}, "friendly_name": "Living room",
-		}}, "heat_cool", map[string]any{"hvac_action": "heating", "current_temperature": 20.5, "temperature": nil, "target_temp_low": 19.0,
-			"target_temp_high": 23.0, "hvac_modes": []any{"off", "heat_cool"}, "min_temp": 7.0, "max_temp": 35.0}},
+		}}, "auto", map[string]any{"action": "heating", "current_temperature": 2050, "temperature": nil, "temperature_low": 1900,
+			"temperature_high": 2300, "modes": []any{"off", "auto"}, "min_temperature": 700, "max_temperature": 3500}},
 		{"cover", haDevice{EntityID: "cover.blinds", Category: "cover", State: "open", Attributes: map[string]any{"current_position": 60.0, "current_tilt_position": 20.0}},
-			"open", map[string]any{"current_position": 60.0}},
+			"open", map[string]any{"position": 60}},
 		{"gate", haDevice{EntityID: "cover.garage", Category: "gate", State: "closed", Attributes: map[string]any{"current_position": 0.0, "device_class": "garage"}},
-			"closed", map[string]any{"current_position": 0.0}},
+			"closed", map[string]any{"position": 0}},
 		{"lock: no code format, no user", haDevice{EntityID: "lock.front_door", Category: "lock", State: "locked", Attributes: map[string]any{
 			"code_format": `^\d{4}$`, "changed_by": "Anna", "friendly_name": "Front door",
 		}}, "locked", nil},
@@ -59,14 +59,14 @@ func TestReadViewReturnsOnlyTheProfileValues(t *testing.T) {
 		{"media: no cover, no content URL", haDevice{EntityID: "media_player.tv", Category: "media", State: "playing", Attributes: map[string]any{
 			"volume_level": 0.4, "is_volume_muted": false, "entity_picture": "/api/media_player_proxy/media_player.tv?token=abc",
 			"media_content_id": "https://cdn.example/stream.m3u8?sig=abc", "media_title": "News", "source_list": []any{"TV"},
-		}}, "playing", map[string]any{"volume_level": 0.4, "is_volume_muted": false}},
+		}}, "playing", map[string]any{"volume": 40, "muted": false}},
 		{"sensor", haDevice{EntityID: "sensor.temperature", Category: "sensor", State: "21.5", Attributes: map[string]any{
 			"unit_of_measurement": "°C", "device_class": "temperature", "state_class": "measurement", "friendly_name": "Temperature",
-		}}, "21.5", map[string]any{"unit_of_measurement": "°C", "device_class": "temperature"}},
+		}}, "21.5", map[string]any{"unit": "°C", "class": "temperature"}},
 		{"binary sensor", haDevice{EntityID: "binary_sensor.door", Category: "sensor", State: "on", Attributes: map[string]any{"device_class": "door"}},
-			"on", map[string]any{"device_class": "door"}},
+			"on", map[string]any{"class": "door"}},
 		{"sensor: URL with credentials", haDevice{EntityID: "sensor.snapshot", Category: "sensor", State: "https://user:pass@nvr.local/snap.jpg", Attributes: map[string]any{"device_class": "url"}},
-			"", map[string]any{"device_class": "url"}},
+			"", map[string]any{"class": "url"}},
 		{"sensor: secret in a parameter", haDevice{EntityID: "sensor.feed", Category: "sensor", State: "http://feed.example/x?api_key=abc"}, "", nil},
 		{"sensor: longer than the limit", haDevice{EntityID: "sensor.text", Category: "sensor", State: long}, "", nil},
 		{"sensor: exactly the limit", haDevice{EntityID: "sensor.text", Category: "sensor", State: exact}, exact, nil},
@@ -89,8 +89,11 @@ func TestReadViewReturnsOnlyTheProfileValues(t *testing.T) {
 		{"listed attribute as an object", haDevice{EntityID: "light.x", Category: "light", State: "on", Attributes: map[string]any{"brightness": map[string]any{"url": "x"}}}, "on", nil},
 		{"listed list with an object", haDevice{EntityID: "light.x", Category: "light", State: "on", Attributes: map[string]any{"supported_color_modes": []any{"hs", map[string]any{}}}}, "on",
 			// Since #238 step 2b the modes are the strings of the list (accepted difference).
-			map[string]any{"supported_color_modes": []any{"hs"}}},
-		{"listed list with a URL", haDevice{EntityID: "climate.x", Category: "climate", State: "heat", Attributes: map[string]any{"hvac_modes": []any{"heat", "https://x"}}}, "heat", nil},
+			map[string]any{"color_modes": []any{"hs"}}},
+		{"listed list with a URL", haDevice{EntityID: "light.x", Category: "light", State: "on", Attributes: map[string]any{"supported_color_modes": []any{"hs", "https://x"}}}, "on", nil},
+		// Since #238 step 4b a thermostat shows only the modes of the vocabulary.
+		{"modes outside the vocabulary", haDevice{EntityID: "climate.x", Category: "climate", State: "heat", Attributes: map[string]any{"hvac_modes": []any{"heat", "https://x", "boost"}}},
+			"heat", map[string]any{"modes": []any{"heat"}}},
 		{"state with a URL in any category", haDevice{EntityID: "switch.x", Category: "switch", State: "rtsp://cam.local/live"}, "", nil},
 		{"state: URL without a scheme", haDevice{EntityID: "sensor.x", Category: "sensor", State: "//nvr.local/snap?key=abc"}, "", nil},
 		{"state: credentials without a scheme", haDevice{EntityID: "sensor.x", Category: "sensor", State: "admin:secret@nvr.local"}, "", nil},
@@ -99,21 +102,21 @@ func TestReadViewReturnsOnlyTheProfileValues(t *testing.T) {
 		{"state: bare key", haDevice{EntityID: "sensor.x", Category: "sensor", State: "a1b2c3d4e5f6a7b8c9d0e1f2"}, "", nil},
 		{"state: bare key in base64", haDevice{EntityID: "select.x", Category: "other", State: "dGhpcyBpcyBhIHNlY3JldCBrZXk="}, "", nil},
 		{"state: timestamp", haDevice{EntityID: "sensor.last_boot", Category: "sensor", State: "2026-11-16T06:12:00+00:00", Attributes: map[string]any{"device_class": "timestamp"}},
-			"2026-11-16T06:12:00+00:00", map[string]any{"device_class": "timestamp"}},
+			"2026-11-16T06:12:00+00:00", map[string]any{"class": "timestamp"}},
 		{"state: short token", haDevice{EntityID: "sensor.x", Category: "sensor", State: "firmware_1_2_3_stable"}, "firmware_1_2_3_stable", nil},
 		{"state: sentence", haDevice{EntityID: "sensor.x", Category: "sensor", State: "Waschgang beendet, bitte ausräumen"}, "Waschgang beendet, bitte ausräumen", nil},
 		{"unit with symbols", haDevice{EntityID: "sensor.price", Category: "sensor", State: "0.31", Attributes: map[string]any{"unit_of_measurement": "€/kWh", "device_class": "monetary"}},
-			"0.31", map[string]any{"unit_of_measurement": "€/kWh", "device_class": "monetary"}},
+			"0.31", map[string]any{"unit": "€/kWh", "class": "monetary"}},
 		{"attribute with a colon", haDevice{EntityID: "sensor.x", Category: "sensor", State: "1", Attributes: map[string]any{"unit_of_measurement": "key:abc"}}, "1", nil},
 		{"attribute with a parameter", haDevice{EntityID: "sensor.x", Category: "sensor", State: "1", Attributes: map[string]any{"device_class": "x?k=v"}}, "1", nil},
 		{"attribute longer than the limit", haDevice{EntityID: "sensor.x", Category: "sensor", State: "1", Attributes: map[string]any{"device_class": strings.Repeat("a", maxReadAttribute+1)}}, "1", nil},
-		{"attribute list longer than the limit", haDevice{EntityID: "climate.x", Category: "climate", State: "heat", Attributes: map[string]any{"hvac_modes": manyModes(maxReadList + 1)}}, "heat", nil},
-		{"attribute list at the limit", haDevice{EntityID: "climate.x", Category: "climate", State: "heat", Attributes: map[string]any{"hvac_modes": manyModes(maxReadList)}},
-			"heat", map[string]any{"hvac_modes": manyModes(maxReadList)}},
+		{"attribute list longer than the limit", haDevice{EntityID: "light.x", Category: "light", State: "on", Attributes: map[string]any{"supported_color_modes": manyModes(maxReadList + 1)}}, "on", nil},
+		{"attribute list at the limit", haDevice{EntityID: "light.x", Category: "light", State: "on", Attributes: map[string]any{"supported_color_modes": manyModes(maxReadList)}},
+			"on", map[string]any{"color_modes": manyModes(maxReadList)}},
 		{"nested list", haDevice{EntityID: "light.x", Category: "light", State: "on", Attributes: map[string]any{"supported_color_modes": []any{[]any{"hs"}}}}, "on",
-			map[string]any{"supported_color_modes": []any{}}},
+			map[string]any{"color_modes": []any{}}},
 		{"typed values", haDevice{EntityID: "light.x", Category: "light", State: "on", Attributes: map[string]any{"brightness": json.Number("12"), "color_temp_kelvin": 3000}},
-			"on", map[string]any{"brightness": json.Number("12"), "color_temp_kelvin": 3000}},
+			"on", map[string]any{"brightness": 5, "color_temp_kelvin": 3000}},
 		{"no attributes", haDevice{EntityID: "light.x", Category: "light", State: "on"}, "on", nil},
 		{"other without an entity ID", haDevice{Category: "other", State: "on"}, "", nil},
 	}
@@ -174,7 +177,7 @@ func TestGetStateReturnsOnlyTheProfileValues(t *testing.T) {
 		}
 	}
 	out, _ := h.call(h.session(), "get_state", map[string]any{"entity_id": "media_player.tv"})
-	if attrs, _ := out["attributes"].(map[string]any); out["state"] != "playing" || attrs["volume_level"] != 0.4 || len(attrs) != 1 || attrs["friendly_name"] != nil {
+	if attrs, _ := out["attributes"].(map[string]any); out["state"] != "playing" || attrs["volume"] != 40.0 || len(attrs) != 1 || attrs["friendly_name"] != nil {
 		t.Errorf("get_state media_player.tv = %v", out)
 	}
 }

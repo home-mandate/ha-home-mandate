@@ -14,9 +14,11 @@ import (
 
 // The states of Home Assistant as states of the platform contract (#238 step 2): the
 // state and the attributes the core needs become readings with the neutral names of
-// platform.ReadingKind, supported_features and the lists of modes become caps. Scales stay
-// as Home Assistant reports them (brightness 0 to 255, volume 0 to 1, temperatures in the
-// household's unit).
+// platform.ReadingKind, supported_features and the lists of modes become caps. Numbers are
+// converted to the units of the vocabulary (#238 step 4b): a brightness from Home
+// Assistant's 0 to 255 and a volume from its 0 to 1 to percent (toVocabulary), so that the
+// core knows none of Home Assistant's scales. Temperatures stay degrees in the household's
+// unit, the unit with the reading.
 
 // Home Assistant's words for a state nobody knows.
 const (
@@ -41,6 +43,15 @@ var attributeReadings = map[string][]struct{ attribute, reading string }{
 	"cover": {{"current_position", "position"}},
 	"gate":  {{"current_position", "position"}},
 	"media": {{"volume_level", "volume"}, {"is_volume_muted", "muted"}},
+}
+
+// toVocabulary converts a number of Home Assistant to the unit of the vocabulary, per
+// reading; a reading without an entry is in that unit already (a position in percent, a
+// color temperature in kelvin). The result is not rounded: the core rounds what it shows
+// and compares the value as it is.
+var toVocabulary = map[string]func(float64) float64{
+	"brightness": func(n float64) float64 { return n * 100 / 255 },
+	"volume":     func(n float64) float64 { return n * 100 },
 }
 
 // temperatureReadings are the readings of a climate device in the household's temperature
@@ -76,6 +87,9 @@ func StateOf(s State, category, registryClass, unit string) platform.State {
 		}
 		if temperatureReadings[m.reading] {
 			r.Unit = unitOf(unit)
+		}
+		if convert := toVocabulary[m.reading]; convert != nil && r.Value.Kind == platform.KindNumber {
+			r.Value.Number = convert(r.Value.Number)
 		}
 		out.Readings[m.reading] = r
 	}

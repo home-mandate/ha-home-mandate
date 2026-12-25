@@ -42,8 +42,12 @@ type stateRule struct {
 	// household's unit (temperature or temperature_f).
 	params []string
 	// scale is how many steps of the vocabulary make one unit of the reading: the readings
-	// are as the platform reports them (a volume from 0 to 1, a setpoint in degrees).
+	// are in the vocabulary's units (platform.ReadingKind) but for temperatures, which are
+	// degrees, so 100 steps of 0.01 degree make one.
 	scale float64
+	// tolerance is how close the reading must be to the requested value, in the unit of the
+	// reading.
+	tolerance float64
 }
 
 // targetStates is the table of ARCHITECTURE section 7, per category and action.
@@ -51,9 +55,9 @@ var targetStates = map[string]map[string]stateRule{
 	"light":  {"turn_on": {targets: []string{"on"}}, "turn_off": {targets: []string{"off"}}},
 	"switch": {"turn_on": {targets: []string{"on"}}, "turn_off": {targets: []string{"off"}}},
 	"climate": {"set_mode": {params: []string{"mode"}},
-		"set_temperature": {reading: "setpoint", params: []string{"temperature", "temperature_f"}, scale: 100}},
+		"set_temperature": {reading: "setpoint", params: []string{"temperature", "temperature_f"}, scale: 100, tolerance: valueTolerance}},
 	"cover": {"open": {targets: []string{"open", "opening"}}, "close": {targets: []string{"closed", "closing"}},
-		"set_position": {reading: "position", params: []string{"position"}, scale: 1}},
+		"set_position": {reading: "position", params: []string{"position"}, scale: 1, tolerance: valueTolerance}},
 	"gate": {"open": {targets: []string{"open", "opening"}}, "close": {targets: []string{"closed", "closing"}}},
 	"lock": {"lock": {targets: []string{"locked", "locking"}}, "unlock": {targets: []string{"unlocked", "unlocking"}}},
 	// Arming reaches the state its mode names (reached); the mode is its parameter, so the
@@ -61,7 +65,7 @@ var targetStates = map[string]map[string]stateRule{
 	"alarm": {"arm": {params: []string{"mode"}}, "disarm": {targets: []string{"disarmed"}}},
 	"media": {"turn_on": {targets: []string{"on", "idle", "playing", "paused", "buffering"}}, "turn_off": {targets: []string{"off"}},
 		"play": {targets: []string{"playing"}}, "pause": {targets: []string{"paused"}},
-		"set_volume": {reading: "volume", params: []string{"volume"}, scale: 100}},
+		"set_volume": {reading: "volume", params: []string{"volume"}, scale: 1, tolerance: volumeTolerance}},
 }
 
 // Agent-facing code of a refusal by the state check, or of a busy device, for an agent
@@ -77,8 +81,13 @@ func agentCode(code string, canRead bool) string {
 	return code
 }
 
-// valueTolerance is how close a number reading must be to the requested value.
-const valueTolerance = 1e-6
+// valueTolerance is how close a number reading must be to the requested value, in the
+// reading's unit. A volume, in percent since #238 step 4b, has a hundred times that: the
+// tolerance it had as a level from 0 to 1, so that the check decides as before.
+const (
+	valueTolerance  = 1e-6
+	volumeTolerance = 100 * valueTolerance
+)
 
 // knownStates are the states of each category that are recorded and shown with a
 // request; anything else (unknown, unavailable, a timestamp, text from an integration) is
@@ -142,10 +151,10 @@ func reached(category, action string, rule stateRule, call plannedCall, dev cata
 		return mode != "" && state == "armed_"+mode
 	case category == "climate" && action == "set_temperature" && isRange(call):
 		// Both ends of the range are reached (readings setpoint_low and setpoint_high).
-		return readingEquals(dev, "setpoint_low", requested(call, "temperature_low", "temperature_low_f"), rule.scale) &&
-			readingEquals(dev, "setpoint_high", requested(call, "temperature_high", "temperature_high_f"), rule.scale)
+		return readingEquals(dev, "setpoint_low", requested(call, "temperature_low", "temperature_low_f"), rule) &&
+			readingEquals(dev, "setpoint_high", requested(call, "temperature_high", "temperature_high_f"), rule)
 	case rule.reading != "":
-		return readingEquals(dev, rule.reading, requested(call, rule.params...), rule.scale)
+		return readingEquals(dev, rule.reading, requested(call, rule.params...), rule)
 	case category == "climate" && action == "set_mode":
 		// The device's HVAC mode as a mode of the vocabulary: heat_cool and auto are both
 		// auto (Home Assistant profile).
@@ -171,11 +180,11 @@ func requested(call plannedCall, names ...string) any {
 }
 
 // readingEquals tells whether the number reading of dev is the requested value, an
-// integer of steps of which scale make one unit of the reading.
-func readingEquals(dev catalog.Device, reading string, requested any, scale float64) bool {
+// integer of steps of which rule.scale make one unit of the reading, within rule.tolerance.
+func readingEquals(dev catalog.Device, reading string, requested any, rule stateRule) bool {
 	steps, ok1 := requested.(int64)
 	have, ok2 := numberOf(dev, reading)
-	return ok1 && ok2 && math.Abs(float64(steps)/scale-have) < valueTolerance
+	return ok1 && ok2 && math.Abs(float64(steps)/rule.scale-have) < rule.tolerance
 }
 
 // deviceState is the state of dev, Home Assistant's word for it (the reading "state"); empty

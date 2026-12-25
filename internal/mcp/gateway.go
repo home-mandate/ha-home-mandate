@@ -291,7 +291,7 @@ func New(cfg Config) *Gateway {
 	addTool(g.server, &sdk.Tool{Name: "get_state",
 		Description: "Returns the state of one device. Reading some devices needs a human to confirm; give a short reason " +
 			"for them. If nobody has answered after a while, the result has status \"pending\" and no state yet: " +
-			"approval_status with the approval_id gives the state once a human confirmed. " + climateStateHint}, g.getState)
+			"approval_status with the approval_id gives the state once a human confirmed. " + readUnitsHint + " " + climateStateHint}, g.getState)
 	addTool(g.server, &sdk.Tool{Name: "perform_action",
 		Description: "Performs an action on one device, e.g. turn_on or unlock. Some actions need a human to confirm; " +
 			"give a short reason for them. The call waits a while for the answer; if nobody has answered by then, the result " +
@@ -310,10 +310,16 @@ func New(cfg Config) *Gateway {
 	return g
 }
 
-// climateStateHint explains Home Assistant's state of a climate device, which models take
-// for "heating now" (acceptance test 2026-10-13).
-const climateStateHint = "For climate devices, state is the operating mode (heat, cool, off, ...), not whether the device " +
-	"is heating or cooling right now; the attribute hvac_action tells that (heating, cooling, idle, ...)."
+// readUnitsHint tells an agent that read uses the names and units of the parameters it
+// sends (#238 step 4b).
+const readUnitsHint = "The attributes have the names and units of perform_action's parameters, as whole numbers: " +
+	"brightness, position and volume in percent, temperatures in 0.01 °C, or under names ending in _f in 0.01 °F where " +
+	"the household uses Fahrenheit."
+
+// climateStateHint explains the state of a climate device, which models take for "heating
+// now" (acceptance test 2026-10-13).
+const climateStateHint = "For climate devices, state is the operating mode (heat, cool, auto, off, ...), not whether the device " +
+	"is heating or cooling right now; the attribute action tells that (heating, cooling, idle, ...)."
 
 // addTool registers a tool with an output schema that accepts fields added later.
 // Clients cache tools/list across server updates and validate structuredContent against

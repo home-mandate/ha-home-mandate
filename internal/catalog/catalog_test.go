@@ -385,7 +385,7 @@ func TestStateChangedUpdatesStateOnly(t *testing.T) {
 		"new_state": map[string]any{"entity_id": "light.kitchen", "state": "on", "attributes": map[string]any{"brightness": 200}},
 	}))
 	d, _ := c.Lookup("light.kitchen")
-	if stateText(d) != "on" || d.Readings["brightness"].Value.Number != 200 || !slices.Equal(d.Areas, []string{"kitchen"}) || d.Category != "light" || !c.Ready() {
+	if stateText(d) != "on" || d.Readings["brightness"].Value.Number != 200.0*100/255 || !slices.Equal(d.Areas, []string{"kitchen"}) || d.Category != "light" || !c.Ready() {
 		t.Errorf("after state_changed: %+v, ready %v", d, c.Ready())
 	}
 	// A removed entity (new_state null) disappears at once. Without a state it is
