@@ -84,10 +84,17 @@ const (
 
 var (
 	// Entity IDs and actions are checked before anything else; they also bound what the
-	// audit log stores.
-	entityIDPattern = regexp.MustCompile(`^[a-z0-9_]{1,64}\.[a-z0-9_]{1,190}$`)
+	// audit log stores. Entity IDs and areas are those of SPEC-v0 section 3.4: opaque, 1
+	// to 255 (entity_id) or 1 to 64 (area) printable ASCII characters without space.
+	entityIDPattern = regexp.MustCompile(`^[\x21-\x7e]{1,255}$`)
+	areaPattern     = regexp.MustCompile(`^[\x21-\x7e]{1,64}$`)
 	actionPattern   = regexp.MustCompile(`^[a-z_]{1,64}$`)
 )
+
+// errNoSuchEntity answers a request for an entity ID outside the pattern: no device has
+// it, so the agent gets what it gets for a device that does not exist. There is no audit
+// entry, as the ID is none an entry could hold.
+var errNoSuchEntity = errors.New(codeNotFound)
 
 // Interfaces to the rest of the gateway.
 type (
@@ -652,8 +659,11 @@ func (g *Gateway) getState(ctx context.Context, req *sdk.CallToolRequest, in ent
 	if err != nil {
 		return nil, stateOut{}, err
 	}
-	if !entityIDPattern.MatchString(in.EntityID) || utf8.RuneCountInString(in.Reason) > maxReasonRunes {
+	if utf8.RuneCountInString(in.Reason) > maxReasonRunes {
 		return nil, stateOut{}, errors.New(codeInvalidParams)
+	}
+	if !entityIDPattern.MatchString(in.EntityID) {
+		return nil, stateOut{}, errNoSuchEntity
 	}
 	d, err := g.enforce(ctx, a, g.lookUp(in.EntityID), "read", nil, nil)
 	if errors.Is(err, errAsk) {
@@ -689,9 +699,12 @@ func (g *Gateway) performAction(ctx context.Context, req *sdk.CallToolRequest, i
 	if err != nil {
 		return nil, actionOut{}, err
 	}
-	if !entityIDPattern.MatchString(in.EntityID) || !actionPattern.MatchString(in.Action) || in.Action == "read" ||
+	if !actionPattern.MatchString(in.Action) || in.Action == "read" ||
 		utf8.RuneCountInString(in.Reason) > maxReasonRunes || in.IdempotencyKey != "" && !idempotencyKeyPattern.MatchString(in.IdempotencyKey) {
 		return nil, actionOut{}, errors.New(codeInvalidParams)
+	}
+	if !entityIDPattern.MatchString(in.EntityID) {
+		return nil, actionOut{}, errNoSuchEntity
 	}
 	// The parameters are checked before the decision, so the agent learns the real reason
 	// for a refusal; the parameters of the evaluation come from what will be executed, the

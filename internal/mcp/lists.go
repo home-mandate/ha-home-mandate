@@ -26,9 +26,8 @@ import (
 const (
 	defaultPageSize = 100
 	maxPageSize     = 500
-	// maxSearchRunes and maxAreaBytes bound the filters.
+	// maxSearchRunes bounds the search.
 	maxSearchRunes = 100
-	maxAreaBytes   = 255
 )
 
 var categoryPattern = regexp.MustCompile(`^[a-z_]{1,64}$`)
@@ -102,8 +101,6 @@ func (in listInput) pageSize() (int, error) {
 		return 0, invalid("cursor")
 	case in.Category != "" && !categoryPattern.MatchString(in.Category):
 		return 0, invalid("category")
-	case len(in.Area) > maxAreaBytes || !utf8.ValidString(in.Area):
-		return 0, invalid("area")
 	case utf8.RuneCountInString(in.Search) > maxSearchRunes || !utf8.ValidString(in.Search):
 		return 0, invalid(fmt.Sprintf("search must be at most %d characters", maxSearchRunes))
 	case in.Limit == 0:
@@ -114,7 +111,9 @@ func (in listInput) pageSize() (int, error) {
 
 // matches reports whether dev passes the filters; search is in.Search in lower case.
 func (in listInput) matches(dev catalog.Device, search string) bool {
-	if in.Area != "" && !slices.Contains(dev.Areas, in.Area) {
+	// An area outside the pattern of SPEC-v0 section 3.4 is none a device has: it matches
+	// nothing, as an area nobody has.
+	if in.Area != "" && (!areaPattern.MatchString(in.Area) || !slices.Contains(dev.Areas, in.Area)) {
 		return false
 	}
 	if in.Category != "" && dev.Category != in.Category {
