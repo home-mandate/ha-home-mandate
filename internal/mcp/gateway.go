@@ -248,6 +248,8 @@ type Gateway struct {
 	flushing bool
 	// gates give the turn on a device to one command at a time (recheck.go).
 	gates lockMap
+	// ranges logs readings read shows as null for being out of range (ranges.go).
+	ranges rangeWarnings
 }
 
 // deferredDenial is a denial (or the failure of a call) waiting to be written, with what
@@ -682,7 +684,7 @@ func (g *Gateway) getState(ctx context.Context, req *sdk.CallToolRequest, in ent
 	if err := g.record(ctx, a, d, true, audit.Result{Status: audit.StatusExecuted}); err != nil {
 		return nil, stateOut{}, errors.New(codeUnavailable)
 	}
-	state, attrs := readView(dev)
+	state, attrs := g.readDevice(dev)
 	return nil, stateOut{EntityID: dev.EntityID, State: state, Attributes: attrs, TemperatureUnit: g.temperatureUnitOf(dev.Category)}, nil
 }
 

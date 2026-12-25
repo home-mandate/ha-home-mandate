@@ -26,7 +26,8 @@ type agentAttribute struct {
 }
 
 // Bounds of the numbers read shows: a reading beyond them is no measurement a device
-// makes, and read leaves it out rather than show it as a whole number.
+// makes, and read shows it as null, as one nobody knows, and the gateway logs it
+// (rangeWarnings) rather than show it as a whole number.
 const (
 	maxPercent = 100
 	// maxKelvin bounds a color temperature; the vocabulary sets 1000 to 12000 K, a light
@@ -39,7 +40,7 @@ const (
 // agentAttributes are the attributes read shows per category; a category it does not
 // list shows nothing, other only its state.
 var agentAttributes = map[string][]agentAttribute{
-	"light": {percent("brightness", "brightness"), fromReading("color_mode", "color_mode"),
+	"light": {brightness("brightness", "brightness"), fromReading("color_mode", "color_mode"),
 		whole("color_temp_kelvin", "color_temp_kelvin", 0, maxKelvin), fromModes("color_modes", "set")},
 	"switch": nil,
 	"climate": slices.Concat([]agentAttribute{fromReading("action", "action"), {"modes", climateModes}},
@@ -84,18 +85,40 @@ func percent(name, reading string) agentAttribute {
 	return whole(name, reading, 0, maxPercent)
 }
 
-// whole is the attribute name with the number reading rounded to the nearest whole
-// number, none outside min to max; null if nobody knows it.
-func whole(name, reading string, minimum, maximum int64) agentAttribute {
+// brightness is the attribute name with the brightness reading in whole percent, at least 1
+// for any brightness above 0: a light that is on and lit is not at 0 %, which an agent
+// would take for off.
+func brightness(name, reading string) agentAttribute {
 	return agentAttribute{name: name, value: func(dev catalog.Device) (any, bool) {
-		return wholeValue(dev.Readings[reading], 1, minimum, maximum)
+		r := dev.Readings[reading]
+		v, ok := wholeValue(reading, r, 1, 0, maxPercent)
+		if v == int64(0) && r.Value.Number > 0 {
+			return int64(1), ok
+		}
+		return v, ok
 	}}
 }
 
-// wholeValue is the number of r times scale, rounded to the nearest whole number (half
-// away from zero), and false if r has none or the result is outside min to max; nil for a
-// reading nobody knows. A reading the catalog does not have is none: its Quality is empty.
-func wholeValue(r platform.Reading, scale float64, minimum, maximum int64) (any, bool) {
+// whole is the attribute name with the number reading rounded to the nearest whole
+// number in min to max; null if nobody knows it.
+func whole(name, reading string, minimum, maximum int64) agentAttribute {
+	return agentAttribute{name: name, value: func(dev catalog.Device) (any, bool) {
+		return wholeValue(reading, dev.Readings[reading], 1, minimum, maximum)
+	}}
+}
+
+// rangeFault is a number reading outside the range of its unit, or no finite number once
+// scaled: read shows null for it (readView), and the gateway logs it (rangeWarnings).
+type rangeFault struct {
+	reading string
+	value   float64
+}
+
+// wholeValue is the number of r, the reading of that name, times scale, rounded to the
+// nearest whole number (half away from zero); a rangeFault if the result is outside min to
+// max or no finite number; nil for a reading nobody knows; false if r has no number. A
+// reading the catalog does not have is none: its Quality is empty.
+func wholeValue(reading string, r platform.Reading, scale float64, minimum, maximum int64) (any, bool) {
 	if r.Quality == platform.QualityUnknown {
 		return nil, true
 	}
@@ -103,8 +126,8 @@ func wholeValue(r platform.Reading, scale float64, minimum, maximum int64) (any,
 		return nil, false
 	}
 	n := math.Round(r.Value.Number * scale)
-	if n < float64(minimum) || n > float64(maximum) {
-		return nil, false
+	if math.IsNaN(n) || math.IsInf(n, 0) || n < float64(minimum) || n > float64(maximum) {
+		return rangeFault{reading: reading, value: r.Value.Number}, true
 	}
 	return int64(n), true
 }
@@ -120,7 +143,7 @@ func temperature(name, reading string) []agentAttribute {
 			if !ok || r.Unit != unit {
 				return nil, false
 			}
-			return wholeValue(r, 100, -maxHundredths, maxHundredths)
+			return wholeValue(reading, r, 100, -maxHundredths, maxHundredths)
 		}
 	}
 	return []agentAttribute{{name, in(celsius)}, {name + "_f", in(fahrenheit)}}
@@ -150,14 +173,24 @@ func climateModes(dev catalog.Device) (any, bool) {
 	if !ok || c.Modes == nil {
 		return nil, false
 	}
-	known := vocabulary["climate"]["set_mode"].params["mode"].values
 	out := []any{}
 	for _, m := range c.Modes {
-		if mode := vocabularyMode(m); slices.Contains(known, mode) && !slices.Contains(out, any(mode)) {
+		if mode := climateMode(m); mode != "" && !slices.Contains(out, any(mode)) {
 			out = append(out, mode)
 		}
 	}
 	return out, true
+}
+
+// climateMode is an HVAC mode of the platform as a mode of set_mode (heat_cool is auto);
+// empty if the vocabulary has no such mode, which no request can ask for. The state of a
+// climate device and its modes both come from it, so that they agree.
+func climateMode(hvacMode string) string {
+	mode := vocabularyMode(hvacMode)
+	if !slices.Contains(vocabulary["climate"]["set_mode"].params["mode"].values, mode) {
+		return ""
+	}
+	return mode
 }
 
 // stateUnit is the unit of the state, the unit of a sensor; none without one.
@@ -174,7 +207,8 @@ const (
 
 // agentState is the state as read shows it: "unavailable" while the platform cannot reach
 // the device, "unknown" while nobody knows the state, else the state, for a climate device
-// its mode as the vocabulary names it (heat_cool is auto).
+// its mode as the vocabulary names it (heat_cool is auto), none for a mode the vocabulary
+// does not have.
 func agentState(dev catalog.Device, r platform.Reading) string {
 	switch {
 	case !dev.Available:
@@ -182,7 +216,7 @@ func agentState(dev catalog.Device, r platform.Reading) string {
 	case r.Quality == platform.QualityUnknown:
 		return agentUnknown
 	case dev.Category == "climate":
-		return vocabularyMode(r.Value.Text)
+		return climateMode(r.Value.Text)
 	}
 	return r.Value.Text
 }

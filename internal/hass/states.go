@@ -89,7 +89,11 @@ func StateOf(s State, category, registryClass, unit string) platform.State {
 			r.Unit = unitOf(unit)
 		}
 		if convert := toVocabulary[m.reading]; convert != nil && r.Value.Kind == platform.KindNumber {
-			r.Value.Number = convert(r.Value.Number)
+			// A number too large for a float64 once converted is none the device reports:
+			// no reading, as for a number that is no finite one.
+			if r.Value.Number = convert(r.Value.Number); math.IsInf(r.Value.Number, 0) {
+				continue
+			}
 		}
 		out.Readings[m.reading] = r
 	}

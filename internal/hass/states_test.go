@@ -199,6 +199,35 @@ func TestStateOfConvertsToTheVocabularysUnits(t *testing.T) {
 			t.Errorf("%s %v: reading %s = %+v, want %v", tc.attribute, tc.value, tc.reading, got, tc.want)
 		}
 	}
+	// Outside Home Assistant's scale the number is converted all the same, and the platform
+	// takes it: the core shows it as out of range (null) or rounds it into the range. Too
+	// large for a float64 once converted, there is no reading.
+	for _, tc := range []struct {
+		category, id, attribute, reading string
+		value, want                      float64
+	}{
+		{"light", "light.x", "brightness", "brightness", -1, -100.0 / 255},
+		{"light", "light.x", "brightness", "brightness", 300, 30000.0 / 255},
+		{"media", "media_player.x", "volume_level", "volume", -0.5, -50},
+		{"media", "media_player.x", "volume_level", "volume", 2, 200},
+	} {
+		st := StateOf(State{EntityID: tc.id, State: "on", Attributes: map[string]any{tc.attribute: tc.value}}, tc.category, "", "")
+		checked, _, err := platform.CheckStates(platform.StateUpdate{States: []platform.State{st}},
+			func(string) (string, bool) { return tc.category, true }, nil)
+		got := checked.States[0].Readings[tc.reading]
+		if err != nil || got.Value.Kind != platform.KindNumber || math.Abs(got.Value.Number-tc.want) > 1e-12 {
+			t.Errorf("%s %v: checked reading %s = %+v (%v), want %v", tc.attribute, tc.value, tc.reading, got, err, tc.want)
+		}
+	}
+	for _, tc := range []struct{ category, id, attribute, reading string }{
+		{"light", "light.x", "brightness", "brightness"},
+		{"media", "media_player.x", "volume_level", "volume"},
+	} {
+		st := StateOf(State{EntityID: tc.id, State: "on", Attributes: map[string]any{tc.attribute: 1e307}}, tc.category, "", "")
+		if got, ok := st.Readings[tc.reading]; ok {
+			t.Errorf("%s 1e307: reading %s = %+v, want none", tc.attribute, tc.reading, got)
+		}
+	}
 	// A reading nobody knows stays one, unconverted.
 	if got := StateOf(State{EntityID: "light.x", State: "off", Attributes: map[string]any{"brightness": nil}}, "light", "", "").Readings["brightness"]; got != unknown {
 		t.Errorf("null brightness = %+v, want a reading nobody knows", got)
