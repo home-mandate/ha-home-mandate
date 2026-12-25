@@ -291,7 +291,7 @@ cleaned name shown: a device can be found by words beyond the 64 characters.
 
 Entity IDs and areas are those of SPEC-v0 section 3.4: 1 to 255 (`entity_id`) or 1 to 64
 (area) printable ASCII characters without space, compared exactly. An `entity_id` outside
-that is `not_found`, as for a device that does not exist (until v0.1 it was
+that is `not_found`, as for a device that does not exist (before #238 step 4b it was
 `invalid_params`), and, as before, leaves no audit entry; an `area` filter outside it gives
 an empty page.
 
