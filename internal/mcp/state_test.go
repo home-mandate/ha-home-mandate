@@ -169,28 +169,45 @@ func TestLightReportedInItsTargetStateIsSent(t *testing.T) {
 }
 
 // A reading counts as the requested value only closer than the tolerance of its rule: a
-// volume (percent) within 0.0001, a position within 0.000001; exactly the tolerance away is
-// not reached.
+// volume (percent) within 0.0001, a position within 0.000001, a temperature (degrees, the
+// request in hundredths) within 0.000001 degree; twice the tolerance away is not reached.
+// The requests are not 0, so that a wrong scale fails too.
 func TestTheToleranceOfAValue(t *testing.T) {
-	with := func(category, reading string, n float64) catalog.Device {
+	with := func(category, reading, unit string, n float64) catalog.Device {
 		return catalog.Device{Category: category, Available: true, Readings: map[string]platform.Reading{
 			"state": {Value: platform.Value{Kind: platform.KindText, Text: "on"}, Quality: platform.QualityReported},
-			reading: {Value: platform.Value{Kind: platform.KindNumber, Number: n}, Quality: platform.QualityReported}}}
+			reading: {Value: platform.Value{Kind: platform.KindNumber, Number: n}, Quality: platform.QualityReported, Unit: unit}}}
 	}
 	for _, tc := range []struct {
-		category, action, reading, param string
-		have                             float64
-		want                             bool
+		category, action, reading, param, unit string
+		request                                int64
+		have                                   float64
+		want                                   bool
 	}{
-		{"media", "set_volume", "volume", "volume", volumeTolerance / 2, true},
-		{"media", "set_volume", "volume", "volume", volumeTolerance, false},
-		{"cover", "set_position", "position", "position", valueTolerance / 2, true},
-		{"cover", "set_position", "position", "position", valueTolerance, false},
+		{"media", "set_volume", "volume", "volume", "", 0, volumeTolerance / 2, true},
+		{"media", "set_volume", "volume", "volume", "", 0, 2 * volumeTolerance, false},
+		{"media", "set_volume", "volume", "volume", "", 35, 35, true},
+		{"media", "set_volume", "volume", "volume", "", 35, 35.00001, true},
+		{"media", "set_volume", "volume", "volume", "", 35, 35 - volumeTolerance/2, true},
+		{"media", "set_volume", "volume", "volume", "", 35, 35 + 2*volumeTolerance, false},
+		{"media", "set_volume", "volume", "volume", "", 35, 0.35, false},
+		{"media", "set_volume", "volume", "volume", "", 35, 36, false},
+		{"cover", "set_position", "position", "position", "", 0, valueTolerance / 2, true},
+		{"cover", "set_position", "position", "position", "", 0, 2 * valueTolerance, false},
+		{"cover", "set_position", "position", "position", "", 35, 35 + valueTolerance/2, true},
+		{"cover", "set_position", "position", "position", "", 35, 35 + 2*valueTolerance, false},
+		{"cover", "set_position", "position", "position", "", 35, 34, false},
+		{"climate", "set_temperature", "setpoint", "temperature", celsius, 2150, 21.5, true},
+		{"climate", "set_temperature", "setpoint", "temperature", celsius, 2150, 21.5 + valueTolerance/2, true},
+		{"climate", "set_temperature", "setpoint", "temperature", celsius, 2150, 21.5 + 2*valueTolerance, false},
+		{"climate", "set_temperature", "setpoint", "temperature", celsius, 2150, 2150, false},
+		{"climate", "set_temperature", "setpoint", "temperature_f", fahrenheit, 7050, 70.5, true},
+		{"climate", "set_temperature", "setpoint", "temperature_f", fahrenheit, 7050, 70.51, false},
 	} {
 		rule := targetStates[tc.category][tc.action]
-		call := plannedCall{Params: map[string]any{tc.param: int64(0)}}
-		if got := reached(tc.category, tc.action, rule, call, with(tc.category, tc.reading, tc.have)); got != tc.want {
-			t.Errorf("%s %s 0 with %s %v: reached %v, want %v", tc.category, tc.action, tc.reading, tc.have, got, tc.want)
+		call := plannedCall{Params: map[string]any{tc.param: tc.request}}
+		if got := reached(tc.category, tc.action, rule, call, with(tc.category, tc.reading, tc.unit, tc.have)); got != tc.want {
+			t.Errorf("%s %s %d with %s %v: reached %v, want %v", tc.category, tc.action, tc.request, tc.reading, tc.have, got, tc.want)
 		}
 	}
 }

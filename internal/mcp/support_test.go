@@ -1057,11 +1057,41 @@ func TestWhatAnAgentSetsItReadsBack(t *testing.T) {
 	}
 }
 
+// The round trip of a position and of temperatures, in both units: set p, Home Assistant
+// stores what the adapter sent (a position as it is, a temperature in degrees of the
+// household's unit), the adapter makes a state of it, and read shows p. Temperatures over
+// 7 to 35 degrees in steps of 0.05.
+func TestWhatAnAgentSetsItReadsBackInEveryUnit(t *testing.T) {
+	for p := int64(0); p <= 100; p++ {
+		data := executed(t, "cover", "cover.x", "set_position", "position", p)
+		_, attrs := readView(deviceIn(haDevice{EntityID: "cover.x", Category: "cover", State: "open", Attributes: map[string]any{"current_position": data["position"]}}, celsius))
+		if attrs["position"] != p {
+			t.Errorf("position %d => %v => read %v", p, data, attrs["position"])
+		}
+	}
+	for _, unit := range []string{celsius, fahrenheit} {
+		param := map[string]string{celsius: "temperature", fahrenheit: "temperature_f"}[unit]
+		for p := int64(700); p <= 3500; p += 5 {
+			data := executedIn(t, unit, "climate", "climate.x", "set_temperature", param, p)
+			_, attrs := readView(deviceIn(haDevice{EntityID: "climate.x", Category: "climate", State: "heat", Attributes: map[string]any{"temperature": data["temperature"]}}, unit))
+			if attrs[param] != p {
+				t.Errorf("%s %d => %v => read %v", param, p, data, attrs)
+			}
+		}
+	}
+}
+
 // executed is the service data the adapter sends for action on id with param set to p.
 func executed(t *testing.T, category, id, action, param string, p int64) map[string]any {
 	t.Helper()
+	return executedIn(t, celsius, category, id, action, param, p)
+}
+
+// executedIn is executed in a household of unit.
+func executedIn(t *testing.T, unit, category, id, action, param string, p int64) map[string]any {
+	t.Helper()
 	rec := &recordingCaller{}
-	e := hass.NewExecutor(hass.ExecutorConfig{Calls: rec, Resources: oneEntity{id: id, category: category}, TemperatureUnit: func() string { return celsius }})
+	e := hass.NewExecutor(hass.ExecutorConfig{Calls: rec, Resources: oneEntity{id: id, category: category}, TemperatureUnit: func() string { return unit }})
 	r := e.Execute(t.Context(), platform.Command{ID: "c1", Target: platform.Target{ID: id, Category: category}, Action: action,
 		Params: map[string]platform.Value{param: {Kind: platform.KindNumber, Number: float64(p)}}, Deadline: time.Now().Add(time.Minute)})
 	if r.Outcome != platform.OutcomeDone || len(rec.calls) != 1 {
