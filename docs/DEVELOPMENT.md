@@ -33,7 +33,9 @@ make e2e                    # E2E scenarios against Home Assistant and the relea
 make e2e-ui                 # E2E plus Playwright against the release image (needs web-install and Chromium)
 make slow                   # race tests of the changed packages and their importers, 3 times on 2 CPUs (as the CI runner)
 make slow-e2e E2E_IMAGE=…   # make e2e-ui on 2 CPUs
-make fuzz FUZZTIME=30s      # every fuzz target (TESTING.md section 1); one: FUZZ_TARGETS=internal/pdp:FuzzEvaluationEndpoint
+make fuzz FUZZTIME=30s      # every fuzz target (TESTING.md section 1); one: FUZZ_TARGETS=internal/pdp:FuzzEvaluationEndpoint; a part: FUZZ_PART=1/2
+make cover-part PART=1      # one of the three parts of the race tests, as the CI runs them (Makefile COVER_PART1, …)
+make e2e-part PART=1        # one of the two parts of make e2e-ui, as the CI runs them (Makefile E2E_PART1)
 make mutation               # mutation tests, minimum per package in the Makefile (long); one: MUTATION_PKGS=pdp:90
 ```
 
@@ -41,6 +43,13 @@ Coverage thresholds and the test catalogue are in [TESTING.md](TESTING.md). Befo
 push, `make slow` runs next to `make check`, and `make slow-e2e` for a change to the
 gateway or the E2E tests: a test that waits for a fixed time passes on a fast machine
 and fails on the runner (TESTING.md section 6).
+
+The CI runs the race tests, the short fuzzing and the E2E tests in parts, side by side; a
+job per check that is required waits for its parts and reports under the old name, and
+the one for Go checks the coverage of the three parts' profiles together. A new package
+lands in the last part of the race tests, a new E2E test in the second part, so neither is
+left out; move a slow one into an earlier part in the Makefile. An E2E test that needs
+what another did before (as the browser tests need scenario 6) belongs in its part.
 
 Checks run against the version of the specification pinned in `go.mod` (`GOWORK=off` in
 the Makefile). To develop against a local checkout of `home-mandate/spec`, create an

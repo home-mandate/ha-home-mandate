@@ -70,13 +70,18 @@ jobs:
 
   # Starts from what the fuzzing of scheduled.yml has found so far (the corpus, kept in the
   # Actions cache): those inputs run first, as a regression test, then every target gets 15
-  # seconds of new inputs. Without a corpus it starts from the seeds in the tests.
-  fuzz:
-    name: Fuzz (short)
+  # seconds of new inputs. Without a corpus it starts from the seeds in the tests. Two jobs
+  # share the targets (make fuzz FUZZ_PART=k/2).
+  fuzz-parts:
+    name: Fuzz (short), part ${{ matrix.part }} of 2
     needs: scope
     if: contains(fromJSON(needs.scope.outputs.scopes), 'go')
     runs-on: ubuntu-24.04
     timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -93,7 +98,23 @@ jobs:
           path: ${{ steps.corpus.outputs.dir }}
           key: fuzz-corpus-v1-${{ github.run_id }}
           restore-keys: fuzz-corpus-v1-
-      - run: make fuzz FUZZTIME=15s
+      - run: make fuzz FUZZTIME=15s FUZZ_PART=${{ matrix.part }}/2
+
+  # The required check: it passes if both parts passed, or if the change doesn't touch Go.
+  fuzz:
+    name: Fuzz (short)
+    needs: [scope, fuzz-parts]
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - env:
+          SCOPE: ${{ needs.scope.result }}
+          PARTS: ${{ needs.fuzz-parts.result }}
+        run: |
+          echo "scope: $SCOPE, parts: $PARTS"
+          [ "$SCOPE" = success ] || exit 1
+          [ "$PARTS" = success ] || [ "$PARTS" = skipped ] || exit 1
 
   # 497 tests on two workers took ten minutes in one job; three jobs share them.
   e2e-web-shards:
@@ -156,37 +177,76 @@ jobs:
       - run: docker build --build-arg VERSION=${{ github.sha }} -t home-mandate:ci .
       - run: docker run --rm home-mandate:ci --version
 
-  # A change to the gateway runs every scenario. A change to the UI alone runs the two that
-  # drive a browser against the real gateway, and scenario 6 before them: the browser tests
-  # look for the agent it revokes. The others don't load the UI.
-  e2e:
-    name: E2E (Home Assistant + release image, UI behind Ingress)
+  # A change to the gateway runs every scenario, in two jobs (make e2e-part): the long tests
+  # and the browser tests in part 1, all others in part 2. A change to the UI alone runs, in
+  # part 1, the two that drive a browser against the real gateway, and scenario 6 before
+  # them: the browser tests look for the agent it revokes. The others don't load the UI.
+  # The condition of part 2 is on the steps: a skipped job with a matrix reports one check
+  # without the part in its name.
+  e2e-parts:
+    name: E2E, part ${{ matrix.part }} of 2
     needs: scope
     if: contains(fromJSON(needs.scope.outputs.scopes), 'go') || contains(fromJSON(needs.scope.outputs.scopes), 'web')
     runs-on: ubuntu-24.04
     timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2]
+    env:
+      GO: ${{ contains(fromJSON(needs.scope.outputs.scopes), 'go') }}
+      WANTED: ${{ matrix.part == 1 || contains(fromJSON(needs.scope.outputs.scopes), 'go') }}
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - if: env.WANTED == 'true'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+      - if: env.WANTED == 'true'
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+      - if: env.WANTED == 'true'
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: web/.nvmrc
           package-manager-cache: false
-      - run: corepack enable pnpm
-      - run: make web-install
-      - name: Playwright's version
+      - if: env.WANTED == 'true'
+        run: corepack enable pnpm
+      - if: env.WANTED == 'true'
+        run: make web-install
+      - if: env.WANTED == 'true'
+        name: Playwright's version
         id: playwright
         run: echo "version=$(jq -r '.devDependencies["@playwright/test"]' web/package.json)" >> "$GITHUB_OUTPUT"
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      - if: env.WANTED == 'true'
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/ms-playwright
           key: playwright-${{ runner.os }}-${{ steps.playwright.outputs.version }}
-      - run: cd web && pnpm exec playwright install --with-deps chromium
-      - run: make e2e-ui E2E_RUN="$SCENARIOS"
+      - if: env.WANTED == 'true'
+        run: cd web && pnpm exec playwright install --with-deps chromium
+      - if: env.WANTED == 'true' && env.GO == 'true'
+        run: make e2e-part PART=${{ matrix.part }}
         env:
           E2E_RUNTIME: docker
-          SCENARIOS: ${{ contains(fromJSON(needs.scope.outputs.scopes), 'go') && '.' || 'UIScenario06Revoke|InTheBrowser' }}
+      - if: env.WANTED == 'true' && env.GO != 'true'
+        run: make e2e-ui E2E_RUN='UIScenario06Revoke|InTheBrowser'
+        env:
+          E2E_RUNTIME: docker
+
+  # The required check: it passes if both parts passed, or if the change touches neither the
+  # gateway nor the UI.
+  e2e:
+    name: E2E (Home Assistant + release image, UI behind Ingress)
+    needs: [scope, e2e-parts]
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - env:
+          SCOPE: ${{ needs.scope.result }}
+          PARTS: ${{ needs.e2e-parts.result }}
+        run: |
+          echo "scope: $SCOPE, parts: $PARTS"
+          [ "$SCOPE" = success ] || exit 1
+          [ "$PARTS" = success ] || [ "$PARTS" = skipped ] || exit 1
