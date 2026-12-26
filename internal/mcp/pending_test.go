@@ -18,6 +18,7 @@ import (
 	"github.com/home-mandate/ha-home-mandate/internal/approval"
 	"github.com/home-mandate/ha-home-mandate/internal/audit"
 	"github.com/home-mandate/ha-home-mandate/internal/hass"
+	"github.com/home-mandate/ha-home-mandate/internal/testwait"
 )
 
 // Tests of the short wait, the pending result, approval_status and approval_cancel
@@ -162,7 +163,7 @@ func TestAnAbandonedCallLeavesTheRequestOpen(t *testing.T) {
 	_, _ = h.session().CallTool(ctx, &sdk.CallToolParams{Name: "perform_action",
 		Arguments: map[string]any{"entity_id": "lock.front_door", "action": "unlock"}})
 	waitFor(t, func() bool { return len(f.heldIDs()) == 1 })
-	time.Sleep(50 * time.Millisecond)
+	waitFor(t, func() bool { return h.gw.awaiting.Load() == 1 }) // the gateway follows the request
 	id := f.heldIDs()[0]
 	if state, _ := h.journalRow(id); state != "open" || len(h.ha.recorded()) != 0 {
 		t.Fatalf("after the call ended: journal %s, calls %d", state, len(h.ha.recorded()))
@@ -505,7 +506,7 @@ func TestCloseSettlesAcceptedAnswersAndRefusesLaterOnes(t *testing.T) {
 	select {
 	case <-closed:
 		t.Fatal("Close did not wait for the execution under way")
-	case <-time.After(100 * time.Millisecond):
+	case <-time.After(testwait.Never):
 	}
 	if f.end(ids[1], approvedNow(h)) {
 		t.Error("an answer was taken after the door closed")
@@ -518,7 +519,7 @@ func TestCloseSettlesAcceptedAnswersAndRefusesLaterOnes(t *testing.T) {
 		t.Errorf("executed request: %s", state)
 	}
 	f.end(ids[1], approval.Result{Outcome: approval.OutcomeTimeout, At: time.Now()})
-	time.Sleep(50 * time.Millisecond)
+	time.Sleep(testwait.Never)
 	if state, _ := h.journalRow(ids[1]); state != "open" || len(h.ha.recorded()) != 1 {
 		t.Errorf("after Close: %s, %d calls", state, len(h.ha.recorded()))
 	}

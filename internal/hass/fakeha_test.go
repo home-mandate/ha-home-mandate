@@ -16,6 +16,13 @@ import (
 	"github.com/coder/websocket"
 )
 
+// The time limits of internal/testwait (docs/TESTING.md section 6), here because the
+// adapter imports only the platform package of this module (boundary rule R4).
+const (
+	waitLong  = 30 * time.Second       // at most, for something that must happen
+	waitNever = 200 * time.Millisecond // given to something that must not happen
+)
+
 // fakeHA is a scriptable stand-in for the Home Assistant WebSocket API, modelled on
 // homeassistant/components/websocket_api. The E2E environment tests against a real HA.
 type fakeHA struct {
@@ -298,7 +305,7 @@ func (f *fakeHA) receivedTypes() []string {
 // waitAuthenticated waits for the n-th successful authentication.
 func (f *fakeHA) waitAuthenticated(n int) {
 	f.t.Helper()
-	deadline := time.After(5 * time.Second)
+	deadline := time.After(waitLong)
 	for f.authenticated() < n {
 		select {
 		case <-f.authedCh:
@@ -312,7 +319,7 @@ func (f *fakeHA) waitAuthenticated(n int) {
 // eventually polls cond until it holds or fails the test after a timeout.
 func eventually(t *testing.T, what string, cond func() bool) {
 	t.Helper()
-	deadline := time.Now().Add(5 * time.Second)
+	deadline := time.Now().Add(waitLong)
 	for !cond() {
 		if time.Now().After(deadline) {
 			t.Fatalf("timed out waiting for %s", what)

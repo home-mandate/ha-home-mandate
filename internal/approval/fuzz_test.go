@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/home-mandate/ha-home-mandate/internal/hass"
+	"github.com/home-mandate/ha-home-mandate/internal/testwait"
 )
 
 // lastNotice keeps the last notification with buttons; it never blocks.
@@ -94,7 +95,7 @@ func FuzzHandleEvent(f *testing.F) {
 		var res Result
 		select {
 		case res = <-p.Done:
-		case <-time.After(5 * time.Second):
+		case <-time.After(testwait.Long):
 			t.Fatal("no result")
 		}
 		approver := user == u1 || user == u2

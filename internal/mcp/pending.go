@@ -260,6 +260,8 @@ func (g *Gateway) setClosing() {
 // otherwise the agent gets the pending result. The end of ctx (the agent gave up) ends
 // only the waiting, never the request.
 func (g *Gateway) await(ctx context.Context, w *waiting) (*sdk.CallToolResult, actionOut, error) {
+	g.awaiting.Add(1)
+	defer g.awaiting.Add(-1)
 	timer := time.NewTimer(g.cfg.ApprovalWait)
 	defer timer.Stop()
 	select {

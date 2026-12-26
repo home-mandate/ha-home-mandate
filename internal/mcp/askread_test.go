@@ -246,7 +246,7 @@ func TestAttachedReadGetsTheState(t *testing.T) {
 		out, _ := readLock(h)
 		second <- out
 	}()
-	time.Sleep(100 * time.Millisecond)
+	waitFor(t, func() bool { return h.gw.awaiting.Load() == 2 }) // both reads wait for the answer
 	f.end(f.heldIDs()[0], approvedNow(h))
 	for _, ch := range []chan map[string]any{first, second} {
 		if out := <-ch; out["state"] != "locked" {

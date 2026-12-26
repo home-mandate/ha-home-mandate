@@ -34,11 +34,12 @@ func TestEmergencyStopWhileDevicesAreAtWork(t *testing.T) {
 		}
 	})
 
+	calls := watchCalls(t, slowLock)
 	var results []<-chan toolResult
 	for range requests {
 		results = append(results, callAsync(t, s, "perform_action", map[string]any{"entity_id": slowLock, "action": "lock"}))
 	}
-	time.Sleep(500 * time.Millisecond) // the first calls are with Home Assistant
+	nextCall(t, calls, "the first lock") // the first calls are with Home Assistant
 
 	start := time.Now()
 	if _, errText := call(t, s, "get_state", map[string]any{"entity_id": slowLock}); errText != "" {

@@ -13,6 +13,7 @@ import (
 
 	"github.com/home-mandate/ha-home-mandate/internal/audit"
 	"github.com/home-mandate/ha-home-mandate/internal/hass"
+	"github.com/home-mandate/ha-home-mandate/internal/testwait"
 )
 
 // Tests for decision F2 (answering on a phone or in the Home-Mandate UI) and F1
@@ -110,7 +111,7 @@ func (e *channelEnv) put(t *testing.T, ap Approver) {
 // waitOpen waits until n requests are open and returns them.
 func (e *channelEnv) waitOpen(t *testing.T, n int) []Open {
 	t.Helper()
-	deadline := time.Now().Add(5 * time.Second)
+	deadline := time.Now().Add(testwait.Long)
 	for {
 		if open := e.svc.Open(); len(open) == n {
 			return open

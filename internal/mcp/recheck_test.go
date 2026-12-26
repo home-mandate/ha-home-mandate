@@ -12,6 +12,7 @@ import (
 	"github.com/home-mandate/ha-home-mandate/internal/agent"
 	"github.com/home-mandate/ha-home-mandate/internal/approval"
 	"github.com/home-mandate/ha-home-mandate/internal/audit"
+	"github.com/home-mandate/ha-home-mandate/internal/testwait"
 )
 
 // Tests of the checks right before the call to Home Assistant (recheck, execute) and of
@@ -132,7 +133,7 @@ func quiet[T any](t *testing.T, what string, ch <-chan T) {
 	select {
 	case <-ch:
 		t.Fatalf("%s happened", what)
-	case <-time.After(150 * time.Millisecond):
+	case <-time.After(testwait.Never):
 	}
 }
 

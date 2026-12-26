@@ -119,9 +119,10 @@ func TestRestartWhileAConfirmedRequestIsExecuting(t *testing.T) {
 	s := session(t, token)
 	ready(t, s)
 	id, n := pendingRequest(t, s, notes, slowSwitch, "turn_on")
+	calls := watchCalls(t, slowSwitch)
 
 	answer(t, adminApprover, n.Actions[0])
-	time.Sleep(slowDelay / 4) // the answer has arrived, the call is under way
+	nextCall(t, calls, "the confirmed call") // under way: Home Assistant takes slowDelay
 	killGateway(t)
 
 	after := session(t, token)

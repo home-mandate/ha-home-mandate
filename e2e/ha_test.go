@@ -16,6 +16,8 @@ import (
 	"time"
 
 	"github.com/coder/websocket"
+
+	"github.com/home-mandate/ha-home-mandate/internal/testwait"
 )
 
 // haUser is a test user of Home Assistant (TESTING.md §3).
@@ -270,6 +272,78 @@ func watchNotifications(t *testing.T) <-chan notification {
 		}
 	}()
 	return ch
+}
+
+// watchCalls reports, from now on, every service call Home Assistant starts for
+// entityID: a test waits for it to know that a call is under way, not for a fixed time.
+func watchCalls(t *testing.T, entityID string) <-chan string {
+	t.Helper()
+	ctx, cancel := context.WithCancel(context.Background())
+	c, err := dialHA(ctx, env.haToken)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		cancel()
+		c.conn.CloseNow()
+	})
+	if _, err := c.command(ctx, map[string]any{"type": "subscribe_events", "event_type": "call_service"}); err != nil {
+		t.Fatal(err)
+	}
+	ch := make(chan string, 16)
+	go func() {
+		for {
+			m, err := c.read(ctx)
+			if err != nil {
+				return
+			}
+			var ev struct {
+				Event struct {
+					Data struct {
+						Domain      string `json:"domain"`
+						Service     string `json:"service"`
+						ServiceData struct {
+							EntityID any `json:"entity_id"`
+						} `json:"service_data"`
+					} `json:"data"`
+				} `json:"event"`
+			}
+			raw, _ := json.Marshal(m)
+			if json.Unmarshal(raw, &ev) != nil || !names(ev.Event.Data.ServiceData.EntityID, entityID) {
+				continue
+			}
+			select {
+			case ch <- ev.Event.Data.Domain + "." + ev.Event.Data.Service:
+			default: // nobody waits for more
+			}
+		}
+	}()
+	return ch
+}
+
+// names reports whether a service call's entity_id (one ID or a list) holds entityID.
+func names(v any, entityID string) bool {
+	switch ids := v.(type) {
+	case string:
+		return ids == entityID
+	case []any:
+		for _, id := range ids {
+			if id == entityID {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// nextCall waits for the next service call watchCalls reports.
+func nextCall(t *testing.T, ch <-chan string, what string) {
+	t.Helper()
+	select {
+	case <-ch:
+	case <-time.After(testwait.Long):
+		t.Fatalf("no service call: %s", what)
+	}
 }
 
 func nextNotification(t *testing.T, ch <-chan notification) notification {

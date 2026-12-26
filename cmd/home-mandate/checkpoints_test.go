@@ -20,6 +20,7 @@ import (
 	"github.com/home-mandate/ha-home-mandate/internal/hass"
 	"github.com/home-mandate/ha-home-mandate/internal/i18n"
 	"github.com/home-mandate/ha-home-mandate/internal/store"
+	"github.com/home-mandate/ha-home-mandate/internal/testwait"
 )
 
 func testStore(t *testing.T) (*store.Store, string) {
@@ -413,7 +414,7 @@ func TestCheckpointerRunStopsWithTheContext(t *testing.T) {
 	cancel()
 	select {
 	case <-done:
-	case <-time.After(5 * time.Second):
+	case <-time.After(testwait.Long):
 		t.Fatal("run did not stop")
 	}
 }

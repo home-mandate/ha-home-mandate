@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/home-mandate/ha-home-mandate/internal/i18n"
+	"github.com/home-mandate/ha-home-mandate/internal/testwait"
 )
 
 // An answer tapped while Home Assistant was away is lost. After the reconnect the request
@@ -247,7 +248,7 @@ func TestRetryDoesNotAskForAnEndedRequest(t *testing.T) {
 	je.svc.background.Wait()
 	je.notifier.setFail(s.service, false)
 	before := je.notifier.count()
-	time.Sleep(100 * time.Millisecond)
+	time.Sleep(testwait.Never)
 	if je.notifier.count() != before {
 		t.Error("an ended request asked again")
 	}
@@ -270,7 +271,7 @@ func (je *journalEnv) delivered(t *testing.T, n int) {
 
 func waitUntil(t *testing.T, ok func() bool, what string) {
 	t.Helper()
-	deadline := time.Now().Add(5 * time.Second)
+	deadline := time.Now().Add(testwait.Long)
 	for !ok() {
 		if time.Now().After(deadline) {
 			t.Fatalf("timed out: %s", what)

@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/home-mandate/ha-home-mandate/internal/hass"
+	"github.com/home-mandate/ha-home-mandate/internal/testwait"
 )
 
 // lockedBuffer is a buffer the server may write while the test reads it.
@@ -215,7 +216,7 @@ func TestServeStopsWhenContextIsCancelled(t *testing.T) {
 
 	// Cancel only once the gateway runs: a fixed wait made slow CI machines cancel during
 	// start-up, so the test (and the coverage) depended on the machine.
-	started := time.After(10 * time.Second)
+	started := time.After(testwait.Long)
 	for !strings.Contains(stderr.String(), "home-mandate started") {
 		select {
 		case code := <-done:
@@ -233,7 +234,7 @@ func TestServeStopsWhenContextIsCancelled(t *testing.T) {
 		if code != exitOK {
 			t.Errorf("exit code = %d, want %d", code, exitOK)
 		}
-	case <-time.After(10 * time.Second):
+	case <-time.After(testwait.Long):
 		t.Fatal("run did not return after the context was cancelled")
 	}
 }
@@ -302,7 +303,7 @@ func TestServeReportsAnUnanchoredTruncation(t *testing.T) {
 	defer cancel()
 	done := make(chan int, 1)
 	go func() { done <- run(ctx, []string{"serve"}, e) }()
-	deadline := time.After(10 * time.Second)
+	deadline := time.After(testwait.Long)
 	for !strings.Contains(stderr.String(), "home-mandate started") {
 		select {
 		case code := <-done:
@@ -333,7 +334,7 @@ func TestRunUntilSignalStopsOnSIGTERM(t *testing.T) {
 	// runUntilSignal installs its handler asynchronously, so repeat the signal until it returns.
 	ticker := time.NewTicker(20 * time.Millisecond)
 	defer ticker.Stop()
-	timeout := time.After(10 * time.Second)
+	timeout := time.After(testwait.Long)
 	for {
 		select {
 		case code := <-done:

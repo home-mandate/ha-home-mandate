@@ -47,7 +47,7 @@ func startClient(t *testing.T, cfg Config) (*Client, <-chan error) {
 		cancel()
 		select {
 		case <-finished:
-		case <-time.After(5 * time.Second):
+		case <-time.After(waitLong):
 			t.Error("Run did not return after cancel")
 		}
 	})
@@ -179,7 +179,7 @@ func TestAuthInvalidIsPermanent(t *testing.T) {
 		if strings.Contains(err.Error(), "wrong-token-7a3e") {
 			t.Errorf("error contains the token: %v", err)
 		}
-	case <-time.After(5 * time.Second):
+	case <-time.After(waitLong):
 		t.Fatal("Run did not return after auth_invalid")
 	}
 	if n := f.connections(); n != 1 {
@@ -247,7 +247,7 @@ func TestPendingRequestFailsOnDisconnectAndIsNotReplayed(t *testing.T) {
 		if !errors.Is(err, ErrDisconnected) {
 			t.Errorf("GetStates = %v, want ErrDisconnected", err)
 		}
-	case <-time.After(5 * time.Second):
+	case <-time.After(waitLong):
 		t.Fatal("pending request did not fail after the connection was lost")
 	}
 	f.waitAuthenticated(2)
@@ -304,7 +304,7 @@ func TestEventsAreDelivered(t *testing.T) {
 			!strings.Contains(string(e.Data), "HM_APPROVE_abc") {
 			t.Errorf("event = %+v", e)
 		}
-	case <-time.After(5 * time.Second):
+	case <-time.After(waitLong):
 		t.Fatalf("event not delivered (sent to %d subscriptions, HA saw %v)", sent, f.receivedTypes())
 	}
 }
@@ -356,7 +356,7 @@ func TestSubscribeWhileDisconnectedActivatesOnConnect(t *testing.T) {
 	f.pushEvent(EventStateChanged, map[string]any{"data": map[string]any{}})
 	select {
 	case <-events:
-	case <-time.After(5 * time.Second):
+	case <-time.After(waitLong):
 		t.Fatal("event not delivered")
 	}
 }
@@ -612,7 +612,7 @@ func TestRunReturnsOnCancel(t *testing.T) {
 		if !errors.Is(err, context.Canceled) {
 			t.Errorf("Run = %v, want context.Canceled", err)
 		}
-	case <-time.After(5 * time.Second):
+	case <-time.After(waitLong):
 		t.Fatal("Run did not return")
 	}
 	if err := c.Run(context.Background()); !errors.Is(err, ErrAlreadyRun) {
@@ -787,7 +787,7 @@ func TestOnConnectRunsAfterEveryConnectionAndCanUseTheClient(t *testing.T) {
 			if got != "Europe/Berlin" {
 				t.Fatalf("connection %d: OnConnect got %q", i, got)
 			}
-		case <-time.After(5 * time.Second):
+		case <-time.After(waitLong):
 			t.Fatalf("connection %d: OnConnect not called", i)
 		}
 		if i == 1 {
@@ -836,7 +836,7 @@ func TestOnConnectRunsAfterTheSubscriptionsAreConfirmed(t *testing.T) {
 		hold <- struct{}{} // HA confirms the subscription
 		select {
 		case <-connected:
-		case <-time.After(5 * time.Second):
+		case <-time.After(waitLong):
 			t.Fatalf("connection %d: OnConnect not called after the subscription was confirmed", i)
 		}
 		if i == 1 {
@@ -878,13 +878,13 @@ func TestOnConnectSkipsAConnectionLostBeforeTheSubscriptions(t *testing.T) {
 	close(hold) // HA confirms both; the first connection is gone
 	select {
 	case <-connected:
-	case <-time.After(5 * time.Second):
+	case <-time.After(waitLong):
 		t.Fatal("OnConnect not called on the second connection")
 	}
 	select {
 	case <-connected:
 		t.Fatal("OnConnect ran for the connection lost before its subscriptions")
-	case <-time.After(100 * time.Millisecond):
+	case <-time.After(waitNever):
 	}
 }
 
@@ -898,7 +898,7 @@ func TestOnDisconnectRunsAfterALostConnection(t *testing.T) {
 	f.dropAll()
 	select {
 	case <-lost:
-	case <-time.After(5 * time.Second):
+	case <-time.After(waitLong):
 		t.Fatal("OnDisconnect not called")
 	}
 }
@@ -955,13 +955,13 @@ func TestOnConnectSkipsAConnectionWithARefusedSubscription(t *testing.T) {
 		if !slices.Equal(got, want) {
 			t.Errorf("OnConnect ran with subscriptions %v, want %v", got, want)
 		}
-	case <-time.After(5 * time.Second):
+	case <-time.After(waitLong):
 		t.Fatal("OnConnect not called once every subscription was confirmed")
 	}
 	select {
 	case <-connected:
 		t.Fatal("OnConnect ran twice")
-	case <-time.After(100 * time.Millisecond):
+	case <-time.After(waitNever):
 	}
 }
 
@@ -1006,14 +1006,14 @@ func TestOnConnectRunsWhenOnlyOptionalSubscriptionsAreRefused(t *testing.T) {
 		if want := []string{EventStateChanged}; !slices.Equal(got, want) {
 			t.Errorf("OnConnect ran with subscriptions %v, want %v", got, want)
 		}
-	case <-time.After(5 * time.Second):
+	case <-time.After(waitLong):
 		t.Fatal("OnConnect not called although only optional subscriptions were refused")
 	}
 	roundTrip(t, c)
 	select {
 	case <-connected:
 		t.Fatal("OnConnect ran twice")
-	case <-time.After(200 * time.Millisecond):
+	case <-time.After(waitNever):
 	}
 	if n := f.authenticated(); n != 1 {
 		t.Errorf("authenticated %d times, want 1: the connection must stay up", n)
@@ -1083,7 +1083,7 @@ func TestAnUnansweredRequiredSubscriptionEndsTheConnection(t *testing.T) {
 		if want := []string{EventStateChanged}; !slices.Equal(got, want) {
 			t.Errorf("OnConnect ran with subscriptions %v, want %v", got, want)
 		}
-	case <-time.After(5 * time.Second):
+	case <-time.After(waitLong):
 		t.Fatal("OnConnect not called once every subscription was confirmed")
 	}
 }
@@ -1125,7 +1125,7 @@ func TestAnUnansweredOptionalSubscriptionIsSkipped(t *testing.T) {
 		if want := []string{EventStateChanged}; !slices.Equal(got, want) {
 			t.Errorf("OnConnect ran with subscriptions %v, want %v", got, want)
 		}
-	case <-time.After(5 * time.Second):
+	case <-time.After(waitLong):
 		t.Fatal("OnConnect not called although only an optional subscription went unanswered")
 	}
 	if n := f.authenticated(); n != 1 {

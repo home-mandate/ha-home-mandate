@@ -16,6 +16,7 @@ import (
 	"github.com/home-mandate/ha-home-mandate/internal/approval"
 	"github.com/home-mandate/ha-home-mandate/internal/audit"
 	"github.com/home-mandate/ha-home-mandate/internal/oauth"
+	"github.com/home-mandate/ha-home-mandate/internal/testwait"
 )
 
 // These tests write mandate.removed, agent.removed and agent.reconnected: they need a
@@ -110,7 +111,7 @@ func TestRevokeAndRemoveAgent(t *testing.T) {
 		if res.Outcome != approval.OutcomeCancelled {
 			t.Errorf("open request ended with %s", res.Outcome)
 		}
-	case <-time.After(5 * time.Second):
+	case <-time.After(testwait.Long):
 		t.Fatal("open request of the removed agent not ended")
 	}
 }

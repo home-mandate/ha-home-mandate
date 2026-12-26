@@ -54,7 +54,7 @@ func TestARepeatedCallAttachesToTheOpenRequest(t *testing.T) {
 			results <- out
 		}()
 	}
-	time.Sleep(50 * time.Millisecond)
+	waitFor(t, func() bool { return h.gw.awaiting.Load() == 2 })
 	f.end(f.heldIDs()[0], approvedNow(h))
 	for range 2 {
 		if out := <-results; out["status"] != "executed" {
@@ -86,7 +86,7 @@ func TestCallRepeatedAfterTheCutOffExecutesOnce(t *testing.T) {
 	waitFor(t, func() bool { return len(f.heldIDs()) == 1 })
 	h.now.advance(time.Minute)
 	go call()
-	time.Sleep(100 * time.Millisecond)
+	waitFor(t, func() bool { return h.gw.awaiting.Load() == 2 })
 	f.end(f.heldIDs()[0], approvedNow(h))
 	for range 2 {
 		if out := <-results; out["status"] != "executed" {
@@ -394,7 +394,7 @@ func TestAttachingWhileTheRequestStarts(t *testing.T) {
 		out, _ := h.call(h.session(), "perform_action", map[string]any{"entity_id": "lock.front_door", "action": "unlock"})
 		second <- out
 	}()
-	time.Sleep(50 * time.Millisecond)
+	waitFor(t, func() bool { return h.gw.awaiting.Load() == 1 }) // the second waits, the first still starts
 	close(release)
 	a, b := <-first, <-second
 	if a["approval_id"] != b["approval_id"] || b["open_until"] == nil || strings.HasPrefix(fmt.Sprint(b["open_until"]), "0001") {

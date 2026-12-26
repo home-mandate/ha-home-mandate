@@ -11,6 +11,7 @@ import (
 
 	"github.com/home-mandate/ha-home-mandate/internal/hass"
 	"github.com/home-mandate/ha-home-mandate/internal/i18n"
+	"github.com/home-mandate/ha-home-mandate/internal/testwait"
 )
 
 const tapURL = "https://hm.example.org/ui/#/audit/requests"
@@ -199,7 +200,7 @@ func TestResendRemovedWhenTheRequestEndsMeanwhile(t *testing.T) {
 
 func waitFor(t *testing.T, cond func() bool) {
 	t.Helper()
-	deadline := time.Now().Add(5 * time.Second)
+	deadline := time.Now().Add(testwait.Long)
 	for !cond() {
 		if time.Now().After(deadline) {
 			t.Fatal("condition not met")

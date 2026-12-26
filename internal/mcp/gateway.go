@@ -20,6 +20,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 	"unicode/utf8"
 
@@ -241,6 +242,9 @@ type Gateway struct {
 	rejectedLog  map[string]time.Time    // last auth.rejected entry per error code (invalid token or proof)
 	// statusLimiter bounds approval_status and approval_cancel per agent.
 	statusLimiter *ratelimit.Limiter
+	// awaiting counts the calls waiting in await for an outcome: tests wait for a caller
+	// to be in place by it, not by sleeping (docs/TESTING.md section 6).
+	awaiting atomic.Int64
 	// closing: after Close, requests that end are left to the next start.
 	closing bool
 	// deferred are denials by the audit log that could not be recorded yet (SPEC-v0
