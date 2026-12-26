@@ -7,6 +7,7 @@ import (
 	"errors"
 	"slices"
 	"sync"
+	"time"
 
 	"github.com/home-mandate/ha-home-mandate/platform"
 	"github.com/home-mandate/spec/vocabulary"
@@ -60,7 +61,24 @@ const maxLoggedRejections = 20
 func (c *Catalog) Status(st platform.Status) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	// A status while disconnected, and the first one after, carry the revision of a lost
+	// connection: no snapshot before it is read any more.
+	if !st.Connected || !c.connected {
+		c.fresh = max(c.fresh, st.Behind)
+	}
 	c.connected, c.behind = st.Connected, st.Behind
+	c.markBehindLocked()
+}
+
+// markBehindLocked keeps behindSince: the time the directory fell behind, zero while it
+// is not.
+func (c *Catalog) markBehindLocked() {
+	switch {
+	case c.rev >= c.behind:
+		c.behindSince = time.Time{}
+	case c.behindSince.IsZero():
+		c.behindSince = c.now()
+	}
 }
 
 // Directory takes a snapshot of the directory. Resources platform.Check leaves out are
@@ -250,6 +268,7 @@ func (c *Catalog) take(s platform.Snapshot) platform.Ack {
 		c.deviceLocked(id)
 	}
 	c.has, c.needFull, c.rev, c.loaded = true, false, checked.Rev, checked.Started
+	c.markBehindLocked()
 	c.sent, c.base = s, true
 	for id := range c.stateRejections {
 		if _, ok := c.dir[id]; !ok {
