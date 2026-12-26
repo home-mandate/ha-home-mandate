@@ -78,7 +78,7 @@ func find(base string) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	return selectPackages(strings.TrimSpace(root), pkgs, changed), nil
+	return selectPackages(strings.TrimSpace(root), pkgs, changed, exists), nil
 }
 
 // changedFiles lists the files changed between the merge base of base and HEAD and the
@@ -88,23 +88,25 @@ func changedFiles(base string) ([]string, error) {
 	if err != nil {
 		return nil, fmt.Errorf("no merge base with %s: %w", base, err)
 	}
-	diff, err := output("git", "diff", "--name-only", strings.TrimSpace(mergeBase))
+	// --no-renames: a moved file is a deletion in its old package and an addition in the
+	// new one, and both packages are tested. -z: names come unquoted, whatever they hold.
+	diff, err := output("git", "diff", "-z", "--no-renames", "--name-only", strings.TrimSpace(mergeBase))
 	if err != nil {
 		return nil, err
 	}
-	untracked, err := output("git", "ls-files", "--others", "--exclude-standard", "--full-name")
+	untracked, err := output("git", "ls-files", "-z", "--others", "--exclude-standard", "--full-name")
 	if err != nil {
 		return nil, err
 	}
-	return append(lines(diff), lines(untracked)...), nil
+	return append(names(diff), names(untracked)...), nil
 }
 
-// lines splits command output into its non-empty lines (file names may hold spaces).
-func lines(s string) []string {
+// names splits NUL-separated command output into its names.
+func names(s string) []string {
 	var out []string
-	for _, l := range strings.Split(s, "\n") {
-		if l != "" {
-			out = append(out, l)
+	for _, n := range strings.Split(s, "\x00") {
+		if n != "" {
+			out = append(out, n)
 		}
 	}
 	return out
@@ -149,11 +151,19 @@ func decodePackages(r io.Reader) ([]pkg, error) {
 	}
 }
 
+// exists reports whether path names a file or directory.
+func exists(path string) bool {
+	_, err := os.Lstat(path)
+	return err == nil
+}
+
 // selectPackages returns the import paths to test, sorted: the packages that own a
 // changed file (the package of its directory or of the nearest directory above it) and
 // all packages that import them, in code or tests, directly or not. root is the top of
-// the repository; changed are paths relative to it.
-func selectPackages(root string, pkgs []pkg, changed []string) []string {
+// the repository; changed are paths relative to it; exists tells whether a path is there.
+// A deleted Go file outside every package and outside testdata may have been a whole
+// package that others still import, which go list no longer names: everything then.
+func selectPackages(root string, pkgs []pkg, changed []string, exists func(string) bool) []string {
 	if len(changed) == 0 {
 		return []string{all}
 	}
@@ -165,6 +175,9 @@ func selectPackages(root string, pkgs []pkg, changed []string) []string {
 	var queue []string
 	for _, f := range changed {
 		if f == "go.mod" || f == "go.sum" {
+			return []string{all}
+		}
+		if _, ok := byDir[filepath.Dir(filepath.Join(root, f))]; !ok && removedPackageFile(root, f, exists) {
 			return []string{all}
 		}
 		if p, ok := owner(byDir, filepath.Clean(root), f); ok && !picked[p] {
@@ -194,6 +207,15 @@ func selectPackages(root string, pkgs []pkg, changed []string) []string {
 	}
 	slices.Sort(out)
 	return out
+}
+
+// removedPackageFile reports whether f is a Go file that is gone and was in no testdata
+// directory.
+func removedPackageFile(root, f string, exists func(string) bool) bool {
+	if filepath.Ext(f) != ".go" || exists(filepath.Join(root, f)) {
+		return false
+	}
+	return !slices.Contains(strings.Split(filepath.ToSlash(f), "/"), "testdata")
 }
 
 // owner returns the package whose directory holds file, or the nearest one above it

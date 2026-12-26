@@ -71,6 +71,7 @@ test:
 SLOW_BASE  ?= origin/main
 SLOW_COUNT ?= 3
 SLOW_CPUS  ?= 0,1
+SLOW_TIMEOUT ?= 60m
 slow:
 	@pkgs='$(SLOW_PKGS)'; \
 	if [ -z "$$pkgs" ]; then pkgs=$$(go run ./tools/slowpkgs -base '$(SLOW_BASE)') || exit 1; fi; \
@@ -79,7 +80,7 @@ slow:
 	else echo "make slow: taskset not found, only GOMAXPROCS=2 limits the tests" >&2; fi; \
 	echo "make slow: $$pkgs" | tr '\n' ' '; echo; \
 	go test -race -count=1 -run '^$$' $$pkgs >/dev/null && \
-	GOMAXPROCS=2 $$pin go test -race -count=$(SLOW_COUNT) $$pkgs
+	GOMAXPROCS=2 $$pin go test -race -count=$(SLOW_COUNT) -timeout $(SLOW_TIMEOUT) $$pkgs
 
 cover:
 	go test -race -coverprofile=cover.out ./...
@@ -205,6 +206,7 @@ e2e-ui:
 slow-e2e:
 	@test -n "$(E2E_IMAGE)" || { echo "usage: make slow-e2e E2E_IMAGE=<image>" >&2; exit 2; }
 	@command -v taskset >/dev/null 2>&1 || { echo "make slow-e2e: taskset not found" >&2; exit 2; }
+	@test "$(E2E_RUNTIME)" != docker || echo "make slow-e2e: with Docker the containers are started by dockerd and not limited to two CPUs" >&2
 	taskset -c $(SLOW_CPUS) $(MAKE) e2e-ui
 
 ## e2e-update: an update with existing data, from the image FROM (the previous version) to the

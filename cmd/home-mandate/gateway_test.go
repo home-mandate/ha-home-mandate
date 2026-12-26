@@ -601,7 +601,9 @@ func TestConfigurationRetriesEndWithTheConnection(t *testing.T) {
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
-	for configs := 0; configs < 2; { // a few attempts
+	// One get_config waits for Home Assistant's start (haStarted); from the third on,
+	// the configuration is retried.
+	for configs := 0; configs < 3; {
 		configs = 0
 		for _, q := range fake.askedSoFar() {
 			if q == "get_config" {

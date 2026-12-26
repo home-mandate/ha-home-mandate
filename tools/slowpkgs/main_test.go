@@ -45,9 +45,15 @@ func TestSelectPackages(t *testing.T) {
 		{"a file of the same name next to the repository is not in it", []string{"../repo2/util/u.go"}, []string{}},
 		{"two changes are unified", []string{"cmd/app/main.go", "lib/l.go", "lib/l2.go"},
 			[]string{mod + "/app", mod + "/lib"}},
+		{"a deleted file of a package that is still there", []string{"lib/gone.go"}, []string{mod + "/app", mod + "/lib"}},
+		{"a deleted package may still be imported: everything", []string{"oldpkg/old.go"}, []string{all}},
+		{"a deleted Go file in testdata is no package", []string{"lib/testdata/gone.go"}, []string{mod + "/app", mod + "/lib"}},
+		{"a deleted file that is no Go file selects nothing", []string{"docs/gone.md"}, []string{}},
+		{"a Go file outside every package that is there selects nothing", []string{"e2e/x_test.go"}, []string{}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			got := selectPackages(root, tree(root), tc.changed)
+			there := func(path string) bool { return !strings.Contains(path, "gone") && !strings.Contains(path, "old") }
+			got := selectPackages(root, tree(root), tc.changed, there)
 			if !slices.Equal(got, tc.want) {
 				t.Errorf("selectPackages(%v) = %v, want %v", tc.changed, got, tc.want)
 			}
@@ -70,9 +76,9 @@ func TestDecodePackages(t *testing.T) {
 	}
 }
 
-func TestLines(t *testing.T) {
-	if got := lines("a b.go\n\nc.go\n"); !slices.Equal(got, []string{"a b.go", "c.go"}) {
-		t.Errorf("lines = %q", got)
+func TestNames(t *testing.T) {
+	if got := names("a b.go\x00\x00ü\nc.go\x00"); !slices.Equal(got, []string{"a b.go", "ü\nc.go"}) {
+		t.Errorf("names = %q", got)
 	}
 }
 
@@ -142,6 +148,99 @@ func TestRunInARepository(t *testing.T) {
 	want := "example.com/m/app\nexample.com/m/lib\nexample.com/m/other\n"
 	if out.String() != want {
 		t.Errorf("a changed and an untracked file: %q, want %q", out.String(), want)
+	}
+}
+
+// A file moved to another package is tested in both, and so is every importer of the
+// package it left.
+func TestRunAfterAMove(t *testing.T) {
+	dir := module(t)
+	write(t, dir, "lib/extra.go", "package lib\n\n"+movedBody)
+	commit(t, dir, "extra")
+	if err := os.Remove(filepath.Join(dir, "lib/extra.go")); err != nil {
+		t.Fatal(err)
+	}
+	write(t, dir, "other/extra.go", "package other\n\n"+movedBody)
+	commit(t, dir, "move")
+	var out, errOut bytes.Buffer
+	if code := run([]string{"-base", "HEAD~1"}, &out, &errOut); code != exitOK {
+		t.Fatalf("run = %d: %s", code, errOut.String())
+	}
+	if want := "example.com/m/app\nexample.com/m/lib\nexample.com/m/other\n"; out.String() != want {
+		t.Errorf("after the move: %q, want %q", out.String(), want)
+	}
+}
+
+// movedBody is the part of a moved file that stays the same.
+const movedBody = `// One long comment, so that git sees the moved file as renamed.
+// line 0 of a file that moves from one package to another
+// line 1 of a file that moves from one package to another
+// line 2 of a file that moves from one package to another
+// line 3 of a file that moves from one package to another
+// line 4 of a file that moves from one package to another
+// line 5 of a file that moves from one package to another
+// line 6 of a file that moves from one package to another
+// line 7 of a file that moves from one package to another
+// line 8 of a file that moves from one package to another
+// line 9 of a file that moves from one package to another
+// line 10 of a file that moves from one package to another
+// line 11 of a file that moves from one package to another
+// line 12 of a file that moves from one package to another
+// line 13 of a file that moves from one package to another
+// line 14 of a file that moves from one package to another
+// line 15 of a file that moves from one package to another
+// line 16 of a file that moves from one package to another
+// line 17 of a file that moves from one package to another
+// line 18 of a file that moves from one package to another
+// line 19 of a file that moves from one package to another
+// line 20 of a file that moves from one package to another
+// line 21 of a file that moves from one package to another
+// line 22 of a file that moves from one package to another
+// line 23 of a file that moves from one package to another
+// line 24 of a file that moves from one package to another
+// line 25 of a file that moves from one package to another
+// line 26 of a file that moves from one package to another
+// line 27 of a file that moves from one package to another
+// line 28 of a file that moves from one package to another
+// line 29 of a file that moves from one package to another
+// line 30 of a file that moves from one package to another
+// line 31 of a file that moves from one package to another
+// line 32 of a file that moves from one package to another
+// line 33 of a file that moves from one package to another
+// line 34 of a file that moves from one package to another
+// line 35 of a file that moves from one package to another
+// line 36 of a file that moves from one package to another
+// line 37 of a file that moves from one package to another
+// line 38 of a file that moves from one package to another
+// line 39 of a file that moves from one package to another
+`
+
+// A file whose name is not ASCII belongs to its package like any other.
+func TestRunFindsNamesOutsideASCII(t *testing.T) {
+	dir := module(t)
+	write(t, dir, "app/größe.go", "package app\n")
+	var out, errOut bytes.Buffer
+	if code := run([]string{"-base", "main"}, &out, &errOut); code != exitOK {
+		t.Fatalf("run = %d: %s", code, errOut.String())
+	}
+	if want := "example.com/m/app\n"; out.String() != want {
+		t.Errorf("a new file größe.go: %q, want %q", out.String(), want)
+	}
+}
+
+func commit(t *testing.T, dir, message string) {
+	t.Helper()
+	git(t, dir, "add", "-A")
+	git(t, dir, "-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false", "commit", "-q", "-m", message)
+}
+
+// A deleted package: everything, as go list no longer names it to find what imports it.
+func TestRunAfterAPackageWasDeleted(t *testing.T) {
+	dir := module(t)
+	git(t, dir, "rm", "-q", "other/other.go")
+	var out, errOut bytes.Buffer
+	if code := run([]string{"-base", "main"}, &out, &errOut); code != exitOK || out.String() != all+"\n" {
+		t.Errorf("after deleting a package: %d %q %q, want everything", code, out.String(), errOut.String())
 	}
 }
 

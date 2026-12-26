@@ -163,7 +163,9 @@ func TestAnAbandonedCallLeavesTheRequestOpen(t *testing.T) {
 	_, _ = h.session().CallTool(ctx, &sdk.CallToolParams{Name: "perform_action",
 		Arguments: map[string]any{"entity_id": "lock.front_door", "action": "unlock"}})
 	waitFor(t, func() bool { return len(f.heldIDs()) == 1 })
-	waitFor(t, func() bool { return h.gw.awaiting.Load() == 1 }) // the gateway follows the request
+	// The call still waits in the gateway (the end of the agent's call does not reach
+	// it); what follows checks that its end changes nothing.
+	waitFor(t, func() bool { return h.gw.awaiting.Load() == 1 })
 	id := f.heldIDs()[0]
 	if state, _ := h.journalRow(id); state != "open" || len(h.ha.recorded()) != 0 {
 		t.Fatalf("after the call ended: journal %s, calls %d", state, len(h.ha.recorded()))

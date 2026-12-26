@@ -381,6 +381,11 @@ func TestOneKeyForTwoDevicesAtOnce(t *testing.T) {
 // request's expiry, and can withdraw it.
 func TestAttachingWhileTheRequestStarts(t *testing.T) {
 	h, f := pendingHarness(t)
+	// The second call waits in await from before the request started: long enough for
+	// the start to end within it on a slow machine.
+	h.gw.mu.Lock()
+	h.gw.cfg.ApprovalWait = 2 * time.Second
+	h.gw.mu.Unlock()
 	release := make(chan struct{})
 	f.during = func() { <-release }
 	first := make(chan map[string]any, 1)

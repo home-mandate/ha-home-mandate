@@ -320,11 +320,20 @@ func TestServeReportsAnUnanchoredTruncation(t *testing.T) {
 	}
 }
 
-func TestRunUntilSignalStopsOnSIGTERM(t *testing.T) {
-	// Our own handler keeps SIGTERM from terminating the test process.
+// guardSIGTERM keeps SIGTERM from terminating the test process. It stays for the rest of
+// the process: a signal the test sent can arrive after the test ended, and with no
+// handler left it would kill the process (seen with -count=3 on two CPUs).
+var guardSIGTERM = sync.OnceFunc(func() {
 	guard := make(chan os.Signal, 1)
 	signal.Notify(guard, syscall.SIGTERM)
-	t.Cleanup(func() { signal.Stop(guard) })
+	go func() {
+		for range guard { // drained, so that no signal is dropped as undelivered
+		}
+	}()
+})
+
+func TestRunUntilSignalStopsOnSIGTERM(t *testing.T) {
+	guardSIGTERM()
 
 	c := newCLI(t)
 	e, _, _ := c.env("")
