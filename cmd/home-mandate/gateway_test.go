@@ -39,6 +39,10 @@ type fakeHomeAssistant struct {
 	// failConfig and failUser make that many get_config and auth/current_user commands
 	// fail; negative: all of them.
 	failConfig, failUser int
+	// starting is how many answers to get_config say Home Assistant is still starting.
+	starting int
+	// asked are the commands received in order, get_config with the state it answered.
+	asked []string
 }
 
 // fails tells whether the command with *remaining failures left fails now.
@@ -78,6 +82,7 @@ func (f *fakeHomeAssistant) serve(w http.ResponseWriter, r *http.Request) {
 		var msg map[string]any
 		_ = json.Unmarshal(data, &msg)
 		id, typ := msg["id"], msg["type"]
+		f.ask(typ)
 		var result any = nil
 		switch typ {
 		case "ping":
@@ -88,7 +93,12 @@ func (f *fakeHomeAssistant) serve(w http.ResponseWriter, r *http.Request) {
 				write(map[string]any{"id": id, "type": "result", "success": false, "error": map[string]any{"code": "unknown_error", "message": "starting"}})
 				continue
 			}
-			result = map[string]any{"version": "2026.9.4", "time_zone": "Europe/Berlin", "language": "de", "country": "DE",
+			state := "RUNNING"
+			if f.fails(&f.starting) {
+				state = "STARTING"
+			}
+			f.ask("get_config:" + state)
+			result = map[string]any{"state": state, "version": "2026.9.4", "time_zone": "Europe/Berlin", "language": "de", "country": "DE",
 				"unit_system": map[string]string{"temperature": "°C", "length": "km"}}
 		case "auth/current_user":
 			if f.fails(&f.failUser) {
@@ -111,6 +121,20 @@ func (f *fakeHomeAssistant) serve(w http.ResponseWriter, r *http.Request) {
 		}
 		write(map[string]any{"id": id, "type": "result", "success": true, "result": result})
 	}
+}
+
+func (f *fakeHomeAssistant) ask(typ any) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if s, ok := typ.(string); ok {
+		f.asked = append(f.asked, s)
+	}
+}
+
+func (f *fakeHomeAssistant) askedSoFar() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Clone(f.asked)
 }
 
 func (f *fakeHomeAssistant) received() []string {
@@ -543,6 +567,25 @@ func TestConfigurationIsReadUntilHomeAssistantAnswers(t *testing.T) {
 			t.Fatalf("status %+v", g.status())
 		}
 		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+// Home Assistant answers while it is still starting: the directory is read only once it
+// says it has started, so that agents never see a part of the household's devices.
+func TestTheDirectoryIsReadOnceHomeAssistantHasStarted(t *testing.T) {
+	fake := &fakeHomeAssistant{t: t, starting: 2}
+	g, _ := startGateway(t, fake)
+	deadline := time.Now().Add(10 * time.Second)
+	for !g.catalog.Ready() {
+		if time.Now().After(deadline) {
+			t.Fatalf("catalog not ready; asked %v", fake.askedSoFar())
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	asked := fake.askedSoFar()
+	states, running := slices.Index(asked, "get_states"), slices.Index(asked, "get_config:RUNNING")
+	if starting := slices.Index(asked, "get_config:STARTING"); starting < 0 || running < 0 || states < 0 || states < running {
+		t.Errorf("get_states at %d, get_config STARTING at %d and RUNNING at %d: %v", states, starting, running, asked)
 	}
 }
 
