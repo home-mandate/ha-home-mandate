@@ -14,6 +14,7 @@ import (
 	"github.com/home-mandate/ha-home-mandate/internal/audit"
 	"github.com/home-mandate/ha-home-mandate/internal/hass"
 	"github.com/home-mandate/ha-home-mandate/internal/i18n"
+	"github.com/home-mandate/ha-home-mandate/internal/testwait"
 )
 
 // Tests of the answer channel when the world lies: several requests open at once, a nonce
@@ -48,7 +49,7 @@ func stillOpen(t *testing.T, svc *Service, p Pending) {
 	select {
 	case res := <-p.Done:
 		t.Errorf("request %s ended: %+v", p.ID, res)
-	case <-time.After(200 * time.Millisecond):
+	case <-time.After(testwait.Never):
 	}
 }
 
@@ -58,7 +59,7 @@ func result(t *testing.T, p Pending) Result {
 	select {
 	case res := <-p.Done:
 		return res
-	case <-time.After(5 * time.Second):
+	case <-time.After(testwait.Long):
 		t.Fatal("no result")
 		return Result{}
 	}
@@ -186,7 +187,7 @@ func TestAnOldNonceAfterARestartIsDiscarded(t *testing.T) {
 	select {
 	case res := <-old.Done:
 		t.Errorf("the old request got a result: %+v", res)
-	case <-time.After(200 * time.Millisecond):
+	case <-time.After(testwait.Never):
 	}
 	rows := je.rows(t)
 	if len(rows) != 1 || rows[0].ID != old.ID || rows[0].State != stateEnded || rows[0].Outcome != OutcomeCancelled ||

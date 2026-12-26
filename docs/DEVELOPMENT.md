@@ -31,11 +31,16 @@ make web-install web-check  # UI: lint, svelte-check, Vitest, i18n checks, build
 make web-e2e                # Playwright in German, English and pseudo-locale under a random Ingress path
 make e2e                    # E2E scenarios against Home Assistant and the release image
 make e2e-ui                 # E2E plus Playwright against the release image (needs web-install and Chromium)
+make slow                   # race tests of the changed packages and their importers, 3 times on 2 CPUs (as the CI runner)
+make slow-e2e E2E_IMAGE=…   # make e2e-ui on 2 CPUs
 make fuzz FUZZTIME=30s      # every fuzz target (TESTING.md section 1); one: FUZZ_TARGETS=internal/pdp:FuzzEvaluationEndpoint
 make mutation               # mutation tests, minimum per package in the Makefile (long); one: MUTATION_PKGS=pdp:90
 ```
 
-Coverage thresholds and the test catalogue are in [TESTING.md](TESTING.md).
+Coverage thresholds and the test catalogue are in [TESTING.md](TESTING.md). Before a
+push, `make slow` runs next to `make check`, and `make slow-e2e` for a change to the
+gateway or the E2E tests: a test that waits for a fixed time passes on a fast machine
+and fails on the runner (TESTING.md section 6).
 
 Checks run against the version of the specification pinned in `go.mod` (`GOWORK=off` in
 the Makefile). To develop against a local checkout of `home-mandate/spec`, create an

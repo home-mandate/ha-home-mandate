@@ -554,6 +554,15 @@ Every commit automatically checks:
 - Tests check behaviour, not implementation details. No tests that only test mocks.
 - No skipped tests on the main branch. Flaky tests are fixed, not disabled.
 - Test data contains no real credentials; secrets are generated per run.
+- Tests wait for an event or a state, never for a fixed time. A test that must show that
+  something does *not* happen waits for a later event that proves it; where there is
+  none, it gives it `testwait.Never` (`internal/testwait`). Such a check can miss a fault
+  on a slow machine, but never fails without one.
+- Time limits are a generous net from shared constants (`testwait.Long`), never tuned to
+  the speed of one machine. A test that needs a limit to pass has a fixed wait inside.
+- Before a push, `make slow` runs the race tests of the changed packages and of every
+  package that imports them three times on two CPUs, as on the CI runner; `make
+  slow-e2e` runs the E2E suite with the browser on two CPUs. Neither runs in CI.
 
 ## 7. Obligations of the PEP (SPEC-v0 section 11)
 

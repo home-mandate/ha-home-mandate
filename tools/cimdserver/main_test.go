@@ -21,6 +21,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/home-mandate/ha-home-mandate/internal/testwait"
 )
 
 const testClientID = "https://cimd.example.test/agent.json"
@@ -170,7 +172,7 @@ func TestRunServesOverTLS(t *testing.T) {
 	roots.AppendCertsFromPEM(pemData)
 	client := &http.Client{Timeout: 5 * time.Second, Transport: &http.Transport{
 		TLSClientConfig: &tls.Config{RootCAs: roots, ServerName: "cimd.example.test", MinVersion: tls.VersionTLS12}}}
-	deadline := time.Now().Add(5 * time.Second)
+	deadline := time.Now().Add(testwait.Long)
 	for {
 		select {
 		case err := <-errs:

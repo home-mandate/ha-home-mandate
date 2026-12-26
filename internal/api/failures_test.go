@@ -12,6 +12,7 @@ import (
 
 	"github.com/home-mandate/ha-home-mandate/internal/approval"
 	"github.com/home-mandate/ha-home-mandate/internal/catalog"
+	"github.com/home-mandate/ha-home-mandate/internal/testwait"
 )
 
 func TestNewFillsDefaults(t *testing.T) {
@@ -248,7 +249,7 @@ func TestTailAndHooksWhenStuck(t *testing.T) {
 	go func() { h.srv.later(func() { t.Error("ran an announcement beyond the queue") }); close(dropped) }()
 	select {
 	case <-dropped:
-	case <-time.After(5 * time.Second):
+	case <-time.After(testwait.Long):
 		t.Error("later waited for the queue")
 	}
 }
@@ -264,11 +265,20 @@ func TestTailStartsAtTheEnd(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	go func() { h.srv.RunTail(ctx); close(done) }()
-	time.Sleep(50 * time.Millisecond)
+	deadline := time.Now().Add(testwait.Long)
+	for started := false; !started; { // the tail took the end of the log
+		h.srv.mu.Lock()
+		started = h.srv.lastSeen != 0
+		h.srv.mu.Unlock()
+		if !started && time.Now().After(deadline) {
+			t.Fatal("the tail did not start")
+		}
+		time.Sleep(time.Millisecond)
+	}
 	select {
 	case data := <-c.send:
 		t.Errorf("replayed: %s", data)
-	default:
+	case <-time.After(testwait.Never): // a replay would come with the next tick
 	}
 	h.admit("Other")
 	select {
@@ -276,7 +286,7 @@ func TestTailStartsAtTheEnd(t *testing.T) {
 		if !strings.Contains(string(data), "audit.appended") {
 			t.Errorf("first event = %s", data)
 		}
-	case <-time.After(5 * time.Second):
+	case <-time.After(testwait.Long):
 		t.Error("new entries not announced")
 	}
 	cancel()

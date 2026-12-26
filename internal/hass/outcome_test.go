@@ -46,7 +46,7 @@ func TestAnAnswerLostToADisconnectIsOutcomeUnknown(t *testing.T) {
 		if !errors.Is(err, ErrOutcomeUnknown) || !errors.Is(err, ErrDisconnected) {
 			t.Errorf("CallService = %v, want ErrOutcomeUnknown and ErrDisconnected", err)
 		}
-	case <-time.After(5 * time.Second):
+	case <-time.After(waitLong):
 		t.Fatal("the call did not fail after the connection was lost")
 	}
 }

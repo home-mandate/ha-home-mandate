@@ -22,6 +22,7 @@ import (
 	"github.com/home-mandate/ha-home-mandate/internal/catalog"
 	"github.com/home-mandate/ha-home-mandate/internal/mandate"
 	"github.com/home-mandate/ha-home-mandate/internal/oauth"
+	"github.com/home-mandate/ha-home-mandate/internal/testwait"
 	"github.com/home-mandate/ha-home-mandate/platform"
 )
 
@@ -112,7 +113,7 @@ func TestRevokeAgent(t *testing.T) {
 		if res.Outcome != approval.OutcomeCancelled {
 			t.Errorf("open request ended with %s", res.Outcome)
 		}
-	case <-time.After(5 * time.Second):
+	case <-time.After(testwait.Long):
 		t.Fatal("open request of the revoked agent not ended")
 	}
 	if m := h.mandateOf(other.ClientID); m.Status != mandate.StatusActive {

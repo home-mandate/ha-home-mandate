@@ -23,6 +23,7 @@ import (
 	"github.com/coder/websocket"
 
 	"github.com/home-mandate/ha-home-mandate/internal/config"
+	"github.com/home-mandate/ha-home-mandate/internal/testwait"
 )
 
 const (
@@ -175,7 +176,7 @@ func TestGatewayWithHomeAssistantAndIngress(t *testing.T) {
 		<-done
 	}()
 
-	deadline := time.Now().Add(10 * time.Second)
+	deadline := time.Now().Add(testwait.Long)
 	for !(g.status().HAConnected && g.householdTimeZone() != "" && slices.Contains(fake.received(), "persistent_notification.dismiss")) {
 		if time.Now().After(deadline) {
 			t.Fatalf("status %+v, calls %v", g.status(), fake.received())
@@ -277,7 +278,7 @@ func TestTheHomeAssistantTokenIsNeverStored(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan int, 1)
 	go func() { done <- run(ctx, []string{"serve"}, e) }()
-	for deadline := time.Now().Add(10 * time.Second); !strings.Contains(stderr.String(), "home-mandate started"); {
+	for deadline := time.Now().Add(testwait.Long); !strings.Contains(stderr.String(), "home-mandate started"); {
 		if time.Now().After(deadline) {
 			t.Fatalf("gateway did not start: %s", stderr)
 		}
@@ -411,7 +412,7 @@ func TestGatewayBehindAProxy(t *testing.T) {
 			t.Errorf("issuer %q, %v", meta.Issuer, err)
 		}
 		// The administrator check asks Home Assistant: wait until the gateway is connected.
-		for deadline := time.Now().Add(10 * time.Second); !g.status().HAConnected; {
+		for deadline := time.Now().Add(testwait.Long); !g.status().HAConnected; {
 			if time.Now().After(deadline) {
 				t.Fatal("gateway did not connect to Home Assistant")
 			}
@@ -512,7 +513,7 @@ func TestRunWaitsForBackgroundAnnouncements(t *testing.T) {
 	select {
 	case <-done:
 		t.Fatal("run returned while an announcement was still running")
-	case <-time.After(200 * time.Millisecond):
+	case <-time.After(testwait.Never):
 	}
 	close(release)
 	<-done
@@ -561,7 +562,7 @@ func startGateway(t *testing.T, fake *fakeHomeAssistant) (g *gateway, stop func(
 // Home Assistant cannot answer at first, they are asked for again until it does.
 func TestConfigurationIsReadUntilHomeAssistantAnswers(t *testing.T) {
 	g, _ := startGateway(t, &fakeHomeAssistant{t: t, failConfig: 3, failUser: 3})
-	deadline := time.Now().Add(10 * time.Second)
+	deadline := time.Now().Add(testwait.Long)
 	for g.householdTimeZone() != "Europe/Berlin" || g.serviceUser() != "5e4d3c2b1a0f9e8d7c6b5a4f3e2d1c0b" {
 		if time.Now().After(deadline) {
 			t.Fatalf("status %+v", g.status())
@@ -575,7 +576,7 @@ func TestConfigurationIsReadUntilHomeAssistantAnswers(t *testing.T) {
 func TestTheDirectoryIsReadOnceHomeAssistantHasStarted(t *testing.T) {
 	fake := &fakeHomeAssistant{t: t, starting: 2}
 	g, _ := startGateway(t, fake)
-	deadline := time.Now().Add(10 * time.Second)
+	deadline := time.Now().Add(testwait.Long)
 	for !g.catalog.Ready() {
 		if time.Now().After(deadline) {
 			t.Fatalf("catalog not ready; asked %v", fake.askedSoFar())
@@ -593,19 +594,32 @@ func TestTheDirectoryIsReadOnceHomeAssistantHasStarted(t *testing.T) {
 func TestConfigurationRetriesEndWithTheConnection(t *testing.T) {
 	fake := &fakeHomeAssistant{t: t, failConfig: -1}
 	g, stop := startGateway(t, fake)
-	deadline := time.Now().Add(10 * time.Second)
+	deadline := time.Now().Add(testwait.Long)
 	for !g.status().HAConnected {
 		if time.Now().After(deadline) {
 			t.Fatal("not connected")
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
-	time.Sleep(50 * time.Millisecond) // a few attempts
+	// One get_config waits for Home Assistant's start (haStarted); from the third on,
+	// the configuration is retried.
+	for configs := 0; configs < 3; {
+		configs = 0
+		for _, q := range fake.askedSoFar() {
+			if q == "get_config" {
+				configs++
+			}
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("get_config asked %d times, want a retry", configs)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
 	stopped := make(chan int, 1)
 	go func() { stopped <- stop() }()
 	select {
 	case <-stopped:
-	case <-time.After(5 * time.Second):
+	case <-time.After(testwait.Long):
 		t.Fatal("run did not return while the configuration was retried")
 	}
 	if g.householdTimeZone() != "" || g.serviceUser() != "" {

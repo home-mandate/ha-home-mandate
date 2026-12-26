@@ -17,6 +17,7 @@ import (
 	"github.com/home-mandate/ha-home-mandate/internal/audit"
 	"github.com/home-mandate/ha-home-mandate/internal/config"
 	"github.com/home-mandate/ha-home-mandate/internal/intent"
+	"github.com/home-mandate/ha-home-mandate/internal/testwait"
 )
 
 // SPEC-v0 section 11.1 item 9 at the level of serve: what a previous process left in the
@@ -76,7 +77,7 @@ func TestRequestsEndedByARestartAreRecordedAndAnnounced(t *testing.T) {
 		cancel()
 		<-done
 	}()
-	deadline := time.Now().Add(10 * time.Second)
+	deadline := time.Now().Add(testwait.Long)
 	for !slices.Contains(fake.received(), "notify.mobile_app_markus") {
 		if time.Now().After(deadline) {
 			t.Fatalf("calls %v", fake.received())
@@ -92,7 +93,7 @@ func TestRequestsEndedByARestartAreRecordedAndAnnounced(t *testing.T) {
 
 func waitUntil(t *testing.T, cond func() bool) {
 	t.Helper()
-	deadline := time.Now().Add(10 * time.Second)
+	deadline := time.Now().Add(testwait.Long)
 	for !cond() {
 		if time.Now().After(deadline) {
 			t.Fatal("timed out")

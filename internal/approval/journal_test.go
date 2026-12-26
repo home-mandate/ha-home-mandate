@@ -20,6 +20,7 @@ import (
 	"github.com/home-mandate/ha-home-mandate/internal/hass"
 	"github.com/home-mandate/ha-home-mandate/internal/i18n"
 	"github.com/home-mandate/ha-home-mandate/internal/store"
+	"github.com/home-mandate/ha-home-mandate/internal/testwait"
 )
 
 // Tests of the approval journal (issue #27, SPEC-v0 section 11.1 items 8 and 9).
@@ -626,7 +627,7 @@ func TestJournalListsOnlyTheDevicesReached(t *testing.T) {
 	s := je.notifier.next(t)
 	_ = je.notifier.next(t)
 	waitOpen := func() bool { return len(je.svc.Open()) == 1 }
-	for deadline := time.Now().Add(5 * time.Second); !waitOpen(); {
+	for deadline := time.Now().Add(testwait.Long); !waitOpen(); {
 		if time.Now().After(deadline) {
 			t.Fatal("not open")
 		}

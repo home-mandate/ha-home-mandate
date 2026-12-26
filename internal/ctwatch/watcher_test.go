@@ -19,6 +19,7 @@ import (
 	"github.com/home-mandate/ha-home-mandate/internal/audit"
 	"github.com/home-mandate/ha-home-mandate/internal/hass"
 	"github.com/home-mandate/ha-home-mandate/internal/i18n"
+	"github.com/home-mandate/ha-home-mandate/internal/testwait"
 )
 
 const watchedName = "home.example.org"
@@ -450,7 +451,7 @@ func pressed(user, act string) hass.Event {
 // waitFor polls until cond holds; settling after a button runs in the background.
 func waitFor(t *testing.T, cond func() bool) {
 	t.Helper()
-	deadline := time.Now().Add(5 * time.Second)
+	deadline := time.Now().Add(testwait.Long)
 	for !cond() {
 		if time.Now().After(deadline) {
 			t.Fatal("condition not reached")
@@ -684,7 +685,7 @@ func TestRunStopsWithItsContext(t *testing.T) {
 	cancel()
 	select {
 	case <-done:
-	case <-time.After(5 * time.Second):
+	case <-time.After(testwait.Long):
 		t.Fatal("Run did not stop")
 	}
 	if err := h.w.AnswerAck(context.Background(), "x", "anna", true); !errors.Is(err, ErrNotPending) {

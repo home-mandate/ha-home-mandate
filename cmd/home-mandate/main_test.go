@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/home-mandate/ha-home-mandate/internal/hass"
+	"github.com/home-mandate/ha-home-mandate/internal/testwait"
 )
 
 // lockedBuffer is a buffer the server may write while the test reads it.
@@ -215,7 +216,7 @@ func TestServeStopsWhenContextIsCancelled(t *testing.T) {
 
 	// Cancel only once the gateway runs: a fixed wait made slow CI machines cancel during
 	// start-up, so the test (and the coverage) depended on the machine.
-	started := time.After(10 * time.Second)
+	started := time.After(testwait.Long)
 	for !strings.Contains(stderr.String(), "home-mandate started") {
 		select {
 		case code := <-done:
@@ -233,7 +234,7 @@ func TestServeStopsWhenContextIsCancelled(t *testing.T) {
 		if code != exitOK {
 			t.Errorf("exit code = %d, want %d", code, exitOK)
 		}
-	case <-time.After(10 * time.Second):
+	case <-time.After(testwait.Long):
 		t.Fatal("run did not return after the context was cancelled")
 	}
 }
@@ -302,7 +303,7 @@ func TestServeReportsAnUnanchoredTruncation(t *testing.T) {
 	defer cancel()
 	done := make(chan int, 1)
 	go func() { done <- run(ctx, []string{"serve"}, e) }()
-	deadline := time.After(10 * time.Second)
+	deadline := time.After(testwait.Long)
 	for !strings.Contains(stderr.String(), "home-mandate started") {
 		select {
 		case code := <-done:
@@ -319,11 +320,20 @@ func TestServeReportsAnUnanchoredTruncation(t *testing.T) {
 	}
 }
 
-func TestRunUntilSignalStopsOnSIGTERM(t *testing.T) {
-	// Our own handler keeps SIGTERM from terminating the test process.
+// guardSIGTERM keeps SIGTERM from terminating the test process. It stays for the rest of
+// the process: a signal the test sent can arrive after the test ended, and with no
+// handler left it would kill the process (seen with -count=3 on two CPUs).
+var guardSIGTERM = sync.OnceFunc(func() {
 	guard := make(chan os.Signal, 1)
 	signal.Notify(guard, syscall.SIGTERM)
-	t.Cleanup(func() { signal.Stop(guard) })
+	go func() {
+		for range guard { // drained, so that no signal is dropped as undelivered
+		}
+	}()
+})
+
+func TestRunUntilSignalStopsOnSIGTERM(t *testing.T) {
+	guardSIGTERM()
 
 	c := newCLI(t)
 	e, _, _ := c.env("")
@@ -333,7 +343,7 @@ func TestRunUntilSignalStopsOnSIGTERM(t *testing.T) {
 	// runUntilSignal installs its handler asynchronously, so repeat the signal until it returns.
 	ticker := time.NewTicker(20 * time.Millisecond)
 	defer ticker.Stop()
-	timeout := time.After(10 * time.Second)
+	timeout := time.After(testwait.Long)
 	for {
 		select {
 		case code := <-done:

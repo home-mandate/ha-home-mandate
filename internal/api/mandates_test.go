@@ -17,6 +17,7 @@ import (
 	"github.com/home-mandate/ha-home-mandate/internal/approval"
 	"github.com/home-mandate/ha-home-mandate/internal/audit"
 	"github.com/home-mandate/ha-home-mandate/internal/mandate"
+	"github.com/home-mandate/ha-home-mandate/internal/testwait"
 )
 
 func criticalRule() map[string]any {
@@ -275,7 +276,7 @@ func TestRevokeMandate(t *testing.T) {
 	}
 	select {
 	case <-done:
-	case <-time.After(5 * time.Second):
+	case <-time.After(testwait.Long):
 		t.Fatal("open request not ended")
 	}
 	h.ok(http.MethodPost, "/api/mandates/"+m.ID+"/revoke", nil, &s) // again: no-op
@@ -532,7 +533,7 @@ func TestEmergencyStop(t *testing.T) {
 		if res.Outcome != approval.OutcomeCancelled {
 			t.Errorf("request ended with %s", res.Outcome)
 		}
-	case <-time.After(5 * time.Second):
+	case <-time.After(testwait.Long):
 		t.Fatal("open request not ended by the emergency stop")
 	}
 	h.ok(http.MethodPut, "/api/emergency-stop", map[string]any{"active": true}, &stop) // again: unchanged

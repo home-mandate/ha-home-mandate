@@ -830,7 +830,7 @@ func TestRunFetchesAtTheStart(t *testing.T) {
 	done := make(chan error, 1)
 	go func() { done <- d.Run(ctx, r) }()
 	eventually(t, "the first fetch", func() bool { _, n := r.count(); return n == 1 })
-	time.Sleep(20 * time.Millisecond)
+	time.Sleep(waitNever)
 	if _, n := r.count(); n != 1 || src.fetches() != 1 {
 		t.Errorf("%d snapshots, %d fetches without a request; want 1", n, src.fetches())
 	}

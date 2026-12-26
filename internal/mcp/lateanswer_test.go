@@ -12,6 +12,7 @@ import (
 	"github.com/home-mandate/ha-home-mandate/internal/approval"
 	"github.com/home-mandate/ha-home-mandate/internal/audit"
 	"github.com/home-mandate/ha-home-mandate/internal/hass"
+	"github.com/home-mandate/ha-home-mandate/internal/testwait"
 )
 
 // A confirmation that arrives after the request ended, by its timeout or because the
@@ -61,7 +62,7 @@ func answerLate(t *testing.T, h *harness, svc *approval.Service, push *pushes, r
 	if _, err := svc.Answer(context.Background(), row, approverID, true); !errors.Is(err, approval.ErrNotPending) {
 		t.Errorf("late answer in the UI: %v", err)
 	}
-	time.Sleep(100 * time.Millisecond) // time for an execution that must not happen
+	time.Sleep(testwait.Never) // time for an execution that must not happen
 	if calls := h.ha.recorded(); len(calls) != 0 {
 		t.Errorf("a late confirmation executed: %+v", calls)
 	}

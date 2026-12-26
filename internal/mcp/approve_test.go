@@ -22,6 +22,7 @@ import (
 	"github.com/home-mandate/ha-home-mandate/internal/audit"
 	"github.com/home-mandate/ha-home-mandate/internal/hass"
 	"github.com/home-mandate/ha-home-mandate/internal/pdp"
+	"github.com/home-mandate/ha-home-mandate/internal/testwait"
 )
 
 // fakeApprover answers with result, after running during (e.g. to change the world
@@ -386,7 +387,7 @@ func TestPendingAsksAreBounded(t *testing.T) {
 
 func waitFor(t testing.TB, cond func() bool) {
 	t.Helper()
-	deadline := time.Now().Add(5 * time.Second)
+	deadline := time.Now().Add(testwait.Long)
 	for !cond() {
 		if time.Now().After(deadline) {
 			t.Fatal("timed out")

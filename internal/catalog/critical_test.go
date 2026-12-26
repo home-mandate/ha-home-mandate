@@ -12,6 +12,7 @@ import (
 
 	"github.com/home-mandate/ha-home-mandate/internal/catalog"
 	"github.com/home-mandate/ha-home-mandate/internal/store"
+	"github.com/home-mandate/ha-home-mandate/internal/testwait"
 )
 
 func newMarks(t *testing.T) (*catalog.Marks, *store.Store) {
@@ -155,7 +156,8 @@ func TestReadingMarksDoesNotWaitForAWrite(t *testing.T) {
 	if !m.Critical("lock.cellar") || m.Critical("lock.garage") {
 		t.Error("marks read wrong while a write waits")
 	}
-	if waited := time.Since(start); waited > 50*time.Millisecond {
+	// A read that waited for the write would wait for the database's busy timeout (15 s).
+	if waited := time.Since(start); waited > testwait.Never {
 		t.Errorf("reading waited %v for the write", waited)
 	}
 	_ = busy.Rollback()

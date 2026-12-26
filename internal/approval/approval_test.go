@@ -20,6 +20,7 @@ import (
 	"github.com/home-mandate/ha-home-mandate/internal/hass"
 	"github.com/home-mandate/ha-home-mandate/internal/i18n"
 	"github.com/home-mandate/ha-home-mandate/internal/store"
+	"github.com/home-mandate/ha-home-mandate/internal/testwait"
 )
 
 var update = flag.Bool("update", false, "rewrite the reference notifications in testdata")
@@ -80,7 +81,7 @@ func (f *fakeNotifier) next(t *testing.T) sent {
 	select {
 	case s := <-f.ch:
 		return s
-	case <-time.After(5 * time.Second):
+	case <-time.After(testwait.Long):
 		t.Fatal("no notification")
 		return sent{}
 	}
@@ -152,7 +153,7 @@ func wait(t *testing.T, ch chan answer) answer {
 	select {
 	case a := <-ch:
 		return a
-	case <-time.After(5 * time.Second):
+	case <-time.After(testwait.Long):
 		t.Fatal("Ask did not return")
 		return answer{}
 	}
@@ -267,7 +268,7 @@ func TestAnswerFromANonApprover(t *testing.T) {
 	select {
 	case late := <-ch:
 		t.Errorf("a second result: %+v", late)
-	case <-time.After(50 * time.Millisecond):
+	case <-time.After(testwait.Never):
 	}
 	if open := e.svc.Open(); len(open) != 0 {
 		t.Errorf("open = %+v", open)
@@ -360,7 +361,7 @@ func TestTheRequestOutlivesTheCall(t *testing.T) {
 	select {
 	case res := <-p.Done:
 		t.Fatalf("ended with the call: %+v", res)
-	case <-time.After(50 * time.Millisecond):
+	case <-time.After(testwait.Never):
 	}
 	if open := e.svc.Open(); len(open) != 1 || open[0].ID != p.ID || !p.Expires.Equal(open[0].ExpiresAt) {
 		t.Fatalf("open = %+v, pending %+v", open, p)
@@ -571,7 +572,7 @@ func TestOnOpenedAndResultID(t *testing.T) {
 	var o Open
 	select {
 	case o = <-opened:
-	case <-time.After(5 * time.Second):
+	case <-time.After(testwait.Long):
 		t.Fatal("OnOpened not called")
 	}
 	if o.ID == "" || o.Request.EntityID != "lock.front_door" || o.Request.Area != "hall" || len(o.Recipients) != 2 {
@@ -652,7 +653,7 @@ func TestNoAnswerIsTakenAfterStopAnswers(t *testing.T) {
 	select {
 	case res := <-p.Done:
 		t.Fatalf("ended by a discarded answer: %+v", res)
-	case <-time.After(50 * time.Millisecond):
+	case <-time.After(testwait.Never):
 	}
 }
 

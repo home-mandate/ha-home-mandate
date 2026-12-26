@@ -235,6 +235,7 @@ func TestAnswerLostWhileHomeAssistantExecutes(t *testing.T) {
 	}))
 	ready(t, s)
 	action := toggle(haState(t, slowSwitch))
+	calls := watchCalls(t, slowSwitch)
 	done := make(chan string, 1)
 	go func() {
 		res, err := s.CallTool(context.Background(), &sdk.CallToolParams{Name: "perform_action",
@@ -254,7 +255,7 @@ func TestAnswerLostWhileHomeAssistantExecutes(t *testing.T) {
 			done <- "error without text"
 		}
 	}()
-	time.Sleep(slowDelay / 4) // the call is under way
+	nextCall(t, calls, "the call before the kill") // under way: Home Assistant takes slowDelay
 	if _, err := run("kill", "-s", "KILL", env.ha); err != nil {
 		t.Fatal(err)
 	}

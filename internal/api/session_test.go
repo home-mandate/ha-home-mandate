@@ -15,6 +15,7 @@ import (
 	"github.com/home-mandate/ha-home-mandate/internal/audit"
 	"github.com/home-mandate/ha-home-mandate/internal/catalog"
 	"github.com/home-mandate/ha-home-mandate/internal/hass"
+	"github.com/home-mandate/ha-home-mandate/internal/testwait"
 )
 
 func TestSession(t *testing.T) {
@@ -211,7 +212,7 @@ func TestRunVerifierAndRunTailStop(t *testing.T) {
 	done := make(chan struct{}, 2)
 	go func() { h.srv.RunVerifier(ctx); done <- struct{}{} }()
 	go func() { h.srv.RunTail(ctx); done <- struct{}{} }()
-	deadline := time.Now().Add(5 * time.Second)
+	deadline := time.Now().Add(testwait.Long)
 	for h.srv.chain.get().CheckedAt == nil && time.Now().Before(deadline) {
 		time.Sleep(5 * time.Millisecond)
 	}
@@ -222,7 +223,7 @@ func TestRunVerifierAndRunTailStop(t *testing.T) {
 	for range 2 {
 		select {
 		case <-done:
-		case <-time.After(5 * time.Second):
+		case <-time.After(testwait.Long):
 			t.Fatal("did not stop")
 		}
 	}
@@ -254,7 +255,7 @@ func TestRunVerifierReportsWhenTheLogCannotBeRead(t *testing.T) {
 		select {
 		case msg := <-rec.messages:
 			found = msg == "verifying the audit log failed"
-		case <-time.After(5 * time.Second):
+		case <-time.After(testwait.Long):
 			t.Fatal("the failure was not reported")
 		}
 	}
