@@ -10,6 +10,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
 // renameEntity changes an entity ID in Home Assistant's entity registry.
@@ -137,6 +139,7 @@ func TestReadsGoOnWhileTheDirectoryIsFetched(t *testing.T) {
 	ready(t, s)
 	was := haState(t, fetchSwitch)
 	entry := registryEntry(t, fetchSwitch)
+	oldName := listedField(t, s, fetchSwitch, "name")
 	created, _ := haCommand(t, map[string]any{"type": "config/area_registry/create", "name": "E2E Abruf"}).(map[string]any)
 	areaID, _ := created["area_id"].(string)
 	if areaID == "" {
@@ -145,6 +148,7 @@ func TestReadsGoOnWhileTheDirectoryIsFetched(t *testing.T) {
 	t.Cleanup(func() {
 		updateRegistry(t, fetchSwitch, map[string]any{"name": entry["name"], "area_id": entry["area_id"]})
 		haCommand(t, map[string]any{"type": "config/area_registry/delete", "area_id": areaID})
+		taken(t, s, fetchSwitch, "name", oldName)
 	})
 
 	updateRegistry(t, fetchSwitch, map[string]any{"name": newName, "area_id": areaID})
@@ -158,7 +162,7 @@ func TestReadsGoOnWhileTheDirectoryIsFetched(t *testing.T) {
 		if _, errText := call(t, s, "get_state", map[string]any{"entity_id": fetchSwitch}); errText != "" {
 			t.Fatalf("get_state while the directory is fetched = %q", errText)
 		}
-		if nameIn(list, fetchSwitch) == newName {
+		if fieldIn(list, fetchSwitch, "name") == newName {
 			break
 		}
 		before++
@@ -177,14 +181,38 @@ func TestReadsGoOnWhileTheDirectoryIsFetched(t *testing.T) {
 	shows(t, fetchSwitch, action)
 }
 
-// nameIn returns the name list_devices gave entityID; empty if it is not listed.
-func nameIn(list map[string]any, entityID string) string {
+// fieldIn returns the field list_devices gave entityID; empty if it is not listed.
+func fieldIn(list map[string]any, entityID, field string) string {
 	devices, _ := list["devices"].([]any)
 	for _, d := range devices {
 		if dev, _ := d.(map[string]any); dev["entity_id"] == entityID {
-			name, _ := dev["name"].(string)
-			return name
+			v, _ := dev[field].(string)
+			return v
 		}
 	}
 	return ""
+}
+
+// listedField returns the field list_devices gives entityID now.
+func listedField(t *testing.T, s *sdk.ClientSession, entityID, field string) string {
+	t.Helper()
+	list, errText := call(t, s, "list_devices", map[string]any{"limit": 500})
+	if errText != "" {
+		t.Fatalf("list_devices = %q", errText)
+	}
+	return fieldIn(list, entityID, field)
+}
+
+// taken waits until list_devices gives entityID the field want after a registry
+// change. Reads answer from the last directory while the gateway fetches the new one
+// (#285), so ready does not show that actions go through again; the change in the list
+// does.
+func taken(t *testing.T, s *sdk.ClientSession, entityID, field, want string) {
+	t.Helper()
+	got := ""
+	eventually(t, entityID+" with "+field+" "+want+" in list_devices", vocRenameWait, func() bool {
+		list, errText := call(t, s, "list_devices", map[string]any{"limit": 500})
+		got = fieldIn(list, entityID, field)
+		return errText == "" && got == want
+	})
 }
