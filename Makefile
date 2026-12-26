@@ -20,6 +20,7 @@ FUZZTIME     ?= 10m
 FUZZ_TARGETS := \
 	internal/hass:FuzzDecodeMessage \
 	internal/hass:FuzzCoverCategory \
+	internal/hass:FuzzAnswerEvent \
 	platform:FuzzSnapshot \
 	platform:FuzzApply \
 	platform:FuzzStates \
@@ -32,13 +33,13 @@ FUZZ_TARGETS := \
 	internal/mcp:FuzzAgentNameOracle \
 	internal/mcp:FuzzReadView \
 	cmd/home-mandate:FuzzVocabularyParams \
-	internal/approval:FuzzHandleEvent \
 	internal/api:FuzzWriteRequests \
 	internal/pdp:FuzzEvaluationEndpoint \
 	internal/oauth:FuzzEndpoints \
 	internal/oauth:FuzzClientMetadata \
 	internal/dpop:FuzzParseProof \
 	internal/ctwatch:FuzzParseCert \
+	internal/ctwatch:FuzzAnswers \
 	internal/agent:FuzzTokens \
 	internal/mandate:FuzzPut \
 	internal/config:FuzzAppOptions \

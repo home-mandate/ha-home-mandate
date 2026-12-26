@@ -43,6 +43,7 @@ Fuzz targets (`FUZZ_TARGETS` in the Makefile; a new parser of input from outside
 |---|---|---|
 | `internal/hass:FuzzDecodeMessage` | Messages of Home Assistant's WebSocket API | Only typed messages, results and events with an ID |
 | `internal/hass:FuzzCoverCategory` | The class of a cover in the entity registry (`device_class`, `original_device_class`, with or without an entry) and in its state | The cover is `cover` only if its registry class is one of the seven listed, else `gate`; a later `state_changed` event with any class changes nothing |
+| `internal/hass:FuzzAnswerEvent` | Data and user of `mobile_app_notification_action` and `_cleared` events, as the adapter reads them | An answer or a dismissal names the adapter, carries the event's `context.user_id` and nobody else (none without it), and the button or tag exactly as sent; data that is no JSON object gives none |
 | `platform:FuzzSnapshot` | A snapshot of the directory as an adapter sends it | What the core keeps is valid, sorted, every ID and identity once, and unchanged by a second check; every resource is kept or rejected |
 | `platform:FuzzApply` | An update of the directory after any snapshot | An update that is taken yields its revision, every changed resource as sent, none it removed, every other one of the snapshot, each ID once, and the states of the snapshot but those of removed resources |
 | `platform:FuzzStates` | States as an adapter sends them, in a snapshot and as a state update | A state is kept only for a kept resource, each ID once, sorted; every kept reading has a known name of its category, its kind, a finite number, text and unit within the limits, a value exactly when its quality is not unknown; kept caps name only actions of the category, within the limits; a second check keeps it all, and `CheckStates` keeps the same |
@@ -57,12 +58,12 @@ Fuzz targets (`FUZZ_TARGETS` in the Makefile; a new parser of input from outside
 | `internal/mcp:FuzzAgentNameOracle` | Any name of a device or an area | `agentName`, which stops early and keeps the classes of code points, gives the name the first version gave, which collected every code point and asked `displaytext.Check` anew (a copy in `names_oracle_test.go`) |
 | `internal/mcp:FuzzReadView` | Any device of any category, with readings of every name and kind, any unit, modes and state | `read` shows only the names of the documented list of its category (docs/agents.md "What read returns"), each whole number in the range of its unit, every other value a short scalar or list, the state short and plain |
 | `cmd/home-mandate:FuzzVocabularyParams` | Category, action (also unknown ones), parameters as JSON by the names before #238 step 4, temperature unit and HVAC modes of the thermostat | The request by the names and in the units of the vocabulary (`asNew`) is taken or refused as before #238 step 4 (a frozen copy in `oldparams_test.go`), with an error of the same kind; taken, it has the same parameters of the evaluation (plus `color_temp_kelvin`) and the same fingerprint, and `mcp.PlanFor` carried out by `hass.Executor` makes exactly the service call the core made before #238 step 3b (`oldcall_test.go`). Left out: `auto` on a thermostat with `heat_cool` (S4-F2, `TestAutoOnAThermostatWithHeatCool`). Replaces `FuzzCommandEquivalence` |
-| `internal/approval:FuzzHandleEvent` | Data and user of `mobile_app_notification_action` and `_cleared` events | A request ends only on its exact nonce; only an approver's approve approves |
 | `internal/api:FuzzWriteRequests` | JSON bodies of every API route that reads one (mandates, templates, approvers, approval answers, settings, pairing …) and the audit query | No 5xx but `unavailable`; errors are defined codes; a refusal writes nothing to the audit log |
 | `internal/pdp:FuzzEvaluationEndpoint` | AuthZEN requests to the PDP endpoint | 400 or a well-formed decision; other subjects, households and unknown devices are `deny`; deterministic |
 | `internal/oauth:FuzzEndpoints` | Queries and forms of authorize, callback, consent, token, device authorization and pairing | No 5xx; OAuth JSON errors; redirects only to the sign-in, a registered redirect URI or the server itself; no agent admitted |
 | `internal/oauth:FuzzClientMetadata` | Client ID Metadata Documents (fetched from the internet) | `invalid_client` or a client with safe redirect URIs and a showable name |
 | `internal/ctwatch:FuzzParseCert` | Certificates and precertificates from Cert Spotter and crt.sh | `ErrCert`, or a certificate whose digest is stable and whose key digest and names are its own |
+| `internal/ctwatch:FuzzAnswers` | Answers and dismissals of the notification contract (`platform.Answer`, `platform.Dismissal`) with any adapter, user, choice and key, handed to the approvals and to the certificate monitoring at once, as the gateway does | An approval request and a confirmation of an acknowledgement end only on the exact choice of their own nonce; only an approver who may answer, from the adapter the request went out over, approves or acknowledges; any other answer to the nonce ends it as `invalid_response` or unconfirmed; a dismissal ends nothing. Replaces `internal/approval:FuzzHandleEvent` |
 | `internal/dpop:FuzzParseProof` | `DPoP` proof headers at the token endpoint and `/mcp` | `ErrNoProof` or `ErrInvalidProof`; accepted only if signed by a test key |
 | `internal/agent:FuzzTokens` | Bearer and refresh tokens | Only the issued token authenticates, only for its resource; a wrong refresh token changes nothing |
 | `internal/mandate:FuzzPut` | Mandate documents (editor, import) | Defined errors; a refusal writes nothing; what is stored is what decisions use |
@@ -306,6 +307,7 @@ Every line is at least one test. New attack ideas are added here before they are
 - Approver device that is not a notify service of the Companion App (`notify.notify`, a group, a messenger, `mobile_app_` alone) → refused by `approver add`, the API (`approvers` Put) and the Home Assistant client; one stored earlier → not sent, the delivery is logged with the reason
 - Answer with an unknown, expired or already used nonce → discarded
 - Answer from a non-approver (also without user, or from Home-Mandate's own HA user) → request denied as `invalid_response`, approvers warned (decision W8)
+- Answer or dismissal from an adapter the request did not go out over (S5-F4) => an answer counts as one of anyone else (`invalid_response`, approvers warned; a certificate acknowledgement ends unconfirmed), a dismissal sends nothing (`approval.TestAnswerFromAnotherAdapterIsInvalid`, `approval.TestDismissalFromAnotherAdapterIsIgnored`, `ctwatch.TestAcknowledgementAnsweredOverAnotherAdapter`)
 - "Yes" and "No" at the same time → first valid answer counts, second discarded, both logged
 - Very long or manipulated "reason" from the agent (control characters, Markdown, links) → truncated, sanitized, marked as the agent's claim
 - Invalid action parameters → rejected before a human is asked
@@ -545,8 +547,11 @@ Every commit automatically checks:
 - **Formatting:** unit tests for date, time, numbers and relative times in `de-DE` and
   `en-US`, each with a household time zone that differs from the test machine's time zone;
   edge case DST change on 2026-10-25.
-- **Server texts:** approval notifications are rendered in both languages and compared against
-  stored references.
+- **Server texts:** approval requests are rendered in both languages as messages of the
+  notification contract and compared against stored references
+  (`internal/approval/testdata/message_*.json`); the Home Assistant adapter turns the same
+  files into the notifications it sends and compares them with its own references
+  (`internal/hass/testdata/notification_*.json`, `hass.TestReferenceNotifications`).
 
 ## 6. Rules
 
@@ -572,7 +577,7 @@ How Home-Mandate meets each obligation and which tests show it. Gaps are listed,
 
 | Item | How | Tests | Gap |
 |---|---|---|---|
-| 1 Who | A push answer counts only from a `context.user_id` among the approvers of the request (critical requests, including those on devices the household marked, only on devices where critical requests are on); anyone else denies as `invalid_response` and warns the approvers; the UI checks approver and administrator now; nobody reachable → `denied: no_approver` | `approval.TestAnswerFromANonApprover`, `approval.TestAnswerWithoutUserIsInvalid`, `approval.TestNoApproverCanBeReached`, `approval.TestUIAnswerRejectsUnknownRequestsAndUsers`, `approval.TestWithdrawnApprover`, `api.TestAnswerRefusals`, `mcp.TestRefusedApprovals` | |
+| 1 Who | A push answer counts only from a `context.user_id` among the approvers of the request (critical requests, including those on devices the household marked, only on devices where critical requests are on); anyone else denies as `invalid_response` and warns the approvers; the UI checks approver and administrator now; nobody reachable → `denied: no_approver` | `approval.TestAnswerFromANonApprover`, `approval.TestAnswerWithoutUserIsInvalid`, `approval.TestAnswerFromAnotherAdapterIsInvalid`, `approval.TestNoApproverCanBeReached`, `approval.TestUIAnswerRejectsUnknownRequestsAndUsers`, `approval.TestWithdrawnApprover`, `api.TestAnswerRefusals`, `mcp.TestRefusedApprovals` | |
 | 2 What is confirmed | The nonce belongs to one pending request (agent, entity, action, parameters); after the answer the digest of a new evaluation must equal the confirmed one; the push and the UI show the agent's name with its `client_id`, the device with its entity ID, and the reason marked as the agent's claim | `approval.TestParametersAreShown`, `approval.TestShownParamsAndText`, `approval.TestSanitize`, `mcp.TestApprovalShowsTheServiceData`, `mcp.TestRequestIsMarkedAndChannelRecorded`, `api.TestOpenApprovals`, `approval.TestPushNamesAgentAndDeviceByID` | |
 | 3 Once | 128-bit nonce from `crypto/rand`, stored as a hash, first answer wins | `approval.TestFirstAnswerCounts`, `approval.TestForeignAndMalformedAnswersAreIgnored`, `approval.TestSecondAnswerAfterTheEnd`, `approval.TestPhoneAndUIRace`, `approval.TestThreeWayRace` | |
 | 4 Independent of the agent | MCP has six tools, none answers (`approval_status` only reads, `approval_cancel` only withdraws); answers come only from Home Assistant notification events or the administrator UI behind Ingress | `mcp.TestOnlyTheSixToolsExist`, `mcp.TestApprovalCancel`, `api.TestOnlyTheSupervisorIsServed`, `api.TestAPINeedsAnAdministrator` | |
