@@ -52,11 +52,27 @@ COVER_DEFAULT := 85
 STRICT_PKGS   := platform internal/pdp internal/oauth internal/approval internal/audit internal/api internal/dpop internal/ctwatch
 COVER_FLAGS   := -default $(COVER_DEFAULT) $(foreach p,$(STRICT_PKGS),$(if $(wildcard $(p)),-min $(p)=95))
 
+# The parts of the Go tests on the CI (cover-part): the slowest packages in parts 1 and 2,
+# every other package in part 3, so a new package can't be left out.
+COVER_PART1 := ./internal/mcp
+COVER_PART2 := ./internal/approval ./internal/api
+COVER_PROFILES ?= cover.out
+
+# The parts of the E2E tests on the CI (e2e-part): the long ones and the browser tests in
+# part 1, with scenario 6, whose agent the browser tests look for; every other test in part
+# 2, so a new test can't be left out. TestZZLogsContainNoSecrets runs in both. make e2e-part
+# refuses a name that isn't a test in e2e/, so a renamed test doesn't leave part 1 empty.
+E2E_PART1_TESTS := TestOAuthInTheBrowser TestUIInTheBrowser TestUIScenario06Revoke \
+	TestScenarioGarageDoorOpensOnce TestHouseholdSwitchesAfterHomeAssistantRestarts \
+	TestCTMonitoring TestDirectModeTakesARenewedCertificateOver TestReconnectAsksAgain
+E2E_LAST := TestZZLogsContainNoSecrets
+e2e_alternatives = ^($(subst $(space),|,$(strip $(1))))$$
+
 VERSION ?= dev
 COMMIT  ?= $(shell git rev-parse --short=12 HEAD 2>/dev/null || echo unknown)
 GOARCHES := amd64 arm64
 
-.PHONY: check test cover vet staticcheck vulncheck actionlint secrets mutation mutation-targets conformance fuzz fuzz-targets build image webui web-install web-check web-conformance web-e2e e2e e2e-ui e2e-update slow slow-e2e
+.PHONY: check test cover cover-part covercheck vet staticcheck vulncheck actionlint secrets mutation mutation-targets conformance fuzz fuzz-targets build image webui web-install web-check web-conformance web-e2e e2e e2e-ui e2e-update slow slow-e2e e2e-part
 
 ## check: everything that must be green before a commit
 check: vet staticcheck cover vulncheck actionlint secrets conformance
@@ -84,7 +100,25 @@ slow:
 
 cover:
 	go test -race -coverprofile=cover.out ./...
-	go run ./tools/covercheck -profile cover.out $(COVER_FLAGS)
+	$(MAKE) covercheck
+
+## cover-part: the race tests of one part (PART=1, 2 or 3) with the profile cover-PART.out,
+## as the CI runs them; make covercheck COVER_PROFILES='cover-1.out cover-2.out cover-3.out'
+## checks the parts together
+cover-part:
+	@case '$(PART)' in \
+	1) pkgs='$(COVER_PART1)' ;; \
+	2) pkgs='$(COVER_PART2)' ;; \
+	3) skip=$$(go list $(COVER_PART1) $(COVER_PART2)) || exit 1; \
+	   pkgs=$$(go list ./... | grep -vxF "$$skip") || exit 1 ;; \
+	*) echo "usage: make cover-part PART=1|2|3" >&2; exit 2 ;; \
+	esac; \
+	echo go test -race -coverprofile=cover-$(PART).out $$pkgs | tr '\n' ' '; echo; \
+	go test -race -coverprofile=cover-$(PART).out $$pkgs
+
+## covercheck: the thresholds on the profiles COVER_PROFILES
+covercheck:
+	go run ./tools/covercheck $(foreach p,$(COVER_PROFILES),-profile $(p)) $(COVER_FLAGS)
 
 vet:
 	go vet ./...
@@ -103,9 +137,15 @@ actionlint:
 secrets:
 	go run $(GITLEAKS) git --redact --no-banner .
 
-## fuzz: each fuzz target for FUZZTIME, e.g. make fuzz FUZZTIME=30s
+## fuzz: every target for FUZZTIME, or with FUZZ_PART=k/n the k-th of n parts (every n-th
+## target from the k-th), as the CI runs them; e.g. make fuzz FUZZTIME=30s FUZZ_PART=1/2
+FUZZ_PART ?= 1/1
 fuzz:
-	@for spec in $(FUZZ_TARGETS); do \
+	@k=$(firstword $(subst /, ,$(FUZZ_PART))); n=$(lastword $(subst /, ,$(FUZZ_PART))); \
+	case "$$k/$$n" in [1-9]/[1-9]) [ "$$k" -le "$$n" ] || { echo "make fuzz: FUZZ_PART=$(FUZZ_PART) is not k/n" >&2; exit 2; } ;; \
+	*) echo "make fuzz: FUZZ_PART=$(FUZZ_PART) is not k/n" >&2; exit 2 ;; esac; \
+	i=0; for spec in $(FUZZ_TARGETS); do \
+		i=$$((i + 1)); [ $$(( (i - 1) % n + 1 )) -eq "$$k" ] || continue; \
 		pkg=$${spec%%:*}; target=$${spec#*:}; \
 		go test ./$$pkg/ -run '^$$' -fuzz "^$$target\$$" -fuzztime $(FUZZTIME) || exit 1; \
 	done
@@ -198,8 +238,19 @@ e2e:
 ## browser, with scenario 6 whose agent they look for:
 ## make e2e-ui E2E_RUN='UIScenario06Revoke|InTheBrowser'
 E2E_RUN ?= .
+E2E_UI = cd e2e && E2E_PLAYWRIGHT=1 go test -tags e2e -count=1 -timeout 30m -v
 e2e-ui:
-	cd e2e && E2E_PLAYWRIGHT=1 go test -tags e2e -count=1 -timeout 30m -v -run '$(E2E_RUN)' .
+	$(E2E_UI) -run '$(E2E_RUN)' .
+
+## e2e-part: make e2e-ui for one part (PART=1 or 2), as the CI runs them. Not through a
+## second make: it would read the "$|" in the pattern as one of its variables.
+e2e-part:
+	@for name in $(E2E_PART1_TESTS) $(E2E_LAST); do \
+		grep -q "^func $$name(t \*testing.T)" e2e/*_test.go || { echo "make e2e-part: no test $$name in e2e/" >&2; exit 2; }; \
+	done
+	@case '$(PART)' in 1|2) ;; *) echo "usage: make e2e-part PART=1|2" >&2; exit 2 ;; esac
+	$(if $(filter 1,$(PART)),$(E2E_UI) -run '$(call e2e_alternatives,$(E2E_PART1_TESTS) $(E2E_LAST))' .)
+	$(if $(filter 2,$(PART)),$(E2E_UI) -skip '$(call e2e_alternatives,$(E2E_PART1_TESTS))' .)
 
 ## slow-e2e: make e2e-ui on two CPUs as on the CI runner, once (E2E tests do not run
 ## twice against one Home Assistant), before every push that changes the gateway or e2e

@@ -28,7 +28,7 @@ func writeProfile(t *testing.T, content string) string {
 }
 
 func TestParseProfile(t *testing.T) {
-	got, err := parseProfile(strings.NewReader(profile))
+	_, got, err := parseProfile(strings.NewReader(profile))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -49,7 +49,7 @@ func TestParseProfile(t *testing.T) {
 
 func TestParseProfileMergesDuplicateBlocks(t *testing.T) {
 	// The same block can appear several times (one per test binary); covered if any run hit it.
-	got, err := parseProfile(strings.NewReader("mode: set\nm/p/a.go:1.1,2.2 4 0\nm/p/a.go:1.1,2.2 4 1\nm/p/a.go:3.1,4.2 1 0\n"))
+	_, got, err := parseProfile(strings.NewReader("mode: set\nm/p/a.go:1.1,2.2 4 0\nm/p/a.go:1.1,2.2 4 1\nm/p/a.go:3.1,4.2 1 0\n"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -69,7 +69,7 @@ func TestParseProfileRejectsMalformedInput(t *testing.T) {
 		"no blocks at all": "mode: set\n",
 	} {
 		t.Run(name, func(t *testing.T) {
-			if _, err := parseProfile(strings.NewReader(in)); err == nil {
+			if _, _, err := parseProfile(strings.NewReader(in)); err == nil {
 				t.Error("parseProfile succeeded, want error")
 			}
 		})
@@ -163,5 +163,59 @@ func TestRunAppliesStrictThresholdToSubPackagesAndHighestMatch(t *testing.T) {
 	code := run([]string{"-profile", path, "-default", "0", "-min", "internal/api=95", "-min", "handlers=50"}, &stdout, &stderr)
 	if code != 1 || !strings.Contains(stdout.String(), "90.0% < 95%") {
 		t.Errorf("exit code = %d, output:\n%s%s", code, stdout.String(), stderr.String())
+	}
+}
+
+func TestParseProfileReturnsTheMode(t *testing.T) {
+	mode, _, err := parseProfile(strings.NewReader(profile))
+	if err != nil || mode != "atomic" {
+		t.Errorf("mode = %q, %v, want atomic", mode, err)
+	}
+}
+
+// The CI runs the Go tests in parts, each with its own profile: together they are checked
+// like one.
+func TestRunJoinsTheProfilesOfTheParts(t *testing.T) {
+	part1 := writeProfile(t, "mode: atomic\nexample.org/m/internal/pdp/pdp.go:10.2,12.3 19 1\nexample.org/m/internal/pdp/pdp.go:14.2,15.3 1 0\n")
+	part2 := writeProfile(t, "mode: atomic\nexample.org/m/internal/ha/client.go:10.2,12.3 17 3\nexample.org/m/internal/ha/client.go:14.2,15.3 3 0\n")
+	var stdout, stderr bytes.Buffer
+	code := run([]string{"-profile", part1, "-profile", part2, "-default", "85", "-min", "internal/pdp=95"}, &stdout, &stderr)
+	if code != 0 {
+		t.Fatalf("exit code = %d, output:\n%s%s", code, stdout.String(), stderr.String())
+	}
+	for _, want := range []string{"internal/pdp", "internal/ha"} {
+		if !strings.Contains(stdout.String(), want) {
+			t.Errorf("output lacks %s:\n%s", want, stdout.String())
+		}
+	}
+	// A package below its threshold in one part fails the joined check.
+	low := writeProfile(t, "mode: atomic\nexample.org/m/cmd/app/main.go:5.2,6.3 2 0\n")
+	stdout.Reset()
+	if code := run([]string{"-profile", part1, "-profile", low, "-default", "85"}, &stdout, &stderr); code != 1 {
+		t.Errorf("exit code = %d, want 1, output:\n%s", code, stdout.String())
+	}
+}
+
+func TestRunRefusesProfilesThatDoNotFit(t *testing.T) {
+	part1 := writeProfile(t, "mode: atomic\nexample.org/m/internal/pdp/pdp.go:10.2,12.3 19 1\n")
+	for name, second := range map[string]string{
+		// Two parts that ran the same package: the split is wrong.
+		"package twice": "mode: atomic\nexample.org/m/internal/pdp/pdp.go:14.2,15.3 1 1\n",
+		"other mode":    "mode: set\nexample.org/m/internal/ha/client.go:10.2,12.3 17 1\n",
+		"malformed":     "garbage",
+	} {
+		t.Run(name, func(t *testing.T) {
+			var stdout, stderr bytes.Buffer
+			if code := run([]string{"-profile", part1, "-profile", writeProfile(t, second)}, &stdout, &stderr); code != 2 {
+				t.Errorf("exit code = %d, want 2", code)
+			}
+			if stderr.Len() == 0 {
+				t.Error("no reason on stderr")
+			}
+		})
+	}
+	var stdout, stderr bytes.Buffer
+	if code := run([]string{"-profile", ""}, &stdout, &stderr); code != 2 {
+		t.Errorf("empty -profile: exit code = %d, want 2", code)
 	}
 }

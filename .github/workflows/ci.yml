@@ -53,12 +53,12 @@ jobs:
         with:
           full: ${{ inputs.full == true }}
 
-  go:
-    name: Go (vet, staticcheck, race tests, coverage, actionlint)
+  go-lint:
+    name: Go lint (vet, staticcheck, actionlint)
     needs: scope
     if: contains(fromJSON(needs.scope.outputs.scopes), 'go')
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -66,7 +66,74 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
-      - run: make vet staticcheck cover actionlint
+      - run: make vet staticcheck actionlint
+
+  # The race tests took 13 minutes in one job; three jobs share the packages (make
+  # cover-part), each keeps its cover profile for the check of the thresholds below.
+  go-tests:
+    name: Go race tests, part ${{ matrix.part }} of 3
+    needs: scope
+    if: contains(fromJSON(needs.scope.outputs.scopes), 'go')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - run: make cover-part PART=${{ matrix.part }}
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: cover-${{ matrix.part }}
+          path: cover-${{ matrix.part }}.out
+          if-no-files-found: error
+          retention-days: 7 # a failed part run again days later still finds the others
+          overwrite: true # a part run again replaces its profile
+
+  # The required check: it passes if the lint and every part passed and the three profiles
+  # together meet the thresholds, or if the change doesn't touch Go.
+  go:
+    name: Go (vet, staticcheck, race tests, coverage, actionlint)
+    needs: [scope, go-lint, go-tests]
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      WANTED: ${{ needs.scope.result == 'success' && contains(fromJSON(needs.scope.outputs.scopes), 'go') }}
+    steps:
+      - env:
+          SCOPE: ${{ needs.scope.result }}
+          LINT: ${{ needs.go-lint.result }}
+          TESTS: ${{ needs.go-tests.result }}
+        run: |
+          echo "scope: $SCOPE, lint: $LINT, tests: $TESTS, wanted: $WANTED"
+          [ "$SCOPE" = success ] || exit 1
+          if [ "$WANTED" = true ]; then
+            [ "$LINT" = success ] && [ "$TESTS" = success ] || exit 1
+          else
+            [ "$LINT" = skipped ] && [ "$TESTS" = skipped ] || exit 1
+          fi
+      - if: env.WANTED == 'true'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - if: env.WANTED == 'true'
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - if: env.WANTED == 'true'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: cover-*
+          merge-multiple: true
+      - if: env.WANTED == 'true'
+        run: make covercheck COVER_PROFILES='cover-1.out cover-2.out cover-3.out'
 
   # Every change, whatever its scope: a secret can land in any file. The whole history, so
   # that a secret added in one commit of a branch and removed in the next is found too.
