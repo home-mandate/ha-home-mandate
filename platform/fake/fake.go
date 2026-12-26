@@ -4,7 +4,9 @@
 // hostile on purpose (Hostile, HostileStates), and passes every message through JSON on the way (JSON),
 // as the wire to an adapter in another process will. Executor carries out commands from a
 // script; HostileExecutors and HostileResults break the command contract, and ExecutorJSON
-// passes commands and results through JSON.
+// passes commands and results through JSON. Notifier and Board deliver messages and record
+// them, Press and Dismiss report a person's answer to an inbox, and InboxJSON passes answers
+// through JSON.
 package fake
 
 import (
