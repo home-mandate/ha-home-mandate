@@ -636,11 +636,11 @@ func TestTheStatusFollowsTheConnection(t *testing.T) {
 		t.Errorf("attached: %+v", got)
 	}
 	d.Reconnected()
-	if got := r.lastStatus(); got != (platform.Status{Connected: true, Behind: 2}) || !requested(d) {
+	if got := r.lastStatus(); got != (platform.Status{Connected: true, Behind: 2, Missed: 2}) || !requested(d) {
 		t.Errorf("reconnected: %+v", got)
 	}
 	d.Disconnected()
-	if got := r.lastStatus(); got != (platform.Status{Behind: 3}) || requested(d) {
+	if got := r.lastStatus(); got != (platform.Status{Behind: 3, Missed: 3}) || requested(d) {
 		t.Errorf("disconnected: %+v", got)
 	}
 }
@@ -1182,7 +1182,42 @@ func TestTooManyStateEventsDuringAFetch(t *testing.T) {
 			if got, rev := r.lastStatus().Behind, r.lastSnapshot().Rev; got != rev+1 || !requested(d) {
 				t.Errorf("behind %d after a snapshot of %d, fetch requested %v; want one change counted", got, rev, requested(d))
 			}
+			if st := r.lastStatus(); st.Missed != st.Behind {
+				t.Errorf("missed %d, want the lost events at %d", st.Missed, st.Behind)
+			}
 		})
+	}
+}
+
+// A removal during a fetch that a state of the same entity replaces is lost: another
+// entity may have taken the ID. It counts as a change whose events may be lost.
+func TestARemovalReplacedDuringAFetchIsALoss(t *testing.T) {
+	src := dirHouse()
+	d, r := newDir(t, src)
+	src.set(func(f *dirSource) {
+		f.during = func() {
+			d.HandleEvent(stateEvent(t, "light.kitchen", nil))
+			d.HandleEvent(stateEvent(t, "light.kitchen", st("light.kitchen", "on", map[string]any{"friendly_name": "Bedroom"})))
+		}
+	})
+	if err := d.Refresh(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	st, rev := r.lastStatus(), r.lastSnapshot().Rev
+	if st.Behind != rev+1 || st.Missed != st.Behind || !requested(d) {
+		t.Errorf("status %+v after a snapshot of %d, fetch requested %v", st, rev, requested(d))
+	}
+}
+
+// A state event the adapter cannot read is a loss.
+func TestAMalformedStateEventIsALoss(t *testing.T) {
+	d, r := newDir(t, dirHouse())
+	if err := d.Refresh(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	d.HandleEvent(Event{EventType: EventStateChanged, Data: json.RawMessage(`{`)})
+	if st := r.lastStatus(); st.Missed == 0 || st.Missed != st.Behind {
+		t.Errorf("status %+v", st)
 	}
 }
 

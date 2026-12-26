@@ -564,6 +564,10 @@ func (h *fuzzHouse) duringRefresh() {
 		h.t.Fatal("ready although a registry changed during the refresh")
 	case invalidate && h.c.Ready():
 		h.t.Fatal("ready although the connection was lost during the refresh")
+	case invalidate && h.c.Readable():
+		h.t.Fatal("readable although the connection was lost during the refresh")
+	case h.c.Ready() && !h.c.Readable():
+		h.t.Fatal("ready but not readable")
 	case burst && h.c.Ready():
 		h.t.Fatal("ready although more entities changed during the refresh than the adapter keeps")
 	}

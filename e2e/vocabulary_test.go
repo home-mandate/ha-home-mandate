@@ -142,13 +142,17 @@ func modesOf(hvacModes any) []any {
 func TestAgentSendsAndReadsTheVocabulary(t *testing.T) {
 	// The hall window has no class, so it is a gate, which has no position to set; the
 	// class window in the registry makes it a cover (#276).
-	coverClass := registryEntry(t, vocCover)["device_class"]
-	updateRegistry(t, vocCover, map[string]any{"device_class": "window"})
-	t.Cleanup(func() { updateRegistry(t, vocCover, map[string]any{"device_class": coverClass}) })
-
 	token := newAgent(t, "Vocabulary helper", vocabularyRules)
 	s := session(t, token)
 	ready(t, s)
+	coverClass := registryEntry(t, vocCover)["device_class"]
+	oldCategory := listedField(t, s, vocCover, "category")
+	updateRegistry(t, vocCover, map[string]any{"device_class": "window"})
+	t.Cleanup(func() {
+		updateRegistry(t, vocCover, map[string]any{"device_class": coverClass})
+		taken(t, s, vocCover, "category", oldCategory)
+	})
+	taken(t, s, vocCover, "category", "cover")
 	read := func(t *testing.T, entityID string) (string, map[string]any, map[string]any) {
 		t.Helper()
 		out, errText := call(t, s, "get_state", map[string]any{"entity_id": entityID})
@@ -377,6 +381,7 @@ func TestAgentSendsAndReadsTheVocabulary(t *testing.T) {
 		cut := func(s string) string { return string([]rune(s)[:63]) + "…" }
 
 		entry := registryEntry(t, vocRenamed)
+		oldName := listedField(t, s, vocRenamed, "name")
 		created, _ := haCommand(t, map[string]any{"type": "config/area_registry/create", "name": areaName}).(map[string]any)
 		areaID, _ := created["area_id"].(string)
 		if areaID == "" || created["name"] != areaName {
@@ -385,6 +390,7 @@ func TestAgentSendsAndReadsTheVocabulary(t *testing.T) {
 		t.Cleanup(func() {
 			updateRegistry(t, vocRenamed, map[string]any{"name": entry["name"], "area_id": entry["area_id"]})
 			haCommand(t, map[string]any{"type": "config/area_registry/delete", "area_id": areaID})
+			taken(t, s, vocRenamed, "name", oldName)
 		})
 		updateRegistry(t, vocRenamed, map[string]any{"name": deviceName, "area_id": areaID})
 		if got := haAttributes(t, vocRenamed)["friendly_name"]; got != deviceName {

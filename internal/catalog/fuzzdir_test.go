@@ -38,8 +38,12 @@ type dirModel struct {
 	start     time.Time
 	connected bool
 	behind    uint64
-	taken     *platform.Snapshot
-	refused   bool
+	// freshRev is the revision of the newest connection: no snapshot before it is read.
+	freshRev uint64
+	// removed: a state update removed the state of a resource of the snapshot taken.
+	removed bool
+	taken   *platform.Snapshot
+	refused bool
 }
 
 func (m *dirModel) next() byte {
@@ -111,10 +115,16 @@ func (m *dirModel) state(id string) platform.State {
 }
 
 // setState is what a state update with st, or with id gone (st nil), does to the
-// model: the state of a resource of the snapshot taken is replaced or removed.
+// model: the state of a resource of the snapshot taken is replaced or removed. A resource
+// the catalog left out of that snapshot (platform.Check) gets no state: an update naming
+// it removes the state the snapshot sent for it, so that an update that later makes the
+// resource valid brings no state the catalog never took.
 func (m *dirModel) setState(id string, st *platform.State) {
-	if m.taken == nil || !slices.ContainsFunc(m.taken.Resources, func(r platform.Resource) bool { return r.ID == id }) {
+	if m.taken == nil {
 		return
+	}
+	if !m.accepted(id) {
+		st = nil
 	}
 	s := *m.taken
 	s.States = slices.DeleteFunc(slices.Clone(s.States), func(x platform.State) bool { return x.ID == id })
@@ -122,6 +132,15 @@ func (m *dirModel) setState(id string, st *platform.State) {
 		s.States = append(s.States, *st)
 	}
 	m.taken = &s
+}
+
+// accepted reports whether id is a resource the catalog took from the snapshot taken.
+func (m *dirModel) accepted(id string) bool {
+	if m.taken == nil {
+		return false
+	}
+	checked, _, err := platform.Check(*m.taken, vocabularyV0())
+	return err == nil && slices.ContainsFunc(checked.Resources, func(r platform.Resource) bool { return r.ID == id })
 }
 
 func (m *dirModel) started() time.Time {
@@ -137,7 +156,7 @@ func (m *dirModel) take(s platform.Snapshot) {
 		m.refused = true
 		return
 	}
-	m.taken, m.refused = &s, false
+	m.taken, m.refused, m.removed = &s, false, false
 }
 
 // fresh returns a catalog that was given only the model's status and last snapshot taken,
@@ -155,7 +174,8 @@ func (m *dirModel) fresh() *Catalog {
 // adapter sends, valid or not, the catalog never panics, answers as the rules of platform
 // say, offers what a fresh catalog given only the last snapshot it took offers, with the
 // states of the state updates since, and is ready exactly when that snapshot covers the
-// status and nothing was refused since.
+// status and nothing was refused since; it is readable as well, and also behind the status
+// while that snapshot is of the newest connection.
 func FuzzDirectory(f *testing.F) {
 	for _, seed := range [][]byte{
 		{},
@@ -203,13 +223,19 @@ func FuzzDirectory(f *testing.F) {
 				}
 			case dirOpStatus:
 				b := m.next()
-				m.connected, m.behind = b&1 != 0, uint64(b>>1)%5
-				h.Status(platform.Status{Connected: m.connected, Behind: m.behind})
+				now, missed := b&1 != 0, uint64(m.next()%6)
+				m.freshRev = max(m.freshRev, missed)
+				if !now || !m.connected {
+					m.freshRev = max(m.freshRev, uint64(b>>1)%5)
+				}
+				m.connected, m.behind = now, uint64(b>>1)%5
+				h.Status(platform.Status{Connected: m.connected, Behind: m.behind, Missed: missed})
 			default:
 				id := m.pick(dirIDs)
 				var u platform.StateUpdate
 				if m.next()%3 == 0 {
 					u.Gone = []string{id}
+					m.removed = m.removed || m.accepted(id)
 					m.setState(id, nil)
 				} else {
 					st := m.state(id)
@@ -227,6 +253,12 @@ func FuzzDirectory(f *testing.F) {
 			want := m.taken != nil && !m.refused && m.connected && m.taken.Rev >= m.behind
 			if c.Ready() != want {
 				t.Fatalf("ready %v, want %v", c.Ready(), want)
+			}
+			// Readable as Ready, but behind a change (for less than StaleReadMax here).
+			readable := m.taken != nil && !m.refused && m.connected && m.taken.Rev >= m.freshRev &&
+				(m.taken.Rev >= m.behind || !m.removed)
+			if c.Readable() != readable {
+				t.Fatalf("readable %v, want %v", c.Readable(), readable)
 			}
 		}
 	})

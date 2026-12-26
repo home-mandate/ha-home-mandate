@@ -52,18 +52,34 @@ type fakeCatalog struct {
 	devices map[string]haDevice
 	areas   []catalog.Area
 	ready   bool
+	behind  bool
+	// afterLookup runs once after the next Lookup (onNextLookup).
+	afterLookup func()
 }
 
 // Lookup returns the device as the catalog would hold it: its state of Home Assistant
 // as the adapter maps it, checked by the platform.
 func (f *fakeCatalog) Lookup(id string) (catalog.Device, bool) {
 	f.mu.Lock()
-	defer f.mu.Unlock()
 	d, ok := f.devices[id]
+	after := f.afterLookup
+	f.afterLookup = nil
+	f.mu.Unlock()
+	if after != nil {
+		defer after()
+	}
 	if !ok {
 		return catalog.Device{}, false
 	}
 	return d.device(), true
+}
+
+// onNextLookup runs fn once, right after the next Lookup: as if the catalog changed between
+// the lookup and what follows.
+func (f *fakeCatalog) onNextLookup(fn func()) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.afterLookup = fn
 }
 
 // resource returns the device id as the test gave it, and whether there is one.
@@ -121,7 +137,22 @@ func (f *fakeCatalog) Ready() bool {
 func (f *fakeCatalog) setReady(ready bool) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.ready = ready
+	f.ready, f.behind = ready, false
+}
+
+// Readable: ready, or behind a registry change that is fetched (setBehind).
+func (f *fakeCatalog) Readable() bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.ready || f.behind
+}
+
+// setBehind makes the catalog readable but not ready, as while a registry change is
+// fetched.
+func (f *fakeCatalog) setBehind() {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.ready, f.behind = false, true
 }
 
 type fakeHA struct {

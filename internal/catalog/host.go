@@ -7,6 +7,7 @@ import (
 	"errors"
 	"slices"
 	"sync"
+	"time"
 
 	"github.com/home-mandate/ha-home-mandate/platform"
 	"github.com/home-mandate/spec/vocabulary"
@@ -60,7 +61,25 @@ const maxLoggedRejections = 20
 func (c *Catalog) Status(st platform.Status) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	// A status while disconnected, and the first one after, carry the revision of a lost
+	// connection, Missed that of other lost events: no snapshot before it is read any more.
+	c.fresh = max(c.fresh, st.Missed)
+	if !st.Connected || !c.connected {
+		c.fresh = max(c.fresh, st.Behind)
+	}
 	c.connected, c.behind = st.Connected, st.Behind
+	c.markBehindLocked()
+}
+
+// markBehindLocked keeps behindSince: the time the directory fell behind, zero while it
+// is not.
+func (c *Catalog) markBehindLocked() {
+	switch {
+	case c.rev >= c.behind:
+		c.behindSince = time.Time{}
+	case c.behindSince.IsZero():
+		c.behindSince = c.now()
+	}
 }
 
 // Directory takes a snapshot of the directory. Resources platform.Check leaves out are
@@ -93,8 +112,9 @@ func (c *Catalog) Changed(u platform.Update) platform.Ack {
 // the catalog cannot take must never leave the old state standing. Of a state, invalid
 // readings are left out, invalid caps become none. An update refused as a whole asks for
 // a snapshot, as the contract says, and changes no state: the states stay as they were,
-// but until the snapshot comes the catalog is not ready (Ready), and nothing is decided
-// on them; every path that decides or acts checks Ready first.
+// but until the snapshot comes the catalog is neither ready nor readable, and nothing is
+// decided on them or read; every path that decides or acts checks Ready first, every
+// read at least Readable.
 //
 // Rejections are logged as a warning when those of a resource change, so that an adapter
 // that sends the same bad state on every change does not flood the log; otherwise at
@@ -119,6 +139,9 @@ func (c *Catalog) States(u platform.StateUpdate) platform.Ack {
 		}
 	}
 	for _, id := range checked.Gone {
+		if _, ok := c.dir[id]; ok {
+			c.removed = true
+		}
 		c.dropStateLocked(id)
 	}
 	c.sent.States = sentStates(c.sent.States, u, checked.States)
@@ -249,7 +272,8 @@ func (c *Catalog) take(s platform.Snapshot) platform.Ack {
 	for id := range c.dir {
 		c.deviceLocked(id)
 	}
-	c.has, c.needFull, c.rev, c.loaded = true, false, checked.Rev, checked.Started
+	c.has, c.needFull, c.rev, c.loaded, c.removed = true, false, checked.Rev, checked.Started, false
+	c.markBehindLocked()
 	c.sent, c.base = s, true
 	for id := range c.stateRejections {
 		if _, ok := c.dir[id]; !ok {
