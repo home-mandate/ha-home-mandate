@@ -60,9 +60,13 @@ COVER_PROFILES ?= cover.out
 
 # The parts of the E2E tests on the CI (e2e-part): the long ones and the browser tests in
 # part 1, with scenario 6, whose agent the browser tests look for; every other test in part
-# 2, so a new test can't be left out. TestZZLogsContainNoSecrets runs in both.
-E2E_PART1 := ^(TestOAuthInTheBrowser|TestUIInTheBrowser|TestUIScenario06Revoke|TestScenarioGarageDoorOpensOnce|TestHouseholdSwitchesAfterHomeAssistantRestarts|TestCTMonitoring|TestDirectModeTakesARenewedCertificateOver|TestReconnectAsksAgain)$$
-E2E_LAST  := ^TestZZLogsContainNoSecrets$$
+# 2, so a new test can't be left out. TestZZLogsContainNoSecrets runs in both. make e2e-part
+# refuses a name that isn't a test in e2e/, so a renamed test doesn't leave part 1 empty.
+E2E_PART1_TESTS := TestOAuthInTheBrowser TestUIInTheBrowser TestUIScenario06Revoke \
+	TestScenarioGarageDoorOpensOnce TestHouseholdSwitchesAfterHomeAssistantRestarts \
+	TestCTMonitoring TestDirectModeTakesARenewedCertificateOver TestReconnectAsksAgain
+E2E_LAST := TestZZLogsContainNoSecrets
+e2e_alternatives = ^($(subst $(space),|,$(strip $(1))))$$
 
 VERSION ?= dev
 COMMIT  ?= $(shell git rev-parse --short=12 HEAD 2>/dev/null || echo unknown)
@@ -234,17 +238,19 @@ e2e:
 ## browser, with scenario 6 whose agent they look for:
 ## make e2e-ui E2E_RUN='UIScenario06Revoke|InTheBrowser'
 E2E_RUN ?= .
-E2E_SKIP ?=
+E2E_UI = cd e2e && E2E_PLAYWRIGHT=1 go test -tags e2e -count=1 -timeout 30m -v
 e2e-ui:
-	cd e2e && E2E_PLAYWRIGHT=1 go test -tags e2e -count=1 -timeout 30m -v -run '$(E2E_RUN)' -skip '$(E2E_SKIP)' .
+	$(E2E_UI) -run '$(E2E_RUN)' .
 
-## e2e-part: make e2e-ui for one part (PART=1 or 2), as the CI runs them
+## e2e-part: make e2e-ui for one part (PART=1 or 2), as the CI runs them. Not through a
+## second make: it would read the "$|" in the pattern as one of its variables.
 e2e-part:
-	@case '$(PART)' in \
-	1) $(MAKE) e2e-ui E2E_RUN='$(E2E_PART1)|$(E2E_LAST)' ;; \
-	2) $(MAKE) e2e-ui E2E_SKIP='$(E2E_PART1)' ;; \
-	*) echo "usage: make e2e-part PART=1|2" >&2; exit 2 ;; \
-	esac
+	@for name in $(E2E_PART1_TESTS) $(E2E_LAST); do \
+		grep -q "^func $$name(t \*testing.T)" e2e/*_test.go || { echo "make e2e-part: no test $$name in e2e/" >&2; exit 2; }; \
+	done
+	@case '$(PART)' in 1|2) ;; *) echo "usage: make e2e-part PART=1|2" >&2; exit 2 ;; esac
+	$(if $(filter 1,$(PART)),$(E2E_UI) -run '$(call e2e_alternatives,$(E2E_PART1_TESTS) $(E2E_LAST))' .)
+	$(if $(filter 2,$(PART)),$(E2E_UI) -skip '$(call e2e_alternatives,$(E2E_PART1_TESTS))' .)
 
 ## slow-e2e: make e2e-ui on two CPUs as on the CI runner, once (E2E tests do not run
 ## twice against one Home Assistant), before every push that changes the gateway or e2e

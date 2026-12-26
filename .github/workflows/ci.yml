@@ -93,7 +93,7 @@ jobs:
           name: cover-${{ matrix.part }}
           path: cover-${{ matrix.part }}.out
           if-no-files-found: error
-          retention-days: 1
+          retention-days: 7 # a failed part run again days later still finds the others
           overwrite: true # a part run again replaces its profile
 
   # The required check: it passes if the lint and every part passed and the three profiles

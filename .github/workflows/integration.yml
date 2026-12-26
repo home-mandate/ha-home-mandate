@@ -100,7 +100,8 @@ jobs:
           restore-keys: fuzz-corpus-v1-
       - run: make fuzz FUZZTIME=15s FUZZ_PART=${{ matrix.part }}/2
 
-  # The required check: it passes if both parts passed, or if the change doesn't touch Go.
+  # The required check: it passes if both parts passed, or if the change doesn't touch Go
+  # and they were skipped.
   fuzz:
     name: Fuzz (short)
     needs: [scope, fuzz-parts]
@@ -111,10 +112,11 @@ jobs:
       - env:
           SCOPE: ${{ needs.scope.result }}
           PARTS: ${{ needs.fuzz-parts.result }}
+          WANTED: ${{ needs.scope.result == 'success' && contains(fromJSON(needs.scope.outputs.scopes), 'go') }}
         run: |
-          echo "scope: $SCOPE, parts: $PARTS"
+          echo "scope: $SCOPE, parts: $PARTS, wanted: $WANTED"
           [ "$SCOPE" = success ] || exit 1
-          [ "$PARTS" = success ] || [ "$PARTS" = skipped ] || exit 1
+          if [ "$WANTED" = true ]; then [ "$PARTS" = success ] || exit 1; else [ "$PARTS" = skipped ] || exit 1; fi
 
   # 497 tests on two workers took ten minutes in one job; three jobs share them.
   e2e-web-shards:
@@ -235,7 +237,7 @@ jobs:
           E2E_RUNTIME: docker
 
   # The required check: it passes if both parts passed, or if the change touches neither the
-  # gateway nor the UI.
+  # gateway nor the UI and they were skipped.
   e2e:
     name: E2E (Home Assistant + release image, UI behind Ingress)
     needs: [scope, e2e-parts]
@@ -246,7 +248,8 @@ jobs:
       - env:
           SCOPE: ${{ needs.scope.result }}
           PARTS: ${{ needs.e2e-parts.result }}
+          WANTED: ${{ needs.scope.result == 'success' && (contains(fromJSON(needs.scope.outputs.scopes), 'go') || contains(fromJSON(needs.scope.outputs.scopes), 'web')) }}
         run: |
-          echo "scope: $SCOPE, parts: $PARTS"
+          echo "scope: $SCOPE, parts: $PARTS, wanted: $WANTED"
           [ "$SCOPE" = success ] || exit 1
-          [ "$PARTS" = success ] || [ "$PARTS" = skipped ] || exit 1
+          if [ "$WANTED" = true ]; then [ "$PARTS" = success ] || exit 1; else [ "$PARTS" = skipped ] || exit 1; fi
