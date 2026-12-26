@@ -291,7 +291,7 @@ The audit entry names the cause:
 
 | Cause in the audit log | Meaning | What to do |
 |---|---|---|
-| `ha_unavailable` | Home Assistant is disconnected, or the device directory is being refreshed after a registry change (usually well under a second; a directory older than 30 minutes is not used either). | Wait; check the overview for "Home Assistant unreachable". |
+| `ha_unavailable` | Home Assistant is disconnected, or the device directory is being refreshed after a registry change (usually well under a second; a directory older than 30 minutes is not used either). While it is refreshed, agents can still list and read devices for up to a minute; actions, and reads that need a confirmation, wait for the new directory. | Wait; check the overview for "Home Assistant unreachable". |
 | `timezone_unknown` | Home Assistant's configuration (time zone) has not been read since the connection was made. Home-Mandate retries every 1, 2, 4 … seconds up to every minute. | Wait; check the log for `cannot read the Home Assistant configuration`. |
 | `service_user_unknown` | Home-Mandate's own Home Assistant user is not known yet. | As above, `cannot read Home-Mandate's own Home Assistant user`. |
 | `clock_behind` | The host clock is behind the audit log. | [The clock is behind](#the-clock-is-behind). |

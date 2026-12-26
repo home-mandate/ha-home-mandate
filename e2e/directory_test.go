@@ -123,3 +123,61 @@ func TestDirectoryRenameIsReported(t *testing.T) {
 		t.Errorf("renamed light after dismissing = %q, want executed", errText)
 	}
 }
+
+// fetchSwitch belongs to TestReadsGoOnWhileTheDirectoryIsFetched only.
+const fetchSwitch = "switch.ac"
+
+// While Home Assistant's registry changes, agents go on listing and reading on the last
+// directory, never unavailable; an action is carried out on the new one (#285).
+func TestReadsGoOnWhileTheDirectoryIsFetched(t *testing.T) {
+	const newName = "E2E Klima beim Abruf"
+	s := session(t, newAgent(t, "Reads during a fetch", allowRule(fetchSwitch)))
+	ready(t, s)
+	before := haState(t, fetchSwitch)
+	entry := registryEntry(t, fetchSwitch)
+	created, _ := haCommand(t, map[string]any{"type": "config/area_registry/create", "name": "E2E Abruf"}).(map[string]any)
+	areaID, _ := created["area_id"].(string)
+	if areaID == "" {
+		t.Fatalf("area created as %v", created)
+	}
+	t.Cleanup(func() {
+		updateRegistry(t, fetchSwitch, map[string]any{"name": entry["name"], "area_id": entry["area_id"]})
+		haCommand(t, map[string]any{"type": "config/area_registry/delete", "area_id": areaID})
+	})
+
+	updateRegistry(t, fetchSwitch, map[string]any{"name": newName, "area_id": areaID})
+	deadline := time.Now().Add(vocRenameWait)
+	for {
+		list, errText := call(t, s, "list_devices", nil)
+		if errText != "" {
+			t.Fatalf("list_devices while the directory is fetched = %q", errText)
+		}
+		if _, errText := call(t, s, "get_state", map[string]any{"entity_id": fetchSwitch}); errText != "" {
+			t.Fatalf("get_state while the directory is fetched = %q", errText)
+		}
+		if nameIn(list, fetchSwitch) == newName {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("the new name did not come within %s", vocRenameWait)
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	action := toggle(before)
+	if _, errText := call(t, s, "perform_action", map[string]any{"entity_id": fetchSwitch, "action": action}); errText != "" {
+		t.Fatalf("%s on the new directory = %q", action, errText)
+	}
+	shows(t, fetchSwitch, action)
+}
+
+// nameIn returns the name list_devices gave entityID; empty if it is not listed.
+func nameIn(list map[string]any, entityID string) string {
+	devices, _ := list["devices"].([]any)
+	for _, d := range devices {
+		if dev, _ := d.(map[string]any); dev["entity_id"] == entityID {
+			name, _ := dev["name"].(string)
+			return name
+		}
+	}
+	return ""
+}
