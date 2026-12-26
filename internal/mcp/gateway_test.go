@@ -1316,7 +1316,7 @@ func TestToolsExplainTheClimateState(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, tool := range res.Tools {
-		if (tool.Name == "get_state" || tool.Name == "list_devices") && !strings.Contains(tool.Description, "hvac_action") {
+		if (tool.Name == "get_state" || tool.Name == "list_devices") && !strings.Contains(tool.Description, "the attribute action tells that") {
 			t.Errorf("%s: %q", tool.Name, tool.Description)
 		}
 	}

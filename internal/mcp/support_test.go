@@ -3,6 +3,8 @@
 package mcp
 
 import (
+	"cmp"
+	"context"
 	"encoding/json"
 	"fmt"
 	"maps"
@@ -576,6 +578,8 @@ type haDevice struct {
 	Formers    []string
 	State      string
 	Attributes map[string]any
+	// Unit is the household's temperature unit; empty: testUnit.
+	Unit string
 }
 
 // device is d as the catalog holds it since #238 step 2b: the adapter maps the state of
@@ -583,7 +587,8 @@ type haDevice struct {
 // checks it.
 func (d haDevice) device() catalog.Device {
 	name, _ := d.Attributes["friendly_name"].(string)
-	st := checkedState(d.EntityID, d.Category, hass.State{EntityID: d.EntityID, State: d.State, Attributes: d.Attributes})
+	unit := cmp.Or(d.Unit, testUnit)
+	st := checkedStateIn(d.EntityID, d.Category, unit, hass.State{EntityID: d.EntityID, State: d.State, Attributes: d.Attributes})
 	return catalog.Device{EntityID: d.EntityID, Name: name, Category: d.Category, Identity: d.Identity, Areas: slices.Clone(d.Areas), Critical: d.Critical,
 		Formers: slices.Clone(d.Formers), Available: st.Available, Readings: st.Readings, Caps: st.Caps}
 }
@@ -591,10 +596,15 @@ func (d haDevice) device() catalog.Device {
 // checkedState is the state s of the entity of category as the adapter sends it, with
 // the temperature unit of the tests, and as the catalog keeps it after platform's checks.
 func checkedState(id, category string, s hass.State) platform.State {
+	return checkedStateIn(id, category, testUnit, s)
+}
+
+// checkedStateIn is checkedState in a household of unit.
+func checkedStateIn(id, category, unit string, s hass.State) platform.State {
 	// The registry gives a cover the class its state names, as in a house whose states
 	// nobody forged (#276).
 	registryClass, _ := s.Attributes["device_class"].(string)
-	sent := hass.StateOf(s, category, registryClass, testUnit)
+	sent := hass.StateOf(s, category, registryClass, unit)
 	out, _, err := platform.CheckStates(platform.StateUpdate{States: []platform.State{sent}},
 		func(string) (string, bool) { return category, true }, coreVocabulary{})
 	if err != nil || len(out.States) != 1 {
@@ -619,7 +629,7 @@ func differences(dev haDevice, values []float64) []string {
 	now := dev.device()
 	dev = withoutRefusedUnit(dev)
 	var out []string
-	oldState, oldAttrs := oldReadView(dev)
+	oldState, oldAttrs := oldReadInVocabulary(dev, testUnit)
 	newState, newAttrs := readView(now)
 	if oldState != newState || mustJSON(oldAttrs) != mustJSON(newAttrs) {
 		out = append(out, fmt.Sprintf("read: %q %s, want %q %s", newState, mustJSON(newAttrs), oldState, mustJSON(oldAttrs)))
@@ -940,7 +950,7 @@ func TestARefusedUnitIsDroppedAndTheStateStays(t *testing.T) {
 			t.Errorf("%q: %s", unit, d)
 		}
 		state, attrs := readView(dev.device())
-		if _, shown := attrs["unit_of_measurement"]; state != "12" || shown || attrs["device_class"] != "power" {
+		if _, shown := attrs["unit"]; state != "12" || shown || attrs["class"] != "power" {
 			t.Errorf("%q: read %q %v; want the state and the class without the unit", unit, state, attrs)
 		}
 	}
@@ -1011,3 +1021,97 @@ func autoAlike(dev haDevice, call hass.ServiceCall) (canDoAlike, reachedAlike bo
 	modes, _ := dev.Attributes["hvac_modes"].([]any)
 	return !slices.Contains(modes, any(other)), dev.State != other
 }
+
+// deviceIn is d as the catalog holds it in a household of unit ("" while it is unknown).
+func deviceIn(d haDevice, unit string) catalog.Device {
+	sent := hass.StateOf(hass.State{EntityID: d.EntityID, State: d.State, Attributes: d.Attributes}, d.Category, "", unit)
+	out, _, err := platform.CheckStates(platform.StateUpdate{States: []platform.State{sent}},
+		func(string) (string, bool) { return d.Category, true }, coreVocabulary{})
+	if err != nil || len(out.States) != 1 {
+		panic(fmt.Sprint("deviceIn: ", err))
+	}
+	st := out.States[0]
+	return catalog.Device{EntityID: d.EntityID, Category: d.Category, Available: st.Available, Readings: st.Readings, Caps: st.Caps}
+}
+
+// The round trip: what an agent sets it reads back, for every brightness and volume of
+// the vocabulary, through the adapter's command and the state Home Assistant then reports
+// (a brightness_pct becomes a brightness of 0 to 255, rounded half to even as Python does,
+// or half up; a volume_level is kept as sent).
+func TestWhatAnAgentSetsItReadsBack(t *testing.T) {
+	for p := int64(0); p <= 100; p++ {
+		data := executed(t, "light", "light.x", "set", "brightness", p)
+		pct, _ := data["brightness_pct"].(int)
+		for _, round := range []func(float64) float64{math.RoundToEven, math.Round} {
+			b := round(float64(pct) * 255 / 100)
+			_, attrs := readView(deviceIn(haDevice{EntityID: "light.x", Category: "light", State: "on", Attributes: map[string]any{"brightness": b}}, celsius))
+			if attrs["brightness"] != p {
+				t.Errorf("brightness %d => %v => %v => read %v", p, data, b, attrs["brightness"])
+			}
+		}
+		data = executed(t, "media", "media_player.x", "set_volume", "volume", p)
+		_, attrs := readView(deviceIn(haDevice{EntityID: "media_player.x", Category: "media", State: "on", Attributes: map[string]any{"volume_level": data["volume_level"]}}, celsius))
+		if attrs["volume"] != p {
+			t.Errorf("volume %d => %v => read %v", p, data, attrs["volume"])
+		}
+	}
+}
+
+// The round trip of a position and of temperatures, in both units: set p, Home Assistant
+// stores what the adapter sent (a position as it is, a temperature in degrees of the
+// household's unit), the adapter makes a state of it, and read shows p. Temperatures over
+// 7 to 35 degrees in steps of 0.05.
+func TestWhatAnAgentSetsItReadsBackInEveryUnit(t *testing.T) {
+	for p := int64(0); p <= 100; p++ {
+		data := executed(t, "cover", "cover.x", "set_position", "position", p)
+		_, attrs := readView(deviceIn(haDevice{EntityID: "cover.x", Category: "cover", State: "open", Attributes: map[string]any{"current_position": data["position"]}}, celsius))
+		if attrs["position"] != p {
+			t.Errorf("position %d => %v => read %v", p, data, attrs["position"])
+		}
+	}
+	for _, unit := range []string{celsius, fahrenheit} {
+		param := map[string]string{celsius: "temperature", fahrenheit: "temperature_f"}[unit]
+		for p := int64(700); p <= 3500; p += 5 {
+			data := executedIn(t, unit, "climate", "climate.x", "set_temperature", param, p)
+			_, attrs := readView(deviceIn(haDevice{EntityID: "climate.x", Category: "climate", State: "heat", Attributes: map[string]any{"temperature": data["temperature"]}}, unit))
+			if attrs[param] != p {
+				t.Errorf("%s %d => %v => read %v", param, p, data, attrs)
+			}
+		}
+	}
+}
+
+// executed is the service data the adapter sends for action on id with param set to p.
+func executed(t *testing.T, category, id, action, param string, p int64) map[string]any {
+	t.Helper()
+	return executedIn(t, celsius, category, id, action, param, p)
+}
+
+// executedIn is executed in a household of unit.
+func executedIn(t *testing.T, unit, category, id, action, param string, p int64) map[string]any {
+	t.Helper()
+	rec := &recordingCaller{}
+	e := hass.NewExecutor(hass.ExecutorConfig{Calls: rec, Resources: oneEntity{id: id, category: category}, TemperatureUnit: func() string { return unit }})
+	r := e.Execute(t.Context(), platform.Command{ID: "c1", Target: platform.Target{ID: id, Category: category}, Action: action,
+		Params: map[string]platform.Value{param: {Kind: platform.KindNumber, Number: float64(p)}}, Deadline: time.Now().Add(time.Minute)})
+	if r.Outcome != platform.OutcomeDone || len(rec.calls) != 1 {
+		t.Fatalf("%s %s %d: %+v, %d calls", action, param, p, r, len(rec.calls))
+	}
+	return rec.calls[0].Data
+}
+
+// recordingCaller records the service calls of the adapter and does nothing.
+type recordingCaller struct{ calls []hass.ServiceCall }
+
+func (r *recordingCaller) CallService(_ context.Context, call hass.ServiceCall) error {
+	r.calls = append(r.calls, call)
+	return nil
+}
+
+func (r *recordingCaller) Connected() bool { return true }
+
+// oneEntity is the directory of one entity without an identity or caps.
+type oneEntity struct{ id, category string }
+
+func (o oneEntity) Resource(id string) (string, string, bool) { return o.category, "", id == o.id }
+func (o oneEntity) Modes(string, string) []string             { return nil }

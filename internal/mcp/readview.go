@@ -32,13 +32,25 @@ const (
 // empty state means that read returns none: the adapter sends no state for what read must
 // not return. The device is not modified.
 func readView(dev catalog.Device) (string, map[string]any) {
+	state, attrs, _ := readViewFaults(dev)
+	return state, attrs
+}
+
+// readViewFaults is readView with the readings it shows as null because they are outside
+// the range of their unit (rangeFault).
+func readViewFaults(dev catalog.Device) (string, map[string]any, []rangeFault) {
 	r, ok := dev.Readings["state"]
 	if _, known := agentAttributes[dev.Category]; !known || !ok || !readsOther(dev) {
-		return "", nil
+		return "", nil, nil
 	}
 	var attrs map[string]any
+	var faults []rangeFault
 	for _, a := range agentAttributes[dev.Category] {
 		v, present := a.value(dev)
+		if f, isFault := v.(rangeFault); isFault {
+			faults = append(faults, f)
+			v = nil
+		}
 		if !present || !plainValue(v) {
 			continue
 		}
@@ -47,7 +59,7 @@ func readView(dev catalog.Device) (string, map[string]any) {
 		}
 		attrs[a.name] = v
 	}
-	return readState(agentState(dev, r)), attrs
+	return readState(agentState(dev, r)), attrs, faults
 }
 
 // readOtherDomains are the domains of category other whose state read returns (Home

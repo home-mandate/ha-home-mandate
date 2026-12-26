@@ -97,7 +97,7 @@ func TestReadReturnsOnlyTheProfileValues(t *testing.T) {
 
 	temp := get("sensor.e2e_temperature")
 	checkNoLeak("temperature sensor", temp)
-	if attrs, _ := temp["attributes"].(map[string]any); temp["state"] != "21.5" || attrs["unit_of_measurement"] != "°C" || attrs["device_class"] != "temperature" || len(attrs) != 2 {
+	if attrs, _ := temp["attributes"].(map[string]any); temp["state"] != "21.5" || attrs["unit"] != "°C" || attrs["class"] != "temperature" || len(attrs) != 2 {
 		t.Errorf("temperature sensor = %v", temp)
 	}
 	for _, id := range []string{"sensor.e2e_snapshot", "sensor.e2e_key", "person.e2e_anna", "input_text.e2e_note"} {

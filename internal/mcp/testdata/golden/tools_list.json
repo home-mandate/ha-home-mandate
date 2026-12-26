@@ -164,7 +164,7 @@
         }
       },
       {
-        "description": "Returns the state of one device. Reading some devices needs a human to confirm; give a short reason for them. If nobody has answered after a while, the result has status \"pending\" and no state yet: approval_status with the approval_id gives the state once a human confirmed. For climate devices, state is the operating mode (heat, cool, off, ...), not whether the device is heating or cooling right now; the attribute hvac_action tells that (heating, cooling, idle, ...).",
+        "description": "Returns the state of one device. Reading some devices needs a human to confirm; give a short reason for them. If nobody has answered after a while, the result has status \"pending\" and no state yet: approval_status with the approval_id gives the state once a human confirmed. The attributes have the names and units of perform_action's parameters, as whole numbers: brightness, position and volume in percent, temperatures in 0.01 °C, or under names ending in _f in 0.01 °F where the household uses Fahrenheit; while the household's unit is unknown, temperatures are left out. For climate devices, state is the operating mode (heat, cool, auto, off, ...), not whether the device is heating or cooling right now; the attribute action tells that (heating, cooling, idle, ...).",
         "inputSchema": {
           "additionalProperties": false,
           "properties": {
@@ -231,7 +231,7 @@
         }
       },
       {
-        "description": "Lists the devices you may read, with category, area and state, one page at a time (next_cursor). The first page without filters also lists the areas and categories with their number of devices; filter by area, category or search to get what you need without reading every page. For climate devices, state is the operating mode (heat, cool, off, ...), not whether the device is heating or cooling right now; the attribute hvac_action tells that (heating, cooling, idle, ...).",
+        "description": "Lists the devices you may read, with category, area and state, one page at a time (next_cursor). The first page without filters also lists the areas and categories with their number of devices; filter by area, category or search to get what you need without reading every page. For climate devices, state is the operating mode (heat, cool, auto, off, ...), not whether the device is heating or cooling right now; the attribute action tells that (heating, cooling, idle, ...).",
         "inputSchema": {
           "additionalProperties": false,
           "properties": {

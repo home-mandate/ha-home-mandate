@@ -178,7 +178,6 @@ func TestListRejectsBadInput(t *testing.T) {
 		{"cursor": "not an entity"},
 		{"cursor": strings.Repeat("a", 300)},
 		{"search": strings.Repeat("a", 101)},
-		{"area": strings.Repeat("a", 300)},
 		{"category": strings.Repeat("a", 300)},
 	} {
 		for _, tool := range []string{"list_devices", "list_my_permissions"} {

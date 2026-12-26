@@ -44,7 +44,7 @@ func TestStateOfReadings(t *testing.T) {
 			"friendly_name": "Kitchen", "brightness": 128.0, "color_mode": "color_temp", "color_temp_kelvin": 3000,
 			"supported_color_modes": []any{"color_temp", "hs"}, "device_class": "dimmer", "effect": "rainbow",
 		}}, "light", platform.State{ID: "light.kitchen", Available: true, Readings: map[string]platform.Reading{
-			"state": text("on"), "brightness": num(128), "color_mode": text("color_temp"), "color_temp_kelvin": num(3000),
+			"state": text("on"), "brightness": num(128.0 * 100 / 255), "color_mode": text("color_temp"), "color_temp_kelvin": num(3000),
 			"class": text("dimmer"),
 		}, Caps: map[string]platform.ActionCap{"read": {}, "turn_on": {}, "turn_off": {}, "set": {Modes: []string{"color_temp", "hs"}}}}},
 		{"light off: null attributes are unknown readings", State{EntityID: "light.kitchen", State: "off", Attributes: map[string]any{
@@ -72,7 +72,7 @@ func TestStateOfReadings(t *testing.T) {
 			"gate", platform.State{ID: "cover.garage", Available: true, Readings: map[string]platform.Reading{"state": text("closed"), "position": num(0)}}},
 		{"media", State{EntityID: "media_player.tv", State: "playing", Attributes: map[string]any{"volume_level": 0.3, "is_volume_muted": false, "media_title": "x"}},
 			"media", platform.State{ID: "media_player.tv", Available: true, Readings: map[string]platform.Reading{
-				"state": text("playing"), "volume": num(0.3), "muted": flag(false)}}},
+				"state": text("playing"), "volume": num(0.3 * 100), "muted": flag(false)}}},
 		{"sensor: the unit with the state", State{EntityID: "sensor.t", State: "21.5", Attributes: map[string]any{"unit_of_measurement": "°C", "device_class": "temperature"}},
 			"sensor", platform.State{ID: "sensor.t", Available: true, Readings: map[string]platform.Reading{
 				"state": {Value: platform.Value{Kind: platform.KindText, Text: "21.5"}, Quality: platform.QualityReported, Unit: "°C"},
@@ -124,7 +124,7 @@ func TestStateOfReadings(t *testing.T) {
 		{"numbers of Go and JSON", State{EntityID: "media_player.x", State: "on", Attributes: map[string]any{
 			"volume_level": json.Number("0.5"), "is_volume_muted": 1.0,
 		}}, "media", platform.State{ID: "media_player.x", Available: true, Readings: map[string]platform.Reading{
-			"state": text("on"), "volume": num(0.5)}}},
+			"state": text("on"), "volume": num(50)}}},
 		{"a JSON number that is none", State{EntityID: "media_player.x", State: "on", Attributes: map[string]any{"volume_level": json.Number("x")}},
 			"media", platform.State{ID: "media_player.x", Available: true, Readings: map[string]platform.Reading{"state": text("on")}}},
 		{"no number beyond float64", State{EntityID: "media_player.x", State: "on", Attributes: map[string]any{"volume_level": json.Number("1e999")}},
@@ -172,6 +172,65 @@ func TestStateOfWithoutATemperatureUnit(t *testing.T) {
 	got := StateOf(State{EntityID: "climate.x", State: "heat", Attributes: map[string]any{"temperature": 20.0}}, "climate", "", "")
 	if r := got.Readings["setpoint"]; r != num(20) {
 		t.Errorf("setpoint %+v, want no unit", r)
+	}
+}
+
+// The readings carry the vocabulary's units (#238 step 4b): a brightness from 0 to 255 and
+// a volume from 0 to 1 become percent, unrounded; a position, a color temperature and the
+// temperatures stay as Home Assistant reports them.
+func TestStateOfConvertsToTheVocabularysUnits(t *testing.T) {
+	for _, tc := range []struct {
+		category, id, attribute, reading string
+		value, want                      float64
+	}{
+		{"light", "light.x", "brightness", "brightness", 0, 0},
+		{"light", "light.x", "brightness", "brightness", 102, 40},
+		{"light", "light.x", "brightness", "brightness", 255, 100},
+		{"light", "light.x", "brightness", "brightness", 1, 100.0 / 255},
+		{"light", "light.x", "color_temp_kelvin", "color_temp_kelvin", 2700, 2700},
+		{"media", "media_player.x", "volume_level", "volume", 0, 0},
+		{"media", "media_player.x", "volume_level", "volume", 0.33, 33.00000000000000},
+		{"media", "media_player.x", "volume_level", "volume", 1, 100},
+		{"cover", "cover.x", "current_position", "position", 60, 60},
+		{"climate", "climate.x", "temperature", "setpoint", 21.5, 21.5},
+	} {
+		got := StateOf(State{EntityID: tc.id, State: "on", Attributes: map[string]any{tc.attribute: tc.value}}, tc.category, "", "").Readings[tc.reading]
+		if got.Value.Kind != platform.KindNumber || math.Abs(got.Value.Number-tc.want) > 1e-12 {
+			t.Errorf("%s %v: reading %s = %+v, want %v", tc.attribute, tc.value, tc.reading, got, tc.want)
+		}
+	}
+	// Outside Home Assistant's scale the number is converted all the same, and the platform
+	// takes it: the core shows it as out of range (null) or rounds it into the range. Too
+	// large for a float64 once converted, there is no reading.
+	for _, tc := range []struct {
+		category, id, attribute, reading string
+		value, want                      float64
+	}{
+		{"light", "light.x", "brightness", "brightness", -1, -100.0 / 255},
+		{"light", "light.x", "brightness", "brightness", 300, 30000.0 / 255},
+		{"media", "media_player.x", "volume_level", "volume", -0.5, -50},
+		{"media", "media_player.x", "volume_level", "volume", 2, 200},
+	} {
+		st := StateOf(State{EntityID: tc.id, State: "on", Attributes: map[string]any{tc.attribute: tc.value}}, tc.category, "", "")
+		checked, _, err := platform.CheckStates(platform.StateUpdate{States: []platform.State{st}},
+			func(string) (string, bool) { return tc.category, true }, nil)
+		got := checked.States[0].Readings[tc.reading]
+		if err != nil || got.Value.Kind != platform.KindNumber || math.Abs(got.Value.Number-tc.want) > 1e-12 {
+			t.Errorf("%s %v: checked reading %s = %+v (%v), want %v", tc.attribute, tc.value, tc.reading, got, err, tc.want)
+		}
+	}
+	for _, tc := range []struct{ category, id, attribute, reading string }{
+		{"light", "light.x", "brightness", "brightness"},
+		{"media", "media_player.x", "volume_level", "volume"},
+	} {
+		st := StateOf(State{EntityID: tc.id, State: "on", Attributes: map[string]any{tc.attribute: 1e307}}, tc.category, "", "")
+		if got, ok := st.Readings[tc.reading]; ok {
+			t.Errorf("%s 1e307: reading %s = %+v, want none", tc.attribute, tc.reading, got)
+		}
+	}
+	// A reading nobody knows stays one, unconverted.
+	if got := StateOf(State{EntityID: "light.x", State: "off", Attributes: map[string]any{"brightness": nil}}, "light", "", "").Readings["brightness"]; got != unknown {
+		t.Errorf("null brightness = %+v, want a reading nobody knows", got)
 	}
 }
 

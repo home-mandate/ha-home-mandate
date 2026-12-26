@@ -84,10 +84,17 @@ const (
 
 var (
 	// Entity IDs and actions are checked before anything else; they also bound what the
-	// audit log stores.
-	entityIDPattern = regexp.MustCompile(`^[a-z0-9_]{1,64}\.[a-z0-9_]{1,190}$`)
+	// audit log stores. Entity IDs and areas are those of SPEC-v0 section 3.4: opaque, 1
+	// to 255 (entity_id) or 1 to 64 (area) printable ASCII characters without space.
+	entityIDPattern = regexp.MustCompile(`^[\x21-\x7e]{1,255}$`)
+	areaPattern     = regexp.MustCompile(`^[\x21-\x7e]{1,64}$`)
 	actionPattern   = regexp.MustCompile(`^[a-z_]{1,64}$`)
 )
+
+// errNoSuchEntity answers a request for an entity ID outside the pattern: no device has
+// it, so the agent gets what it gets for a device that does not exist. There is no audit
+// entry, as the ID is none an entry could hold.
+var errNoSuchEntity = errors.New(codeNotFound)
 
 // Interfaces to the rest of the gateway.
 type (
@@ -241,6 +248,8 @@ type Gateway struct {
 	flushing bool
 	// gates give the turn on a device to one command at a time (recheck.go).
 	gates lockMap
+	// ranges logs readings read shows as null for being out of range (ranges.go).
+	ranges rangeWarnings
 }
 
 // deferredDenial is a denial (or the failure of a call) waiting to be written, with what
@@ -291,7 +300,7 @@ func New(cfg Config) *Gateway {
 	addTool(g.server, &sdk.Tool{Name: "get_state",
 		Description: "Returns the state of one device. Reading some devices needs a human to confirm; give a short reason " +
 			"for them. If nobody has answered after a while, the result has status \"pending\" and no state yet: " +
-			"approval_status with the approval_id gives the state once a human confirmed. " + climateStateHint}, g.getState)
+			"approval_status with the approval_id gives the state once a human confirmed. " + readUnitsHint + " " + climateStateHint}, g.getState)
 	addTool(g.server, &sdk.Tool{Name: "perform_action",
 		Description: "Performs an action on one device, e.g. turn_on or unlock. Some actions need a human to confirm; " +
 			"give a short reason for them. The call waits a while for the answer; if nobody has answered by then, the result " +
@@ -310,10 +319,16 @@ func New(cfg Config) *Gateway {
 	return g
 }
 
-// climateStateHint explains Home Assistant's state of a climate device, which models take
-// for "heating now" (acceptance test 2026-10-13).
-const climateStateHint = "For climate devices, state is the operating mode (heat, cool, off, ...), not whether the device " +
-	"is heating or cooling right now; the attribute hvac_action tells that (heating, cooling, idle, ...)."
+// readUnitsHint tells an agent that read uses the names and units of the parameters it
+// sends (#238 step 4b), and why a thermostat may show no temperature.
+const readUnitsHint = "The attributes have the names and units of perform_action's parameters, as whole numbers: " +
+	"brightness, position and volume in percent, temperatures in 0.01 °C, or under names ending in _f in 0.01 °F where " +
+	"the household uses Fahrenheit; while the household's unit is unknown, temperatures are left out."
+
+// climateStateHint explains the state of a climate device, which models take for "heating
+// now" (acceptance test 2026-10-13).
+const climateStateHint = "For climate devices, state is the operating mode (heat, cool, auto, off, ...), not whether the device " +
+	"is heating or cooling right now; the attribute action tells that (heating, cooling, idle, ...)."
 
 // addTool registers a tool with an output schema that accepts fields added later.
 // Clients cache tools/list across server updates and validate structuredContent against
@@ -646,8 +661,11 @@ func (g *Gateway) getState(ctx context.Context, req *sdk.CallToolRequest, in ent
 	if err != nil {
 		return nil, stateOut{}, err
 	}
-	if !entityIDPattern.MatchString(in.EntityID) || utf8.RuneCountInString(in.Reason) > maxReasonRunes {
+	if utf8.RuneCountInString(in.Reason) > maxReasonRunes {
 		return nil, stateOut{}, errors.New(codeInvalidParams)
+	}
+	if !entityIDPattern.MatchString(in.EntityID) {
+		return nil, stateOut{}, errNoSuchEntity
 	}
 	d, err := g.enforce(ctx, a, g.lookUp(in.EntityID), "read", nil, nil)
 	if errors.Is(err, errAsk) {
@@ -666,7 +684,7 @@ func (g *Gateway) getState(ctx context.Context, req *sdk.CallToolRequest, in ent
 	if err := g.record(ctx, a, d, true, audit.Result{Status: audit.StatusExecuted}); err != nil {
 		return nil, stateOut{}, errors.New(codeUnavailable)
 	}
-	state, attrs := readView(dev)
+	state, attrs := g.readDevice(dev)
 	return nil, stateOut{EntityID: dev.EntityID, State: state, Attributes: attrs, TemperatureUnit: g.temperatureUnitOf(dev.Category)}, nil
 }
 
@@ -683,9 +701,12 @@ func (g *Gateway) performAction(ctx context.Context, req *sdk.CallToolRequest, i
 	if err != nil {
 		return nil, actionOut{}, err
 	}
-	if !entityIDPattern.MatchString(in.EntityID) || !actionPattern.MatchString(in.Action) || in.Action == "read" ||
+	if !actionPattern.MatchString(in.Action) || in.Action == "read" ||
 		utf8.RuneCountInString(in.Reason) > maxReasonRunes || in.IdempotencyKey != "" && !idempotencyKeyPattern.MatchString(in.IdempotencyKey) {
 		return nil, actionOut{}, errors.New(codeInvalidParams)
+	}
+	if !entityIDPattern.MatchString(in.EntityID) {
+		return nil, actionOut{}, errNoSuchEntity
 	}
 	// The parameters are checked before the decision, so the agent learns the real reason
 	// for a refusal; the parameters of the evaluation come from what will be executed, the

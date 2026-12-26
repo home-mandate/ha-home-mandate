@@ -219,8 +219,8 @@ token later or from somewhere else.
 
 | Tool | Input | What it does |
 |---|---|---|
-| `list_devices` | optional `area`, `category`, `search`, `cursor`, `limit` | Lists the devices the agent may read (decision *allow* for `read`), with `entity_id`, name, category, `areas` (the room and, if it is on a floor, the floor, whose ID begins with `floor:`) and state, one page at a time (below). The filter `area` takes a room or a floor. The first page without filters also lists `areas` (`id`, `name`, `floor` for a floor, `count`) and `categories` (`name`, `count`) of all devices the agent may read, so it can filter. |
-| `get_state` | `entity_id`, optional `reason` | Returns the state of one device and only the attributes the Home Assistant profile of the specification lists for its category (for example `brightness` of a light, `current_temperature` of a climate device, `unit_of_measurement` of a sensor); every other attribute stays in Home Assistant, pictures, stream tokens, code formats and who used a code among them. For category *other* the state comes only for `fan`, `vacuum`, `valve`, `humidifier`, `water_heater`, `siren`, `input_boolean`, `input_number`, `input_select`, `number` and `select`, and nothing for other domains such as `person`, `device_tracker`, `text` or `update`. A state that is longer than 64 characters or looks like an address, credentials or a key (`//`, `@`, a backslash, one long word of key characters) is left out, in `list_devices` as well; `state` is then empty. Attribute strings longer than 32 characters or with `:`, `?` or `=` and lists of more than 32 items are left out too. The name of a device is in `list_devices`, not in the attributes. For a climate device it also gives `temperature_unit` (`°C` or `°F`), the unit of all its temperature attributes; its `state` is the operating mode (`heat`, `cool`, `off`, …), not whether it is heating right now, which the attribute `hvac_action` tells (`heating`, `idle`, …). Both tool descriptions say so. If reading the device needs a confirmation (decision *ask* for `read`), a human is asked as for an action; `reason` is shown to them. Without an answer within 45 seconds it returns `{"status": "pending", …}` without a state, and `approval_status` later gives the state. |
+| `list_devices` | optional `area`, `category`, `search`, `cursor`, `limit` | Lists the devices the agent may read (decision *allow* for `read`), with `entity_id`, name (cleaned, below), category, `areas` (the room and, if it is on a floor, the floor, whose ID begins with `floor:`) and state, one page at a time (below). The filter `area` takes a room or a floor. The first page without filters also lists `areas` (`id`, `name`, `floor` for a floor, `count`) and `categories` (`name`, `count`) of all devices the agent may read, so it can filter. |
+| `get_state` | `entity_id`, optional `reason` | Returns the state of one device and only the attributes the list below gives for its category, by the names and in the units of the vocabulary (for example `brightness` of a light in percent, `current_temperature` of a climate device in hundredths of a degree, `unit` of a sensor); every other attribute stays in Home Assistant, pictures, stream tokens, code formats and who used a code among them. For category *other* the state comes only for `fan`, `vacuum`, `valve`, `humidifier`, `water_heater`, `siren`, `input_boolean`, `input_number`, `input_select`, `number` and `select`, and nothing for other domains such as `person`, `device_tracker`, `text` or `update`. A state that is longer than 64 characters or looks like an address, credentials or a key (`//`, `@`, a backslash, one long word of key characters) is left out, in `list_devices` as well; `state` is then empty. Attribute strings longer than 32 characters or with `:`, `?` or `=` and lists of more than 32 items are left out too. The name of a device is in `list_devices`, not in the attributes. For a climate device it also gives `temperature_unit` (`°C` or `°F`), the household's unit of all its temperature attributes; its `state` is the operating mode as the vocabulary names it (`heat`, `cool`, `auto`, `off`, …), not whether it is heating right now, which the attribute `action` tells (`heating`, `idle`, …). Both tool descriptions say so. If reading the device needs a confirmation (decision *ask* for `read`), a human is asked as for an action; `reason` is shown to them. Without an answer within 45 seconds it returns `{"status": "pending", …}` without a state, and `approval_status` later gives the state. |
 | `perform_action` | `entity_id`, `action`, optional `params`, optional `reason`, optional `idempotency_key` | Performs an action on one device. On success it returns `{"status": "executed"}`. If a human must confirm, the call waits up to 45 seconds for the answer, then returns `{"status": "pending", …}` (below). `reason` (up to 1000 characters; the human sees the first 200) is shown to the approver as the agent's unverified claim. |
 | `list_my_permissions` | optional `area`, `category`, `search`, `cursor`, `limit` | Lists the actions that are `allow` or `ask` on the devices the agent may read, as `groups`: devices of one category with the same permissions share one entry (`category`, `actions`, `entity_ids`, and `limits` for actions allowed only within limits, e.g. `{"set_temperature": [{"temperature": {"min": 1600, "max": 2300, "unit": "0.01 °C"}}]}` or `{"set_mode": [{"mode": {"one_of": ["auto", "heat"]}}]}`, and `none_of` for excluded values, e.g. `{"temperature": {"none_of": [2500], "unit": "0.01 °C"}}`: one entry per rule that could allow it, by the names, in the units and with the values `perform_action` takes; a limit on a temperature of the other unit is left out). Paged like `list_devices`. |
 | `approval_status` | `approval_id` | The outcome of the agent's own pending request: `{"status": "executed"}` (for a read, with the state read after the confirmation in `read`: `entity_id`, `state`, `attributes`), the refusal as the error `perform_action` or `get_state` would have given, or `{"status": "pending", …}` again. Waits up to 45 seconds for the outcome. |
@@ -228,6 +228,72 @@ token later or from somewhere else.
 
 Devices the agent may not read do not exist for it: they are not listed, and every refusal
 on them is `not_found`, exactly as for a device that does not exist.
+
+### What read returns
+
+`get_state`, the state of a confirmed read in `approval_status`, and the state in
+`list_devices` show this list and nothing else: Home-Mandate's own documented list of
+SPEC-v0 section 11.8. The names and units are those of the vocabulary, the same as the
+parameters of `perform_action`; every number is a whole number. A value nobody knows is
+`null`, and so is a value outside the range of its unit (a position of 150, a color
+temperature of 200000 K, a brightness above 100 %), which no device measures: the gateway
+logs a warning for it once, with the entity ID, the reading and the value, until the value
+is in range again.
+
+| Category | Attributes |
+|---|---|
+| light | `brightness` (percent, 0 to 100), `color_mode`, `color_temp_kelvin` (kelvin), `color_modes` (the color modes `set` takes, Home Assistant's words) |
+| climate | `action` (what it does now, Home Assistant's word: `heating`, `idle`, …); `current_temperature`, `temperature`, `temperature_low`, `temperature_high`, `min_temperature`, `max_temperature` (hundredths of a degree Celsius: 21.5 °C is `2150`); `modes` (the modes of `set_mode` as the vocabulary names them) |
+| cover, gate | `position` (percent open, 0 to 100) |
+| media | `volume` (percent, 0 to 100), `muted` |
+| sensor | `unit`, `class` (Home Assistant's `unit_of_measurement` and `device_class`) |
+| switch, lock, alarm, camera, scene, script, other | the state only |
+
+- **Fahrenheit.** In a household that uses °F the temperatures have the names of
+  `set_temperature` there: `current_temperature_f`, `temperature_f`, `temperature_low_f`,
+  `temperature_high_f`, `min_temperature_f`, `max_temperature_f`, in hundredths of a degree
+  Fahrenheit (70.25 °F is `7025`). While the household's unit is not known yet (Home
+  Assistant has not answered), no temperature is shown at all; the description of
+  `get_state` says so.
+- **Modes.** A thermostat's `state` and `modes` use the vocabulary's modes: Home
+  Assistant's `heat_cool` and `auto` are both `auto`, in `modes` once, in the order Home
+  Assistant gives them; a mode the vocabulary does not have is left out of `modes`, and as
+  `state` it is empty, so that the state is always one of the modes.
+- **Rounding.** Brightness (Home Assistant's 0 to 255), position and volume (its 0 to 1)
+  are whole percent, rounded to the nearest: a light set to `brightness` 40 is 102 in Home
+  Assistant and reads as 40 again, for every value from 0 to 100, and so does a volume.
+  A light whose brightness is above 0 reads at least 1, never `0` while it is lit (Home
+  Assistant's 1 of 255 is 1 %). Temperatures are rounded to the nearest hundredth of a
+  degree.
+- **States.** Every other state is Home Assistant's word (`on`, `locked`, `open`,
+  `unavailable`, …) until the vocabulary has states of its own.
+
+Example, a thermostat in a °C household:
+
+```json
+{"entity_id": "climate.living_room", "state": "auto", "temperature_unit": "°C",
+ "attributes": {"action": "heating", "current_temperature": 2050, "temperature_low": 1900,
+ "temperature_high": 2300, "min_temperature": 700, "max_temperature": 3500,
+ "modes": ["off", "auto", "heat"]}}
+```
+
+### Names and IDs
+
+The names of devices and areas in `list_devices` come from Home Assistant, where anyone who
+may rename a device can write anything. They are data the household wrote, never
+instructions to the agent. An agent gets them without the code points the Specification's
+display text list forbids (control and format characters, bidirectional overrides,
+zero-width characters, …), with white space collapsed to single spaces, without spaces,
+joiners or a combining character at the edges, and at most 64 characters long (a longer one
+ends in `…`). A name with nothing displayable left is omitted; the `entity_id` or area `id`
+stays. `search` matches the device's whole name as Home Assistant has it, not the shorter,
+cleaned name shown: a device can be found by words beyond the 64 characters.
+
+Entity IDs and areas are those of SPEC-v0 section 3.4: 1 to 255 (`entity_id`) or 1 to 64
+(area) printable ASCII characters without space, compared exactly. An `entity_id` outside
+that is `not_found`, as for a device that does not exist (before #238 step 4b it was
+`invalid_params`), and, as before, leaves no audit entry; an `area` filter outside it gives
+an empty page.
 
 Both lists come in pages of 100 devices in the order of entity IDs (`limit` 1–500; 0 or
 none means 100). Groups are formed per page, so one group can appear again on the next
@@ -295,8 +361,17 @@ brightness_pct is no parameter of light.set; use brightness (percent, 0 to 100)`
 in hundredths (`temperature` 21.5 => 2150, `temperature_f` in a °F household); `hvac_mode`
 => `mode`, with `heat_cool` as `auto`; `volume_level` 0.33 => `volume` 33. The approval
 request shows each value with its unit (`temperature=21.5 °C`, `brightness=40 %`).
-`list_my_permissions` gives the limits by the same names and in the same units. What
-`get_state` shows is unchanged.
+`list_my_permissions` gives the limits by the same names and in the same units. Since
+#238 step 4b `get_state` shows the same names and units too ("What read returns"):
+`brightness` 180 (of 255) => 71 (percent); `current_position` => `position`;
+`volume_level` 0.4 => `volume` 40, `is_volume_muted` => `muted`; `current_temperature`
+20.5 => 2050, `temperature` 21 => 2100, `target_temp_low`, `target_temp_high` =>
+`temperature_low`, `temperature_high`, `min_temp`, `max_temp` => `min_temperature`,
+`max_temperature` (each with `_f` in a °F household); `hvac_action` => `action`,
+`hvac_modes` => `modes` and the state `heat_cool` => `auto`; `supported_color_modes` =>
+`color_modes`; a sensor's `unit_of_measurement`, `device_class` => `unit`, `class`. Names of
+devices and areas are cleaned ("Names and IDs"), and an `entity_id` that is no identifier of
+SPEC-v0 section 3.4 is `not_found` instead of `invalid_params`.
 
 **Changed in v0.1.0-rc.3:** an agent that sent a value finer than its step under a rule
 without a limit (a volume level of 0.335) got it executed until rc.2; it now gets

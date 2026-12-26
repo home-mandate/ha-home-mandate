@@ -51,22 +51,22 @@
       },
       "content": [
         {
-          "text": "{\"attributes\":{\"current_temperature\":20.5,\"hvac_action\":\"heating\",\"hvac_modes\":[\"off\",\"heat\"],\"max_temp\":35,\"min_temp\":7,\"temperature\":21},\"entity_id\":\"climate.living_room\",\"state\":\"heat\",\"temperature_unit\":\"°C\"}",
+          "text": "{\"attributes\":{\"action\":\"heating\",\"current_temperature\":2050,\"max_temperature\":3500,\"min_temperature\":700,\"modes\":[\"off\",\"heat\"],\"temperature\":2100},\"entity_id\":\"climate.living_room\",\"state\":\"heat\",\"temperature_unit\":\"°C\"}",
           "type": "text"
         }
       ],
       "resultType": "complete",
       "structuredContent": {
         "attributes": {
-          "current_temperature": 20.5,
-          "hvac_action": "heating",
-          "hvac_modes": [
+          "action": "heating",
+          "current_temperature": 2050,
+          "max_temperature": 3500,
+          "min_temperature": 700,
+          "modes": [
             "off",
             "heat"
           ],
-          "max_temp": 35,
-          "min_temp": 7,
-          "temperature": 21
+          "temperature": 2100
         },
         "entity_id": "climate.living_room",
         "state": "heat",
@@ -84,14 +84,14 @@
       },
       "content": [
         {
-          "text": "{\"attributes\":{\"current_position\":60},\"entity_id\":\"cover.blinds\",\"state\":\"open\"}",
+          "text": "{\"attributes\":{\"position\":60},\"entity_id\":\"cover.blinds\",\"state\":\"open\"}",
           "type": "text"
         }
       ],
       "resultType": "complete",
       "structuredContent": {
         "attributes": {
-          "current_position": 60
+          "position": 60
         },
         "entity_id": "cover.blinds",
         "state": "open"
@@ -108,14 +108,14 @@
       },
       "content": [
         {
-          "text": "{\"attributes\":{\"current_position\":0},\"entity_id\":\"cover.garage\",\"state\":\"closed\"}",
+          "text": "{\"attributes\":{\"position\":0},\"entity_id\":\"cover.garage\",\"state\":\"closed\"}",
           "type": "text"
         }
       ],
       "resultType": "complete",
       "structuredContent": {
         "attributes": {
-          "current_position": 0
+          "position": 0
         },
         "entity_id": "cover.garage",
         "state": "closed"
@@ -132,16 +132,16 @@
       },
       "content": [
         {
-          "text": "{\"attributes\":{\"brightness\":180,\"color_mode\":\"brightness\",\"supported_color_modes\":[\"brightness\"]},\"entity_id\":\"light.kitchen\",\"state\":\"on\"}",
+          "text": "{\"attributes\":{\"brightness\":71,\"color_mode\":\"brightness\",\"color_modes\":[\"brightness\"]},\"entity_id\":\"light.kitchen\",\"state\":\"on\"}",
           "type": "text"
         }
       ],
       "resultType": "complete",
       "structuredContent": {
         "attributes": {
-          "brightness": 180,
+          "brightness": 71,
           "color_mode": "brightness",
-          "supported_color_modes": [
+          "color_modes": [
             "brightness"
           ]
         },
@@ -244,15 +244,15 @@
       },
       "content": [
         {
-          "text": "{\"attributes\":{\"is_volume_muted\":false,\"volume_level\":0.4},\"entity_id\":\"media_player.tv\",\"state\":\"playing\"}",
+          "text": "{\"attributes\":{\"muted\":false,\"volume\":40},\"entity_id\":\"media_player.tv\",\"state\":\"playing\"}",
           "type": "text"
         }
       ],
       "resultType": "complete",
       "structuredContent": {
         "attributes": {
-          "is_volume_muted": false,
-          "volume_level": 0.4
+          "muted": false,
+          "volume": 40
         },
         "entity_id": "media_player.tv",
         "state": "playing"
@@ -290,7 +290,7 @@
       },
       "content": [
         {
-          "text": "invalid_params",
+          "text": "not_found",
           "type": "text"
         }
       ],
@@ -404,15 +404,15 @@
       },
       "content": [
         {
-          "text": "{\"attributes\":{\"device_class\":\"temperature\",\"unit_of_measurement\":\"°C\"},\"entity_id\":\"sensor.temperature\",\"state\":\"21.5\"}",
+          "text": "{\"attributes\":{\"class\":\"temperature\",\"unit\":\"°C\"},\"entity_id\":\"sensor.temperature\",\"state\":\"21.5\"}",
           "type": "text"
         }
       ],
       "resultType": "complete",
       "structuredContent": {
         "attributes": {
-          "device_class": "temperature",
-          "unit_of_measurement": "°C"
+          "class": "temperature",
+          "unit": "°C"
         },
         "entity_id": "sensor.temperature",
         "state": "21.5"

@@ -26,9 +26,8 @@ import (
 const (
 	defaultPageSize = 100
 	maxPageSize     = 500
-	// maxSearchRunes and maxAreaBytes bound the filters.
+	// maxSearchRunes bounds the search.
 	maxSearchRunes = 100
-	maxAreaBytes   = 255
 )
 
 var categoryPattern = regexp.MustCompile(`^[a-z_]{1,64}$`)
@@ -46,6 +45,7 @@ type (
 	}
 	deviceOut struct {
 		EntityID string `json:"entity_id"`
+		// Name is the platform's name as agentName cleans it; none if nothing is left.
 		Name     string `json:"name,omitempty"`
 		Category string `json:"category"`
 		// Areas are the room and the floor of the device; IDs of floors begin with floor:.
@@ -53,7 +53,8 @@ type (
 		State string   `json:"state"`
 	}
 	areaOut struct {
-		ID   string `json:"id"`
+		ID string `json:"id"`
+		// Name is the platform's name as agentName cleans it; none if nothing is left.
 		Name string `json:"name,omitempty"`
 		// Floor: a floor of the home; its devices are those of the rooms on it.
 		Floor bool `json:"floor,omitempty"`
@@ -100,8 +101,6 @@ func (in listInput) pageSize() (int, error) {
 		return 0, invalid("cursor")
 	case in.Category != "" && !categoryPattern.MatchString(in.Category):
 		return 0, invalid("category")
-	case len(in.Area) > maxAreaBytes || !utf8.ValidString(in.Area):
-		return 0, invalid("area")
 	case utf8.RuneCountInString(in.Search) > maxSearchRunes || !utf8.ValidString(in.Search):
 		return 0, invalid(fmt.Sprintf("search must be at most %d characters", maxSearchRunes))
 	case in.Limit == 0:
@@ -112,7 +111,9 @@ func (in listInput) pageSize() (int, error) {
 
 // matches reports whether dev passes the filters; search is in.Search in lower case.
 func (in listInput) matches(dev catalog.Device, search string) bool {
-	if in.Area != "" && !slices.Contains(dev.Areas, in.Area) {
+	// An area outside the pattern of SPEC-v0 section 3.4 is none a device has: it matches
+	// nothing, as an area nobody has.
+	if in.Area != "" && (!areaPattern.MatchString(in.Area) || !slices.Contains(dev.Areas, in.Area)) {
 		return false
 	}
 	if in.Category != "" && dev.Category != in.Category {
@@ -121,6 +122,7 @@ func (in listInput) matches(dev catalog.Device, search string) bool {
 	if search == "" {
 		return true
 	}
+	// The whole name as the platform has it, not the shorter one the agent gets.
 	return strings.Contains(strings.ToLower(dev.EntityID), search) || strings.Contains(strings.ToLower(dev.Name), search)
 }
 
@@ -177,7 +179,7 @@ func (g *Gateway) listDevices(ctx context.Context, req *sdk.CallToolRequest, in 
 	page, total, next := in.page(readable, size)
 	for _, dev := range page {
 		state, _ := readView(dev)
-		out.Devices = append(out.Devices, deviceOut{EntityID: dev.EntityID, Name: dev.Name, Category: dev.Category, Areas: dev.Areas, State: state})
+		out.Devices = append(out.Devices, deviceOut{EntityID: dev.EntityID, Name: agentName(dev.Name), Category: dev.Category, Areas: dev.Areas, State: state})
 	}
 	out.Total, out.NextCursor = total, next
 	if in.Cursor == "" && in.Area == "" && in.Category == "" && in.Search == "" {
@@ -198,7 +200,7 @@ func (g *Gateway) overview(devices []catalog.Device) ([]areaOut, []categoryOut) 
 	}
 	names, floors := map[string]string{}, map[string]bool{}
 	for _, a := range g.cfg.Catalog.Areas() {
-		names[a.ID], floors[a.ID] = a.Name, a.Floor
+		names[a.ID], floors[a.ID] = agentName(a.Name), a.Floor
 	}
 	areas := []areaOut{}
 	for _, id := range slices.Sorted(maps.Keys(areaCount)) {

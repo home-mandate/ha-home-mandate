@@ -7,6 +7,7 @@ import (
 
 	"github.com/home-mandate/ha-home-mandate/internal/approval"
 	"github.com/home-mandate/ha-home-mandate/internal/catalog"
+	"github.com/home-mandate/ha-home-mandate/platform"
 )
 
 // SPEC-v0 section 11.1 item 10 (issue #27, layer 3): the state the request started from
@@ -14,6 +15,11 @@ import (
 func TestStateAtExecution(t *testing.T) {
 	dev := func(state string, attrs map[string]any) haDevice {
 		return haDevice{State: state, Attributes: attrs}
+	}
+	// inFahrenheit is dev in a household that uses degrees Fahrenheit.
+	inFahrenheit := func(d haDevice) haDevice {
+		d.Unit = fahrenheit
+		return d
 	}
 	call := func(data map[string]any) plannedCall { return plannedCall{Params: data} }
 	for _, tc := range []struct {
@@ -54,7 +60,9 @@ func TestStateAtExecution(t *testing.T) {
 		{"temperature reached, hundredths", "climate", "set_temperature", call(map[string]any{"temperature": int64(1999)}), "heat",
 			dev("heat", map[string]any{"temperature": 19.99}), errAlreadyInState},
 		{"temperature in Fahrenheit reached", "climate", "set_temperature", call(map[string]any{"temperature_f": int64(7050)}), "heat",
-			dev("heat", map[string]any{"temperature": 70.5}), errAlreadyInState},
+			inFahrenheit(dev("heat", map[string]any{"temperature": 70.5})), errAlreadyInState},
+		{"temperature in Fahrenheit on a reading in Celsius", "climate", "set_temperature", call(map[string]any{"temperature_f": int64(7050)}), "heat",
+			dev("heat", map[string]any{"temperature": 70.5}), ""},
 		{"temperature not reached", "climate", "set_temperature", call(map[string]any{"temperature": int64(2150)}), "heat",
 			dev("heat", map[string]any{"temperature": 20.0}), ""},
 		{"temperature, mode changed", "climate", "set_temperature", call(map[string]any{"temperature": int64(2150)}), "heat",
@@ -62,7 +70,7 @@ func TestStateAtExecution(t *testing.T) {
 		{"range reached", "climate", "set_temperature", call(map[string]any{"temperature_low": int64(1800), "temperature_high": int64(2200)}), "heat_cool",
 			dev("heat_cool", map[string]any{"target_temp_low": 18.0, "target_temp_high": 22.0}), errAlreadyInState},
 		{"range in Fahrenheit reached", "climate", "set_temperature", call(map[string]any{"temperature_low_f": int64(6400), "temperature_high_f": int64(7250)}), "heat_cool",
-			dev("heat_cool", map[string]any{"target_temp_low": 64.0, "target_temp_high": 72.5}), errAlreadyInState},
+			inFahrenheit(dev("heat_cool", map[string]any{"target_temp_low": 64.0, "target_temp_high": 72.5})), errAlreadyInState},
 		{"range half reached", "climate", "set_temperature", call(map[string]any{"temperature_low": int64(1800), "temperature_high": int64(2200)}), "heat_cool",
 			dev("heat_cool", map[string]any{"target_temp_low": 18.0, "target_temp_high": 21.0}), ""},
 		{"range without attributes", "climate", "set_temperature", call(map[string]any{"temperature_low": int64(1800), "temperature_high": int64(2200)}), "heat_cool",
@@ -157,5 +165,106 @@ func TestLightReportedInItsTargetStateIsSent(t *testing.T) {
 	}
 	if asked := f.requests(); len(asked) != 2 {
 		t.Errorf("asked %d times", len(asked))
+	}
+}
+
+// A reading counts as the requested value only closer than the tolerance of its rule: a
+// volume (percent) within 0.0001, a position within 0.000001, a temperature (degrees, the
+// request in hundredths) within 0.000001 degree; exactly the tolerance away from 0, or twice
+// it away from another value, is not reached. Most requests are not 0, so that a wrong scale
+// fails too.
+func TestTheToleranceOfAValue(t *testing.T) {
+	with := func(category, reading, unit string, n float64) catalog.Device {
+		return catalog.Device{Category: category, Available: true, Readings: map[string]platform.Reading{
+			"state": {Value: platform.Value{Kind: platform.KindText, Text: "on"}, Quality: platform.QualityReported},
+			reading: {Value: platform.Value{Kind: platform.KindNumber, Number: n}, Quality: platform.QualityReported, Unit: unit}}}
+	}
+	for _, tc := range []struct {
+		category, action, reading, param, unit string
+		request                                int64
+		have                                   float64
+		want                                   bool
+	}{
+		{"media", "set_volume", "volume", "volume", "", 0, volumeTolerance / 2, true},
+		{"media", "set_volume", "volume", "volume", "", 0, volumeTolerance, false},
+		{"media", "set_volume", "volume", "volume", "", 0, 2 * volumeTolerance, false},
+		{"media", "set_volume", "volume", "volume", "", 35, 35, true},
+		{"media", "set_volume", "volume", "volume", "", 35, 35.00001, true},
+		{"media", "set_volume", "volume", "volume", "", 35, 35 - volumeTolerance/2, true},
+		{"media", "set_volume", "volume", "volume", "", 35, 35 + 2*volumeTolerance, false},
+		{"media", "set_volume", "volume", "volume", "", 35, 0.35, false},
+		{"media", "set_volume", "volume", "volume", "", 35, 36, false},
+		{"cover", "set_position", "position", "position", "", 0, valueTolerance / 2, true},
+		{"cover", "set_position", "position", "position", "", 0, valueTolerance, false},
+		{"cover", "set_position", "position", "position", "", 0, 2 * valueTolerance, false},
+		{"cover", "set_position", "position", "position", "", 35, 35 + valueTolerance/2, true},
+		{"cover", "set_position", "position", "position", "", 35, 35 + 2*valueTolerance, false},
+		{"cover", "set_position", "position", "position", "", 35, 34, false},
+		{"climate", "set_temperature", "setpoint", "temperature", celsius, 2150, 21.5, true},
+		{"climate", "set_temperature", "setpoint", "temperature", celsius, 2150, 21.5 + valueTolerance/2, true},
+		{"climate", "set_temperature", "setpoint", "temperature", celsius, 2150, 21.5 + 2*valueTolerance, false},
+		{"climate", "set_temperature", "setpoint", "temperature", celsius, 2150, 2150, false},
+		{"climate", "set_temperature", "setpoint", "temperature_f", fahrenheit, 7050, 70.5, true},
+		{"climate", "set_temperature", "setpoint", "temperature_f", fahrenheit, 7050, 70.51, false},
+	} {
+		rule := targetStates[tc.category][tc.action]
+		call := plannedCall{Params: map[string]any{tc.param: tc.request}}
+		if got := reached(tc.category, tc.action, rule, call, with(tc.category, tc.reading, tc.unit, tc.have)); got != tc.want {
+			t.Errorf("%s %s %d with %s %v: reached %v, want %v", tc.category, tc.action, tc.request, tc.reading, tc.have, got, tc.want)
+		}
+	}
+}
+
+// A temperature counts as the requested one only in the unit of its parameter: degrees
+// Celsius for temperature, temperature_low and temperature_high, degrees Fahrenheit for the
+// _f names. A reading in another unit or none counts as not reached, as one nobody knows,
+// also where the household changed its unit and the reading is still the old one.
+func TestATemperatureCountsOnlyInItsUnit(t *testing.T) {
+	thermostat := func(unit string, readings map[string]float64) catalog.Device {
+		dev := catalog.Device{Category: "climate", Available: true, Readings: map[string]platform.Reading{
+			"state": {Value: platform.Value{Kind: platform.KindText, Text: "heat"}, Quality: platform.QualityReported}}}
+		for name, n := range readings {
+			dev.Readings[name] = platform.Reading{Value: platform.Value{Kind: platform.KindNumber, Number: n}, Quality: platform.QualityReported, Unit: unit}
+		}
+		return dev
+	}
+	single := map[string]float64{"setpoint": 21.5}
+	both := map[string]float64{"setpoint_low": 18, "setpoint_high": 22}
+	call := func(params map[string]any) plannedCall {
+		return plannedCall{Category: "climate", Action: "set_temperature", Params: params}
+	}
+	for _, tc := range []struct {
+		name string
+		dev  catalog.Device
+		call plannedCall
+		want bool
+	}{
+		{"°C reading, °C request", thermostat(celsius, single), call(map[string]any{"temperature": int64(2150)}), true},
+		{"°C reading, °F request of the same number", thermostat(celsius, single), call(map[string]any{"temperature_f": int64(2150)}), false},
+		{"°F reading, °F request", thermostat(fahrenheit, single), call(map[string]any{"temperature_f": int64(2150)}), true},
+		{"°F reading, °C request of the same number", thermostat(fahrenheit, single), call(map[string]any{"temperature": int64(2150)}), false},
+		{"reading without a unit", thermostat("", single), call(map[string]any{"temperature": int64(2150)}), false},
+		{"reading without a unit, °F", thermostat("", single), call(map[string]any{"temperature_f": int64(2150)}), false},
+		{"reading in kelvin", thermostat("K", single), call(map[string]any{"temperature": int64(2150)}), false},
+		{"°C range, °C request", thermostat(celsius, both), call(map[string]any{"temperature_low": int64(1800), "temperature_high": int64(2200)}), true},
+		{"°C range, °F request", thermostat(celsius, both), call(map[string]any{"temperature_low_f": int64(1800), "temperature_high_f": int64(2200)}), false},
+		{"°F range, °F request", thermostat(fahrenheit, both), call(map[string]any{"temperature_low_f": int64(1800), "temperature_high_f": int64(2200)}), true},
+		{"°F range, °C request", thermostat(fahrenheit, both), call(map[string]any{"temperature_low": int64(1800), "temperature_high": int64(2200)}), false},
+		{"range without a unit", thermostat("", both), call(map[string]any{"temperature_low": int64(1800), "temperature_high": int64(2200)}), false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := reachedNow("climate", "set_temperature", tc.call, tc.dev); got != tc.want {
+				t.Errorf("reached = %v, want %v", got, tc.want)
+			}
+		})
+	}
+	// The household changed from °C to °F; the catalog still has the setpoint of before,
+	// 70 °C. A request for 70 °F has not reached it: executed, not already_in_state.
+	stale := thermostat(celsius, map[string]float64{"setpoint": 70})
+	if got := stateCheck("climate", "set_temperature", call(map[string]any{"temperature_f": int64(7000)}), "heat", stale, true); got != "" {
+		t.Errorf("70 °F on a stale 70 °C: state check %q, want none", got)
+	}
+	if got := stateCheck("climate", "set_temperature", call(map[string]any{"temperature": int64(7000)}), "heat", stale, true); got != errAlreadyInState {
+		t.Errorf("70 °C on 70 °C: state check %q, want %s", got, errAlreadyInState)
 	}
 }

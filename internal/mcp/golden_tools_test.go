@@ -162,7 +162,7 @@ func TestGoldenGetStateAnswers(t *testing.T) {
 	}
 	cases = append(cases,
 		goldenCase{"refused/missing", "get_state", map[string]any{"entity_id": "light.nowhere"}},
-		goldenCase{"refused/malformed", "get_state", map[string]any{"entity_id": "LIGHT.Kitchen"}},
+		goldenCase{"refused/malformed", "get_state", map[string]any{"entity_id": "light.kitchen lamp"}},
 		goldenCase{"refused/no_entity_id", "get_state", map[string]any{}},
 		goldenCase{"refused/unknown_member", "get_state", map[string]any{"entity_id": "light.kitchen", "extra": true}},
 	)
