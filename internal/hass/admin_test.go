@@ -8,6 +8,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/home-mandate/ha-home-mandate/platform"
 )
 
 func TestAuthUserIsAdmin(t *testing.T) {
@@ -125,7 +127,7 @@ func TestBellRingAndClear(t *testing.T) {
 	c, _ := startClient(t, testConfig(f.url()))
 	waitReady(t, c)
 	bell := c.Bell()
-	if err := bell.Ring(context.Background(), testBellID, Notification{Title: "Home-Mandate", Message: "A request waits"}); err != nil {
+	if err := bell.Ring(context.Background(), testBellID, platform.Message{Title: "Home-Mandate", Body: "A request waits"}); err != nil {
 		t.Fatal(err)
 	}
 	ring := <-got
@@ -143,7 +145,7 @@ func TestBellRingAndClear(t *testing.T) {
 		t.Errorf("clear = %v", clear)
 	}
 	for _, id := range []string{"hm_ct_alarm", "hm_ct_unavailable"} {
-		if err := bell.Ring(context.Background(), id, Notification{Message: "m"}); err != nil {
+		if err := bell.Ring(context.Background(), id, platform.Message{Body: "m"}); err != nil {
 			t.Fatalf("%s: %v", id, err)
 		}
 		if m := <-got; m["service_data"].(map[string]any)["notification_id"] != id {
@@ -157,19 +159,19 @@ func TestBellRefusesForeignIDsAndContent(t *testing.T) {
 	c, _ := startClient(t, testConfig(f.url()))
 	waitReady(t, c)
 	bell := c.Bell()
-	ok := Notification{Title: "t", Message: "m"}
+	ok := platform.Message{Title: "t", Body: "m"}
 	for name, tc := range map[string]struct {
 		id string
-		n  Notification
+		n  platform.Message
 	}{
 		"foreign id":        {"config_entry_discovery", ok},
 		"prefix only":       {"hm_approval_", ok},
 		"upper case hex":    {"hm_approval_00112233445566778899AABBCCDDEEFF", ok},
 		"suffix":            {testBellID + "x", ok},
-		"no message":        {testBellID, Notification{Title: "t"}},
-		"long message":      {testBellID, Notification{Message: strings.Repeat("m", maxNotifyText+1)}},
-		"long title":        {testBellID, Notification{Title: strings.Repeat("t", maxNotifyText+1), Message: "m"}},
-		"with actions":      {testBellID, Notification{Message: "m", Actions: []NotificationAction{{Action: "A", Title: "a"}}}},
+		"no message":        {testBellID, platform.Message{Title: "t"}},
+		"long message":      {testBellID, platform.Message{Body: strings.Repeat("m", maxNotifyText+1)}},
+		"long title":        {testBellID, platform.Message{Title: strings.Repeat("t", maxNotifyText+1), Body: "m"}},
+		"with actions":      {testBellID, platform.Message{Body: "m", Choices: []platform.Choice{{ID: "A", Label: "a"}}}},
 		"newline injected":  {testBellID + "\n", ok},
 		"other ct id":       {"hm_ct_other", ok},
 		"ct id with suffix": {"hm_ct_alarm_x", ok},

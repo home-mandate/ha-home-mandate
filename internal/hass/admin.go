@@ -10,7 +10,8 @@ import (
 	"regexp"
 	"slices"
 	"strings"
-	"unicode/utf8"
+
+	"github.com/home-mandate/ha-home-mandate/platform"
 )
 
 // Commands the local UI needs on top of the gateway's own (docs/ARCHITECTURE.md section
@@ -92,21 +93,23 @@ var bellIDPattern = regexp.MustCompile(`^(hm_approval_[0-9a-f]{32}|hm_ct_alarm|h
 var approvalBellPattern = regexp.MustCompile(`^hm_approval_[0-9a-f]{32}$`)
 
 // Bell shows Home-Mandate's neutral hint in Home Assistant's notification bell (decision
-// F2 B2). It implements approval.Bell.
+// F2 B2). It implements platform.Board.
 type Bell struct{ c *Client }
+
+var _ platform.Board = Bell{}
 
 // Bell returns the notification bell of c.
 func (c *Client) Bell() Bell { return Bell{c: c} }
 
-// Ring creates or replaces the persistent notification id.
-func (b Bell) Ring(ctx context.Context, id string, n Notification) error {
-	if !bellIDPattern.MatchString(id) || n.Message == "" || len(n.Actions) > 0 ||
-		utf8.RuneCountInString(n.Message) > maxNotifyText || utf8.RuneCountInString(n.Title) > maxNotifyText {
+// Ring creates or replaces the persistent notification id with the title and body of m,
+// which has no choices.
+func (b Bell) Ring(ctx context.Context, id string, m platform.Message) error {
+	if !bellIDPattern.MatchString(id) || platform.CheckMessage(m) != nil || len(m.Choices) > 0 {
 		return fmt.Errorf("%w: persistent notification", ErrCommandNotAllowed)
 	}
 	_, err := b.c.request(ctx, command{Type: "call_service", Fields: map[string]any{
 		"domain": "persistent_notification", "service": "create", "return_response": false,
-		"service_data": map[string]any{"notification_id": id, "title": n.Title, "message": n.Message},
+		"service_data": map[string]any{"notification_id": id, "title": m.Title, "message": m.Body},
 	}})
 	return err
 }

@@ -58,7 +58,7 @@ func answerLate(t *testing.T, h *harness, svc *approval.Service, push *pushes, r
 	t.Helper()
 	before := len(h.entries())
 	data, _ := json.Marshal(map[string]any{"action": "HM_APPROVE_" + push.nonce()})
-	svc.HandleEvent(hass.Event{EventType: hass.EventMobileAppNotificationAction, Data: data, Context: hass.EventContext{UserID: approverID}})
+	hass.Answers(svc)(hass.Event{EventType: hass.EventMobileAppNotificationAction, Data: data, Context: hass.EventContext{UserID: approverID}})
 	if _, err := svc.Answer(context.Background(), row, approverID, true); !errors.Is(err, approval.ErrNotPending) {
 		t.Errorf("late answer in the UI: %v", err)
 	}

@@ -6,7 +6,6 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"regexp"
 	"slices"
@@ -14,8 +13,8 @@ import (
 	"time"
 
 	"github.com/home-mandate/ha-home-mandate/internal/approval"
-	"github.com/home-mandate/ha-home-mandate/internal/hass"
 	"github.com/home-mandate/ha-home-mandate/internal/i18n"
+	"github.com/home-mandate/ha-home-mandate/platform"
 )
 
 // An acknowledgement ("This is mine") is asked for by an administrator in the UI and
@@ -58,7 +57,7 @@ type pendingAck struct {
 	expires     time.Time
 	approvers   map[string]bool
 	uiUsers     []string
-	delivered   []string // notify services the request reached
+	delivered   []platform.Channel // the devices the request reached
 }
 
 // Pending is a confirmation as the UI shows it.
@@ -199,28 +198,29 @@ func (w *Watcher) userName(ctx context.Context, user string) string {
 }
 
 // deliver sends the confirmation to the devices of the recipients and returns the
-// notify services it reached.
-func (w *Watcher) deliver(ctx context.Context, p *pendingAck, recipients []recipient) []string {
+// channels it reached.
+func (w *Watcher) deliver(ctx context.Context, p *pendingAck, recipients []recipient) []platform.Channel {
 	if w.cfg.Notifier == nil {
 		return nil
 	}
 	who := w.userName(ctx, p.requestedBy)
 	link := w.link()
-	var reached []string
+	var reached []platform.Channel
 	for _, r := range recipients {
 		lang := w.language(r.Approver)
 		args := certArgs(w.cfg.Name, p.cert)
 		args["user"] = who
-		n := hass.Notification{Title: i18n.T(lang, i18n.CTConfirmTitle, nil), Message: i18n.T(lang, i18n.CTConfirmMessage, args),
-			Actions: []hass.NotificationAction{{Action: actionYes + p.nonce, Title: i18n.T(lang, i18n.CTConfirmYes, nil)},
-				{Action: actionNo + p.nonce, Title: i18n.T(lang, i18n.CTConfirmNo, nil), Destructive: true}},
-			Tag: tagPrefix + p.nonce, Sticky: true, URL: link}
+		n := platform.Message{Title: i18n.T(lang, i18n.CTConfirmTitle, nil), Body: i18n.T(lang, i18n.CTConfirmMessage, args),
+			Choices: []platform.Choice{{ID: actionYes + p.nonce, Label: i18n.T(lang, i18n.CTConfirmYes, nil)},
+				{ID: actionNo + p.nonce, Label: i18n.T(lang, i18n.CTConfirmNo, nil), Destructive: true}},
+			Key: tagPrefix + p.nonce, Sticky: true, Link: link}
 		for _, device := range r.channels.Devices {
-			if err := w.cfg.Notifier.Notify(ctx, device, n); err != nil {
+			ch := approval.PushChannel(device)
+			if err := w.cfg.Notifier.Send(ctx, ch, n); err != nil {
 				w.cfg.Logger.Warn("certificate acknowledgement not delivered", "approver", r.UserID, "notify_service", device, "error", err)
 				continue
 			}
-			reached = append(reached, device)
+			reached = append(reached, ch)
 		}
 	}
 	return reached
@@ -277,22 +277,20 @@ func (w *Watcher) take(id string) (*pendingAck, bool) {
 	return p, ok
 }
 
-// HandleEvent takes a mobile_app_notification_action event. It runs on the read loop of
-// the Home Assistant client: it never calls the client synchronously.
-func (w *Watcher) HandleEvent(e hass.Event) {
-	var data struct {
-		Action string `json:"action"`
-	}
-	if err := json.Unmarshal(e.Data, &data); err != nil {
-		return
-	}
+var _ platform.Inbox = (*Watcher)(nil)
+
+// Answered takes a choice made on a confirmation's message (platform.Inbox). It may run on
+// the read loop of an adapter: it never calls one synchronously. An answer from someone
+// who may not confirm, from no user, or from an adapter the confirmation was not sent
+// over ends it unconfirmed.
+func (w *Watcher) Answered(a platform.Answer) {
 	var nonce string
 	approve := false
 	switch {
-	case strings.HasPrefix(data.Action, actionYes):
-		nonce, approve = strings.TrimPrefix(data.Action, actionYes), true
-	case strings.HasPrefix(data.Action, actionNo):
-		nonce = strings.TrimPrefix(data.Action, actionNo)
+	case strings.HasPrefix(a.Choice, actionYes):
+		nonce, approve = strings.TrimPrefix(a.Choice, actionYes), true
+	case strings.HasPrefix(a.Choice, actionNo):
+		nonce = strings.TrimPrefix(a.Choice, actionNo)
 	default:
 		return // not ours
 	}
@@ -300,7 +298,7 @@ func (w *Watcher) HandleEvent(e hass.Event) {
 		w.cfg.Logger.Warn("certificate acknowledgement answer discarded: malformed")
 		return
 	}
-	user := e.Context.UserID
+	user := a.User
 	w.mu.Lock()
 	if w.stopped {
 		w.mu.Unlock()
@@ -318,7 +316,7 @@ func (w *Watcher) HandleEvent(e hass.Event) {
 		w.cfg.Logger.Warn("certificate acknowledgement answer discarded: unknown, expired or already answered")
 		return
 	}
-	if user == "" || !p.approvers[user] || user == w.serviceUser() {
+	if user == "" || !p.approvers[user] || user == w.serviceUser() || !p.sentOver(a.Adapter) {
 		// Someone who may not confirm pressed the button: the request ends unconfirmed.
 		w.cfg.Logger.Warn("certificate acknowledgement answered by someone who may not confirm; not acknowledged", "user_id", user)
 		approve = false
@@ -366,21 +364,30 @@ func (w *Watcher) settle(ctx context.Context, p *pendingAck, user string, via Vi
 	if via == ViaPush {
 		viaKey = i18n.CTViaPush
 	}
-	w.tellApprovers(ctx, func(lang i18n.Lang) hass.Notification {
+	w.tellApprovers(ctx, func(lang i18n.Lang) platform.Message {
 		args := certArgs(w.cfg.Name, p.cert)
 		args["user"], args["via"] = who, i18n.T(lang, viaKey, nil)
-		return hass.Notification{Title: i18n.T(lang, i18n.CTAcknowledgedTitle, nil), Message: i18n.T(lang, i18n.CTAcknowledgedMessage, args)}
+		return platform.Message{Title: i18n.T(lang, i18n.CTAcknowledgedTitle, nil), Body: i18n.T(lang, i18n.CTAcknowledgedMessage, args)}
 	})
 	w.reevaluate(ctx)
+}
+
+// Dismissed ignores a confirmation's message removed without an answer: it is not sent
+// again, the UI shows the confirmation while it waits (platform.Inbox).
+func (w *Watcher) Dismissed(platform.Dismissal) {}
+
+// sentOver tells whether p went out over adapter.
+func (p *pendingAck) sentOver(adapter string) bool {
+	return slices.ContainsFunc(p.delivered, func(ch platform.Channel) bool { return ch.Adapter == adapter })
 }
 
 func (w *Watcher) clearDelivered(ctx context.Context, p *pendingAck) {
 	if w.cfg.Notifier == nil {
 		return
 	}
-	for _, service := range p.delivered {
-		if err := w.cfg.Notifier.ClearNotification(ctx, service, tagPrefix+p.nonce); err != nil {
-			w.cfg.Logger.Warn("certificate acknowledgement notification not removed", "notify_service", service, "error", err)
+	for _, ch := range p.delivered {
+		if err := w.cfg.Notifier.Clear(ctx, ch, tagPrefix+p.nonce); err != nil {
+			w.cfg.Logger.Warn("certificate acknowledgement notification not removed", "notify_service", ch.Address, "error", err)
 		}
 	}
 }

@@ -9,9 +9,9 @@ import (
 	"time"
 
 	"github.com/home-mandate/ha-home-mandate/internal/approval"
-	"github.com/home-mandate/ha-home-mandate/internal/hass"
 	"github.com/home-mandate/ha-home-mandate/internal/i18n"
 	"github.com/home-mandate/ha-home-mandate/internal/untrusted"
+	"github.com/home-mandate/ha-home-mandate/platform"
 )
 
 const (
@@ -43,12 +43,12 @@ func certArgs(name string, c Stored) i18n.Args {
 // alarmNotice is the message about certificates the household was not told of yet: on the
 // first round of a name one inventory, otherwise the first certificate in detail and how
 // many more there are.
-func (w *Watcher) alarmNotice(lang i18n.Lang, news []decided, first bool, now time.Time) hass.Notification {
+func (w *Watcher) alarmNotice(lang i18n.Lang, news []decided, first bool, now time.Time) platform.Message {
 	head := news[0]
 	args := certArgs(w.cfg.Name, head.Stored)
 	if first {
 		args["count"] = strconv.Itoa(len(news))
-		return hass.Notification{Title: i18n.T(lang, i18n.CTInventoryTitle, args), Message: i18n.T(lang, i18n.CTInventoryMessage, args)}
+		return platform.Message{Title: i18n.T(lang, i18n.CTInventoryTitle, args), Body: i18n.T(lang, i18n.CTInventoryMessage, args)}
 	}
 	title, message := i18n.CTAlarmTitle, i18n.CTAlarmMessage
 	if head.Result == PastExposure {
@@ -61,7 +61,7 @@ func (w *Watcher) alarmNotice(lang i18n.Lang, news []decided, first bool, now ti
 	if len(news) > 1 {
 		text += " " + i18n.T(lang, i18n.CTAlarmMore, i18n.Args{"count": strconv.Itoa(len(news) - 1)})
 	}
-	return hass.Notification{Title: i18n.T(lang, title, args), Message: text}
+	return platform.Message{Title: i18n.T(lang, title, args), Body: text}
 }
 
 // tellAlarm sends the notice to every device of every approver. Alarms come first in the
@@ -77,13 +77,13 @@ func (w *Watcher) tellAlarm(ctx context.Context, news []decided, first bool) boo
 		}
 	}
 	now := w.cfg.Now()
-	return w.tellApprovers(ctx, func(lang i18n.Lang) hass.Notification { return w.alarmNotice(lang, ordered, first, now) })
+	return w.tellApprovers(ctx, func(lang i18n.Lang) platform.Message { return w.alarmNotice(lang, ordered, first, now) })
 }
 
 // tellApprovers sends a notice to every device of every approver, each in their
 // language; failures are logged. It tells whether the notice reached a device or there
 // was none to try; false means it should be sent again.
-func (w *Watcher) tellApprovers(ctx context.Context, notice func(i18n.Lang) hass.Notification) bool {
+func (w *Watcher) tellApprovers(ctx context.Context, notice func(i18n.Lang) platform.Message) bool {
 	if w.cfg.Approvers == nil || w.cfg.Notifier == nil {
 		return true
 	}
@@ -99,10 +99,10 @@ func (w *Watcher) tellApprovers(ctx context.Context, notice func(i18n.Lang) hass
 			continue
 		}
 		n := notice(w.language(a))
-		n.URL = link
+		n.Link = link
 		for _, d := range a.Devices {
 			tried++
-			if err := w.cfg.Notifier.Notify(ctx, d.Service, n); err != nil {
+			if err := w.cfg.Notifier.Send(ctx, approval.PushChannel(d.Service), n); err != nil {
 				w.cfg.Logger.Warn("certificate monitoring: notification not delivered", "approver", a.UserID, "notify_service", d.Service, "error", err)
 				continue
 			}
@@ -134,7 +134,7 @@ func (w *Watcher) link() string {
 		return ""
 	}
 	link := w.cfg.Link()
-	if !hass.ValidTapTarget(link) {
+	if !platform.ValidLink(link) {
 		return ""
 	}
 	return link
@@ -157,7 +157,7 @@ func (w *Watcher) ringAlarm(ctx context.Context, alarms int) {
 	if alarms > 0 {
 		lang := w.cfg.Language()
 		args := i18n.Args{"name": w.cfg.Name, "count": strconv.Itoa(alarms)}
-		err = w.cfg.Bell.Ring(ctx, bellAlarm, hass.Notification{Title: i18n.T(lang, i18n.CTBellTitle, nil), Message: i18n.T(lang, i18n.CTBellMessage, args)})
+		err = w.cfg.Bell.Ring(ctx, bellAlarm, platform.Message{Title: i18n.T(lang, i18n.CTBellTitle, nil), Body: i18n.T(lang, i18n.CTBellMessage, args)})
 	} else {
 		err = w.cfg.Bell.Clear(ctx, bellAlarm)
 	}

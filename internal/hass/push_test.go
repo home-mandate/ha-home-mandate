@@ -1,0 +1,236 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+package hass
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"os"
+	"path/filepath"
+	"reflect"
+	"strings"
+	"testing"
+
+	"github.com/home-mandate/ha-home-mandate/platform"
+)
+
+func phone() platform.Channel {
+	return platform.Channel{Adapter: AdapterName, Kind: platform.ChannelPush, Address: "mobile_app_pixel_9"}
+}
+
+// A message goes to Home Assistant as the notification it was before the contract: every
+// button requires unlocking, the key is the tag, the link both tap targets, sticky the
+// string the app reads.
+func TestPushSendsTheMessageAsNotification(t *testing.T) {
+	f := newFakeHA(t)
+	got := make(chan fakeMsg, 2)
+	f.handle("call_service", func(m fakeMsg) (any, *CommandError) {
+		got <- m
+		return map[string]any{}, nil
+	})
+	c, _ := startClient(t, testConfig(f.url()))
+	waitReady(t, c)
+	tag := "hm_request_00112233445566778899aabbccddeeff"
+	m := platform.Message{Key: tag, Title: "Approval needed", Body: "Voice wants to unlock", Link: "/app/local_home_mandate", Sticky: true,
+		Choices: []platform.Choice{{ID: "HM_APPROVE_00112233445566778899aabbccddeeff", Label: "Allow"},
+			{ID: "HM_DENY_00112233445566778899aabbccddeeff", Label: "Deny", Destructive: true}}}
+	if err := c.Push().Send(context.Background(), phone(), m); err != nil {
+		t.Fatal(err)
+	}
+	sent := <-got
+	want := map[string]any{"title": "Approval needed", "message": "Voice wants to unlock", "data": map[string]any{
+		"actions": []any{
+			map[string]any{"action": "HM_APPROVE_00112233445566778899aabbccddeeff", "title": "Allow", "authenticationRequired": true},
+			map[string]any{"action": "HM_DENY_00112233445566778899aabbccddeeff", "title": "Deny", "authenticationRequired": true, "destructive": true},
+		},
+		"tag": tag, "url": "/app/local_home_mandate", "clickAction": "/app/local_home_mandate", "sticky": "true",
+	}}
+	if sent["domain"] != "notify" || sent["service"] != "mobile_app_pixel_9" || sent["target"] != nil || !reflect.DeepEqual(sent["service_data"], want) {
+		t.Fatalf("sent = %v", sent)
+	}
+	if err := c.Push().Clear(context.Background(), phone(), tag); err != nil {
+		t.Fatal(err)
+	}
+	clear := <-got
+	if clear["service"] != "mobile_app_pixel_9" || !reflect.DeepEqual(clear["service_data"], map[string]any{"message": "clear_notification", "data": map[string]any{"tag": tag}}) {
+		t.Errorf("clear = %v", clear)
+	}
+}
+
+func TestPushRefuses(t *testing.T) {
+	f := newFakeHA(t)
+	c, _ := startClient(t, testConfig(f.url()))
+	waitReady(t, c)
+	ok := platform.Message{Title: "t", Body: "m"}
+	with := func(change func(ch *platform.Channel)) platform.Channel {
+		ch := phone()
+		change(&ch)
+		return ch
+	}
+	for name, tc := range map[string]struct {
+		ch platform.Channel
+		m  platform.Message
+	}{
+		"another adapter":  {with(func(ch *platform.Channel) { ch.Adapter = "openhab" }), ok},
+		"another kind":     {with(func(ch *platform.Channel) { ch.Kind = "mail" }), ok},
+		"no address":       {with(func(ch *platform.Channel) { ch.Address = "" }), ok},
+		"not mobile_app":   {with(func(ch *platform.Channel) { ch.Address = "telegram_family" }), ok},
+		"all devices":      {with(func(ch *platform.Channel) { ch.Address = "notify" }), ok},
+		"no body":          {phone(), platform.Message{Title: "t"}},
+		"too many choices": {phone(), platform.Message{Body: "m", Choices: make([]platform.Choice, 4)}},
+		"bad link":         {phone(), platform.Message{Body: "m", Link: "intent://x"}},
+	} {
+		if err := c.Push().Send(context.Background(), tc.ch, tc.m); !errors.Is(err, ErrCommandNotAllowed) {
+			t.Errorf("Send %s: %v", name, err)
+		}
+		if tc.ch == phone() {
+			continue
+		}
+		if err := c.Push().Clear(context.Background(), tc.ch, "hm_request_1"); !errors.Is(err, ErrCommandNotAllowed) {
+			t.Errorf("Clear %s: %v", name, err)
+		}
+	}
+	if err := c.Push().Clear(context.Background(), phone(), "a b"); !errors.Is(err, ErrCommandNotAllowed) {
+		t.Errorf("Clear with a bad key: %v", err)
+	}
+	if n := f.count("call_service"); n != 0 {
+		t.Errorf("%d calls reached Home Assistant", n)
+	}
+}
+
+// TESTING section 5 and S5-F7: the core's approval request in both languages
+// (internal/approval/testdata/message_*.json, checked there against the core) becomes the
+// notification Home Assistant got before the contract (testdata/notification_*.json).
+func TestReferenceNotifications(t *testing.T) {
+	for _, lang := range []string{"de", "en"} {
+		raw, err := os.ReadFile(filepath.Join("..", "approval", "testdata", "message_"+lang+".json"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var m platform.Message
+		if err := json.Unmarshal(raw, &m); err != nil {
+			t.Fatal(err)
+		}
+		got, _ := json.MarshalIndent(NotificationOf(m), "", "  ")
+		want, err := os.ReadFile(filepath.Join("testdata", "notification_"+lang+".json"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.TrimSpace(string(want)) != string(got) {
+			t.Errorf("%s:\n%s\nwant\n%s", lang, got, want)
+		}
+	}
+}
+
+func TestNotificationOfWithoutChoices(t *testing.T) {
+	if n := NotificationOf(platform.Message{Title: "t", Body: "m"}); !reflect.DeepEqual(n, Notification{Title: "t", Message: "m"}) {
+		t.Errorf("NotificationOf = %+v", n)
+	}
+}
+
+func event(data, user string) Event {
+	return Event{EventType: EventMobileAppNotificationAction, Data: json.RawMessage(data), Context: EventContext{UserID: user}}
+}
+
+func TestReadAnswer(t *testing.T) {
+	for _, tc := range []struct {
+		data, user string
+		want       platform.Answer
+		ok         bool
+	}{
+		{`{"action":"HM_APPROVE_00ff"}`, "u1", platform.Answer{Adapter: AdapterName, User: "u1", Choice: "HM_APPROVE_00ff"}, true},
+		{`{"action":"HM_DENY_00ff","tag":"x"}`, "", platform.Answer{Adapter: AdapterName, Choice: "HM_DENY_00ff"}, true},
+		{`{}`, "u1", platform.Answer{Adapter: AdapterName, User: "u1"}, true},
+		{`null`, "u1", platform.Answer{Adapter: AdapterName, User: "u1"}, true},
+		{`[1]`, "u1", platform.Answer{}, false},
+		{`{"action":1}`, "u1", platform.Answer{}, false},
+		{``, "u1", platform.Answer{}, false},
+	} {
+		got, ok := ReadAnswer(event(tc.data, tc.user))
+		if got != tc.want || ok != tc.ok {
+			t.Errorf("ReadAnswer(%s, %q) = %+v, %v", tc.data, tc.user, got, ok)
+		}
+	}
+}
+
+func TestReadDismissal(t *testing.T) {
+	for _, tc := range []struct {
+		data, user string
+		want       platform.Dismissal
+		ok         bool
+	}{
+		{`{"tag":"hm_request_00ff"}`, "u1", platform.Dismissal{Adapter: AdapterName, User: "u1", Key: "hm_request_00ff"}, true},
+		{`{"tag":"hm_request_00ff"}`, "", platform.Dismissal{Adapter: AdapterName, Key: "hm_request_00ff"}, true},
+		{`{"tag":`, "u1", platform.Dismissal{}, false},
+		{`{"tag":true}`, "u1", platform.Dismissal{}, false},
+	} {
+		got, ok := ReadDismissal(event(tc.data, tc.user))
+		if got != tc.want || ok != tc.ok {
+			t.Errorf("ReadDismissal(%s, %q) = %+v, %v", tc.data, tc.user, got, ok)
+		}
+	}
+}
+
+// inbox records what the handlers report.
+type inbox struct {
+	answers    []platform.Answer
+	dismissals []platform.Dismissal
+}
+
+func (i *inbox) Answered(a platform.Answer)     { i.answers = append(i.answers, a) }
+func (i *inbox) Dismissed(d platform.Dismissal) { i.dismissals = append(i.dismissals, d) }
+
+func TestHandlersReportToTheInbox(t *testing.T) {
+	in := &inbox{}
+	Answers(in)(event(`{"action":"A"}`, "u1"))
+	Answers(in)(event(`[`, "u1"))
+	Dismissals(in)(event(`{"tag":"k"}`, "u2"))
+	Dismissals(in)(event(`7`, "u2"))
+	if !reflect.DeepEqual(in.answers, []platform.Answer{{Adapter: AdapterName, User: "u1", Choice: "A"}}) ||
+		!reflect.DeepEqual(in.dismissals, []platform.Dismissal{{Adapter: AdapterName, User: "u2", Key: "k"}}) {
+		t.Errorf("inbox = %+v, %+v", in.answers, in.dismissals)
+	}
+}
+
+// FuzzAnswerEvent: whatever Home Assistant sends as a notification event, reading it never
+// panics; an answer or a dismissal names this adapter, carries the event's user and nobody
+// else (none without context.user_id), and the button or tag exactly as sent.
+func FuzzAnswerEvent(f *testing.F) {
+	for _, seed := range []struct{ data, user string }{
+		{`{"action":"HM_APPROVE_00112233445566778899aabbccddeeff"}`, "1a2b3c4d5e6f708192a3b4c5d6e7f801"},
+		{`{"action":"HM_CT_YES_00112233445566778899aabbccddeeff","tag":"hm_ct_00112233445566778899aabbccddeeff"}`, ""},
+		{`{"tag":"hm_request_00112233445566778899aabbccddeeff"}`, "u"},
+		{`{"action":null,"user_id":"forged"}`, ""},
+		{`[`, "u"},
+	} {
+		f.Add([]byte(seed.data), seed.user)
+	}
+	f.Fuzz(func(t *testing.T, data []byte, user string) {
+		e := Event{Data: json.RawMessage(data), Context: EventContext{UserID: user}}
+		var action struct {
+			Action string `json:"action"`
+		}
+		a, ok := ReadAnswer(e)
+		switch {
+		case ok != (json.Unmarshal(data, &action) == nil):
+			t.Fatalf("answer read %v from %q", ok, data)
+		case ok && (a.Adapter != AdapterName || a.User != user || a.Choice != action.Action):
+			t.Fatalf("answer %+v from data %q, user %q", a, data, user)
+		case !ok && a != (platform.Answer{}):
+			t.Fatalf("no answer, but %+v", a)
+		}
+		var tag struct {
+			Tag string `json:"tag"`
+		}
+		d, ok := ReadDismissal(e)
+		switch {
+		case ok != (json.Unmarshal(data, &tag) == nil):
+			t.Fatalf("dismissal read %v from %q", ok, data)
+		case ok && (d.Adapter != AdapterName || d.User != user || d.Key != tag.Tag):
+			t.Fatalf("dismissal %+v from data %q, user %q", d, data, user)
+		case !ok && d != (platform.Dismissal{}):
+			t.Fatalf("no dismissal, but %+v", d)
+		}
+	})
+}

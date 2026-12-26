@@ -2,8 +2,8 @@
 
 // Package approval asks humans to confirm actions with the decision ask (ARCHITECTURE
 // section 7). An actionable notification goes to every device of the approvers of the
-// mandate; the answer arrives as a mobile_app_notification_action event whose
-// context.user_id must belong to one of them. Each request has a 128-bit nonce that is
+// mandate (platform.Notifier); the answer arrives at the service as a platform.Answer
+// whose user must be one of them, from an adapter the request was sent over. Each request has a 128-bit nonce that is
 // valid exactly once; no answer within the timeout means deny. An answer from anyone
 // else ends the request as invalid_response and warns the approvers (decision W8).
 //
@@ -24,7 +24,6 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -37,9 +36,9 @@ import (
 	"unicode"
 
 	"github.com/home-mandate/ha-home-mandate/internal/audit"
-	"github.com/home-mandate/ha-home-mandate/internal/hass"
 	"github.com/home-mandate/ha-home-mandate/internal/i18n"
 	"github.com/home-mandate/ha-home-mandate/internal/untrusted"
+	"github.com/home-mandate/ha-home-mandate/platform"
 )
 
 // Outcomes of an approval request (SPEC-v0 section 9.1).
@@ -95,25 +94,35 @@ const (
 
 var noncePattern = regexp.MustCompile(`^[0-9a-f]{32}$`)
 
+// PushAdapter is the adapter the devices of approvers are reached through: so far they
+// are the notify services of Home Assistant's Companion App (Device.Service). It equals
+// hass.AdapterName, which cmd/home-mandate checks.
+const PushAdapter = "hass"
+
+// PushChannel is the channel of a device of an approver.
+func PushChannel(service string) platform.Channel {
+	return platform.Channel{Adapter: PushAdapter, Kind: platform.ChannelPush, Address: service}
+}
+
 // Interfaces to the rest of Home-Mandate.
 type (
-	// Notifier sends push notifications through Home Assistant.
+	// Notifier sends messages to people's devices (platform.Notifier).
 	Notifier interface {
-		Notify(ctx context.Context, service string, n hass.Notification) error
+		Send(ctx context.Context, ch platform.Channel, m platform.Message) error
 	}
 	// ApproverList returns the configured approvers.
 	ApproverList interface {
 		List(ctx context.Context) ([]Approver, error)
 	}
-	// Bell shows a persistent notification in Home Assistant (B2), keyed by the
-	// request ID, and removes it again.
+	// Bell shows a hint in the platform's own interface (B2, platform.Board), keyed by
+	// the request's bell ID, and removes it again.
 	Bell interface {
-		Ring(ctx context.Context, id string, n hass.Notification) error
-		Clear(ctx context.Context, id string) error
+		Ring(ctx context.Context, key string, m platform.Message) error
+		Clear(ctx context.Context, key string) error
 	}
-	// Clearer removes a notification by its tag from a device of the Companion App.
+	// Clearer removes a message by its key from a device (platform.Notifier).
 	Clearer interface {
-		ClearNotification(ctx context.Context, service, tag string) error
+		Clear(ctx context.Context, ch platform.Channel, key string) error
 	}
 	// JournalWriter enters a request in the approval journal (Journal) and then records
 	// the devices it reached.
@@ -237,9 +246,12 @@ type pending struct {
 	bellID    string     // separate from id: every Home Assistant user sees the bell
 	tag       string     // of the notifications; separate from id and nonce
 	delivered []Notified // devices the request reached
-	// notices is the notification each person got, for sending it again once after it
-	// was cleared (resent); in memory only, it carries the nonce.
-	notices    map[string]hass.Notification
+	// notices is the message each person got, for sending it again once after it was
+	// dismissed (resent); in memory only, it carries the nonce.
+	notices map[string]platform.Message
+	// adapters are those the request goes out over; an answer from another counts as one
+	// from anyone else (S5-F4).
+	adapters   map[string]bool
 	resent     map[string]bool
 	reasked    bool // asked again after a reconnect (Reconnected)
 	seq        uint64
@@ -331,10 +343,13 @@ func (s *Service) Start(ctx context.Context, req Request) (Pending, error) {
 	}
 	p := &pending{id: newNonce(), bellID: bellPrefix + newNonce(), tag: tagPrefix + newNonce(), approvers: map[string]bool{},
 		recipients: recipients, req: req, result: make(chan Result, 1), created: s.cfg.Now(),
-		notices: map[string]hass.Notification{}, resent: map[string]bool{}}
+		notices: map[string]platform.Message{}, resent: map[string]bool{}, adapters: map[string]bool{}}
 	p.expires = p.created.Add(s.timeout(req))
 	for _, r := range recipients {
 		p.approvers[r.UserID] = true
+		if len(r.channels.Devices) > 0 {
+			p.adapters[PushAdapter] = true
+		}
 	}
 	if err := s.enter(ctx, p); err != nil {
 		return Pending{}, err
@@ -511,7 +526,7 @@ func (s *Service) deliver(ctx context.Context, p *pending, nonce string) (reache
 		}
 		lang := s.language(r.Approver)
 		n := buildRequest(lang, p.req, nonce)
-		n.Tag, n.Sticky, n.URL = p.tag, true, s.tapTarget(p.id)
+		n.Key, n.Sticky, n.Link = p.tag, true, s.tapTarget(p.id)
 		s.mu.Lock()
 		p.notices[r.UserID] = n
 		s.mu.Unlock()
@@ -519,7 +534,7 @@ func (s *Service) deliver(ctx context.Context, p *pending, nonce string) (reache
 			if s.ended(p) {
 				return reached, uiUsers
 			}
-			if err := s.cfg.Notifier.Notify(ctx, device, n); err != nil {
+			if err := s.cfg.Notifier.Send(ctx, PushChannel(device), n); err != nil {
 				s.cfg.Logger.Warn("approval request not delivered", "approver", r.UserID, "notify_service", device, "error", err)
 				continue
 			}
@@ -537,13 +552,13 @@ func (s *Service) deliver(ctx context.Context, p *pending, nonce string) (reache
 
 // tapTarget is what a tap on a notification opens, or "" when there is none or it is not
 // valid: the tap target is a convenience and must never stop a request from reaching
-// anyone (an invalid one would make Home Assistant refuse the whole notification).
+// anyone (an invalid one would make the platform refuse the whole message).
 func (s *Service) tapTarget(id string) string {
 	if s.cfg.TapTarget == nil {
 		return ""
 	}
 	target := s.cfg.TapTarget(id)
-	if target != "" && !hass.ValidTapTarget(target) {
+	if target != "" && !platform.ValidLink(target) {
 		s.cfg.Logger.Warn("approval notifications get no tap target: it must be an https address or a path of Home Assistant")
 		return ""
 	}
@@ -563,7 +578,7 @@ func (s *Service) ring(ctx context.Context, p *pending) bool {
 		return false
 	}
 	lang := s.householdLanguage()
-	n := hass.Notification{Title: i18n.T(lang, i18n.ApprovalBellTitle, nil), Message: bellText(lang, s.cfg.App, s.requestAddress(p.id))}
+	n := platform.Message{Title: i18n.T(lang, i18n.ApprovalBellTitle, nil), Body: bellText(lang, s.cfg.App, s.requestAddress(p.id))}
 	if err := s.cfg.Bell.Ring(ctx, p.bellID, n); err != nil {
 		s.cfg.Logger.Warn("approval hint in Home Assistant not shown", "error", err)
 	}
@@ -770,26 +785,24 @@ func (s *Service) cancel(match func(*pending) bool, cause string) int {
 	return n
 }
 
-// HandleEvent takes a mobile_app_notification_action event. It runs on the read loop of
-// the Home Assistant client: it never calls the client synchronously.
-func (s *Service) HandleEvent(e hass.Event) {
-	var data struct {
-		Action string `json:"action"`
-	}
-	if err := json.Unmarshal(e.Data, &data); err != nil {
-		return
-	}
+var _ platform.Inbox = (*Service)(nil)
+
+// Answered takes a choice made on a request's message (platform.Inbox), e.g. a button of
+// the Companion App. It may run on the read loop of an adapter: it never calls one
+// synchronously. An answer from a user who is no approver of the request, from no user,
+// or from an adapter the request was not sent over ends it as invalid_response.
+func (s *Service) Answered(a platform.Answer) {
 	var nonce string
 	approve := false
 	switch {
-	case strings.HasPrefix(data.Action, approvePrefix):
-		nonce, approve = strings.TrimPrefix(data.Action, approvePrefix), true
-	case strings.HasPrefix(data.Action, denyPrefix):
-		nonce = strings.TrimPrefix(data.Action, denyPrefix)
+	case strings.HasPrefix(a.Choice, approvePrefix):
+		nonce, approve = strings.TrimPrefix(a.Choice, approvePrefix), true
+	case strings.HasPrefix(a.Choice, denyPrefix):
+		nonce = strings.TrimPrefix(a.Choice, denyPrefix)
 	default:
 		return // not ours
 	}
-	user := e.Context.UserID
+	user := a.User
 	if !noncePattern.MatchString(nonce) {
 		s.cfg.Logger.Warn("approval answer discarded: malformed", "user_id", loggable(user))
 		return
@@ -804,7 +817,7 @@ func (s *Service) HandleEvent(e hass.Event) {
 	p.done = true
 	res := Result{Outcome: OutcomeRejected, By: user, Via: ViaPush, At: s.cfg.Now()}
 	switch {
-	case user == "" || !p.approvers[user]:
+	case user == "" || !p.approvers[user] || !p.adapters[a.Adapter]:
 		res.Outcome = OutcomeInvalidResponse
 		if user == "" || !userIDPattern.MatchString(user) {
 			res.By = unknownUser
@@ -826,11 +839,11 @@ func (s *Service) warn(p *pending, user string) {
 	defer cancel()
 	for _, r := range p.recipients {
 		lang := s.language(r.Approver)
-		n := hass.Notification{Title: i18n.T(lang, i18n.ApprovalInvalidTitle, nil), Message: i18n.T(lang, i18n.ApprovalInvalidMessage,
+		n := platform.Message{Title: i18n.T(lang, i18n.ApprovalInvalidTitle, nil), Body: i18n.T(lang, i18n.ApprovalInvalidMessage,
 			i18n.Args{"user": user, "agent": sanitize(p.req.Agent, maxName), "device": sanitize(p.req.Device, maxName),
 				"action": i18n.ActionName(lang, p.req.Action)})}
 		for _, device := range r.channels.Devices {
-			if err := s.cfg.Notifier.Notify(ctx, device, n); err != nil {
+			if err := s.cfg.Notifier.Send(ctx, PushChannel(device), n); err != nil {
 				s.cfg.Logger.Error("warning about an invalid approval answer not delivered", "approver", r.UserID, "error", err)
 			}
 		}
@@ -851,9 +864,9 @@ func (s *Service) householdLanguage() i18n.Lang {
 	return i18n.Default
 }
 
-// buildRequest is the notification of a request in lang. The agent's reason is shown
+// buildRequest is the message of a request in lang. The agent's reason is shown
 // sanitized and marked as its claim.
-func buildRequest(lang i18n.Lang, req Request, nonce string) hass.Notification {
+func buildRequest(lang i18n.Lang, req Request, nonce string) platform.Message {
 	agentName, device := sanitize(req.Agent, maxName), sanitize(req.Device, maxName)
 	args := i18n.Args{"agent": agentName, "device": device, "action": i18n.ActionName(lang, req.Action)}
 	message := i18n.ApprovalMessage
@@ -880,12 +893,12 @@ func buildRequest(lang i18n.Lang, req Request, nonce string) hass.Notification {
 		lines = append(lines, i18n.T(lang, i18n.ApprovalReason, i18n.Args{"reason": reason}))
 	}
 	lines = append(lines, i18n.T(lang, i18n.ApprovalNoAnswer, nil))
-	return hass.Notification{
-		Title:   i18n.T(lang, i18n.ApprovalTitle, i18n.Args{"agent": agentName}),
-		Message: strings.Join(lines, "\n"),
-		Actions: []hass.NotificationAction{
-			{Action: approvePrefix + nonce, Title: i18n.T(lang, i18n.ApprovalApprove, nil)},
-			{Action: denyPrefix + nonce, Title: i18n.T(lang, i18n.ApprovalDeny, nil), Destructive: true},
+	return platform.Message{
+		Title: i18n.T(lang, i18n.ApprovalTitle, i18n.Args{"agent": agentName}),
+		Body:  strings.Join(lines, "\n"),
+		Choices: []platform.Choice{
+			{ID: approvePrefix + nonce, Label: i18n.T(lang, i18n.ApprovalApprove, nil)},
+			{ID: denyPrefix + nonce, Label: i18n.T(lang, i18n.ApprovalDeny, nil), Destructive: true},
 		},
 	}
 }

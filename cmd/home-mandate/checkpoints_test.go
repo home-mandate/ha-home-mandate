@@ -21,6 +21,7 @@ import (
 	"github.com/home-mandate/ha-home-mandate/internal/i18n"
 	"github.com/home-mandate/ha-home-mandate/internal/store"
 	"github.com/home-mandate/ha-home-mandate/internal/testwait"
+	"github.com/home-mandate/ha-home-mandate/platform"
 )
 
 func testStore(t *testing.T) (*store.Store, string) {
@@ -270,7 +271,7 @@ func (f fakeApprovers) List(context.Context) ([]approval.Approver, error) { retu
 
 type sent struct {
 	service string
-	n       hass.Notification
+	n       platform.Message
 }
 
 func TestApproverAnchorTellsEveryDevice(t *testing.T) {
@@ -280,7 +281,11 @@ func TestApproverAnchorTellsEveryDevice(t *testing.T) {
 			{UserID: "u1", Language: "en", Devices: []approval.Device{{Service: "mobile_app_a"}, {Service: "mobile_app_broken"}}},
 			{UserID: "u2", Devices: []approval.Device{{Service: "mobile_app_b"}}},
 		}},
-		notify: func(_ context.Context, service string, n hass.Notification) error {
+		notify: func(_ context.Context, ch platform.Channel, n platform.Message) error {
+			service := ch.Address
+			if ch != approval.PushChannel(service) {
+				return errors.New("not a push channel")
+			}
 			if service == "mobile_app_broken" {
 				return errors.New("unreachable")
 			}
@@ -297,8 +302,8 @@ func TestApproverAnchorTellsEveryDevice(t *testing.T) {
 		t.Fatalf("sent = %+v", got)
 	}
 	for _, s := range got {
-		if !strings.Contains(s.n.Message, "42") || !strings.Contains(s.n.Message, "abababababababab") ||
-			strings.Contains(s.n.Message, strings.Repeat("ab", 32)) || !strings.Contains(s.n.Message, pos.LogID) || s.n.Title == "" {
+		if !strings.Contains(s.n.Body, "42") || !strings.Contains(s.n.Body, "abababababababab") ||
+			strings.Contains(s.n.Body, strings.Repeat("ab", 32)) || !strings.Contains(s.n.Body, pos.LogID) || s.n.Title == "" {
 			t.Errorf("%s: %+v", s.service, s.n)
 		}
 	}
@@ -416,5 +421,13 @@ func TestCheckpointerRunStopsWithTheContext(t *testing.T) {
 	case <-done:
 	case <-time.After(testwait.Long):
 		t.Fatal("run did not stop")
+	}
+}
+
+// The core forms the channels of approvers' devices for the Home Assistant adapter, whose
+// answers name the same adapter: otherwise every answer would count as one of anyone else.
+func TestApproversAreReachedThroughTheHomeAssistantAdapter(t *testing.T) {
+	if approval.PushAdapter != hass.AdapterName {
+		t.Fatalf("approval.PushAdapter = %q, hass.AdapterName = %q", approval.PushAdapter, hass.AdapterName)
 	}
 }

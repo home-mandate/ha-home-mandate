@@ -7,6 +7,7 @@ import (
 	"crypto/sha256"
 	"database/sql"
 	"errors"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -18,9 +19,16 @@ import (
 
 var t0 = time.Date(2026, 11, 13, 10, 0, 0, 0, time.UTC)
 
+// newStore opens a store in a directory of its own. Not t.TempDir: the names of a fuzz
+// target's seeds carry a "#", which the store refuses in a path.
 func newStore(t *testing.T) (*Store, *sql.DB) {
 	t.Helper()
-	st, err := store.Open(context.Background(), filepath.Join(t.TempDir(), "hm.db"))
+	dir, err := os.MkdirTemp("", "ctwatch-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	st, err := store.Open(context.Background(), filepath.Join(dir, "hm.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

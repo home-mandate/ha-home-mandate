@@ -22,8 +22,8 @@ import (
 
 	"github.com/home-mandate/ha-home-mandate/internal/approval"
 	"github.com/home-mandate/ha-home-mandate/internal/audit"
-	"github.com/home-mandate/ha-home-mandate/internal/hass"
 	"github.com/home-mandate/ha-home-mandate/internal/i18n"
+	"github.com/home-mandate/ha-home-mandate/platform"
 )
 
 const (
@@ -191,7 +191,7 @@ type approverAnchor struct {
 	approvers interface {
 		List(ctx context.Context) ([]approval.Approver, error)
 	}
-	notify   func(ctx context.Context, service string, n hass.Notification) error
+	notify   func(ctx context.Context, ch platform.Channel, m platform.Message) error
 	language func() i18n.Lang
 }
 
@@ -215,9 +215,9 @@ func (a approverAnchor) tell(ctx context.Context, title, message i18n.Key, args 
 		if l, ok := i18n.Parse(ap.Language); ok {
 			lang = l
 		}
-		n := hass.Notification{Title: i18n.T(lang, title, nil), Message: i18n.T(lang, message, args)}
+		n := platform.Message{Title: i18n.T(lang, title, nil), Body: i18n.T(lang, message, args)}
 		for _, d := range ap.Devices {
-			if a.notify(ctx, d.Service, n) == nil {
+			if a.notify(ctx, approval.PushChannel(d.Service), n) == nil {
 				reached++
 			}
 		}

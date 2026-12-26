@@ -13,8 +13,8 @@ import (
 	"time"
 
 	"github.com/home-mandate/ha-home-mandate/internal/audit"
-	"github.com/home-mandate/ha-home-mandate/internal/hass"
 	"github.com/home-mandate/ha-home-mandate/internal/i18n"
+	"github.com/home-mandate/ha-home-mandate/platform"
 )
 
 // The approval journal (ARCHITECTURE section 7, issue #27) keeps every request outside
@@ -535,7 +535,7 @@ func (j *Journal) Announce(ctx context.Context, n Notifier) (int, error) {
 		}
 		delivered := len(devices) == 0
 		for _, dev := range devices {
-			if err := n.Notify(ctx, dev.Service, buildNotice(i18n.Pick(dev.Lang), o.notice, d, o.tag)); err != nil {
+			if err := n.Send(ctx, PushChannel(dev.Service), buildNotice(i18n.Pick(dev.Lang), o.notice, d, o.tag)); err != nil {
 				j.logger.Warn("notice after a restart not delivered", "approver", dev.UserID, "notify_service", dev.Service, "error", err)
 				continue
 			}
@@ -551,8 +551,8 @@ func (j *Journal) Announce(ctx context.Context, n Notifier) (int, error) {
 	return len(list), nil
 }
 
-// buildNotice is the notification that replaces a request's after a restart.
-func buildNotice(lang i18n.Lang, notice string, d decision, tag string) hass.Notification {
+// buildNotice is the message that replaces a request's after a restart.
+func buildNotice(lang i18n.Lang, notice string, d decision, tag string) platform.Message {
 	agentName, device, action := "", "", ""
 	if d.Agent != nil {
 		agentName = sanitize(d.Agent.DisplayName, maxName)
@@ -562,9 +562,9 @@ func buildNotice(lang i18n.Lang, notice string, d decision, tag string) hass.Not
 	}
 	args := i18n.Args{"agent": agentName, "device": device, "action": action}
 	if notice == noticeUnknown {
-		return hass.Notification{Title: i18n.T(lang, i18n.ApprovalUnknownTitle, args), Message: i18n.T(lang, i18n.ApprovalUnknownMessage, args), Tag: tag}
+		return platform.Message{Title: i18n.T(lang, i18n.ApprovalUnknownTitle, args), Body: i18n.T(lang, i18n.ApprovalUnknownMessage, args), Key: tag}
 	}
-	return hass.Notification{Title: i18n.T(lang, i18n.ApprovalInterruptedTitle, args), Message: i18n.T(lang, i18n.ApprovalInterruptedMessage, args), Tag: tag}
+	return platform.Message{Title: i18n.T(lang, i18n.ApprovalInterruptedTitle, args), Body: i18n.T(lang, i18n.ApprovalInterruptedMessage, args), Key: tag}
 }
 
 // Expire deletes requests that ended more than a day ago.

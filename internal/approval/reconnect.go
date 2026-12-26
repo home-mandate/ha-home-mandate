@@ -6,8 +6,8 @@ import (
 	"context"
 	"time"
 
-	"github.com/home-mandate/ha-home-mandate/internal/hass"
 	"github.com/home-mandate/ha-home-mandate/internal/i18n"
+	"github.com/home-mandate/ha-home-mandate/platform"
 )
 
 // maxMissedRemovals bounds the removals kept for the next connection; past it the oldest
@@ -116,15 +116,15 @@ func (s *Service) askAgain(ctx context.Context, a missedAsk) {
 	s.unasked = append(s.unasked, missedAsk{a.p, a.person, failed})
 }
 
-// withNote is n with note as its first line; the actions are shared, not changed.
-func withNote(n hass.Notification, note string) hass.Notification {
-	n.Message = note + "\n" + n.Message
-	return n
+// withNote is m with note as its first line; the choices are shared, not changed.
+func withNote(m platform.Message, note string) platform.Message {
+	m.Body = note + "\n" + m.Body
+	return m
 }
 
 // remove removes a notification; if that fails it waits for the next connection.
 func (s *Service) remove(ctx context.Context, r removal) {
-	if err := s.cfg.Clearer.ClearNotification(ctx, r.service, r.tag); err != nil {
+	if err := s.cfg.Clearer.Clear(ctx, PushChannel(r.service), r.tag); err != nil {
 		s.cfg.Logger.Warn("notification of an ended approval request not removed", "notify_service", r.service, "error", err)
 		s.missedRemoval(r.service, r.tag)
 	}

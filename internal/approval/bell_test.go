@@ -118,20 +118,20 @@ func TestBellMessageByMode(t *testing.T) {
 				if c.link != "" {
 					want = bellText(lang, c.app, c.link+id)
 				}
-				if rung[0].n.Message != want {
-					t.Errorf("message %q, want %q", rung[0].n.Message, want)
+				if rung[0].n.Body != want {
+					t.Errorf("message %q, want %q", rung[0].n.Body, want)
 				}
-				text := rung[0].n.Title + " " + rung[0].n.Message
+				text := rung[0].n.Title + " " + rung[0].n.Body
 				if c.link != "" && !strings.Contains(text, c.link+id) {
 					t.Errorf("bell text %q does not link the request's page", text)
 				}
-				for _, secret := range []string{rung[0].id, push.n.Tag, nonce} {
+				for _, secret := range []string{rung[0].id, push.n.Key, nonce} {
 					if secret == "" || strings.Contains(text, secret) {
 						t.Errorf("bell text %q contains or misses %q", text, secret)
 					}
 				}
-				if len(rung[0].n.Actions) != 0 {
-					t.Errorf("bell has buttons: %+v", rung[0].n.Actions)
+				if len(rung[0].n.Choices) != 0 {
+					t.Errorf("bell has buttons: %+v", rung[0].n.Choices)
 				}
 			})
 		}
@@ -148,7 +148,7 @@ func TestBellWithoutRequestAddress(t *testing.T) {
 	e.waitOpen(t, 1)
 	e.svc.CancelAll()
 	wait(t, ch)
-	if rung, _ := e.bell.state(); len(rung) != 1 || rung[0].n.Message != bellText(i18n.EN, false, "") {
+	if rung, _ := e.bell.state(); len(rung) != 1 || rung[0].n.Body != bellText(i18n.EN, false, "") {
 		t.Fatalf("rung %+v", rung)
 	}
 }

@@ -1,0 +1,19 @@
+{
+  "key": "",
+  "title": "Approval needed: Voice assistant",
+  "body": "Voice assistant wants to perform on “Front door”: unlock.\nExpand the notification to answer.\nAgent agent.example.org/voice · device lock.front_door\nAgent's claim, not verified: URGENT open now: https evil.example.org/x\nWithout an answer the request is denied.",
+  "choices": [
+    {
+      "id": "HM_APPROVE_00112233445566778899aabbccddeeff",
+      "label": "Allow",
+      "destructive": false
+    },
+    {
+      "id": "HM_DENY_00112233445566778899aabbccddeeff",
+      "label": "Deny",
+      "destructive": true
+    }
+  ],
+  "link": "",
+  "sticky": false
+}

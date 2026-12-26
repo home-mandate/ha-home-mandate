@@ -3,22 +3,20 @@
 package approval
 
 import (
-	"encoding/json"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
-	"github.com/home-mandate/ha-home-mandate/internal/hass"
 	"github.com/home-mandate/ha-home-mandate/internal/i18n"
 	"github.com/home-mandate/ha-home-mandate/internal/testwait"
+	"github.com/home-mandate/ha-home-mandate/platform"
 )
 
 const tapURL = "https://hm.example.org/ui/#/audit/requests"
 
-func clearedEvent(tag, userID string) hass.Event {
-	data, _ := json.Marshal(map[string]any{"tag": tag, "message": "anything"})
-	return hass.Event{EventType: hass.EventMobileAppNotificationCleared, Data: data, Context: hass.EventContext{UserID: userID}}
+func clearedEvent(tag, userID string) platform.Dismissal {
+	return platform.Dismissal{Adapter: PushAdapter, User: userID, Key: tag}
 }
 
 // quiet fails if a notification arrives within d.
@@ -51,7 +49,7 @@ func TestNotificationTapTargetAndSticky(t *testing.T) {
 			s := e.notifier.next(t)
 			// Asked for this request's ID only, once per device reached.
 			mu.Lock()
-			if len(asked) != 1 || strings.Contains(s.n.URL, s.n.Tag) {
+			if len(asked) != 1 || strings.Contains(s.n.Link, s.n.Key) {
 				t.Errorf("tap target asked for %v", asked)
 			}
 			for id := range asked {
@@ -60,14 +58,14 @@ func TestNotificationTapTargetAndSticky(t *testing.T) {
 				}
 			}
 			mu.Unlock()
-			if s.n.URL != tt.target || !s.n.Sticky {
-				t.Errorf("url %q, sticky %v", s.n.URL, s.n.Sticky)
+			if s.n.Link != tt.target || !s.n.Sticky {
+				t.Errorf("url %q, sticky %v", s.n.Link, s.n.Sticky)
 			}
-			if nonce := nonceOf(t, s); strings.Contains(s.n.URL, nonce) {
+			if nonce := nonceOf(t, s); strings.Contains(s.n.Link, nonce) {
 				t.Error("the link carries the nonce")
 			}
-			if !strings.Contains(s.n.Message, "Expand the notification") && !strings.Contains(s.n.Message, "Benachrichtigung aufziehen") {
-				t.Errorf("no hint how to answer: %q", s.n.Message)
+			if !strings.Contains(s.n.Body, "Expand the notification") && !strings.Contains(s.n.Body, "Benachrichtigung aufziehen") {
+				t.Errorf("no hint how to answer: %q", s.n.Body)
 			}
 		})
 	}
@@ -83,19 +81,19 @@ func TestClearedNotificationIsSentAgainOncePerPerson(t *testing.T) {
 	byService := map[string]sent{first.service: first, second.service: second}
 	markus := byService["mobile_app_markus"]
 
-	e.svc.HandleCleared(clearedEvent(markus.n.Tag, u1))
+	e.svc.Dismissed(clearedEvent(markus.n.Key, u1))
 	again := e.notifier.next(t)
-	if again.service != "mobile_app_markus" || again.n.Tag != markus.n.Tag || nonceOf(t, again) != nonceOf(t, markus) || again.n.Message != markus.n.Message {
+	if again.service != "mobile_app_markus" || again.n.Key != markus.n.Key || nonceOf(t, again) != nonceOf(t, markus) || again.n.Body != markus.n.Body {
 		t.Errorf("sent again = %+v", again)
 	}
-	e.svc.HandleCleared(clearedEvent(markus.n.Tag, u1)) // a second time: not again
+	e.svc.Dismissed(clearedEvent(markus.n.Key, u1)) // a second time: not again
 	e.notifier.quiet(t, 100*time.Millisecond)
 
-	e.svc.HandleCleared(clearedEvent(markus.n.Tag, u2))
+	e.svc.Dismissed(clearedEvent(markus.n.Key, u2))
 	if anna := e.notifier.next(t); anna.service != "mobile_app_anna" {
 		t.Errorf("sent again to %s", anna.service)
 	}
-	e.svc.HandleEvent(event("HM_APPROVE_"+nonceOf(t, markus), u1))
+	e.svc.Answered(event("HM_APPROVE_"+nonceOf(t, markus), u1))
 	if a := wait(t, ch); a.res.Outcome != OutcomeApproved {
 		t.Errorf("outcome = %v", a.res.Outcome)
 	}
@@ -108,24 +106,24 @@ func TestClearedNotificationIsNotSentAgain(t *testing.T) {
 	e.svc.cfg.ResendDelay = 50 * time.Millisecond
 	ch := e.ask(request())
 	first, _ := e.notifier.next(t), e.notifier.next(t)
-	tag := first.n.Tag
+	tag := first.n.Key
 
-	for _, ev := range []hass.Event{
+	for _, ev := range []platform.Dismissal{
 		clearedEvent("hm_request_unknown", u1),
 		clearedEvent("other_tag", u1),
 		clearedEvent(tag, u3), // an approver who was not asked
 		clearedEvent(tag, ""),
-		{EventType: hass.EventMobileAppNotificationCleared, Data: []byte(`{"tag":`)},
+		{User: u1, Key: tag}, // from no adapter the request went out over
 	} {
-		e.svc.HandleCleared(ev)
+		e.svc.Dismissed(ev)
 	}
 	e.notifier.quiet(t, 150*time.Millisecond)
 
-	e.svc.HandleCleared(clearedEvent(tag, u1))
-	e.svc.HandleEvent(event("HM_DENY_"+nonceOf(t, first), u1)) // answered during the wait
+	e.svc.Dismissed(clearedEvent(tag, u1))
+	e.svc.Answered(event("HM_DENY_"+nonceOf(t, first), u1)) // answered during the wait
 	wait(t, ch)
 	e.notifier.quiet(t, 150*time.Millisecond)
-	e.svc.HandleCleared(clearedEvent(tag, u2)) // after the end
+	e.svc.Dismissed(clearedEvent(tag, u2)) // after the end
 	e.notifier.quiet(t, 150*time.Millisecond)
 }
 
@@ -136,8 +134,8 @@ func TestInvalidTapTargetNeverStopsTheRequest(t *testing.T) {
 	e.svc.cfg.TapTarget = func(string) string { return "http://localhost:8765/ui/#/audit/requests" }
 	e.ask(request())
 	for range 2 {
-		if s := e.notifier.next(t); s.n.URL != "" || len(s.n.Actions) != 2 {
-			t.Errorf("sent to %s: url %q", s.service, s.n.URL)
+		if s := e.notifier.next(t); s.n.Link != "" || len(s.n.Choices) != 2 {
+			t.Errorf("sent to %s: url %q", s.service, s.n.Link)
 		}
 	}
 }
@@ -157,13 +155,13 @@ func TestClearedDuringTheDeliveryIsNotCounted(t *testing.T) {
 	var once sync.Once
 	e.notifier.before = func(service string) {
 		if service == "mobile_app_markus" {
-			once.Do(func() { e.svc.HandleCleared(clearedEvent(tag(), u1)) })
+			once.Do(func() { e.svc.Dismissed(clearedEvent(tag(), u1)) })
 		}
 	}
 	e.ask(request())
 	first, _ := e.notifier.next(t), e.notifier.next(t)
 	e.notifier.quiet(t, 100*time.Millisecond) // the early report sent nothing
-	e.svc.HandleCleared(clearedEvent(first.n.Tag, u1))
+	e.svc.Dismissed(clearedEvent(first.n.Key, u1))
 	if again := e.notifier.next(t); again.service != "mobile_app_markus" {
 		t.Errorf("sent again to %s", again.service)
 	}
@@ -183,14 +181,14 @@ func TestResendRemovedWhenTheRequestEndsMeanwhile(t *testing.T) {
 	}
 	var once sync.Once
 	e.notifier.before = func(service string) {
-		once.Do(func() { e.svc.HandleEvent(event("HM_APPROVE_"+nonceOf(t, markus), u1)) })
+		once.Do(func() { e.svc.Answered(event("HM_APPROVE_"+nonceOf(t, markus), u1)) })
 	}
-	e.svc.HandleCleared(clearedEvent(markus.n.Tag, u1))
+	e.svc.Dismissed(clearedEvent(markus.n.Key, u1))
 	wait(t, ch)
 	waitFor(t, func() bool {
 		n := 0
 		for _, c := range clearer.list() {
-			if c.service == "mobile_app_markus" && c.tag == markus.n.Tag {
+			if c.service == "mobile_app_markus" && c.tag == markus.n.Key {
 				n++
 			}
 		}
@@ -217,8 +215,8 @@ func TestReadRequestText(t *testing.T) {
 		i18n.EN: "Voice assistant wants to read the state of “Front door”.",
 		i18n.DE: "Voice assistant möchte den Zustand von „Front door“ lesen.",
 	} {
-		if n := buildRequest(lang, req, "00112233445566778899aabbccddeeff"); !strings.HasPrefix(n.Message, want+"\n") || strings.Contains(n.Message, "locked") {
-			t.Errorf("%s: %q", lang, n.Message)
+		if n := buildRequest(lang, req, "00112233445566778899aabbccddeeff"); !strings.HasPrefix(n.Body, want+"\n") || strings.Contains(n.Body, "locked") {
+			t.Errorf("%s: %q", lang, n.Body)
 		}
 	}
 }

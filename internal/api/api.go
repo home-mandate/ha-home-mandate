@@ -30,6 +30,7 @@ import (
 	"github.com/home-mandate/ha-home-mandate/internal/mandate"
 	"github.com/home-mandate/ha-home-mandate/internal/oauth"
 	"github.com/home-mandate/ha-home-mandate/internal/store"
+	"github.com/home-mandate/ha-home-mandate/platform"
 )
 
 // Interfaces to the rest of Home-Mandate, as far as the API uses them.
@@ -41,7 +42,10 @@ type (
 		ListEntities(ctx context.Context) ([]hass.EntityEntry, error)
 		ListDevices(ctx context.Context) ([]hass.Device, error)
 		NotifyServices(ctx context.Context) ([]string, error)
-		Notify(ctx context.Context, service string, n hass.Notification) error
+	}
+	// Notifier sends messages to the devices of approvers (platform.Notifier).
+	Notifier interface {
+		Send(ctx context.Context, ch platform.Channel, m platform.Message) error
 	}
 	// Catalog is the device catalog.
 	Catalog interface {
@@ -98,7 +102,10 @@ type Config struct {
 	// Pairing is nil when OAuth is off (no public URL): agents cannot be admitted then.
 	Pairing Pairing
 	HA      HA
-	Catalog Catalog
+	// Notifier sends the test notification and the notices of audit mode; nil sends
+	// nothing.
+	Notifier Notifier
+	Catalog  Catalog
 	// Marks stores which devices the household marked as critical.
 	Marks interface {
 		Set(ctx context.Context, entityID string, critical bool, by string) error

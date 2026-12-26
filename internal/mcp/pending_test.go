@@ -19,6 +19,7 @@ import (
 	"github.com/home-mandate/ha-home-mandate/internal/audit"
 	"github.com/home-mandate/ha-home-mandate/internal/hass"
 	"github.com/home-mandate/ha-home-mandate/internal/testwait"
+	"github.com/home-mandate/ha-home-mandate/platform"
 )
 
 // Tests of the short wait, the pending result, approval_status and approval_cancel
@@ -395,10 +396,10 @@ func TestJournalReasonCodes(t *testing.T) {
 // pushes records the notifications the real approval service sends.
 type pushes struct {
 	mu   sync.Mutex
-	sent []hass.Notification
+	sent []platform.Message
 }
 
-func (p *pushes) Notify(_ context.Context, _ string, n hass.Notification) error {
+func (p *pushes) Send(_ context.Context, _ platform.Channel, n platform.Message) error {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.sent = append(p.sent, n)
@@ -409,9 +410,9 @@ func (p *pushes) nonce() string {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	for _, n := range p.sent {
-		for _, a := range n.Actions {
-			if strings.HasPrefix(a.Action, "HM_APPROVE_") {
-				return strings.TrimPrefix(a.Action, "HM_APPROVE_")
+		for _, c := range n.Choices {
+			if strings.HasPrefix(c.ID, "HM_APPROVE_") {
+				return strings.TrimPrefix(c.ID, "HM_APPROVE_")
 			}
 		}
 	}
@@ -439,7 +440,7 @@ func TestPendingWithTheApprovalService(t *testing.T) {
 	}
 	ref := res.StructuredContent.(map[string]any)["approval_id"].(string)
 	data, _ := json.Marshal(map[string]any{"action": "HM_APPROVE_" + push.nonce()})
-	svc.HandleEvent(hass.Event{EventType: hass.EventMobileAppNotificationAction, Data: data, Context: hass.EventContext{UserID: approverID}})
+	hass.Answers(svc)(hass.Event{EventType: hass.EventMobileAppNotificationAction, Data: data, Context: hass.EventContext{UserID: approverID}})
 	waitFor(t, func() bool { return len(h.ha.recorded()) == 1 })
 	if out, errText := h.call(h.session(), "approval_status", map[string]any{"approval_id": ref}); out["status"] != "executed" {
 		t.Errorf("status = %v, %q", out, errText)
@@ -550,7 +551,7 @@ func TestAnAnswerRacingWithCloseIsNeverLost(t *testing.T) {
 		data, _ := json.Marshal(map[string]any{"action": "HM_APPROVE_" + push.nonce()})
 		var wg sync.WaitGroup
 		wg.Go(func() {
-			svc.HandleEvent(hass.Event{EventType: hass.EventMobileAppNotificationAction, Data: data, Context: hass.EventContext{UserID: approverID}})
+			hass.Answers(svc)(hass.Event{EventType: hass.EventMobileAppNotificationAction, Data: data, Context: hass.EventContext{UserID: approverID}})
 		})
 		wg.Go(func() { h.gw.Close(5 * time.Second) })
 		wg.Wait()
