@@ -56,13 +56,30 @@ VERSION ?= dev
 COMMIT  ?= $(shell git rev-parse --short=12 HEAD 2>/dev/null || echo unknown)
 GOARCHES := amd64 arm64
 
-.PHONY: check test cover vet staticcheck vulncheck actionlint secrets mutation mutation-targets conformance fuzz fuzz-targets build image webui web-install web-check web-conformance web-e2e e2e e2e-ui e2e-update
+.PHONY: check test cover vet staticcheck vulncheck actionlint secrets mutation mutation-targets conformance fuzz fuzz-targets build image webui web-install web-check web-conformance web-e2e e2e e2e-ui e2e-update slow slow-e2e
 
 ## check: everything that must be green before a commit
 check: vet staticcheck cover vulncheck actionlint secrets conformance
 
 test:
 	go test -race ./...
+
+## slow: the race tests under the conditions of the CI runner (docs/TESTING.md section 6),
+## before every push: two CPUs, GOMAXPROCS=2, each test SLOW_COUNT times; the packages with
+## a change against SLOW_BASE and all that import them, or SLOW_PKGS. Everything if nothing
+## changed, nothing if no package did.
+SLOW_BASE  ?= origin/main
+SLOW_COUNT ?= 3
+SLOW_CPUS  ?= 0,1
+slow:
+	@pkgs='$(SLOW_PKGS)'; \
+	if [ -z "$$pkgs" ]; then pkgs=$$(go run ./tools/slowpkgs -base '$(SLOW_BASE)') || exit 1; fi; \
+	if [ -z "$$pkgs" ]; then echo "make slow: no Go package changed against $(SLOW_BASE)"; exit 0; fi; \
+	pin=; if command -v taskset >/dev/null 2>&1; then pin='taskset -c $(SLOW_CPUS)'; \
+	else echo "make slow: taskset not found, only GOMAXPROCS=2 limits the tests" >&2; fi; \
+	echo "make slow: $$pkgs" | tr '\n' ' '; echo; \
+	go test -race -count=1 -run '^$$' $$pkgs >/dev/null && \
+	GOMAXPROCS=2 $$pin go test -race -count=$(SLOW_COUNT) $$pkgs
 
 cover:
 	go test -race -coverprofile=cover.out ./...
@@ -182,6 +199,13 @@ e2e:
 E2E_RUN ?= .
 e2e-ui:
 	cd e2e && E2E_PLAYWRIGHT=1 go test -tags e2e -count=1 -timeout 30m -v -run '$(E2E_RUN)' .
+
+## slow-e2e: make e2e-ui on two CPUs as on the CI runner, once (E2E tests do not run
+## twice against one Home Assistant), before every push that changes the gateway or e2e
+slow-e2e:
+	@test -n "$(E2E_IMAGE)" || { echo "usage: make slow-e2e E2E_IMAGE=<image>" >&2; exit 2; }
+	@command -v taskset >/dev/null 2>&1 || { echo "make slow-e2e: taskset not found" >&2; exit 2; }
+	taskset -c $(SLOW_CPUS) $(MAKE) e2e-ui
 
 ## e2e-update: an update with existing data, from the image FROM (the previous version) to the
 ## image TO, against Home Assistant (RELEASING.md "How a version is tested")
