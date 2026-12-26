@@ -115,7 +115,10 @@ type (
 		Areas() []catalog.Area
 		// Room is the area of areas that is no floor; empty if none is.
 		Room(areas []string) string
+		// Ready: actions can be decided on the catalog. Readable: it can be read, also while
+		// a registry change is fetched (catalog.Catalog.Readable).
 		Ready() bool
+		Readable() bool
 	}
 	// Executor is the adapter that carries out commands (platform.Executor), called
 	// through platform.Dispatch only, and tells whether the platform is connected.
@@ -478,8 +481,33 @@ func agentOf(req *sdk.CallToolRequest) (agent.Agent, error) {
 // unavailable tells why requests cannot be decided and executed now, as the error of
 // their audit entry; empty if they can.
 func (g *Gateway) unavailable() string {
+	return g.availability(g.cfg.Catalog.Ready())
+}
+
+// unreadable is unavailable for reads that need no human: they may use the last
+// directory while a registry change is fetched (#285), for at most catalog.StaleReadMax.
+// Actions, and reads a human is asked for, wait for the new one (unavailable).
+func (g *Gateway) unreadable() string {
+	readable := g.cfg.Catalog.Readable()
+	if readable && !g.cfg.Catalog.Ready() {
+		g.cfg.Logger.Debug("reading the last directory while a new one is fetched")
+	}
+	return g.availability(readable)
+}
+
+// unavailableFor is unreadable for a read, otherwise unavailable.
+func (g *Gateway) unavailableFor(action string) string {
+	if action == "read" {
+		return g.unreadable()
+	}
+	return g.unavailable()
+}
+
+// availability tells why requests cannot be served now, given whether the catalog can be
+// used for them; empty if they can.
+func (g *Gateway) availability(catalogUsable bool) string {
 	switch {
-	case !g.cfg.HA.Connected() || !g.cfg.Catalog.Ready():
+	case !g.cfg.HA.Connected() || !catalogUsable:
 		return "ha_unavailable"
 	case known(g.cfg.TimeZone) == "":
 		return "timezone_unknown"
@@ -636,7 +664,7 @@ func (g *Gateway) listSnapshot(ctx context.Context, req *sdk.CallToolRequest) (*
 	if g.stopped(ctx) {
 		return nil, errors.New(codeDenied + ": emergency_stop")
 	}
-	if g.unavailable() != "" || g.clockWrong(ctx) {
+	if g.unreadable() != "" || g.clockWrong(ctx) {
 		return nil, errors.New(codeUnavailable)
 	}
 	snap, err := g.cfg.PDP.Snapshot(ctx, a.ClientID)
@@ -669,6 +697,11 @@ func (g *Gateway) getState(ctx context.Context, req *sdk.CallToolRequest, in ent
 	}
 	d, err := g.enforce(ctx, a, g.lookUp(in.EntityID), "read", nil, nil)
 	if errors.Is(err, errAsk) {
+		// A human is asked on the new directory only: the request outlives this read.
+		if code := g.unavailable(); code != "" {
+			_ = g.record(ctx, a, d, true, audit.Result{Status: audit.StatusFailed, Error: code})
+			return nil, stateOut{}, errors.New(codeUnavailable)
+		}
 		res, out, err := g.askHuman(ctx, a, tokenOf(req), d, readCall(in.EntityID, d.Resource.Category), in.Reason, "")
 		return res, stateOf(out), err
 	}
@@ -971,7 +1004,7 @@ func (g *Gateway) enforceAction(ctx context.Context, a agent.Agent, t target, ac
 		_ = g.record(ctx, a, d, false, audit.Result{Status: audit.StatusDenied, DeniedBy: audit.DeniedByEmergencyStop})
 		return pdp.Decision{}, false, errors.New(codeDenied + ": emergency_stop")
 	}
-	if code := g.unavailable(); code != "" {
+	if code := g.unavailableFor(action); code != "" {
 		d := pdp.Decision{Time: g.cfg.Now(), Resource: evaluator.Resource{EntityID: entityID}, Action: action}
 		_ = g.record(ctx, a, d, false, audit.Result{Status: audit.StatusFailed, Error: code})
 		return pdp.Decision{}, false, errors.New(codeUnavailable)

@@ -52,6 +52,7 @@ type fakeCatalog struct {
 	devices map[string]haDevice
 	areas   []catalog.Area
 	ready   bool
+	behind  bool
 }
 
 // Lookup returns the device as the catalog would hold it: its state of Home Assistant
@@ -121,7 +122,22 @@ func (f *fakeCatalog) Ready() bool {
 func (f *fakeCatalog) setReady(ready bool) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.ready = ready
+	f.ready, f.behind = ready, false
+}
+
+// Readable: ready, or behind a registry change that is fetched (setBehind).
+func (f *fakeCatalog) Readable() bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.ready || f.behind
+}
+
+// setBehind makes the catalog readable but not ready, as while a registry change is
+// fetched.
+func (f *fakeCatalog) setBehind() {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.ready, f.behind = false, true
 }
 
 type fakeHA struct {
