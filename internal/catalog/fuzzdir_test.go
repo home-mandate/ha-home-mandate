@@ -40,8 +40,10 @@ type dirModel struct {
 	behind    uint64
 	// freshRev is the revision of the newest connection: no snapshot before it is read.
 	freshRev uint64
-	taken    *platform.Snapshot
-	refused  bool
+	// removed: a state update removed the state of a resource of the snapshot taken.
+	removed bool
+	taken   *platform.Snapshot
+	refused bool
 }
 
 func (m *dirModel) next() byte {
@@ -121,8 +123,7 @@ func (m *dirModel) setState(id string, st *platform.State) {
 	if m.taken == nil {
 		return
 	}
-	if checked, _, err := platform.Check(*m.taken, vocabularyV0()); err != nil ||
-		!slices.ContainsFunc(checked.Resources, func(r platform.Resource) bool { return r.ID == id }) {
+	if !m.accepted(id) {
 		st = nil
 	}
 	s := *m.taken
@@ -131,6 +132,15 @@ func (m *dirModel) setState(id string, st *platform.State) {
 		s.States = append(s.States, *st)
 	}
 	m.taken = &s
+}
+
+// accepted reports whether id is a resource the catalog took from the snapshot taken.
+func (m *dirModel) accepted(id string) bool {
+	if m.taken == nil {
+		return false
+	}
+	checked, _, err := platform.Check(*m.taken, vocabularyV0())
+	return err == nil && slices.ContainsFunc(checked.Resources, func(r platform.Resource) bool { return r.ID == id })
 }
 
 func (m *dirModel) started() time.Time {
@@ -146,7 +156,7 @@ func (m *dirModel) take(s platform.Snapshot) {
 		m.refused = true
 		return
 	}
-	m.taken, m.refused = &s, false
+	m.taken, m.refused, m.removed = &s, false, false
 }
 
 // fresh returns a catalog that was given only the model's status and last snapshot taken,
@@ -213,17 +223,19 @@ func FuzzDirectory(f *testing.F) {
 				}
 			case dirOpStatus:
 				b := m.next()
-				now := b&1 != 0
+				now, missed := b&1 != 0, uint64(m.next()%6)
+				m.freshRev = max(m.freshRev, missed)
 				if !now || !m.connected {
 					m.freshRev = max(m.freshRev, uint64(b>>1)%5)
 				}
 				m.connected, m.behind = now, uint64(b>>1)%5
-				h.Status(platform.Status{Connected: m.connected, Behind: m.behind})
+				h.Status(platform.Status{Connected: m.connected, Behind: m.behind, Missed: missed})
 			default:
 				id := m.pick(dirIDs)
 				var u platform.StateUpdate
 				if m.next()%3 == 0 {
 					u.Gone = []string{id}
+					m.removed = m.removed || m.accepted(id)
 					m.setState(id, nil)
 				} else {
 					st := m.state(id)
@@ -243,7 +255,8 @@ func FuzzDirectory(f *testing.F) {
 				t.Fatalf("ready %v, want %v", c.Ready(), want)
 			}
 			// Readable as Ready, but behind a change (for less than StaleReadMax here).
-			readable := m.taken != nil && !m.refused && m.connected && m.taken.Rev >= m.freshRev
+			readable := m.taken != nil && !m.refused && m.connected && m.taken.Rev >= m.freshRev &&
+				(m.taken.Rev >= m.behind || !m.removed)
 			if c.Readable() != readable {
 				t.Fatalf("readable %v, want %v", c.Readable(), readable)
 			}

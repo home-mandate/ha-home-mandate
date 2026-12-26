@@ -116,3 +116,47 @@ func TestNotReadableWhereNotReady(t *testing.T) {
 		}
 	})
 }
+
+// A removed entity's ID may be taken by another one (a rename onto it): its states would
+// go to the old resource, under the old name and areas. Nothing is read until the next
+// snapshot.
+func TestNotReadableAfterAnEntityWasRemoved(t *testing.T) {
+	src := house()
+	r := loaded(t, src)
+	r.handle(stateRemoved(t, "light.kitchen"))
+	r.handle(event(t, "entity_registry_updated", map[string]any{"action": "update", "entity_id": "light.kitchen"}))
+	r.handle(stateChanged(t, state("light.kitchen", "on", map[string]any{"friendly_name": "Bedroom"})))
+	if r.c.Readable() {
+		d, _ := r.c.Lookup("light.kitchen")
+		t.Fatalf("readable after a removal, light.kitchen = %+v", d)
+	}
+	if err := r.refresh(); err != nil || !r.c.Readable() {
+		t.Errorf("after the refresh: err %v, readable %v", err, r.c.Readable())
+	}
+}
+
+// A removal alone changes no decision: while the catalog is ready, it stays readable.
+func TestAReadyCatalogStaysReadableAfterARemoval(t *testing.T) {
+	r := loaded(t, house())
+	r.handle(stateRemoved(t, "light.kitchen"))
+	if !r.c.Ready() || !r.c.Readable() {
+		t.Errorf("ready %v, readable %v", r.c.Ready(), r.c.Readable())
+	}
+	r.handle(event(t, "entity_registry_updated", map[string]any{"action": "update"}))
+	if r.c.Readable() {
+		t.Error("readable behind a change after a removal")
+	}
+}
+
+// Events the adapter could not read are lost: the last directory's states may be old,
+// so it is not read until a snapshot taken after them (platform.Status.Missed).
+func TestNotReadableAfterAnEventWasLost(t *testing.T) {
+	r := loaded(t, house())
+	r.handle(event(t, "state_changed", map[string]any{"entity_id": 7}))
+	if r.c.Readable() {
+		t.Error("readable after a malformed state event")
+	}
+	if err := r.refresh(); err != nil || !r.c.Readable() {
+		t.Errorf("after the refresh: err %v, readable %v", err, r.c.Readable())
+	}
+}

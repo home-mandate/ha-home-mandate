@@ -86,3 +86,48 @@ func TestNoReadWhileDisconnected(t *testing.T) {
 		t.Error("refusal not logged")
 	}
 }
+
+// A directory that becomes ready between the lookup and the question is not asked on: the
+// decision was made on the last one.
+func TestAnAskedReadIsNotAskedOnADecisionOfTheLastDirectory(t *testing.T) {
+	h := newHarness(t, func(d map[string]any) {
+		d["rules"] = append([]any{map[string]any{"id": "r-ask-read", "resource": map[string]any{"entity_id": "light.kitchen"},
+			"actions": []any{"read"}, "decision": "ask"}}, d["rules"].([]any)...)
+	})
+	approver := &fakeApprover{result: approval.Result{Outcome: approval.OutcomeApproved, By: approverID, At: answeredAt}}
+	h.approver = approver
+	h.url = h.serve(h.log)
+	s := h.session()
+	h.catalog.setBehind()
+	h.catalog.onNextLookup(func() { h.catalog.setReady(true) })
+	if _, errText := h.call(s, "get_state", map[string]any{"entity_id": "light.kitchen"}); errText != "unavailable" {
+		t.Errorf("get_state = %q, want unavailable", errText)
+	}
+	approver.mu.Lock()
+	asked := len(approver.asked)
+	approver.mu.Unlock()
+	if asked != 0 {
+		t.Errorf("asked on a decision of the last directory: %d", asked)
+	}
+}
+
+// A read answers with the state of the device decided on: another that took its ID since
+// is not found.
+func TestAReadAnswersOnlyForTheDeviceDecidedOn(t *testing.T) {
+	h := newHarness(t, nil)
+	s := h.session()
+	h.catalog.setBehind()
+	h.catalog.onNextLookup(func() {
+		h.catalog.mu.Lock()
+		dev := h.catalog.devices["light.kitchen"]
+		dev.Identity = "another-entity"
+		h.catalog.devices["light.kitchen"] = dev
+		h.catalog.mu.Unlock()
+	})
+	if out, errText := h.call(s, "get_state", map[string]any{"entity_id": "light.kitchen"}); errText != "not_found" {
+		t.Errorf("get_state = %v, %q, want not_found", out, errText)
+	}
+	if e := h.lastEntry(); path(e, "result", "error") != "not_found" {
+		t.Errorf("audit entry = %v", e)
+	}
+}

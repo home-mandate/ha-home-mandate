@@ -263,8 +263,9 @@ match answers to command IDs itself. Ranges and parameter rules stay in the core
 
 Home Assistant has no revisions, so the adapter counts the changes it learns of and
 reports them as its status: every `*_registry_updated` event, a lost and a new connection,
-a malformed `state_changed` event, and more state events during a fetch than the adapter
-keeps. Only these may change a decision. A category comes from the domain and the entity
+a malformed `state_changed` event, more state events during a fetch than the adapter
+keeps, and a removal during a fetch that a state of the same entity replaced. All but the
+registry events may have lost events; the status names the newest of them as `Missed`. Only these may change a decision. A category comes from the domain and the entity
 registry only, so a `state_changed` event never changes it: a cover's new class comes
 with `entity_registry_updated`, which counts. A `state_changed` event for an entity the
 directory does not have yet, or one that removes an entity, does not count: the new
@@ -274,10 +275,14 @@ count is ahead of it, no action is decided and every action is refused as `unava
 Reads that need no human (`list_devices`, `list_my_permissions`, `get_state` allowed or
 denied by the mandate) go on on the last snapshot for at most a minute
 (`catalog.StaleReadMax`), so that agents are not cut off while a registry change is
-fetched (#285); the read may show a device that has just moved in its old area. After a
-lost connection nothing is read until a snapshot of the new connection is taken: events
-may be missing, and states with them. A read a human is asked for waits as an action does:
-the request outlives the call.
+fetched (#285). The last snapshot decides them as well: a device that has just moved is
+read in its old area, and a read rule by area applies as it did a moment ago. Nothing is
+read from a snapshot older than `Missed`, the newest lost events (also a lost connection),
+until a newer one is taken: its states may be old. Nor while behind after a resource of
+the last snapshot lost its state: another entity may have taken its ID, and its states
+would go to the old resource. A read a human is asked for is refused as an action is: the
+request outlives the call. `get_state` answers only for the device it decided on; one
+that took the ID since is `not_found`.
 Each change requests a fetch (0.5 s later, retried at
 growing intervals up to every 5 s while it fails, up to every minute while the catalog
 refuses it; a request in between waits for the current interval). The adapter fetches once

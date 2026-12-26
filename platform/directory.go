@@ -86,10 +86,15 @@ type Update struct {
 
 // Status is the adapter's connection to its platform. Behind is the Rev of the newest
 // change the adapter knows of but has not sent yet; the core decides nothing until a
-// snapshot or update reaches it.
+// snapshot or update reaches it. Missed is the Rev of the newest change whose events may
+// be lost (a lost connection, an event the adapter could not read, more events than it
+// keeps): the core reads nothing from a snapshot older than it, also while it may read
+// one that is behind. A status while not connected, and the first one after, count as
+// such a change as well, also from an adapter that leaves Missed out.
 type Status struct {
 	Connected bool   `json:"connected"`
 	Behind    uint64 `json:"behind"`
+	Missed    uint64 `json:"missed,omitempty"`
 }
 
 // Ack is the core's answer to a snapshot, an update or a state update. NeedFull asks for a

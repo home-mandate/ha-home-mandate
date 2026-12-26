@@ -152,6 +152,9 @@ type Directory struct {
 	phase    int
 	kept     map[string]*State
 	overflow bool
+	// missed is the count of the newest change whose events may be lost
+	// (platform.Status.Missed).
+	missed uint64
 }
 
 var _ platform.Adapter = (*Directory)(nil)
@@ -183,19 +186,32 @@ func (d *Directory) Attach(h platform.Host) {
 }
 
 func (d *Directory) statusLocked() platform.Status {
-	return platform.Status{Connected: d.connected, Behind: d.changes}
+	return platform.Status{Connected: d.connected, Behind: d.changes, Missed: d.missed}
 }
 
 // learn runs fn under the lock; if it reports a change, the count grows and the host
 // gets the new status, in the order of the changes. It runs on Home Assistant's read loop
 // and never waits for a fetch.
 func (d *Directory) learn(fn func() bool) bool {
+	return d.learnChange(fn, false)
+}
+
+// learnLoss is learn for a change whose events may be lost: no snapshot before it is
+// read (platform.Status.Missed).
+func (d *Directory) learnLoss(fn func() bool) bool {
+	return d.learnChange(fn, true)
+}
+
+func (d *Directory) learnChange(fn func() bool, lost bool) bool {
 	d.statusMu.Lock()
 	defer d.statusMu.Unlock()
 	d.mu.Lock()
 	changed := fn()
 	if changed {
 		d.changes++
+		if lost {
+			d.missed = d.changes
+		}
 	}
 	st, h := d.statusLocked(), d.host
 	d.mu.Unlock()
@@ -208,7 +224,7 @@ func (d *Directory) learn(fn func() bool) bool {
 // Disconnected is called when the connection to Home Assistant is lost: events may be
 // missing from now on. Until Reconnected, no snapshot is current.
 func (d *Directory) Disconnected() {
-	d.learn(func() bool {
+	d.learnLoss(func() bool {
 		d.connected = false
 		return true
 	})
@@ -219,7 +235,7 @@ func (d *Directory) Disconnected() {
 // it counts as a change, and a fetch is requested. Home Assistant may have restarted
 // meanwhile: the fetch waits until it has started again (awaitStart).
 func (d *Directory) Reconnected() {
-	d.learn(func() bool {
+	d.learnLoss(func() bool {
 		d.connected = true
 		d.conn++
 		d.since = d.now()
@@ -242,7 +258,7 @@ func (d *Directory) HandleEvent(e Event) {
 			// It may stand for a change: unknown, so the snapshot may be stale until a fetch.
 			// The error is a fixed text: nothing of the event reaches the log.
 			d.log.Warn("ignored malformed state_changed event, refreshing", "error", err)
-			d.learn(func() bool { return true })
+			d.learnLoss(func() bool { return true })
 			break
 		}
 		if !d.stateEvent(id, state) {
@@ -266,8 +282,9 @@ func (d *Directory) stateEvent(id string, state *State) bool {
 	d.mu.Lock()
 	fetch := d.stateChangesLocked(id, state)
 	count := d.keepLocked(id, state)
-	if count {
+	if count { // events lost: beyond maxPending, or a removal replaced by a state
 		d.changes++
+		d.missed = d.changes
 	}
 	update, send := d.updateLocked(id, state, unit)
 	st, h := d.statusLocked(), d.host
@@ -302,10 +319,12 @@ func (d *Directory) sendStates(h platform.Host, u platform.StateUpdate) bool {
 	return true
 }
 
-// keepLocked keeps the state event of id while a fetch runs, the latest per entity. One
-// for an entity more than maxPending cannot be kept: the snapshot cannot be current then,
-// and the first such event of a fetch reports a change (overflow). The caller holds mu.
-func (d *Directory) keepLocked(id string, state *State) (overflow bool) {
+// keepLocked keeps the state event of id while a fetch runs, the latest per entity, and
+// reports whether events are lost. One for an entity more than maxPending cannot be kept:
+// the snapshot cannot be current then, and the first such event of a fetch reports a loss
+// (overflow). A state after a removal of the same entity is kept in place of the removal,
+// which is lost then: another entity may have taken the ID. The caller holds mu.
+func (d *Directory) keepLocked(id string, state *State) (lost bool) {
 	if d.phase == phaseIdle {
 		return false
 	}
@@ -317,7 +336,11 @@ func (d *Directory) keepLocked(id string, state *State) (overflow bool) {
 		d.log.Warn("too many state changes during a fetch, fetching again", "kept", maxPending)
 		return true
 	}
+	prev, had := d.kept[id]
 	d.kept[id] = state
+	if had && prev == nil && state != nil {
+		return true
+	}
 	return false
 }
 

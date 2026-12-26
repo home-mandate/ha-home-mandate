@@ -128,12 +128,14 @@ func TestDirectoryRenameIsReported(t *testing.T) {
 const fetchSwitch = "switch.ac"
 
 // While Home Assistant's registry changes, agents go on listing and reading on the last
-// directory, never unavailable; an action is carried out on the new one (#285).
+// directory, never unavailable; an action is carried out on the new one (#285). At least
+// one read must come before the new name: against the image before #285 the first one
+// after the change answers unavailable.
 func TestReadsGoOnWhileTheDirectoryIsFetched(t *testing.T) {
 	const newName = "E2E Klima beim Abruf"
 	s := session(t, newAgent(t, "Reads during a fetch", allowRule(fetchSwitch)))
 	ready(t, s)
-	before := haState(t, fetchSwitch)
+	was := haState(t, fetchSwitch)
 	entry := registryEntry(t, fetchSwitch)
 	created, _ := haCommand(t, map[string]any{"type": "config/area_registry/create", "name": "E2E Abruf"}).(map[string]any)
 	areaID, _ := created["area_id"].(string)
@@ -147,6 +149,7 @@ func TestReadsGoOnWhileTheDirectoryIsFetched(t *testing.T) {
 
 	updateRegistry(t, fetchSwitch, map[string]any{"name": newName, "area_id": areaID})
 	deadline := time.Now().Add(vocRenameWait)
+	before := 0 // reads that answered with the last directory
 	for {
 		list, errText := call(t, s, "list_devices", nil)
 		if errText != "" {
@@ -158,12 +161,16 @@ func TestReadsGoOnWhileTheDirectoryIsFetched(t *testing.T) {
 		if nameIn(list, fetchSwitch) == newName {
 			break
 		}
+		before++
 		if time.Now().After(deadline) {
 			t.Fatalf("the new name did not come within %s", vocRenameWait)
 		}
 		time.Sleep(100 * time.Millisecond)
 	}
-	action := toggle(before)
+	if before == 0 {
+		t.Fatal("the new name came with the first read: nothing was read while the directory was fetched")
+	}
+	action := toggle(was)
 	if _, errText := call(t, s, "perform_action", map[string]any{"entity_id": fetchSwitch, "action": action}); errText != "" {
 		t.Fatalf("%s on the new directory = %q", action, errText)
 	}

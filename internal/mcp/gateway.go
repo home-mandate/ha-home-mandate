@@ -695,10 +695,17 @@ func (g *Gateway) getState(ctx context.Context, req *sdk.CallToolRequest, in ent
 	if !entityIDPattern.MatchString(in.EntityID) {
 		return nil, stateOut{}, errNoSuchEntity
 	}
-	d, err := g.enforce(ctx, a, g.lookUp(in.EntityID), "read", nil, nil)
+	// A human is asked on a directory that was ready before the device was looked up and
+	// still is: the request outlives this read, and the decision is the one asked for.
+	ready := g.unavailable() == ""
+	t := g.lookUp(in.EntityID)
+	d, err := g.enforce(ctx, a, t, "read", nil, nil)
 	if errors.Is(err, errAsk) {
-		// A human is asked on the new directory only: the request outlives this read.
-		if code := g.unavailable(); code != "" {
+		code := g.unavailable()
+		if code == "" && !ready {
+			code = errHAUnavailable
+		}
+		if code != "" {
 			_ = g.record(ctx, a, d, true, audit.Result{Status: audit.StatusFailed, Error: code})
 			return nil, stateOut{}, errors.New(codeUnavailable)
 		}
@@ -708,8 +715,9 @@ func (g *Gateway) getState(ctx context.Context, req *sdk.CallToolRequest, in ent
 	if err != nil {
 		return nil, stateOut{}, err
 	}
+	// The state is that of the device decided on: one that took its ID since is another.
 	dev, ok := g.cfg.Catalog.Lookup(in.EntityID)
-	if !ok { // removed between decision and answer
+	if !ok || dev.Identity != t.dev.Identity { // removed between decision and answer
 		_ = g.record(ctx, a, d, true, audit.Result{Status: audit.StatusFailed, Error: codeNotFound})
 		return nil, stateOut{}, errors.New(codeNotFound)
 	}

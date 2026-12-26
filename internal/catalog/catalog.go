@@ -108,6 +108,10 @@ type Catalog struct {
 	// so the last directory is not read until a snapshot of that connection is taken.
 	behindSince time.Time
 	fresh       uint64
+	// removed: a state update removed a resource's state since the last snapshot. Its ID
+	// may come back as another entity (a rename onto it) whose states would go to the old
+	// resource: while behind, the last directory is not read until a snapshot is taken.
+	removed bool
 
 	// states are the checked states of the resources, devices the resources that have
 	// one.
@@ -179,14 +183,16 @@ func (c *Catalog) Ready() bool {
 // Readable reports whether the catalog can be read, though nothing may be decided on it
 // for an action: as Ready, but the directory may lie behind a change the adapter knows of,
 // for at most StaleReadMax, so that agents can list and read devices while a registry
-// change is fetched (#285). A snapshot from before the newest connection is never read:
-// events may be missing from it, and its states may be old.
+// change is fetched (#285). A snapshot from before the newest connection, or from before
+// the adapter lost events (platform.Status.Missed), is never read: its states may be old.
+// Nor is one behind a change whose resource lost its state since: another entity may have
+// taken its ID (a rename onto it), and its states would go to the old resource.
 func (c *Catalog) Readable() bool {
 	c.mu.RLock()
 	defer c.mu.RUnlock()
 	now := c.now()
 	return c.has && !c.needFull && c.connected && c.rev >= c.fresh && now.Sub(c.loaded) <= MaxAge &&
-		(c.rev >= c.behind || now.Sub(c.behindSince) <= StaleReadMax) &&
+		(c.rev >= c.behind || !c.removed && now.Sub(c.behindSince) <= StaleReadMax) &&
 		(c.aliases == nil || !c.aliases.Overflowing())
 }
 
