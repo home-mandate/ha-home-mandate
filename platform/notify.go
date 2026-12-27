@@ -119,8 +119,9 @@ type Dismissal struct {
 // Answer.Adapter and Dismissal.Adapter are set by the adapter itself, which today runs in
 // the gateway's process. Once adapters run in processes of their own, the host must set
 // the adapter from the connection the answer came over, not take it from the adapter. A
-// user ID is only meaningful within its adapter: before a second adapter, approvers must
-// be bound to pairs of adapter and user, not to user IDs alone.
+// user ID is only meaningful within its adapter: the core binds an answer to a person by
+// the pair of adapter and user (a login of its sign-in source), never by the user ID
+// alone.
 type Inbox interface {
 	Answered(Answer)
 	Dismissed(Dismissal)

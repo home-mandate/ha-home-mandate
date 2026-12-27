@@ -64,7 +64,9 @@ type Login struct {
 	Subject string
 }
 
-func (l Login) valid() bool { return platform.ValidSubject(l.Source) && platform.ValidSubject(l.Subject) }
+func (l Login) valid() bool {
+	return platform.ValidSubject(l.Source) && platform.ValidSubject(l.Subject)
+}
 
 // Logins are persons by their logins, a snapshot (SignInLogins).
 type Logins map[Login]string

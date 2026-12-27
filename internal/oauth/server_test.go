@@ -98,6 +98,7 @@ type harness struct {
 	log    *audit.Log
 	// identity are the platform's people behind Config.Admins.
 	identity *fake.Identity
+	persons  *people.Store
 }
 
 // voiceChoice is the consent page's value for the voice assistant template: its name and
@@ -135,7 +136,12 @@ func newHarness(t testing.TB) *harness {
 		voiceChoice = "voice-assistant@" + info.Digest
 	})
 	identity := fake.NewIdentity(testPersons(), nil)
-	h := &harness{t: t, clock: clock, agents: agents, adm: adm, log: log, identity: identity}
+	persons, err := people.NewStore(st.DB(), people.StoreConfig{SignInSource: people.LegacySource, Now: clock.Now})
+	if err != nil {
+		t.Fatal(err)
+	}
+	adm.SetPersons(persons.IsPerson)
+	h := &harness{t: t, clock: clock, agents: agents, adm: adm, log: log, identity: identity, persons: persons}
 	h.server = New(Config{PublicURL: testPublicURL, Resource: testResource,
 		SignIn: &fake.SignIn{People: signedInPeople}, Admins: people.New(people.Config{Identity: identity, Now: clock.Now}),
 		Clients: fakeClients{
@@ -143,7 +149,7 @@ func newHarness(t testing.TB) *harness {
 			"n8n-kitchen": {ID: "n8n-kitchen", Name: "n8n-kitchen"},
 			dpopClient:    {ID: dpopClient, Name: "Bound client", RedirectURIs: []string{testRedirect}, Verified: true, DPoPBound: true},
 		},
-		Admission: adm, Tokens: agents, Audit: log, Now: clock.Now})
+		Admission: adm, Tokens: agents, Audit: log, Now: clock.Now, Persons: persons})
 	h.srv = httptest.NewTLSServer(h.server.Handler())
 	t.Cleanup(h.srv.Close)
 	return h

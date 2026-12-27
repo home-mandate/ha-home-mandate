@@ -47,7 +47,7 @@ without restructuring.
 | `internal/hass` | Client for the HA WebSocket API: states, entity/device/area registry, service calls, notifications, event subscriptions. The Home Assistant adapter: the rest of the gateway is cut loose from it step by step (#238, [Boundaries](#boundaries)). Its directory adapter (`hass.Directory`) maps entities, areas and floors to `platform` snapshots (category from the domain and, for covers, the class in the entity registry, registry ID as identity, `floor:` areas), counts the changes it learns of from events and the connection, and runs the refresh loop; after every connection it first waits until Home Assistant has finished starting (`get_config` state, at most five minutes), so that it never takes a part of the household's entities. It sends the states the same way (`hass.StateOf`): in the snapshot and, between fetches, as state updates from `state_changed` events, with the gone ones of removed entities. Its executor (`hass.Executor`) carries out the core's commands: allowlist, the target checked against the last fetch, one service call each, the client's errors as outcomes. `hass.Push` delivers the core's messages to the Companion App (`notify.mobile_app_*`, each choice a button that requires unlocking, the key as tag), `hass.Bell` is the board (persistent notifications), `hass.Phones` the channel directory (the `notify.mobile_app_*` services with the device each belongs to by the slug of its name, its owner by the device trackers of the household the core hands it, critical requests suggested for iOS; `hass.CheckChannel` admits only those services), `hass.Identity` the people (`config/auth/list` as persons with the one administrator rule, the persons `person.*` of one `get_states` as the household with their device trackers), `hass.SignIn` the sign-in of humans through Home Assistant's OAuth (code exchange at `/auth/token`, `auth/current_user` with the human's token, the refresh token revoked at once: the core never sees a human's token), `hass.Ingress` the user Ingress names (`X-Remote-User-Id`), and `hass.Answers` and `hass.Dismissals` read `mobile_app_notification_action` and `_cleared` events as answers and dismissals for the core |
 | `platform` | The contract between the gateway's core and its platform adapters: neutral types and interfaces, standard library only. So far the directory, the states and commands: an adapter reports every resource and area as a snapshot, then what changed as an update with revision numbers; `Check` and `Apply` are the rules both sides use. States travel in the snapshot and as state updates, each in full: readings under neutral names fixed per category (numbers in the vocabulary's units, temperatures in degrees of the household's unit with that unit), their quality (reported, assumed, unknown), availability, and the caps of each action; `Check` and `CheckStates` leave out invalid readings, invalid caps and states of resources the directory does not have. The catalog takes them (#238 step 2b). A command is one action on one resource, with the identity the decision used, parameters in the vocabulary's names and units (whole numbers) and a deadline; an `Executor` sends it at most once and answers with an outcome (done, not sent, refused by the adapter, refused by the platform, unknown); `CheckCommand` checks its shape; `Dispatch`, the only way the core calls an adapter, hands it a private copy, bounds the call by the deadline, counts a panic or a missing answer as unknown and reads the answer with `Interpret`. The core sends every action this way (#238 step 3b); the Home Assistant adapter's executor is `hass.Executor`. Notifications (#238 step 5a): the core sends a message (title, body, up to three choices, a key, a link) to a person's channel (adapter, kind `push`, the device's address) through a `Notifier` and clears it by its key; an optional `Board` shows a hint without a person in the platform's interface; the adapter reports a choice as an `Answer` and a message removed unanswered as a `Dismissal` to the core's `Inbox`, which counts an answer only from an adapter the request went out over; `CheckChannel`, `CheckMessage` and `ValidLink` hold the limits. Every sender of the core goes through it: approvals, the certificate monitoring, the notices of audit mode, the test notification and the checkpoints. An adapter's `ChannelDirectory` (#238 step 5b) lists the channels it offers for people's settings as `ChannelCandidate`s (channel, name, whether to suggest critical requests, the platform's user who owns it, found in the household the core hands it; `CheckCandidate`) and checks a channel the core is to store. People (#238 step 6a): an adapter's `Identity` reports every account as a `Person` (subject, name, administrator now, active, system account) and the people of the household as `HouseholdPerson`s (subject, name, the adapter's opaque references to their devices); `CheckPerson`, `CheckHouseholdPerson` and `ValidSubject` (1 to 64 of `A-Z a-z 0-9 _ -`, the one ID pattern of the core) hold the limits. An optional `SignIn` signs a human in with the platform (sign-in URL, `Complete` with the code returns who signed in, never their rights), an optional `Frontend` names the user of a request behind the platform's own interface; whether a request comes from the platform's proxy stays the core's configuration. `Secret` holds a credential and never formats, logs or encodes its value. `platform/textfold` folds text ignoring case and accents, for the core's search and the adapter's names. `platform/fake` is an adapter for tests, also a hostile one (directory, states and commands), that passes every message through JSON, records messages and hints and reports answers, and reports people (switching administrators, failing), signs in by code and names a request's user. The catalog is the core's host of the directory |
 | `internal/catalog` | The resource directory as the PEP sees it: takes the directory from an adapter as a `platform.Host` (checked with `platform.Check`, refused snapshots keep the last one and the catalog not ready), keeps the states it gets with the snapshot and as state updates (checked with `platform.CheckStates`), keeps the household's critical marks, reports renamed entities (by their identity) and devices that changed their areas. `Ready` tells whether actions can be decided on it, `Readable` whether it can be read: also while a registry change is fetched, for at most a minute, never on a directory from before the newest connection (#285) |
-| `internal/people` | The platform's people for the core (#238 step 6a): the accounts of the adapter's `platform.Identity` kept 30 s (asked with a timeout of 5 s, after a failure nobody is an administrator and the platform is asked again after 3 s at the earliest, never answered from an older list), `IsAdmin` by the one rule (S6-F2: what the adapter reports, for an active account; Home Assistant's: active, and the owner or in `system-admin`) for the UI, direct mode, the authorization server, the approvals and the certificate monitoring, `OtherAdmin`, `Name`, and the household that can be approvers: active accounts that are neither system accounts nor Home-Mandate's own, the account's name where the person has none, one read of the household per list; an account or person the contract refuses (its subject, an inactive administrator, a device) is left out, a name it refuses is dropped and the account kept, all logged by the field; one refresh serves all callers waiting and outlives the one that started it; `IsAdminNow` asks the platform afresh for the authorization server |
+| `internal/people` | The gateway's persons in the store (#238 step 6b, `Store`: `Ensure` on first sighting, the logins of the sign-in source of a request's approvers, whether an ID is a person; [Boundaries](#boundaries)) and the platform's people for the core (#238 step 6a): the accounts of the adapter's `platform.Identity` kept 30 s (asked with a timeout of 5 s, after a failure nobody is an administrator and the platform is asked again after 3 s at the earliest, never answered from an older list), `IsAdmin` by the one rule (S6-F2: what the adapter reports, for an active account; Home Assistant's: active, and the owner or in `system-admin`) for the UI, direct mode, the authorization server, the approvals and the certificate monitoring, `OtherAdmin`, `Name`, and the household that can be approvers: active accounts that are neither system accounts nor Home-Mandate's own, the account's name where the person has none, one read of the household per list; an account or person the contract refuses (its subject, an inactive administrator, a device) is left out, a name it refuses is dropped and the account kept, all logged by the field; one refresh serves all callers waiting and outlives the one that started it; `IsAdminNow` asks the platform afresh for the authorization server |
 | `internal/mandate` | Storing, versioning and validating mandates; issues every version with issuer and version (SPEC-v0 section 3.5); returns the candidates for the selection. The **evaluation** comes from the reference library `home-mandate/spec/evaluator` (Go module, pinned version) |
 | `internal/pdp` | Selects the mandate (SPEC-v0 section 4.3) and evaluates; AuthZEN endpoint `POST /access/v1/evaluation`, bound to loopback only |
 | `internal/mcp` | MCP server (Streamable HTTP), own tools, calls the PDP before every action |
@@ -105,11 +105,31 @@ reasons: `internal/api/system.go` shows the adapter's allowed commands,
 `internal/config/config.go` and its test carry `hass.Plaintext` of the connection,
 `internal/api/harness_test.go` runs the API's tests on the real adapter over a fake Home
 Assistant, and the tests of `internal/catalog` and `internal/mcp` use the adapter's
-directory and executor. Answers bound to a person instead of a user ID, and persons in the
-store, are step 6b. The admitting human of a template's `$approvers` is still recognised by
-the form of a Home Assistant user ID (`internal/admission`): a check against the platform's
-people would need the platform at admission and change what happens when it cannot be
-asked.
+directory and executor.
+
+Since step 6b the persons are the gateway's own and in the store (`persons`,
+`person_logins`, migration 0027; `people.Store`, S6-F3). A person has logins, each an
+account of a source (an adapter's sign-in: its name and the platform's subject), once per
+source and subject; a login never moves to another person. A person of Home Assistant
+keeps the Home Assistant user ID as their ID (G-E5: `people.LegacySource`, the source of
+the logins the migration made for every approver); a person of any other source gets an ID
+the gateway makes (`hm-person-` and 32 hexadecimal digits), a rule tested with a fake
+second source but not wired. Persons appear on first sighting: an administrator the
+sign-in names for a request of the UI (Ingress and direct mode) or who signs in at the
+authorization server, the household listed as candidates for approvers, an approver
+added (API and `approver add`); every approver is a person (foreign key). The gateway has
+one sign-in source (AN-F1), a value of the core's configuration that `cmd` sets to the Home
+Assistant adapter's name: it is not stored, as it cannot change yet; choosing or changing
+it (gateway#21) will need it stored. Answers and dismissals are bound to persons (S6-F4):
+when a request or a confirmation goes out, the logins of the sign-in source of its
+approvers are read with it, and an answer counts only if its adapter and user are one of
+them, the person it names is an approver of the request and the request went out over that
+adapter (S5-F4, kept: a nonce delivered only over another adapter is not answered over this
+one). The match is in memory, never a query on an adapter's read loop, and holds for a
+login made by another process (the command line) as well. The admitting human of a
+template's `$approvers` is added when they are a person with a login of the sign-in source
+(`people.Store.IsPerson`, read from the store, no call to the platform): an administrator
+who signed in is one, the command line's `local-admin` is none.
 
 ## 4. MCP tools in v0.1
 
@@ -527,8 +547,9 @@ validity; admission fills them in.
   hidden: a hidden base template is neither offered nor accepted at admission. Names
   starting with `hm-` are reserved for them.
 - **Approvers as a placeholder.** In a template, the approver `$approvers` stands for the
-  human who admits the agent plus every approver set up in Home-Mandate, without
-  duplicates; admission replaces it. Without anyone to put there, admission is refused. A
+  human who admits the agent (if they are a person with a login of the sign-in source,
+  gateway step 6b; the command line is none) plus every approver set up in Home-Mandate,
+  without duplicates; admission replaces it. Without anyone to put there, admission is refused. A
   mandate never contains a value starting with `$`: storing one is refused, so no mandate
   can exist that nobody may approve. The placeholder is Home-Mandate's for now; a template
   format of the specification is planned to take it over unchanged.
@@ -604,8 +625,11 @@ the stop are checked on every request.
   it as an answer (`hass.Answers`: the button and `context.user_id`, as sent); the nonce must
   be open and the user must be an approver; otherwise the answer is discarded and logged.
   An answer with an open nonce from anyone else (also Home-Mandate's own HA user, no user,
-  or an adapter the request did not go out over) ends the request as `invalid_response` and
-  warns the approvers (decision W8, 2026-10-02; S5-F4). The adapters a request goes out over
+  an adapter the request did not go out over, or no login of the gateway's sign-in source
+  of an approver: another adapter with a user ID that looks like the approver's) ends the
+  request as `invalid_response` and warns the approvers (decision W8, 2026-10-02; S5-F4,
+  S6-F4); an answer from no login is logged with `reason=unknown_login`, a dismissal from
+  one is ignored and logged. The adapters a request goes out over
   are recorded before sending, so a message that arrived although its sending reported an
   error can still be answered; an answer over another adapter is logged with the adapter
   and `reason=adapter_not_used`, both as plain terms or `unknown`. The confirmation of a
@@ -1067,7 +1091,11 @@ once their data is deleted and only the tombstone is left), `tokens` (hashes), `
 `approver_devices` (since migration 0026 a channel each: `adapter`, `kind`, `address`,
 and the switch `critical`, one per person, adapter, kind and address; the phones of
 before became `hass`/`push` with their notify service as address), `mandate_templates`,
-`settings`, `approval_journal` (every approval request from before its first
+`settings`, `persons` and their logins in `person_logins` (since migration 0027: a person
+by ID, a login by source and subject, once each, with when and how it was confirmed:
+`migration`, `sign_in`, `household`, `approver`; every approver is a person, removing a
+person removes their logins, their approver entry and its devices; persons are not removed
+otherwise, also not with their approver entry), `approval_journal` (every approval request from before its first
 notification until a day after its end, so that a restart ends waiting ones visibly;
 section 7, migrations 0016 to 0018; `agent_ref` is the approval ID the agent knows,
 `state_before` the device's state shown with the request, `idempotency_key` the agent's

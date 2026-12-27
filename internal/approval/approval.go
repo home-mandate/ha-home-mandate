@@ -37,6 +37,7 @@ import (
 
 	"github.com/home-mandate/ha-home-mandate/internal/audit"
 	"github.com/home-mandate/ha-home-mandate/internal/i18n"
+	"github.com/home-mandate/ha-home-mandate/internal/people"
 	"github.com/home-mandate/ha-home-mandate/internal/untrusted"
 	"github.com/home-mandate/ha-home-mandate/platform"
 )
@@ -100,9 +101,11 @@ type (
 	Notifier interface {
 		Send(ctx context.Context, ch platform.Channel, m platform.Message) error
 	}
-	// ApproverList returns the configured approvers.
+	// ApproverList returns the configured approvers and their logins of the gateway's
+	// sign-in source (Approvers).
 	ApproverList interface {
 		List(ctx context.Context) ([]Approver, error)
+		Logins(ctx context.Context, ids []string) (people.Logins, error)
 	}
 	// Bell shows a hint in the platform's own interface (B2, platform.Board), keyed by
 	// the request's bell ID, and removes it again.
@@ -242,7 +245,11 @@ type pending struct {
 	// adapters are those the request was attempted over (recorded before sending, whether
 	// the sending succeeded or not), not those known to have reached anyone; an answer
 	// from another counts as one from anyone else (S5-F4).
-	adapters   map[string]bool
+	adapters map[string]bool
+	// logins are the approvers' logins of the gateway's sign-in source when the request
+	// went out (S6-F4): an answer or a dismissal counts only from one of them, matched in
+	// memory on the adapter's read loop.
+	logins     people.Logins
 	resent     map[string]bool
 	reasked    bool // asked again after a reconnect (Reconnected)
 	seq        uint64
@@ -332,7 +339,11 @@ func (s *Service) Start(ctx context.Context, req Request) (Pending, error) {
 	if len(recipients) == 0 {
 		return Pending{}, ErrNoApprover
 	}
-	p := &pending{id: newNonce(), bellID: bellPrefix + newNonce(), tag: tagPrefix + newNonce(), approvers: map[string]bool{},
+	logins, err := s.cfg.Approvers.Logins(ctx, userIDs(recipients))
+	if err != nil {
+		return Pending{}, err
+	}
+	p := &pending{logins: logins, id: newNonce(), bellID: bellPrefix + newNonce(), tag: tagPrefix + newNonce(), approvers: map[string]bool{},
 		recipients: recipients, req: req, result: make(chan Result, 1), created: s.cfg.Now(),
 		notices: map[string]platform.Message{}, resent: map[string]bool{}, adapters: map[string]bool{}}
 	p.expires = p.created.Add(s.timeout(req))
@@ -480,6 +491,15 @@ func (s *Service) clearPush(p *pending) {
 			s.remove(ctx, removal{device.Channel, p.tag})
 		}
 	})
+}
+
+// userIDs are the approvers of recipients.
+func userIDs(recipients []recipient) []string {
+	ids := make([]string, len(recipients))
+	for i, r := range recipients {
+		ids[i] = r.UserID
+	}
+	return ids
 }
 
 // recipients are the configured approvers of req who can be reached for it, each once;
@@ -780,8 +800,9 @@ var _ platform.Inbox = (*Service)(nil)
 
 // Answered takes a choice made on a request's message (platform.Inbox), e.g. a button of
 // the Companion App. It may run on the read loop of an adapter: it never calls one
-// synchronously. An answer from a user who is no approver of the request, from no user,
-// or from an adapter the request was not sent over ends it as invalid_response.
+// synchronously. An answer counts only from a login of the gateway's sign-in source of
+// an approver of the request (S6-F4), over an adapter the request was sent over (S5-F4);
+// any other, also from no user, ends it as invalid_response.
 func (s *Service) Answered(a platform.Answer) {
 	var nonce string
 	approve := false
@@ -807,23 +828,28 @@ func (s *Service) Answered(a platform.Answer) {
 	}
 	p.done = true
 	res := Result{Outcome: OutcomeRejected, By: user, Via: ViaPush, At: s.cfg.Now()}
-	wrongAdapter := user != "" && p.approvers[user] && !p.adapters[a.Adapter]
+	person, reason := p.answerer(a.Adapter, user)
 	switch {
-	case user == "" || !p.approvers[user] || !p.adapters[a.Adapter]:
+	case reason != "":
 		res.Outcome = OutcomeInvalidResponse
 		if user == "" || !platform.ValidSubject(user) {
 			res.By = unknownUser
 		}
 	case approve:
-		res.Outcome = OutcomeApproved
+		res.By, res.Outcome = person, OutcomeApproved
+	default:
+		res.By = person
 	}
 	p.result <- res
 	s.mu.Unlock()
-	switch {
-	case wrongAdapter:
+	switch reason {
+	case ReasonAdapterNotUsed:
 		s.cfg.Logger.Warn("approval answer over an adapter the request was not sent over, request denied",
-			"user_id", res.By, "adapter", Loggable(a.Adapter), "reason", ReasonAdapterNotUsed)
-	case res.Outcome == OutcomeInvalidResponse:
+			"user_id", res.By, "adapter", Loggable(a.Adapter), "reason", reason)
+	case ReasonUnknownLogin:
+		s.cfg.Logger.Warn("approval answer from no login of an approver, request denied",
+			"user_id", res.By, "adapter", Loggable(a.Adapter), "reason", reason)
+	case reasonNoApprover:
 		s.cfg.Logger.Warn("approval answer from someone who may not approve, request denied", "user_id", res.By)
 	}
 	if res.Outcome == OutcomeInvalidResponse {
@@ -981,6 +1007,34 @@ func Loggable(term string) string {
 // ReasonAdapterNotUsed is logged when an answer comes from an adapter the request was
 // not sent over (S5-F4).
 const ReasonAdapterNotUsed = "adapter_not_used"
+
+// ReasonUnknownLogin is logged when an answer names an approver but comes from no login
+// of theirs of the gateway's sign-in source (S6-F4): another adapter, or a user ID that is
+// no login of the person it names.
+const ReasonUnknownLogin = "unknown_login"
+
+// reasonNoApprover: the answer is from no approver of the request at all.
+const reasonNoApprover = "no_approver"
+
+// answerer returns the approver of p who answered over adapter as user, or why the answer
+// does not count: from an adapter p was not sent over, from no login of the sign-in
+// source, from no approver. The caller holds the lock.
+func (p *pending) answerer(adapter, user string) (string, string) {
+	person, known := p.logins.Person(adapter, user)
+	switch {
+	case user == "":
+		return "", reasonNoApprover
+	case !p.adapters[adapter] && p.approvers[user]:
+		return "", ReasonAdapterNotUsed
+	case !p.adapters[adapter]:
+		return "", reasonNoApprover
+	case !known && p.approvers[user]:
+		return "", ReasonUnknownLogin
+	case !known || !p.approvers[person]:
+		return "", reasonNoApprover
+	}
+	return person, ""
+}
 
 func newNonce() string {
 	var b [nonceBytes]byte

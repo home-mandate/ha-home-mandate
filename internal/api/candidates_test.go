@@ -92,7 +92,7 @@ func TestApproverCandidatesFromTheDirectory(t *testing.T) {
 	h := newHarness(t)
 	dir := &hostileChannels{}
 	h.channels = dir
-	h.approvers = approval.NewApprovers(h.st.DB(), h.log, map[string]approval.ChannelCheck{"other": dir.CheckChannel, "third": dir.CheckChannel})
+	h.approvers = approval.NewApprovers(h.st.DB(), h.log, map[string]approval.ChannelCheck{"other": dir.CheckChannel, "third": dir.CheckChannel}, h.persons)
 	h.build()
 	var list wireApproverList
 	h.ok(http.MethodGet, "/api/approvers", nil, &list)

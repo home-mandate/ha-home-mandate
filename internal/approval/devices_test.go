@@ -122,7 +122,7 @@ func TestPutApproverChecksTheChannelOfEachDevice(t *testing.T) {
 // The approvers without checks store no device: NewApprovers keeps its own copy.
 func TestApproversWithoutChecksStoreNoDevice(t *testing.T) {
 	checks := otherChecks()
-	a := NewApprovers(nil, nil, checks)
+	a := NewApprovers(nil, nil, checks, nil)
 	delete(checks, LegacyAdapter)
 	if a.checks[LegacyAdapter] == nil {
 		t.Error("the checks were not copied")
@@ -134,8 +134,11 @@ func TestApproversWithoutChecksStoreNoDevice(t *testing.T) {
 	}
 }
 
-// A request goes out over the adapter of each device, to its channel, and an answer
-// counts only from one of them: the adapter comes from the stored channel.
+// A request goes out over the adapter of each device, to its channel; the adapter comes
+// from the stored channel. An answer counts only from an adapter it went out over (S5-F4)
+// and only from a login of the gateway's sign-in source (S6-F4): since step 6b, an answer
+// from the device's adapter that is not the sign-in source no longer counts either, with
+// a user ID that looks like the approver's.
 func TestRequestsGoOverTheAdaptersOfTheDevices(t *testing.T) {
 	other := &fake.Notifier{Adapter: "other"}
 	svc, approvers := newService(t, time.Minute, other)
@@ -175,8 +178,8 @@ func TestRequestsGoOverTheAdaptersOfTheDevices(t *testing.T) {
 		t.Fatalf("no second request in %+v", sent)
 	}
 	other.Press(svc, u1, sent[second], 0)
-	if res := result(t, p); res.Outcome != OutcomeApproved {
-		t.Errorf("answer from the device's adapter = %+v", res)
+	if res := result(t, p); res.Outcome != OutcomeInvalidResponse || res.By != u1 {
+		t.Errorf("answer from the device's adapter, which is not the sign-in source = %+v", res)
 	}
 }
 

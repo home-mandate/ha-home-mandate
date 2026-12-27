@@ -428,7 +428,7 @@ func (p *pushes) nonce() string {
 // approval_status gives the result.
 func TestPendingWithTheApprovalService(t *testing.T) {
 	h := newHarness(t, nil)
-	approvers := approval.NewApprovers(h.db, h.log, map[string]approval.ChannelCheck{hass.AdapterName: hass.CheckChannel})
+	approvers := approval.NewApprovers(h.db, h.log, map[string]approval.ChannelCheck{hass.AdapterName: hass.CheckChannel}, testPersons(t, h.db))
 	if err := approvers.Put(context.Background(), approval.Approver{UserID: approverID,
 		Devices: []approval.Device{{Channel: platform.Channel{Adapter: hass.AdapterName, Kind: platform.ChannelPush, Address: "mobile_app_phone"}, Critical: true}}}, audit.Actor{Kind: audit.ActorUser, ID: admin.ID}); err != nil {
 		t.Fatal(err)
@@ -540,7 +540,7 @@ func TestCloseSettlesAcceptedAnswersAndRefusesLaterOnes(t *testing.T) {
 func TestAnAnswerRacingWithCloseIsNeverLost(t *testing.T) {
 	for i := range 20 {
 		h := newHarness(t, nil)
-		approvers := approval.NewApprovers(h.db, h.log, map[string]approval.ChannelCheck{hass.AdapterName: hass.CheckChannel})
+		approvers := approval.NewApprovers(h.db, h.log, map[string]approval.ChannelCheck{hass.AdapterName: hass.CheckChannel}, testPersons(t, h.db))
 		if err := approvers.Put(context.Background(), approval.Approver{UserID: approverID,
 			Devices: []approval.Device{{Channel: platform.Channel{Adapter: hass.AdapterName, Kind: platform.ChannelPush, Address: "mobile_app_phone"}, Critical: true}}}, audit.Actor{Kind: audit.ActorUser, ID: admin.ID}); err != nil {
 			t.Fatal(err)

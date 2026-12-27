@@ -4,6 +4,7 @@ package mcp
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"testing"
@@ -12,6 +13,7 @@ import (
 	"github.com/home-mandate/ha-home-mandate/internal/approval"
 	"github.com/home-mandate/ha-home-mandate/internal/audit"
 	"github.com/home-mandate/ha-home-mandate/internal/hass"
+	"github.com/home-mandate/ha-home-mandate/internal/people"
 	"github.com/home-mandate/ha-home-mandate/internal/testwait"
 	"github.com/home-mandate/ha-home-mandate/platform"
 )
@@ -21,12 +23,22 @@ import (
 // the approval service, Home Assistant is never called, and the journal, the audit log
 // and approval_status keep the end that was recorded.
 
+// testPersons are the persons in db, signed in through Home Assistant's adapter.
+func testPersons(t testing.TB, db *sql.DB) *people.Store {
+	t.Helper()
+	s, err := people.NewStore(db, people.StoreConfig{SignInSource: hass.AdapterName})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return s
+}
+
 // lateAnswerHarness runs the gateway with the real approval service; requests time out
 // after maxTimeout, tool calls wait 50 ms. The approver may also answer in the UI.
 func lateAnswerHarness(t *testing.T, maxTimeout time.Duration) (*harness, *approval.Service, *pushes) {
 	t.Helper()
 	h := newHarness(t, nil)
-	approvers := approval.NewApprovers(h.db, h.log, map[string]approval.ChannelCheck{hass.AdapterName: hass.CheckChannel})
+	approvers := approval.NewApprovers(h.db, h.log, map[string]approval.ChannelCheck{hass.AdapterName: hass.CheckChannel}, testPersons(t, h.db))
 	if err := approvers.Put(context.Background(), approval.Approver{UserID: approverID, UI: true, UICritical: true,
 		Devices: []approval.Device{{Channel: platform.Channel{Adapter: hass.AdapterName, Kind: platform.ChannelPush, Address: "mobile_app_phone"}, Critical: true}}}, audit.Actor{Kind: audit.ActorUser, ID: admin.ID}); err != nil {
 		t.Fatal(err)

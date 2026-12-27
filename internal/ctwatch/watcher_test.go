@@ -18,6 +18,7 @@ import (
 	"github.com/home-mandate/ha-home-mandate/internal/approval"
 	"github.com/home-mandate/ha-home-mandate/internal/audit"
 	"github.com/home-mandate/ha-home-mandate/internal/i18n"
+	"github.com/home-mandate/ha-home-mandate/internal/people"
 	"github.com/home-mandate/ha-home-mandate/internal/testwait"
 	"github.com/home-mandate/ha-home-mandate/platform"
 )
@@ -163,9 +164,34 @@ func (f *fakeHA) bellShows(id string) (platform.Message, bool) {
 type fakeApprovers struct {
 	list []approval.Approver
 	err  error
+	// logins are the logins of the sign-in source by person; nil: each approver's ID is
+	// their login of Home Assistant's adapter, as for the persons migration 0027 made.
+	logins    people.Logins
+	loginsErr error
 }
 
 func (f *fakeApprovers) List(context.Context) ([]approval.Approver, error) { return f.list, f.err }
+
+func (f *fakeApprovers) Logins(_ context.Context, ids []string) (people.Logins, error) {
+	if f.loginsErr != nil {
+		return nil, f.loginsErr
+	}
+	out := people.Logins{}
+	if f.logins != nil {
+		for l, id := range f.logins {
+			if slices.Contains(ids, id) {
+				out[l] = id
+			}
+		}
+		return out, nil
+	}
+	for _, a := range f.list {
+		if slices.Contains(ids, a.UserID) {
+			out[people.Login{Source: approval.LegacyAdapter, Subject: a.UserID}] = a.UserID
+		}
+	}
+	return out, nil
+}
 
 type fakeKey struct {
 	mu       sync.Mutex

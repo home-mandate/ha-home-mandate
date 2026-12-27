@@ -16,6 +16,7 @@ import (
 
 	"github.com/home-mandate/ha-home-mandate/internal/audit"
 	"github.com/home-mandate/ha-home-mandate/internal/i18n"
+	"github.com/home-mandate/ha-home-mandate/internal/people"
 	"github.com/home-mandate/ha-home-mandate/platform"
 )
 
@@ -40,7 +41,8 @@ const maxDevices = 5
 // the approver strings a mandate may contain (SPEC-v0 schema). Devices must be channels
 // their adapter admits (ChannelCheck).
 
-// Approver is a Home Assistant user who answers approval requests (decision F2): on
+// Approver is a person who answers approval requests (decision F2), named by the person's
+// ID (internal/people; for a person of Home Assistant their user ID): on
 // any of their devices, and if UI is set also in the Home-Mandate UI, there for
 // critical actions only with UICritical. At least one channel is required.
 type Approver struct {
@@ -192,19 +194,36 @@ type Recorder interface {
 
 // Approvers stores the approvers. Adding and removing someone is recorded in the audit
 // log (approver.changed, SPEC-v0 section 11.1) in the transaction of the change; their
-// channels are local settings.
+// channels are local settings. Every approver is a person (internal/people): one being
+// added is a sighting of their login of the sign-in source.
 type Approvers struct {
-	db     *sql.DB
-	rec    Recorder
-	checks map[string]ChannelCheck
-	now    func() time.Time
+	db      *sql.DB
+	rec     Recorder
+	checks  map[string]ChannelCheck
+	persons *people.Store
+	now     func() time.Time
 }
+
+// ErrNoPersons means approvers are stored or answered without the persons
+// (NewApprovers): nobody is added, and no answer counts.
+var ErrNoPersons = errors.New("approval: no persons")
 
 // NewApprovers returns the approvers in db; rec records who was added or removed. checks
 // holds the check of each adapter by its name: a device is stored only if the check of
-// its adapter admits its channel.
-func NewApprovers(db *sql.DB, rec Recorder, checks map[string]ChannelCheck) *Approvers {
-	return &Approvers{db: db, rec: rec, checks: maps.Clone(checks), now: time.Now}
+// its adapter admits its channel. persons are the gateway's persons in db; without them
+// nobody can be added, and no answer counts.
+func NewApprovers(db *sql.DB, rec Recorder, checks map[string]ChannelCheck, persons *people.Store) *Approvers {
+	return &Approvers{db: db, rec: rec, checks: maps.Clone(checks), persons: persons, now: time.Now}
+}
+
+// Logins returns the logins of the sign-in source of the approvers ids (people.Store
+// SignInLogins): an answer counts only from one of them. Without persons there are
+// none.
+func (a *Approvers) Logins(ctx context.Context, ids []string) (people.Logins, error) {
+	if a.persons == nil {
+		return people.Logins{}, nil
+	}
+	return a.persons.SignInLogins(ctx, ids)
 }
 
 // Put adds or replaces an approver with all their channels; by made the change.
@@ -225,6 +244,9 @@ func (a *Approvers) record(ctx context.Context, tx *sql.Tx, by audit.Actor, chan
 // was no approver before is an approver.changed audit entry with by as actor.
 func (a *Approvers) PutIf(ctx context.Context, ap Approver, version string, by audit.Actor) error {
 	if err := ap.validate(a.checks); err != nil {
+		return err
+	}
+	if err := a.ensurePerson(ctx, ap.UserID); err != nil {
 		return err
 	}
 	tx, err := a.db.BeginTx(ctx, nil)
@@ -260,6 +282,26 @@ func (a *Approvers) PutIf(ctx context.Context, ap Approver, version string, by a
 	}
 	if err := tx.Commit(); err != nil {
 		return fmt.Errorf("approval: store approver: %w", err)
+	}
+	return nil
+}
+
+// ensurePerson makes sure the approver userID is a person: their user ID is a subject of
+// the sign-in source, whose person has the same ID (people.LegacySource). If the sign-in
+// source gave another ID, the approver is refused: the approvers name persons by the
+// subjects of Home Assistant until the API names persons otherwise.
+func (a *Approvers) ensurePerson(ctx context.Context, userID string) error {
+	if a.persons == nil {
+		return ErrNoPersons
+	}
+	id, err := a.persons.EnsureSignIn(ctx, userID, people.SightingApprover)
+	switch {
+	case errors.Is(err, people.ErrLoginConflict):
+		return fmt.Errorf("%w: user ID: %w", ErrInvalidApprover, err)
+	case err != nil:
+		return fmt.Errorf("approval: store approver: %w", err)
+	case id != userID:
+		return fmt.Errorf("%w: user ID: the person of the sign-in has another ID", ErrInvalidApprover)
 	}
 	return nil
 }

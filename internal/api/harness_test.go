@@ -243,6 +243,7 @@ type harness struct {
 	st        *store.Store
 	log       *audit.Log
 	agents    *agent.Store
+	persons   *people.Store
 	mandates  *mandate.Store
 	adm       *admission.Store
 	approvers *approval.Approvers
@@ -342,6 +343,11 @@ func newHarness(t testing.TB) *harness {
 	agents := agent.New(st.DB(), log)
 	mandates := mandate.New(st.DB(), log, household, "urn:uuid:5b0c9f4e-8f1a-4c2e-9d3b-7a6e5f4d3c2b")
 	adm := admission.New(st.DB(), log, agents, mandates, household)
+	persons, err := people.NewStore(st.DB(), people.StoreConfig{SignInSource: hass.AdapterName, Now: func() time.Time { return testStart }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	adm.SetPersons(persons.IsPerson)
 	// The template is part of the household the tests start with: stored directly, so
 	// that the audit log starts empty.
 	if _, err := st.DB().ExecContext(ctx, `INSERT INTO mandate_templates (name, document, created_at, created_by) VALUES (?, ?, ?, ?)`,
@@ -357,7 +363,7 @@ func newHarness(t testing.TB) *harness {
 		t.Fatal(err)
 	}
 	h := &harness{t: t, ha: fakeHousehold(), cat: house(), marks: &fakeMarks{set: map[string]string{}}, renames: renames, moves: moves, st: st, log: log, agents: agents, mandates: mandates, adm: adm,
-		approvers: approval.NewApprovers(st.DB(), log, map[string]approval.ChannelCheck{hass.AdapterName: hass.CheckChannel}), notifier: &recordingNotifier{}, closed: &fakeClosed{byID: map[string]approval.Closed{}}, now: &clock{t: testStart},
+		approvers: approval.NewApprovers(st.DB(), log, map[string]approval.ChannelCheck{hass.AdapterName: hass.CheckChannel}, persons), persons: persons, notifier: &recordingNotifier{}, closed: &fakeClosed{byID: map[string]approval.Closed{}}, now: &clock{t: testStart},
 		status: Status{HAConnected: true, HASince: testStart.Add(-time.Hour), HAVersion: "2026.9.4", ServiceUser: serviceID,
 			TimeZone: "Europe/Berlin", Language: "de", Country: "DE", Units: map[string]string{"temperature": "°C", "length": "km", "extra": "x"}}}
 	h.channels = hass.NewPhones(h.ha)
@@ -373,7 +379,7 @@ func (h *harness) build() {
 		ServiceUser: func() string { return serviceID },
 		IsAdmin:     func(ctx context.Context, u string) (bool, error) { return srv.IsAdmin(ctx, u) },
 		OnOpened:    func(o approval.Open) { srv.ApprovalOpened(o) }})
-	srv = New(Config{Store: h.st, Log: h.log, Agents: h.agents, Mandates: h.mandates, Admission: h.adm, Approvers: h.approvers,
+	srv = New(Config{Store: h.st, Log: h.log, Agents: h.agents, Mandates: h.mandates, Admission: h.adm, Approvers: h.approvers, Persons: h.persons,
 		Logger:    slog.New(slog.NewTextHandler(h.logs, nil)),
 		Approvals: h.approvals, Closed: h.closed, Pairing: h.pairing, Channels: h.channels,
 		People: people.New(people.Config{Identity: hass.NewIdentity(h.ha, nil), Service: func() string { return h.status.ServiceUser }, Now: h.now.Now,

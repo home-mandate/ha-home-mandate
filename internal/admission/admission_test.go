@@ -21,6 +21,7 @@ import (
 	"github.com/home-mandate/ha-home-mandate/internal/agent"
 	"github.com/home-mandate/ha-home-mandate/internal/audit"
 	"github.com/home-mandate/ha-home-mandate/internal/mandate"
+	"github.com/home-mandate/ha-home-mandate/internal/people"
 	"github.com/home-mandate/ha-home-mandate/internal/store"
 )
 
@@ -41,6 +42,7 @@ type env struct {
 	mandates *mandate.Store
 	log      *audit.Log
 	db       *sql.DB
+	persons  *people.Store
 }
 
 func newEnv(t *testing.T) env {
@@ -55,7 +57,16 @@ func newEnv(t *testing.T) env {
 	mandates := mandate.New(st.DB(), log, household, "urn:uuid:5b0c9f4e-8f1a-4c2e-9d3b-7a6e5f4d3c2b")
 	adm := admission.New(st.DB(), log, agents, mandates, household)
 	adm.SetClock(func() time.Time { return now })
-	return env{adm: adm, agents: agents, mandates: mandates, log: log, db: st.DB()}
+	// The administrator signed in through Home Assistant, which made them a person.
+	persons, err := people.NewStore(st.DB(), people.StoreConfig{SignInSource: people.LegacySource})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := persons.EnsureSignIn(context.Background(), admin.ID, people.SightingSignIn); err != nil {
+		t.Fatal(err)
+	}
+	adm.SetPersons(persons.IsPerson)
+	return env{adm: adm, agents: agents, mandates: mandates, log: log, db: st.DB(), persons: persons}
 }
 
 // template is the voice assistant example of the specification, edited by edit.

@@ -27,7 +27,7 @@ func newAuditedApprovers(t *testing.T) (*Approvers, *audit.Log) {
 	}
 	t.Cleanup(func() { _ = st.Close() })
 	log := audit.New(st.DB(), "household:hm-0123456789ab")
-	return NewApprovers(st.DB(), log, testChecks), log
+	return NewApprovers(st.DB(), log, testChecks, testPersons(t, st.DB())), log
 }
 
 type approverChange struct {

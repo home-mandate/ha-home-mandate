@@ -412,7 +412,7 @@ func newGateway(ctx context.Context, s *state, logger *slog.Logger) (*gateway, e
 	}
 	g.ct = ct.watcher
 	apiCfg := api.Config{Proxy: trustedProxy(ctx, s.cfg, lookupHost, logger), Store: s.store, Log: s.log, Agents: s.agents, Mandates: s.mandates, Admission: s.admission,
-		Approvers: s.approvers, Approvals: approvals, Closed: s.journal, People: g.people, Frontend: hass.Ingress{}, Channels: client.Phones(), Notifier: client.Push(), Catalog: g.catalog, Marks: g.marks, Renames: g.renames, AreaMoves: g.moves, Status: g.status, UI: webui.Handler(),
+		Approvers: s.approvers, Persons: s.persons, Approvals: approvals, Closed: s.journal, People: g.people, Frontend: hass.Ingress{}, Channels: client.Phones(), Notifier: client.Push(), Catalog: g.catalog, Marks: g.marks, Renames: g.renames, AreaMoves: g.moves, Status: g.status, UI: webui.Handler(),
 		Principal: s.household, Mode: string(s.cfg.Mode), Version: version, Commit: commit, Retention: retention,
 		ApprovalTimeout: s.cfg.ApprovalTimeout, TLS: g.tlsStatus, Logger: logger}
 	if as != nil {
@@ -596,7 +596,7 @@ func withOAuth(s *state, mcpHandler, ui http.Handler, resource string, proofs *d
 	if err != nil {
 		return nil, nil, err
 	}
-	as := oauth.New(oauth.Config{PublicURL: s.cfg.PublicURL, Resource: resource, SignIn: signIn, Admins: admins,
+	as := oauth.New(oauth.Config{PublicURL: s.cfg.PublicURL, Resource: resource, SignIn: signIn, Admins: admins, Persons: s.persons,
 		Clients: oauth.NewCIMDResolver(nil), Admission: s.admission, Tokens: s.agents, Audit: s.log, Logger: logger,
 		DPoPMode: s.cfg.DPoP, DPoP: proofs})
 	mux := http.NewServeMux()

@@ -160,6 +160,12 @@ func (s *Server) callback(w http.ResponseWriter, r *http.Request) {
 	if !s.stillAdmin(w, r, id, user.Subject) {
 		return
 	}
+	if err := s.ensurePerson(r.Context(), user.Subject); err != nil {
+		s.warn("person of a signed-in administrator not stored, sign-in refused", "error", err)
+		s.endSession(w, id)
+		s.fail(w, r, http.StatusBadGateway, i18n.PageSignInFailed)
+		return
+	}
 	newID, err := s.signedIn(r, id, stored, user)
 	switch {
 	case errors.Is(err, errTooManySessions):
@@ -177,6 +183,19 @@ func (s *Server) callback(w http.ResponseWriter, r *http.Request) {
 		next = PairPath
 	}
 	http.Redirect(w, r, next, http.StatusSeeOther)
+}
+
+// errNoPersons is the failure of a server without Config.Persons.
+var errNoPersons = errors.New("oauth: no persons")
+
+// ensurePerson makes the administrator subject of the sign-in source a person (a sighting
+// of the sign-in) before they can admit anyone.
+func (s *Server) ensurePerson(ctx context.Context, subject string) error {
+	if s.cfg.Persons == nil {
+		return errNoPersons
+	}
+	_, err := s.cfg.Persons.EnsureSignIn(ctx, subject, people.SightingSignIn)
+	return err
 }
 
 // errNoAdministratorCheck is the failure of a server without Config.Admins: nobody signs

@@ -20,6 +20,7 @@ import (
 
 	"github.com/home-mandate/ha-home-mandate/internal/approval"
 	"github.com/home-mandate/ha-home-mandate/internal/audit"
+	"github.com/home-mandate/ha-home-mandate/internal/hass"
 	"github.com/home-mandate/ha-home-mandate/platform"
 )
 
@@ -614,5 +615,32 @@ func TestDevicesText(t *testing.T) {
 	}
 	if got := devicesText(nil); got != "-" {
 		t.Errorf("no devices = %q", got)
+	}
+}
+
+// Gateway step 6b: an approver added on the command line is a person with a login of
+// Home Assistant's adapter, under the same ID; removing the approver keeps the person.
+// The command line itself is no person: it never stands for the approvers placeholder.
+func TestApproverAddMakesAPerson(t *testing.T) {
+	c := newCLI(t)
+	c.mustRun("", "approver", "add", "1a2b3c", "mobile_app_pixel_9")
+	c.mustRun("", "approver", "remove", "1a2b3c")
+	e, _, _ := c.env("")
+	s, err := openState(context.Background(), e)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = s.store.Close() }()
+	ctx := context.Background()
+	for _, tc := range []struct {
+		id   string
+		want bool
+	}{{"1a2b3c", true}, {localAdmin.ID, false}} {
+		if ok, err := s.persons.IsPerson(ctx, tc.id); err != nil || ok != tc.want {
+			t.Errorf("IsPerson(%q) = %v, %v; want %v", tc.id, ok, err, tc.want)
+		}
+	}
+	if s.persons.SignInSource() != hass.AdapterName {
+		t.Errorf("sign-in source %q", s.persons.SignInSource())
 	}
 }

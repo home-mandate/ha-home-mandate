@@ -14,6 +14,7 @@ import (
 
 	"github.com/home-mandate/ha-home-mandate/internal/approval"
 	"github.com/home-mandate/ha-home-mandate/internal/i18n"
+	"github.com/home-mandate/ha-home-mandate/internal/people"
 	"github.com/home-mandate/ha-home-mandate/platform"
 )
 
@@ -62,6 +63,9 @@ type pendingAck struct {
 	// the sending succeeded or not): a reply may be lost although the message arrived. An
 	// answer from another adapter ends it unconfirmed (S5-F4).
 	adapters map[string]bool
+	// logins are the approvers' logins of the gateway's sign-in source when it was asked
+	// for (S6-F4): only an answer from one of them counts, matched in memory.
+	logins people.Logins
 }
 
 // Pending is a confirmation as the UI shows it.
@@ -146,7 +150,15 @@ func (w *Watcher) RequestAck(ctx context.Context, digest Digest, user string) (P
 	if err != nil {
 		return Pending{}, err
 	}
-	p := &pendingAck{id: newHex(), nonce: newHex(), digest: digest, cert: cert, requestedBy: user,
+	ids := make([]string, len(recipients))
+	for i, r := range recipients {
+		ids[i] = r.UserID
+	}
+	logins, err := w.cfg.Approvers.Logins(ctx, ids)
+	if err != nil {
+		return Pending{}, err
+	}
+	p := &pendingAck{logins: logins, id: newHex(), nonce: newHex(), digest: digest, cert: cert, requestedBy: user,
 		expires: w.cfg.Now().Add(w.confirmTimeout()), approvers: map[string]bool{}, adapters: map[string]bool{}}
 	for _, r := range recipients {
 		p.approvers[r.UserID] = true
@@ -289,8 +301,9 @@ var _ platform.Inbox = (*Watcher)(nil)
 
 // Answered takes a choice made on a confirmation's message (platform.Inbox). It may run on
 // the read loop of an adapter: it never calls one synchronously. An answer from someone
-// who may not confirm, from no user, or from an adapter the confirmation was not sent
-// over ends it unconfirmed.
+// who may not confirm, from no user, from an adapter the confirmation was not sent over,
+// or from no login of an approver of the gateway's sign-in source (S6-F4) ends it
+// unconfirmed.
 func (w *Watcher) Answered(a platform.Answer) {
 	var nonce string
 	approve := false
@@ -324,6 +337,7 @@ func (w *Watcher) Answered(a platform.Answer) {
 		w.cfg.Logger.Warn("certificate acknowledgement answer discarded: unknown, expired or already answered")
 		return
 	}
+	person, known := p.logins.Person(a.Adapter, user)
 	switch {
 	case user == "" || !p.approvers[user] || user == w.serviceUser():
 		// Someone who may not confirm pressed the button: the request ends unconfirmed.
@@ -333,6 +347,11 @@ func (w *Watcher) Answered(a platform.Answer) {
 	case !p.adapters[a.Adapter]:
 		w.cfg.Logger.Warn("certificate acknowledgement answered over an adapter it was not sent over; not acknowledged",
 			"user_id", approval.Loggable(user), "adapter", approval.Loggable(a.Adapter), "reason", approval.ReasonAdapterNotUsed)
+		approve = false
+	case !known || person != user:
+		// An approver's ID from no login of theirs of the sign-in source (S6-F4).
+		w.cfg.Logger.Warn("certificate acknowledgement answered from no login of an approver; not acknowledged",
+			"user_id", approval.Loggable(user), "adapter", approval.Loggable(a.Adapter), "reason", approval.ReasonUnknownLogin)
 		approve = false
 	}
 	go func() {

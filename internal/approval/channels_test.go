@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/home-mandate/ha-home-mandate/internal/audit"
+	"github.com/home-mandate/ha-home-mandate/internal/people"
 	"github.com/home-mandate/ha-home-mandate/internal/testwait"
 	"github.com/home-mandate/ha-home-mandate/platform"
 )
@@ -267,6 +268,10 @@ func TestUIAnswerChecksTheCurrentState(t *testing.T) {
 type failingList struct{}
 
 func (failingList) List(context.Context) ([]Approver, error) {
+	return nil, errors.New("database closed")
+}
+
+func (failingList) Logins(context.Context, []string) (people.Logins, error) {
 	return nil, errors.New("database closed")
 }
 

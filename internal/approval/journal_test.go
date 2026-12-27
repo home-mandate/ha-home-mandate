@@ -65,7 +65,7 @@ func newJournalEnv(t *testing.T) *journalEnv {
 	}
 	t.Cleanup(func() { _ = st.Close() })
 	log := audit.New(st.DB(), "household:hm-0123456789ab")
-	approvers := NewApprovers(st.DB(), log, testChecks)
+	approvers := NewApprovers(st.DB(), log, testChecks, testPersons(t, st.DB()))
 	for _, a := range []Approver{{UserID: u1, Devices: phones("mobile_app_markus", "mobile_app_tablet"), Language: "de"},
 		{UserID: u2, Devices: phones("mobile_app_anna")}} {
 		if err := approvers.Put(context.Background(), a, changer); err != nil {
