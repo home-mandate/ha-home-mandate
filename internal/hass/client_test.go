@@ -16,12 +16,14 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/home-mandate/ha-home-mandate/platform"
 )
 
 func testConfig(url string) Config {
 	return Config{
 		URL:          url,
-		Token:        Secret(fakeToken),
+		Token:        platform.Secret(fakeToken),
 		AuthTimeout:  2 * time.Second,
 		PingInterval: time.Hour,
 		ReconnectMin: 5 * time.Millisecond,
@@ -168,7 +170,7 @@ func TestMalformedResultIsAnError(t *testing.T) {
 func TestAuthInvalidIsPermanent(t *testing.T) {
 	f := newFakeHA(t)
 	cfg := testConfig(f.url())
-	cfg.Token = Secret("wrong-token-7a3e")
+	cfg.Token = platform.Secret("wrong-token-7a3e")
 	c, done := startClient(t, cfg)
 
 	select {
@@ -722,6 +724,25 @@ func TestTokenNeverLogged(t *testing.T) {
 	}
 	if !strings.Contains(buf.String(), "connection lost") {
 		t.Errorf("expected a log line about the lost connection, got %q", buf.String())
+	}
+}
+
+// Neither a Client, which holds the token in an unexported field, nor its Config prints
+// the token, whatever the verb.
+func TestClientAndConfigNeverPrintTheToken(t *testing.T) {
+	cfg := testConfig("ws://127.0.0.1:1/api/websocket")
+	c, err := New(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	hexToken := fmt.Sprintf("%x", fakeToken)
+	for _, verb := range []string{"%v", "%+v", "%#v", "%s", "%d", "%x", "%X", "%q"} {
+		for _, v := range []any{c, cfg, &cfg, struct{ C *Client }{c}} {
+			out := fmt.Sprintf(verb, v)
+			if strings.Contains(out, fakeToken) || strings.Contains(strings.ToLower(out), hexToken) {
+				t.Errorf("%s of %T leaks the token: %s", verb, v, out)
+			}
+		}
 	}
 }
 

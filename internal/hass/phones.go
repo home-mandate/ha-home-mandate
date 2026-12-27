@@ -13,7 +13,6 @@ import (
 
 // PhoneSource is what Phones reads of Home Assistant; *Client has it.
 type PhoneSource interface {
-	GetStates(ctx context.Context) ([]State, error)
 	NotifyServices(ctx context.Context) ([]string, error)
 	ListEntities(ctx context.Context) ([]EntityEntry, error)
 	ListDevices(ctx context.Context) ([]Device, error)
@@ -34,19 +33,11 @@ func (c *Client) Phones() Phones { return Phones{src: c} }
 // Channels lists every notify service of the Companion App (get_services) as a push
 // channel, in the order of the services. A device's notify service is mobile_app_<slug of
 // its registered name>; its name is the one the user gave it, else the registered one,
-// and the service itself for a service without a device. Its owner is the user of the
-// last person (person.*) in the order of the states whose device trackers include an
-// entity of the device and whose user person admits; critical requests are suggested
-// only for iOS (decision S11).
-//
-// The core reads the states as well, for the people themselves (internal/api people):
-// two reads per list of candidates until people discovery moves into this adapter with
-// the person model (#238 step 6).
-func (p Phones) Channels(ctx context.Context, person func(user string) bool) ([]platform.ChannelCandidate, error) {
-	states, err := p.src.GetStates(ctx)
-	if err != nil {
-		return nil, err
-	}
+// and the service itself for a service without a device. Its owner is the last person of
+// household whose devices (their device trackers, Identity.HouseholdPersons) include an
+// entity of the device; critical requests are suggested only for iOS (decision S11). The
+// states are not read again: the household came from them.
+func (p Phones) Channels(ctx context.Context, household []platform.HouseholdPerson) ([]platform.ChannelCandidate, error) {
 	services, err := p.src.NotifyServices(ctx)
 	if err != nil {
 		return nil, err
@@ -59,7 +50,7 @@ func (p Phones) Channels(ctx context.Context, person func(user string) bool) ([]
 	if err != nil {
 		return nil, err
 	}
-	owner := owners(states, entities, person)
+	owner := owners(household, entities)
 	byService := map[string]Device{}
 	for _, d := range devices {
 		if d.Name != "" {
@@ -82,26 +73,18 @@ func (p Phones) Channels(ctx context.Context, person func(user string) bool) ([]
 	return out, nil
 }
 
-// owners maps the ID of a device to the user of the last person tracking it whose user
-// person admits.
-func owners(states []State, entities []EntityEntry, person func(string) bool) map[string]string {
+// owners maps the ID of a device to the subject of the last person of household tracking
+// it.
+func owners(household []platform.HouseholdPerson, entities []EntityEntry) map[string]string {
 	deviceOfEntity := map[string]string{}
 	for _, e := range entities {
 		deviceOfEntity[e.EntityID] = e.DeviceID
 	}
 	owner := map[string]string{} // device ID => user ID
-	for _, st := range states {
-		if !strings.HasPrefix(st.EntityID, "person.") {
-			continue
-		}
-		user, _ := st.Attributes["user_id"].(string)
-		if !person(user) {
-			continue
-		}
-		trackers, _ := st.Attributes["device_trackers"].([]any)
-		for _, t := range trackers {
-			if id, ok := t.(string); ok && deviceOfEntity[id] != "" {
-				owner[deviceOfEntity[id]] = user
+	for _, p := range household {
+		for _, id := range p.Devices {
+			if deviceOfEntity[id] != "" {
+				owner[deviceOfEntity[id]] = p.Subject
 			}
 		}
 	}

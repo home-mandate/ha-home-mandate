@@ -13,21 +13,14 @@ import (
 // the core no longer needs the adapter (docs/ARCHITECTURE.md, "Boundaries"). Adding a file
 // is not the way to fix R1: use the platform package.
 var stillImportTheAdapter = []string{
-	"internal/api/api.go",
-	"internal/api/auth.go",
-	"internal/api/direct.go",
-	"internal/api/direct_test.go",
-	"internal/api/harness_test.go",
-	"internal/api/people.go",      // people of Home Assistant: into the adapter with the person model (step 6)
-	"internal/api/people_test.go", // the same
-	"internal/api/session_test.go",
-	"internal/api/system.go",
-	"internal/catalog/catalog_test.go",
+	"internal/api/harness_test.go",     // the API's tests run on the real adapter (hass.Identity, Phones, Ingress) over a fake Home Assistant
+	"internal/api/system.go",           // hass.AllowedCommands for "Why admin rights?": not people (step 6)
+	"internal/catalog/catalog_test.go", // directory tests on hass.Directory: not people (step 6)
 	"internal/catalog/fuzz_test.go",
 	"internal/catalog/replay_test.go",
-	"internal/config/config.go",
-	"internal/config/oauth_test.go",
-	"internal/mcp/approve_test.go",
+	"internal/config/config.go",     // hass.Plaintext of the Home Assistant connection; the secrets are platform.Secret since step 6a
+	"internal/config/oauth_test.go", // the same: hass.Plaintext with hass.HTTPClient and hass.New
+	"internal/mcp/approve_test.go",  // the MCP tests run the executor and directory of the adapter: not people (step 6)
 	"internal/mcp/directkey_fail_test.go",
 	"internal/mcp/directkey_test.go",
 	"internal/mcp/gateway_test.go",
@@ -40,12 +33,6 @@ var stillImportTheAdapter = []string{
 	"internal/mcp/pending_test.go",
 	"internal/mcp/support_test.go",
 	"internal/mcp/turnkey_test.go",
-	"internal/oauth/device.go",
-	"internal/oauth/flows.go",
-	"internal/oauth/server_test.go",
-	"internal/oauth/sessions.go",
-	"internal/oauth/signin.go",
-	"internal/oauth/signin_test.go",
 }
 
 // TestRepository applies the boundaries to this repository.

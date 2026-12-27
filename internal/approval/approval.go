@@ -811,7 +811,7 @@ func (s *Service) Answered(a platform.Answer) {
 	switch {
 	case user == "" || !p.approvers[user] || !p.adapters[a.Adapter]:
 		res.Outcome = OutcomeInvalidResponse
-		if user == "" || !userIDPattern.MatchString(user) {
+		if user == "" || !platform.ValidSubject(user) {
 			res.By = unknownUser
 		}
 	case approve:
@@ -972,7 +972,7 @@ func sanitize(s string, limit int) string {
 // Loggable is a user ID or an adapter name from an answer as it may appear in the log:
 // the value if it is a plain term, else "unknown". Answers are untrusted.
 func Loggable(term string) string {
-	if userIDPattern.MatchString(term) {
+	if platform.ValidSubject(term) {
 		return term
 	}
 	return unknownUser

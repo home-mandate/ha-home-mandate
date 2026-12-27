@@ -11,6 +11,8 @@ import (
 	"net/http"
 	"strings"
 	"time"
+
+	"github.com/home-mandate/ha-home-mandate/platform"
 )
 
 const (
@@ -127,7 +129,7 @@ type userKey struct{}
 // in the context afterwards.
 func (s *Server) authenticated(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		user, ok := identify(r)
+		user, ok := s.identify(r)
 		if !ok {
 			writeError(w, fail(codeUnauthenticated))
 			return
@@ -138,7 +140,7 @@ func (s *Server) authenticated(next http.Handler) http.Handler {
 			writeError(w, failRetry(codeRateLimited, wait))
 			return
 		}
-		admin, err := s.users.IsAdmin(r.Context(), user)
+		admin, err := s.people.IsAdmin(r.Context(), user)
 		switch {
 		case err != nil:
 			s.cfg.Logger.Warn("administrator check failed, request refused", "error", err)
@@ -275,7 +277,7 @@ func fieldOf(err error) string {
 	}
 	if name, ok := strings.CutPrefix(err.Error(), "json: unknown field "); ok {
 		name = strings.Trim(name, `"`)
-		if userIDPattern.MatchString(name) {
+		if platform.ValidSubject(name) {
 			return "/" + name
 		}
 	}

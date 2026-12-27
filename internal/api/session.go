@@ -52,7 +52,7 @@ func (s *Server) session(r *request) (wireSession, error) {
 		tz = "UTC"
 	}
 	name := r.user
-	if n := s.users.name(r.Context(), r.user); n != nil {
+	if n := s.userName(r.Context(), r.user); n != nil {
 		name = *n
 	}
 	out := wireSession{User: wireUser{ID: r.user, Name: name}, CSRFToken: s.csrfToken(r.user, s.now()),

@@ -49,13 +49,13 @@ func (s *Server) ApproversPreview(ctx context.Context, template string, by audit
 // Home Assistant.
 func (s *Server) reachOf(ctx context.Context, expected admission.Approvers) (approval.ReachPreview, error) {
 	preview, err := s.cfg.Approvers.ReachOf(ctx, approval.Expected{People: expected.People, Normal: expected.Normal,
-		Critical: expected.Critical}, s.cfg.Status().ServiceUser, s.users.IsAdmin)
+		Critical: expected.Critical}, s.cfg.Status().ServiceUser, s.people.IsAdmin)
 	if err != nil {
 		return approval.ReachPreview{}, err
 	}
 	people := make([]approval.PersonReach, len(preview.People))
 	for i, p := range preview.People {
-		if name := s.users.name(ctx, p.UserID); name != nil {
+		if name := s.userName(ctx, p.UserID); name != nil {
 			p.Name = *name
 		}
 		people[i] = p

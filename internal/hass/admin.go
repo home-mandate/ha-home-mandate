@@ -45,9 +45,9 @@ func (u AuthUser) IsAdmin() bool {
 	return u.IsActive && (u.IsOwner || slices.Contains(u.GroupIDs, groupAdmin))
 }
 
-// ListUsers returns the Home Assistant users. The UI uses it for one thing only: whether
-// the person signed in through Ingress is an administrator, and the names of users it
-// shows (decisions U2, D15).
+// ListUsers returns the Home Assistant users. The core takes them as its people's accounts
+// (Identity.Persons) for one thing only: who is an administrator now, by IsAdmin, and the
+// names of users it shows (decisions U2, D15).
 func (c *Client) ListUsers(ctx context.Context) ([]AuthUser, error) {
 	users, err := call[[]AuthUser](ctx, c, cmdAuthList)
 	if err != nil {

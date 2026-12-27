@@ -35,6 +35,7 @@ import (
 	"github.com/home-mandate/ha-home-mandate/internal/pdp"
 	"github.com/home-mandate/ha-home-mandate/internal/store"
 	"github.com/home-mandate/ha-home-mandate/internal/tlscert"
+	"github.com/home-mandate/ha-home-mandate/platform"
 )
 
 // selfSigned writes a certificate for 127.0.0.1 and hm.example.org and its key into dir.
@@ -247,7 +248,7 @@ func TestWithOAuth(t *testing.T) {
 	logger := slog.New(slog.DiscardHandler)
 
 	// Without a public URL, only the MCP endpoint is served.
-	as, h, err := withOAuth(s, mcpHandler, ui, "", dpop.NewVerifier(time.Now), logger)
+	as, h, err := withOAuth(s, mcpHandler, ui, "", dpop.NewVerifier(time.Now), nil, logger)
 	if err != nil || as != nil {
 		t.Fatal(as, err)
 	}
@@ -259,7 +260,7 @@ func TestWithOAuth(t *testing.T) {
 
 	s.cfg = config.Config{PublicURL: "https://hm.example.org", HABrowserURL: "https://ha.example.org",
 		HAHTTPURL: "https://ha.example.org", HAURL: "wss://ha.example.org/api/websocket"}
-	as, h, err = withOAuth(s, mcpHandler, ui, "https://hm.example.org/mcp", dpop.NewVerifier(time.Now), logger)
+	as, h, err = withOAuth(s, mcpHandler, ui, "https://hm.example.org/mcp", dpop.NewVerifier(time.Now), nil, logger)
 	if err != nil || as == nil {
 		t.Fatal(as, err)
 	}
@@ -273,7 +274,7 @@ func TestWithOAuth(t *testing.T) {
 	}
 
 	s.cfg.HAHTTPURL = "http://ha.example.org" // plaintext on the LAN
-	if _, _, err := withOAuth(s, mcpHandler, ui, "https://hm.example.org/mcp", dpop.NewVerifier(time.Now), logger); err == nil {
+	if _, _, err := withOAuth(s, mcpHandler, ui, "https://hm.example.org/mcp", dpop.NewVerifier(time.Now), nil, logger); err == nil {
 		t.Error("plaintext Home Assistant accepted")
 	}
 
@@ -284,7 +285,7 @@ func TestWithOAuth(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if as, _, err := withOAuth(s, mcpHandler, ui, "https://hm.example.org/mcp", dpop.NewVerifier(time.Now), logger); err != nil || as == nil {
+	if as, _, err := withOAuth(s, mcpHandler, ui, "https://hm.example.org/mcp", dpop.NewVerifier(time.Now), nil, logger); err != nil || as == nil {
 		t.Errorf("app mode with public_url: %v", err)
 	}
 }
@@ -419,13 +420,13 @@ func TestTapTarget(t *testing.T) {
 func TestLookUpSlug(t *testing.T) {
 	saved := appSlug
 	t.Cleanup(func() { appSlug = saved })
-	appSlug = func(context.Context, string, hass.Secret, hass.Plaintext) (string, error) {
+	appSlug = func(context.Context, string, platform.Secret, hass.Plaintext) (string, error) {
 		return "local_home_mandate", nil
 	}
 	if got := lookUpSlug(t.Context(), config.Config{}, slog.New(slog.DiscardHandler)); got != "local_home_mandate" {
 		t.Errorf("slug = %q", got)
 	}
-	appSlug = func(context.Context, string, hass.Secret, hass.Plaintext) (string, error) {
+	appSlug = func(context.Context, string, platform.Secret, hass.Plaintext) (string, error) {
 		return "", errors.New("refused")
 	}
 	if got := lookUpSlug(t.Context(), config.Config{}, slog.New(slog.DiscardHandler)); got != "" {
@@ -567,7 +568,7 @@ func TestAppHomeAssistantFromTheSupervisor(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			asked := false
-			info := func(_ context.Context, supervisor string, token hass.Secret, _ hass.Plaintext) (int, bool, error) {
+			info := func(_ context.Context, supervisor string, token platform.Secret, _ hass.Plaintext) (int, bool, error) {
 				asked = true
 				if supervisor != "http://supervisor" || token != "sup" {
 					t.Errorf("asked %q with %q", supervisor, token)

@@ -119,7 +119,7 @@ func (s *Server) system(ctx context.Context) (wireSystem, error) {
 		Mode: s.cfg.Mode, Version: s.cfg.Version, Commit: s.cfg.Commit, ServerTime: *formatTime(s.now()),
 		RetentionDays: int(s.cfg.Retention / (24 * time.Hour)), ApprovalTimeoutSeconds: int(s.approvalTimeout() / time.Second),
 		HA: wireHA{Connected: st.HAConnected, Since: formatTime(st.HASince), Version: optional(st.HAVersion),
-			UserName: s.users.name(ctx, st.ServiceUser), Commands: hass.AllowedCommands()},
+			UserName: s.userName(ctx, st.ServiceUser), Commands: hass.AllowedCommands()},
 		MCPURL: optional(s.cfg.MCPURL),
 		TLS: wireTLS{Present: tls.Present, ValidUntil: formatTime(tls.ValidUntil), RenewalFailed: tls.RenewalFailed,
 			Proxy: tls.Proxy},
@@ -156,7 +156,7 @@ func (s *Server) stopState(ctx context.Context) (wireStop, error) {
 	if !st.Active {
 		return wireStop{}, nil
 	}
-	return wireStop{Active: true, Since: formatTime(st.Since), ByName: s.users.name(ctx, st.By)}, nil
+	return wireStop{Active: true, Since: formatTime(st.Since), ByName: s.userName(ctx, st.By)}, nil
 }
 
 // chainStatus is the result of the last verification of the audit log (every 10 minutes

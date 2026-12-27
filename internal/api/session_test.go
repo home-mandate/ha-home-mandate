@@ -14,7 +14,6 @@ import (
 	"github.com/home-mandate/ha-home-mandate/internal/approval"
 	"github.com/home-mandate/ha-home-mandate/internal/audit"
 	"github.com/home-mandate/ha-home-mandate/internal/catalog"
-	"github.com/home-mandate/ha-home-mandate/internal/hass"
 	"github.com/home-mandate/ha-home-mandate/internal/testwait"
 )
 
@@ -59,7 +58,9 @@ func TestSession(t *testing.T) {
 	// Before Home Assistant answered: UTC, and the ID when the name is unknown.
 	h.status.TimeZone = ""
 	h.ha.set(func(f *fakeHA) {
-		f.users = append(f.users, hass.AuthUser{ID: "noname0000000000000000000000000", IsOwner: true, IsActive: true})
+		noName := f.users[0] // the owner, without a name
+		noName.ID, noName.Name = "noname0000000000000000000000000", ""
+		f.users = append(f.users, noName)
 	})
 	h.now.Add(usersTTL)
 	h.ok(http.MethodGet, "/api/session", nil, &s, as("noname0000000000000000000000000"))

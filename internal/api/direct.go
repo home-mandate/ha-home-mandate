@@ -10,18 +10,14 @@ import (
 	"strings"
 	"time"
 
-	"github.com/home-mandate/ha-home-mandate/internal/hass"
+	"github.com/home-mandate/ha-home-mandate/internal/people"
+	"github.com/home-mandate/ha-home-mandate/platform"
 )
 
 // Direct mode (ARCHITECTURE section 12): in container mode without Ingress, the UI is
 // served on the MCP listener under /ui/ and Home-Mandate signs the human in itself,
-// through Home Assistant. No header of the Supervisor or of Home Assistant is read.
-
-// SignIn signs a human in through Home Assistant (oauth.HASignIn with the UI's callback).
-type SignIn interface {
-	AuthorizeURL(state string) string
-	SignIn(ctx context.Context, code string) (hass.User, error)
-}
+// through the platform (Config.Direct, platform.SignIn). No header of the Supervisor or of
+// Home Assistant is read.
 
 // Paths of direct mode; the UI's own files and API are below DirectPrefix.
 const (
@@ -40,9 +36,9 @@ const (
 	signInTimeout = 15 * time.Second
 
 	// Sign-ins need no session, and each callback makes the gateway ask Home Assistant
-	// (oauth.HASignIn): starts and callbacks are limited per sender (IPv6 by /64) and
-	// overall, and only a few wait for Home Assistant at once. Beyond that the browser is
-	// told to try again; nobody already signed in is affected.
+	// (Config.Direct, hass.SignIn): starts and callbacks are limited per sender (IPv6 by
+	// /64) and overall, and only a few wait for Home Assistant at once. Beyond that the
+	// browser is told to try again; nobody already signed in is affected.
 	signInPeriod    = time.Minute
 	signInPerSender = 10
 	signInOverall   = 60
@@ -72,12 +68,12 @@ func entryOf(r *http.Request) (*entry, bool) {
 }
 
 // identify is the user of a request: from the session in direct mode, from the
-// Supervisor's header behind Ingress.
-func identify(r *http.Request) (string, bool) {
+// platform's frontend behind Ingress (Config.Frontend).
+func (s *Server) identify(r *http.Request) (string, bool) {
 	if e, ok := entryOf(r); ok {
 		return e.user, e.user != ""
 	}
-	return userOf(r)
+	return s.requestUser(r)
 }
 
 // DirectHandler serves direct mode under DirectPrefix; nil when it is off (no sign-in
@@ -225,7 +221,7 @@ func (s *Server) startSignIn(w http.ResponseWriter, r *http.Request, target stri
 	http.SetCookie(w, &http.Cookie{Name: signInCookie, Value: state, Path: "/", MaxAge: int(signInTTL / time.Second),
 		Secure: true, HttpOnly: true, SameSite: http.SameSiteLaxMode})
 	w.Header().Set("Cache-Control", "no-store")
-	http.Redirect(w, r, s.cfg.Direct.AuthorizeURL(state), http.StatusSeeOther)
+	http.Redirect(w, r, s.cfg.Direct.SignInURL(state), http.StatusSeeOther)
 }
 
 func (s *Server) finishSignIn(w http.ResponseWriter, r *http.Request) {
@@ -252,29 +248,33 @@ func (s *Server) finishSignIn(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, signInBusy, http.StatusSeeOther)
 		return
 	}
-	if err != nil || !userIDPattern.MatchString(user.ID) {
+	if err == nil {
+		// Only the subject decides; a name the contract does not take is left out.
+		user, err = people.SignedIn(user)
+	}
+	if err != nil {
 		s.cfg.Logger.Warn("UI sign-in through Home Assistant failed", "error", err)
 		http.Redirect(w, r, signInFailed, http.StatusSeeOther)
 		return
 	}
-	admin, err := s.users.IsAdmin(ctx, user.ID)
+	admin, err := s.people.IsAdmin(ctx, user.Subject)
 	switch {
 	case err != nil:
 		s.cfg.Logger.Warn("administrator check failed, UI sign-in refused", "error", err)
 		http.Redirect(w, r, signInFailed, http.StatusSeeOther)
 		return
 	case !admin:
-		s.cfg.Logger.Warn("UI sign-in of a user who is no administrator refused", "user_id", user.ID)
+		s.cfg.Logger.Warn("UI sign-in of a user who is no administrator refused", "user_id", user.Subject)
 		http.Redirect(w, r, signInDenied, http.StatusSeeOther)
 		return
 	}
-	token, err := s.ui.create(user.ID)
+	token, err := s.ui.create(user.Subject)
 	if err != nil {
 		http.Redirect(w, r, signInBusy, http.StatusSeeOther)
 		return
 	}
 	setUICookie(w, token, 0)
-	s.cfg.Logger.Info("signed in to the UI", "user_id", user.ID)
+	s.cfg.Logger.Info("signed in to the UI", "user_id", user.Subject)
 	if target != "" {
 		http.Redirect(w, r, requestPage(target), http.StatusSeeOther)
 		return
@@ -284,14 +284,14 @@ func (s *Server) finishSignIn(w http.ResponseWriter, r *http.Request) {
 
 // exchange signs the user in through Home Assistant with code; busy when signInAtOnce
 // sign-ins are waiting for it already.
-func (s *Server) exchange(ctx context.Context, code string) (user hass.User, busy bool, err error) {
+func (s *Server) exchange(ctx context.Context, code string) (user platform.Person, busy bool, err error) {
 	select {
 	case s.signing <- struct{}{}:
 		defer func() { <-s.signing }()
 	default:
-		return hass.User{}, true, nil
+		return platform.Person{}, true, nil
 	}
-	user, err = s.cfg.Direct.SignIn(ctx, code)
+	user, err = s.cfg.Direct.Complete(ctx, code)
 	return user, false, err
 }
 

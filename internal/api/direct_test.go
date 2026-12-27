@@ -16,7 +16,7 @@ import (
 
 	"github.com/coder/websocket"
 
-	"github.com/home-mandate/ha-home-mandate/internal/hass"
+	"github.com/home-mandate/ha-home-mandate/platform"
 )
 
 const publicURL = "https://hm.example.org:8765"
@@ -26,16 +26,17 @@ const publicURL = "https://hm.example.org:8765"
 type fakeSignIn struct {
 	mu      sync.Mutex
 	codes   map[string]string
+	names   map[string]string // the name Complete reports per code, none when missing
 	used    []string
 	hold    chan struct{}
 	entered chan struct{}
 }
 
-func (f *fakeSignIn) AuthorizeURL(state string) string {
+func (f *fakeSignIn) SignInURL(state string) string {
 	return "https://ha.example.org/auth/authorize?state=" + url.QueryEscape(state)
 }
 
-func (f *fakeSignIn) SignIn(_ context.Context, code string) (hass.User, error) {
+func (f *fakeSignIn) Complete(_ context.Context, code string) (platform.Person, error) {
 	if f.hold != nil {
 		f.entered <- struct{}{}
 		<-f.hold
@@ -45,9 +46,9 @@ func (f *fakeSignIn) SignIn(_ context.Context, code string) (hass.User, error) {
 	f.used = append(f.used, code)
 	user, ok := f.codes[code]
 	if !ok {
-		return hass.User{}, errors.New("code refused")
+		return platform.Person{}, errors.New("code refused")
 	}
-	return hass.User{ID: user}, nil
+	return platform.Person{Subject: user, Name: f.names[code], Active: true}, nil
 }
 
 type direct struct {
@@ -770,6 +771,31 @@ func TestDirectEventStreamEndsWhenAdministratorRightsAreWithdrawn(t *testing.T) 
 			t.Errorf("closed with %v, want %d", err, closeForbidden)
 		}
 		break
+	}
+}
+
+// A user ID of another form signs nobody in, and the log names the field, not the value.
+func TestDirectSignInOfAMalformedUserIsLogged(t *testing.T) {
+	d := newDirect(t)
+	if got := d.signInWith(newBrowser(), "code-bad"); got != signInFailed {
+		t.Fatalf("ended at %q", got)
+	}
+	logs := d.logs.String()
+	if !strings.Contains(logs, "platform: invalid person: subject") || strings.Contains(logs, "error=<nil>") || strings.Contains(logs, "../x") {
+		t.Errorf("logs = %s", logs)
+	}
+}
+
+// A name the contract does not take (too long, not UTF-8) does not keep an administrator
+// out: only the subject decides who signs in.
+func TestDirectSignInWithAnInvalidName(t *testing.T) {
+	for _, name := range []string{strings.Repeat("n", platform.MaxNameBytes+1), "\xff"} {
+		d := newDirect(t)
+		d.signIn.names = map[string]string{"code-admin": name}
+		b := newBrowser()
+		if got := d.signInWith(b, "code-admin"); got != "/ui/" || b.cookies[uiCookie] == nil {
+			t.Errorf("name of %d bytes: ended at %q", len(name), got)
+		}
 	}
 }
 

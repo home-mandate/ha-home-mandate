@@ -95,17 +95,17 @@ func (s *Server) presentAgents(ctx context.Context, list []agent.Agent) ([]wireA
 	out := make([]wireAgent, 0, len(list))
 	for _, a := range list {
 		w := wireAgent{ClientID: a.ClientID, DisplayName: a.DisplayName, Status: a.Status, CreatedAt: *formatTime(a.CreatedAt),
-			CreatedBy: a.CreatedBy, CreatedByName: s.users.name(ctx, a.CreatedBy), OAuthClient: a.OAuthClient,
+			CreatedBy: a.CreatedBy, CreatedByName: s.userName(ctx, a.CreatedBy), OAuthClient: a.OAuthClient,
 			ClientVerified: a.ClientVerified, RedirectURIs: a.RedirectURIs, RevokedAt: formatTime(a.RevokedAt),
 			RemovedAt: formatTime(a.RemovedAt), Connected: a.Connected, Binding: a.Binding}
 		if w.RedirectURIs == nil {
 			w.RedirectURIs = []string{}
 		}
 		if a.Status == agent.StatusRevoked {
-			w.RevokedByName = s.users.name(ctx, a.RevokedBy)
+			w.RevokedByName = s.userName(ctx, a.RevokedBy)
 		}
 		if !a.RemovedAt.IsZero() {
-			w.RemovedByName = s.users.name(ctx, a.RemovedBy)
+			w.RemovedByName = s.userName(ctx, a.RemovedBy)
 		}
 		if act, ok := activity[a.ClientID]; ok {
 			w.LastActiveAt, w.RequestsToday, w.ActionsLastHour = formatTime(act.LastAt), act.Since, act.Counted

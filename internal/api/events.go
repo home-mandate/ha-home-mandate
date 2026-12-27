@@ -15,6 +15,7 @@ import (
 	"github.com/coder/websocket"
 
 	"github.com/home-mandate/ha-home-mandate/internal/audit"
+	"github.com/home-mandate/ha-home-mandate/internal/people"
 )
 
 // Live events over the WebSocket api/events (decision D6, B5). The connection only
@@ -156,7 +157,7 @@ func (s *Server) publishSystem(ctx context.Context) {
 // SystemChanged announces a change of the gateway's state, e.g. the connection to Home
 // Assistant.
 func (s *Server) SystemChanged() {
-	ctx, cancel := context.WithTimeout(context.Background(), usersTimeout)
+	ctx, cancel := context.WithTimeout(context.Background(), people.Timeout)
 	defer cancel()
 	s.publishSystem(ctx)
 }
@@ -320,7 +321,7 @@ func (s *Server) stream(ctx context.Context, conn *websocket.Conn, c *client) {
 				_ = conn.Close(closeSignedOut, "signed out")
 				return
 			}
-			admin, err := s.users.IsAdmin(ctx, c.user)
+			admin, err := s.people.IsAdmin(ctx, c.user)
 			switch {
 			case err != nil:
 				_ = conn.Close(websocket.StatusTryAgainLater, "unavailable")

@@ -40,7 +40,7 @@ func (s *Server) pendingOf(ctx context.Context, id string) (*wirePending, error)
 		return nil, err
 	}
 	return &wirePending{Digest: p.Digest, Document: p.Document, ProposedBy: p.ProposedBy,
-		ProposedByName: s.users.name(ctx, p.ProposedBy), ProposedAt: *formatTime(p.ProposedAt), ExpiresAt: *formatTime(p.ExpiresAt)}, nil
+		ProposedByName: s.userName(ctx, p.ProposedBy), ProposedAt: *formatTime(p.ProposedAt), ExpiresAt: *formatTime(p.ExpiresAt)}, nil
 }
 
 // confirmAuditMode lets the waiting version take effect after a human confirmed exactly
@@ -61,7 +61,7 @@ func (s *Server) confirmAuditMode(r *request) (any, error) {
 	}
 	// The proposer confirms only when no other administrator could (SPEC-v0 section 11.6
 	// item 4); if that cannot be checked, another administrator has to.
-	other, otherErr := s.users.otherAdmin(r.Context(), r.user, s.cfg.Status().ServiceUser)
+	other, otherErr := s.people.OtherAdmin(r.Context(), r.user)
 	info, err := s.cfg.Mandates.ConfirmAuditMode(r.Context(), id, in.Digest, s.actor(r), otherErr == nil && !other)
 	if err != nil {
 		return nil, mandateError(err, "", nil)
@@ -110,7 +110,7 @@ func (s *Server) proposed(ctx context.Context, id, by string) {
 func (s *Server) tellApprovers(ctx context.Context, info mandate.Info, doc []byte, title, message i18n.Key, by string) {
 	ids := approversOf(doc)
 	byName := by
-	if n := s.users.name(ctx, by); n != nil {
+	if n := s.userName(ctx, by); n != nil {
 		byName = *n
 	}
 	// Names come from humans and Home Assistant: cleaned as everywhere they are shown.

@@ -9,20 +9,14 @@ import (
 	"crypto/subtle"
 	"encoding/base64"
 	"encoding/binary"
-	"errors"
 	"net"
 	"net/http"
 	"net/netip"
-	"regexp"
 	"sync"
 	"time"
 
-	"github.com/home-mandate/ha-home-mandate/internal/hass"
+	"github.com/home-mandate/ha-home-mandate/platform"
 )
-
-// userIDPattern is the form of Home Assistant user IDs (and of the approver strings a
-// mandate may hold); anything else in X-Remote-User-Id is no user.
-var userIDPattern = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
 
 // fromProxy tells whether the request comes from the Supervisor (or the configured
 // proxy). Only the peer address counts: X-Forwarded-For and Forwarded can be set by
@@ -36,119 +30,30 @@ func fromProxy(r *http.Request, proxy netip.Addr) bool {
 	return err == nil && ip.Unmap() == proxy
 }
 
-// userOf returns the Home Assistant user the Supervisor set for this request.
-func userOf(r *http.Request) (string, bool) {
-	values := r.Header.Values("X-Remote-User-Id")
-	if len(values) != 1 || !userIDPattern.MatchString(values[0]) {
+// requestUser returns the user the platform's frontend named for r (Config.Frontend), only
+// in the contract's form (platform.ValidSubject), whatever the adapter says.
+func (s *Server) requestUser(r *http.Request) (string, bool) {
+	if s.cfg.Frontend == nil {
 		return "", false
 	}
-	return values[0], true
-}
-
-// usersTTL bounds how long administrator rights and names are taken from memory
-// (decision U2): withdrawn rights take effect within it.
-const (
-	usersTTL     = 30 * time.Second
-	usersTimeout = 5 * time.Second
-	// usersRetry: after a failed answer Home Assistant is asked again only after this
-	// time; meanwhile everyone is refused (still fail closed), and requests do not queue
-	// up behind one slow call each.
-	usersRetry = 3 * time.Second
-)
-
-// errUsersUnavailable means Home Assistant could not be asked who is an administrator.
-var errUsersUnavailable = errors.New("api: users unavailable")
-
-// users caches config/auth/list. A failed refresh is never answered from an older list:
-// without a current answer, nobody counts as an administrator (fail closed).
-type users struct {
-	ha  HA
-	now func() time.Time
-
-	mu       sync.Mutex
-	at       time.Time
-	byID     map[string]hass.AuthUser
-	failedAt time.Time
-	failure  error
-}
-
-func newUsers(h HA, now func() time.Time) *users {
-	return &users{ha: h, now: now}
-}
-
-// all returns the users, refreshing them when older than usersTTL.
-func (u *users) all(ctx context.Context) (map[string]hass.AuthUser, error) {
-	u.mu.Lock()
-	defer u.mu.Unlock()
-	if u.byID != nil && u.now().Sub(u.at) < usersTTL && !u.now().Before(u.at) {
-		return u.byID, nil
+	user, ok := s.cfg.Frontend.RequestUser(r)
+	if !ok || !platform.ValidSubject(user) {
+		return "", false
 	}
-	if u.ha == nil {
-		return nil, errUsersUnavailable
-	}
-	if u.failure != nil && u.now().Sub(u.failedAt) < usersRetry && !u.now().Before(u.failedAt) {
-		return nil, u.failure
-	}
-	ctx, cancel := context.WithTimeout(ctx, usersTimeout)
-	defer cancel()
-	list, err := u.ha.ListUsers(ctx)
-	if err != nil {
-		u.byID, u.failure, u.failedAt = nil, errors.Join(errUsersUnavailable, err), u.now()
-		return nil, u.failure
-	}
-	u.failure = nil
-	byID := make(map[string]hass.AuthUser, len(list))
-	for _, user := range list {
-		byID[user.ID] = user
-	}
-	u.byID, u.at = byID, u.now()
-	return byID, nil
-}
-
-// IsAdmin tells whether user is a Home Assistant administrator now; an error means
-// it could not be checked, which callers treat as no.
-func (u *users) IsAdmin(ctx context.Context, user string) (bool, error) {
-	all, err := u.all(ctx)
-	if err != nil {
-		return false, err
-	}
-	found, ok := all[user]
-	return ok && found.IsAdmin(), nil
-}
-
-// otherAdmin tells whether an administrator other than user exists: an active person,
-// neither one Home Assistant generated for itself nor Home-Mandate's own user (service).
-func (u *users) otherAdmin(ctx context.Context, user, service string) (bool, error) {
-	all, err := u.all(ctx)
-	if err != nil {
-		return false, err
-	}
-	for id, found := range all {
-		if id != user && id != service && !found.SystemGenerated && found.IsAdmin() {
-			return true, nil
-		}
-	}
-	return false, nil
-}
-
-// name returns the name of a Home Assistant user, nil if unknown or not available.
-func (u *users) name(ctx context.Context, id string) *string {
-	if id == "" {
-		return nil
-	}
-	all, err := u.all(ctx)
-	if err != nil {
-		return nil
-	}
-	if found, ok := all[id]; ok && found.Name != "" {
-		return &found.Name
-	}
-	return nil
+	return user, true
 }
 
 // IsAdmin is the administrator check of the API, for internal/approval as well.
 func (s *Server) IsAdmin(ctx context.Context, user string) (bool, error) {
-	return s.users.IsAdmin(ctx, user)
+	return s.people.IsAdmin(ctx, user)
+}
+
+// userName returns the name of a user, nil if unknown or not available.
+func (s *Server) userName(ctx context.Context, id string) *string {
+	if name, ok := s.people.Name(ctx, id); ok {
+		return &name
+	}
+	return nil
 }
 
 // CSRF tokens (decision U4): HMAC-SHA256 under a key that lives only in this process,

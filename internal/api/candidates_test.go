@@ -51,10 +51,10 @@ type hostileChannels struct {
 	persons []string
 }
 
-func (h *hostileChannels) Channels(_ context.Context, person func(string) bool) ([]platform.ChannelCandidate, error) {
-	for _, u := range []string{adminID, serviceID, "nobody"} {
-		if person(u) {
-			h.persons = append(h.persons, u)
+func (h *hostileChannels) Channels(_ context.Context, household []platform.HouseholdPerson) ([]platform.ChannelCandidate, error) {
+	for _, p := range household {
+		if slices.Contains([]string{adminID, serviceID, "nobody"}, p.Subject) {
+			h.persons = append(h.persons, p.Subject)
 		}
 	}
 	push := func(address string) platform.Channel {
@@ -146,5 +146,85 @@ func TestApproverCandidatesFromTheDirectory(t *testing.T) {
 	dir.err = errHA
 	if r := h.do(http.MethodGet, "/api/approvers", nil); r.errCode() != codeUnavailable {
 		t.Errorf("directory down = %d", r.code)
+	}
+}
+
+// One list of candidates reads the household once (gateway step 6a): the people and the
+// owners of the devices come from one get_states.
+func TestCandidatesReadTheStatesOnce(t *testing.T) {
+	h := newHarness(t)
+	var list wireApproverList
+	h.ok(http.MethodGet, "/api/approvers", nil, &list)
+	h.ha.set(func(f *fakeHA) { f.stateCalls = 0 })
+	h.ok(http.MethodGet, "/api/approvers", nil, &list)
+	h.ha.set(func(f *fakeHA) {
+		if f.stateCalls != 1 {
+			t.Errorf("get_states %d times for one list of candidates", f.stateCalls)
+		}
+	})
+	if len(list.Candidates.People) != 3 || list.Candidates.Devices[0].OwnerUserID == nil {
+		t.Errorf("candidates = %+v", list.Candidates)
+	}
+}
+
+// A person the contract refuses (a user ID of another form) is left out; a name beyond the
+// limit is left out, not the person, who falls back to the account's name. Both are
+// logged by the field, not by the untrusted value.
+func TestInvalidPeopleOfTheAdapterAreLeftOut(t *testing.T) {
+	h := newHarness(t)
+	long := strings.Repeat("n", platform.MaxNameBytes+1)
+	h.ha.set(func(f *fakeHA) {
+		bad := f.users[1] // an active administrator, as Anna
+		bad.ID = "an na"
+		f.users = append(f.users, bad)
+		f.states = append(f.states,
+			hassPerson("person.bad", "an na", "Bad"),
+			hassPerson("person.long", guestID, long))
+	})
+	var list wireApproverList
+	h.ok(http.MethodGet, "/api/approvers", nil, &list)
+	got, err := json.Marshal(list.Candidates.People)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const want = `[{"user_id":"0f1e2d3c4b5a69788796a5b4c3d2e1f0","name":"Gast","is_admin":false},{"user_id":"0f1e2d3c4b5a69788796a5b4c3d2e1f0","name":"Gast","is_admin":false},{"user_id":"1a2b3c4d5e6f708192a3b4c5d6e7f809","name":"Anna","is_admin":true},{"user_id":"8f2b1c0d9e7a4b3c8f2b1c0d9e7a4b3c","name":"Markus M.","is_admin":true}]`
+	if string(got) != want {
+		t.Errorf("people\n%s\nwant\n%s", got, want)
+	}
+	logs := h.logs.String()
+	for _, line := range []string{
+		`msg="person of the adapter left out" field=subject admin=true`,
+		`msg="person of the household left out" field=subject`,
+		`msg="name of a person of the household left out" field=name subject=` + guestID,
+	} {
+		if !strings.Contains(logs, line) {
+			t.Errorf("log without %s: %s", line, logs)
+		}
+	}
+	if strings.Contains(logs, "an na") || strings.Contains(logs, long) {
+		t.Errorf("untrusted values logged: %s", logs)
+	}
+}
+
+// Without an answer to who the household is, the candidates are unavailable (fail
+// closed), while the administrator check still answers from memory.
+func TestCandidatesFailClosed(t *testing.T) {
+	h := newHarness(t)
+	var list wireApproverList
+	h.ok(http.MethodGet, "/api/approvers", nil, &list)
+	var users int
+	h.ha.set(func(f *fakeHA) { f.err = errHA; users = f.userCalls })
+	if r := h.do(http.MethodGet, "/api/approvers", nil); r.errCode() != codeUnavailable {
+		t.Errorf("household down = %d %s", r.code, r.body)
+	}
+	// What failed is the household, not the administrator check: the list of people was
+	// not read again, and an administrator's endpoint that needs no household answers.
+	h.ha.set(func(f *fakeHA) {
+		if f.userCalls != users {
+			t.Errorf("config/auth/list read %d times more", f.userCalls-users)
+		}
+	})
+	if r := h.do(http.MethodGet, "/api/settings", nil); r.code != http.StatusOK {
+		t.Errorf("settings while the household is down = %d %s", r.code, r.body)
 	}
 }

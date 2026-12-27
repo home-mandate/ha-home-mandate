@@ -9,6 +9,8 @@ import (
 	"io"
 	"net/http"
 	"regexp"
+
+	"github.com/home-mandate/ha-home-mandate/platform"
 )
 
 // coreInfoLimit bounds the Supervisor's answer.
@@ -21,7 +23,7 @@ var slugPattern = regexp.MustCompile(`^[a-z0-9_]{1,64}$`)
 // Assistant serves its HTTP API: the port and whether it speaks TLS itself. Home
 // Assistant's port and certificate are settings of the household, so the address on the
 // Supervisor's network cannot be assumed.
-func CoreInfo(ctx context.Context, supervisor string, token Secret, plaintext Plaintext) (port int, tls bool, err error) {
+func CoreInfo(ctx context.Context, supervisor string, token platform.Secret, plaintext Plaintext) (port int, tls bool, err error) {
 	var data struct {
 		Port int  `json:"port"`
 		SSL  bool `json:"ssl"`
@@ -38,7 +40,7 @@ func CoreInfo(ctx context.Context, supervisor string, token Secret, plaintext Pl
 // AppSlug asks the Supervisor for the slug of the app Home-Mandate runs as; its panel in
 // Home Assistant's frontend is named after it (issue #49). The default role of the
 // Supervisor API allows it.
-func AppSlug(ctx context.Context, supervisor string, token Secret, plaintext Plaintext) (string, error) {
+func AppSlug(ctx context.Context, supervisor string, token platform.Secret, plaintext Plaintext) (string, error) {
 	var data struct {
 		Slug string `json:"slug"`
 	}
@@ -52,7 +54,7 @@ func AppSlug(ctx context.Context, supervisor string, token Secret, plaintext Pla
 }
 
 // supervisorGet reads the data of a GET request to the Supervisor's API into out.
-func supervisorGet(ctx context.Context, supervisor, path string, token Secret, plaintext Plaintext, out any) error {
+func supervisorGet(ctx context.Context, supervisor, path string, token platform.Secret, plaintext Plaintext, out any) error {
 	client, err := HTTPClient(supervisor, nil, plaintext, "")
 	if err != nil {
 		return err

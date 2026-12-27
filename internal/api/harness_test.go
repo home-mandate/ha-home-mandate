@@ -21,8 +21,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/home-mandate/spec"
-
 	"github.com/home-mandate/ha-home-mandate/internal/admission"
 	"github.com/home-mandate/ha-home-mandate/internal/agent"
 	"github.com/home-mandate/ha-home-mandate/internal/approval"
@@ -30,8 +28,10 @@ import (
 	"github.com/home-mandate/ha-home-mandate/internal/catalog"
 	"github.com/home-mandate/ha-home-mandate/internal/hass"
 	"github.com/home-mandate/ha-home-mandate/internal/mandate"
+	"github.com/home-mandate/ha-home-mandate/internal/people"
 	"github.com/home-mandate/ha-home-mandate/internal/store"
 	"github.com/home-mandate/ha-home-mandate/platform"
+	"github.com/home-mandate/spec"
 )
 
 const (
@@ -67,6 +67,12 @@ func phone(service string) platform.Channel {
 	return platform.Channel{Adapter: hass.AdapterName, Kind: platform.ChannelPush, Address: service}
 }
 
+// The timings of the people's cache (internal/people), as the tests here wait for them.
+const (
+	usersTTL   = people.TTL
+	usersRetry = people.Retry
+)
+
 // fakeHA is a scriptable Home Assistant.
 type fakeHA struct {
 	mu        sync.Mutex
@@ -80,6 +86,8 @@ type fakeHA struct {
 	notified  []string
 	notifyErr map[string]error
 	userCalls int
+	// stateCalls counts get_states
+	stateCalls int
 }
 
 func (f *fakeHA) ListUsers(context.Context) ([]hass.AuthUser, error) {
@@ -92,6 +100,7 @@ func (f *fakeHA) ListUsers(context.Context) ([]hass.AuthUser, error) {
 func (f *fakeHA) GetStates(context.Context) ([]hass.State, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	f.stateCalls++
 	return f.states, f.err
 }
 
@@ -129,6 +138,11 @@ func (f *fakeHA) Send(_ context.Context, ch platform.Channel, n platform.Message
 	}
 	f.notified = append(f.notified, service+"|"+n.Title+"|"+n.Body+"|"+strings.Repeat("A", len(n.Choices)))
 	return nil
+}
+
+// hassPerson is a person of Home Assistant with user and name.
+func hassPerson(entity, user, name string) hass.State {
+	return hass.State{EntityID: entity, State: "home", Attributes: map[string]any{"user_id": user, "friendly_name": name}}
 }
 
 func (f *fakeHA) set(fn func(*fakeHA)) {
@@ -239,7 +253,7 @@ type harness struct {
 	logs      *lockedBuffer // what the server logs
 	status    Status
 	pairing   Pairing
-	direct    SignIn // direct mode on when set
+	direct    platform.SignIn // direct mode on when set
 	publicURL string
 	ct        CT // certificate monitoring, nil while off
 	ctState   string
@@ -361,7 +375,10 @@ func (h *harness) build() {
 		OnOpened:    func(o approval.Open) { srv.ApprovalOpened(o) }})
 	srv = New(Config{Store: h.st, Log: h.log, Agents: h.agents, Mandates: h.mandates, Admission: h.adm, Approvers: h.approvers,
 		Logger:    slog.New(slog.NewTextHandler(h.logs, nil)),
-		Approvals: h.approvals, Closed: h.closed, Pairing: h.pairing, HA: h.ha, Channels: h.channels, Notifier: h.ha, Catalog: h.cat, Marks: h.marks, Renames: h.renames, AreaMoves: h.moves, Status: func() Status { return h.status },
+		Approvals: h.approvals, Closed: h.closed, Pairing: h.pairing, Channels: h.channels,
+		People: people.New(people.Config{Identity: hass.NewIdentity(h.ha, nil), Service: func() string { return h.status.ServiceUser }, Now: h.now.Now,
+			Logger: slog.New(slog.NewTextHandler(h.logs, nil))}),
+		Frontend: hass.Ingress{}, Notifier: h.ha, Catalog: h.cat, Marks: h.marks, Renames: h.renames, AreaMoves: h.moves, Status: func() Status { return h.status },
 		UI:    http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, "ui") }),
 		Proxy: netip.MustParseAddr(supervisorAddr), Principal: household, Mode: "app", Version: "0.1.0", Commit: "abc123", MCPURL: "https://hm.example.org:8765/mcp",
 		TLS: func() TLSStatus { return TLSStatus{Present: true, ValidUntil: testStart.Add(90 * 24 * time.Hour)} }, Retention: 30 * 24 * time.Hour, ApprovalTimeout: 5 * time.Minute,

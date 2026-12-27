@@ -36,9 +36,11 @@ import (
 	"github.com/home-mandate/ha-home-mandate/internal/mcp"
 	"github.com/home-mandate/ha-home-mandate/internal/oauth"
 	"github.com/home-mandate/ha-home-mandate/internal/pdp"
+	"github.com/home-mandate/ha-home-mandate/internal/people"
 	"github.com/home-mandate/ha-home-mandate/internal/tlscert"
 	"github.com/home-mandate/ha-home-mandate/internal/untrusted"
 	"github.com/home-mandate/ha-home-mandate/internal/webui"
+	"github.com/home-mandate/ha-home-mandate/platform"
 	"github.com/home-mandate/spec/ratelimit"
 )
 
@@ -238,6 +240,7 @@ type gateway struct {
 	renames *catalog.Renames
 	moves   *catalog.AreaMoves
 	state   *state
+	people  *people.Directory
 	logger  *slog.Logger
 	client  *hass.Client
 	catalog *catalog.Catalog
@@ -333,6 +336,9 @@ func newGateway(ctx context.Context, s *state, logger *slog.Logger) (*gateway, e
 	// Until the API exists nobody is an administrator, the bell is off and nothing is
 	// announced; Home Assistant events may arrive before newGateway returns.
 	var uiAPI atomic.Pointer[api.Server]
+	// The platform's people (#238 step 6): who is an administrator, names, the household.
+	// One cache for the UI, the approvals, the monitoring and the authorization server.
+	g.people = people.New(people.Config{Identity: client.Identity(), Service: g.serviceUser, Logger: logger})
 	approvals := approval.New(approval.Config{Approvers: s.approvers, Notifier: client.Push(), Language: g.householdLanguage,
 		MaxTimeout: s.cfg.ApprovalTimeout, ServiceUser: g.serviceUser, Logger: logger,
 		IsAdmin: func(ctx context.Context, user string) (bool, error) {
@@ -385,7 +391,7 @@ func newGateway(ctx context.Context, s *state, logger *slog.Logger) (*gateway, e
 		Limiter: restoredLimiter(ctx, s.log, time.Now, logger), ApprovalLimit: s.cfg.ApprovalTimeout, ApprovalWait: s.cfg.ApprovalWait, Clock: s.log, Audit: s.log, Approvals: approvals, Journal: s.journal, Intents: s.intents, Keys: s.intents, Logger: logger, Version: version,
 		DPoPMode: s.cfg.DPoP, DPoP: proofs})
 	g.mcp = gw
-	as, handler, err := withOAuth(s, gw.Handler(), http.HandlerFunc(g.serveDirect), resource, proofs, logger)
+	as, handler, err := withOAuth(s, gw.Handler(), http.HandlerFunc(g.serveDirect), resource, proofs, g.people, logger)
 	if err != nil {
 		return nil, err
 	}
@@ -406,7 +412,7 @@ func newGateway(ctx context.Context, s *state, logger *slog.Logger) (*gateway, e
 	}
 	g.ct = ct.watcher
 	apiCfg := api.Config{Proxy: trustedProxy(ctx, s.cfg, lookupHost, logger), Store: s.store, Log: s.log, Agents: s.agents, Mandates: s.mandates, Admission: s.admission,
-		Approvers: s.approvers, Approvals: approvals, Closed: s.journal, HA: client, Channels: client.Phones(), Notifier: client.Push(), Catalog: g.catalog, Marks: g.marks, Renames: g.renames, AreaMoves: g.moves, Status: g.status, UI: webui.Handler(),
+		Approvers: s.approvers, Approvals: approvals, Closed: s.journal, People: g.people, Frontend: hass.Ingress{}, Channels: client.Phones(), Notifier: client.Push(), Catalog: g.catalog, Marks: g.marks, Renames: g.renames, AreaMoves: g.moves, Status: g.status, UI: webui.Handler(),
 		Principal: s.household, Mode: string(s.cfg.Mode), Version: version, Commit: commit, Retention: retention,
 		ApprovalTimeout: s.cfg.ApprovalTimeout, TLS: g.tlsStatus, Logger: logger}
 	if as != nil {
@@ -417,7 +423,7 @@ func newGateway(ctx context.Context, s *state, logger *slog.Logger) (*gateway, e
 		apiCfg.CT = ct.watcher
 	}
 	if directMode(s.cfg, g.certs) {
-		signIn, err := oauth.NewHASignIn(oauth.HASignInConfig{PublicURL: s.cfg.PublicURL, BrowserURL: s.cfg.HABrowserURL,
+		signIn, err := hass.NewSignIn(hass.SignInConfig{PublicURL: s.cfg.PublicURL, BrowserURL: s.cfg.HABrowserURL,
 			HTTPURL: s.cfg.HAHTTPURL, WebSocketURL: userURL(s.cfg), Roots: s.cfg.HARootCAs, Plaintext: s.cfg.HAPlaintext, ServerName: s.cfg.HAServerName, Callback: api.DirectCallbackPath})
 		if err != nil {
 			return nil, err
@@ -579,17 +585,18 @@ func (g *gateway) serveDirect(w http.ResponseWriter, r *http.Request) {
 // withOAuth adds the authorization server next to the MCP endpoint when a public URL is
 // configured; without one, OAuth is off, every token is refused and nobody can pair. The
 // UI of direct mode is served under /ui/ next to them.
-func withOAuth(s *state, mcpHandler, ui http.Handler, resource string, proofs *dpop.Verifier, logger *slog.Logger) (*oauth.Server, http.Handler, error) {
+func withOAuth(s *state, mcpHandler, ui http.Handler, resource string, proofs *dpop.Verifier, admins oauth.Admins, logger *slog.Logger) (*oauth.Server, http.Handler, error) {
 	if s.cfg.PublicURL == "" {
 		logger.Warn("no public URL configured: OAuth is off, agents cannot be admitted")
 		return nil, mcpHandler, nil
 	}
-	signIn, err := oauth.NewHASignIn(oauth.HASignInConfig{PublicURL: s.cfg.PublicURL, BrowserURL: s.cfg.HABrowserURL,
-		HTTPURL: s.cfg.HAHTTPURL, WebSocketURL: userURL(s.cfg), Roots: s.cfg.HARootCAs, Plaintext: s.cfg.HAPlaintext, ServerName: s.cfg.HAServerName})
+	signIn, err := hass.NewSignIn(hass.SignInConfig{PublicURL: s.cfg.PublicURL, BrowserURL: s.cfg.HABrowserURL,
+		HTTPURL: s.cfg.HAHTTPURL, WebSocketURL: userURL(s.cfg), Roots: s.cfg.HARootCAs, Plaintext: s.cfg.HAPlaintext, ServerName: s.cfg.HAServerName,
+		Callback: oauth.CallbackPath})
 	if err != nil {
 		return nil, nil, err
 	}
-	as := oauth.New(oauth.Config{PublicURL: s.cfg.PublicURL, Resource: resource, SignIn: signIn,
+	as := oauth.New(oauth.Config{PublicURL: s.cfg.PublicURL, Resource: resource, SignIn: signIn, Admins: admins,
 		Clients: oauth.NewCIMDResolver(nil), Admission: s.admission, Tokens: s.agents, Audit: s.log, Logger: logger,
 		DPoPMode: s.cfg.DPoP, DPoP: proofs})
 	mux := http.NewServeMux()
@@ -1052,7 +1059,7 @@ func lookUpSlug(ctx context.Context, cfg config.Config, logger *slog.Logger) str
 // An error of the Supervisor is returned as it is; an unusable ha_browser_url wraps
 // config.ErrInvalid.
 func appHomeAssistant(ctx context.Context, cfg config.Config,
-	info func(context.Context, string, hass.Secret, hass.Plaintext) (int, bool, error)) (config.Config, error) {
+	info func(context.Context, string, platform.Secret, hass.Plaintext) (int, bool, error)) (config.Config, error) {
 	if cfg.Mode != config.ModeApp || cfg.PublicURL == "" {
 		return cfg, nil
 	}

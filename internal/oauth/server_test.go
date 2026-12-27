@@ -31,10 +31,12 @@ import (
 	"github.com/home-mandate/ha-home-mandate/internal/agent"
 	"github.com/home-mandate/ha-home-mandate/internal/audit"
 	"github.com/home-mandate/ha-home-mandate/internal/dpop"
-	"github.com/home-mandate/ha-home-mandate/internal/hass"
 	"github.com/home-mandate/ha-home-mandate/internal/i18n"
 	"github.com/home-mandate/ha-home-mandate/internal/mandate"
+	"github.com/home-mandate/ha-home-mandate/internal/people"
 	"github.com/home-mandate/ha-home-mandate/internal/store"
+	"github.com/home-mandate/ha-home-mandate/platform"
+	"github.com/home-mandate/ha-home-mandate/platform/fake"
 )
 
 const (
@@ -45,20 +47,18 @@ const (
 	testHousehold = "household:hm-0123456789ab"
 )
 
-var adminUser = hass.User{ID: "u-admin", Name: "Markus", IsAdmin: true}
+var adminUser = platform.Person{Subject: "u-admin", Name: "Markus", Active: true}
 
-type fakeSignIn struct{ users map[string]hass.User }
+// signedInPeople are the people the platform's sign-in names by code. "claimed-code" is a
+// user whose sign-in claims administrator rights (as Home Assistant's current_user does
+// for a deactivated owner) that the platform's list of people does not give.
+var signedInPeople = map[string]platform.Person{"admin-code": adminUser, "plain-code": {Subject: "u-plain", Name: "Plain", Active: true},
+	"claimed-code": {Subject: "u-claimed", Name: "Claimed", Admin: true, Active: true}, "invalid-code": {Subject: "u invalid", Name: "Bad"}}
 
-func (fakeSignIn) AuthorizeURL(state string) string {
-	return "https://ha.test/auth/authorize?state=" + url.QueryEscape(state)
-}
-
-func (f fakeSignIn) SignIn(_ context.Context, code string) (hass.User, error) {
-	u, ok := f.users[code]
-	if !ok {
-		return hass.User{}, ErrSignInFailed
-	}
-	return u, nil
+// testPersons are the platform's people: the one administrator rule decides.
+func testPersons() []platform.Person {
+	return []platform.Person{{Subject: "u-admin", Name: "Markus", Admin: true, Active: true}, {Subject: "u-plain", Name: "Plain", Active: true},
+		{Subject: "u-claimed", Name: "Claimed", Active: true}}
 }
 
 type fakeClients map[string]Client
@@ -96,6 +96,8 @@ type harness struct {
 	agents *agent.Store
 	adm    *admission.Store
 	log    *audit.Log
+	// identity are the platform's people behind Config.Admins.
+	identity *fake.Identity
 }
 
 // voiceChoice is the consent page's value for the voice assistant template: its name and
@@ -132,9 +134,10 @@ func newHarness(t testing.TB) *harness {
 		}
 		voiceChoice = "voice-assistant@" + info.Digest
 	})
-	h := &harness{t: t, clock: clock, agents: agents, adm: adm, log: log}
+	identity := fake.NewIdentity(testPersons(), nil)
+	h := &harness{t: t, clock: clock, agents: agents, adm: adm, log: log, identity: identity}
 	h.server = New(Config{PublicURL: testPublicURL, Resource: testResource,
-		SignIn: fakeSignIn{users: map[string]hass.User{"admin-code": adminUser, "plain-code": {ID: "u-plain", Name: "Plain"}}},
+		SignIn: &fake.SignIn{People: signedInPeople}, Admins: people.New(people.Config{Identity: identity, Now: clock.Now}),
 		Clients: fakeClients{
 			testClient:    {ID: testClient, Name: "Claude <b>Code</b>", RedirectURIs: []string{testRedirect, "https://app.example.org/cb"}, Verified: true},
 			"n8n-kitchen": {ID: "n8n-kitchen", Name: "n8n-kitchen"},
@@ -230,7 +233,7 @@ func authorizeQuery(challenge string, edit func(url.Values)) string {
 // signIn follows the redirect to Home Assistant and comes back with haCode.
 func (b *browser) signIn(toHA response, haCode string) response {
 	b.h.t.Helper()
-	if toHA.status != http.StatusFound || !strings.HasPrefix(toHA.location, "https://ha.test/auth/authorize?") {
+	if toHA.status != http.StatusFound || !strings.HasPrefix(toHA.location, "https://platform.invalid/signin?") {
 		b.h.t.Fatalf("expected the redirect to Home Assistant, got %d %q\n%s", toHA.status, toHA.location, toHA.body)
 	}
 	u, _ := url.Parse(toHA.location)
@@ -613,6 +616,139 @@ func TestNonAdminCannotAdmit(t *testing.T) {
 	}
 	if n := countAgents(t, h); n != 0 {
 		t.Errorf("%d agents", n)
+	}
+}
+
+// One rule of administrator rights (S6-F2): what the platform's list of people says, never
+// what a sign-in claims; rights given there count at once after the cache's time.
+func TestOnlyTheListOfPeopleMakesAnAdministrator(t *testing.T) {
+	h := newHarness(t)
+	b := h.browser()
+	_, challenge := pkce()
+	res := b.signIn(b.get(authorizeQuery(challenge, nil)), "claimed-code")
+	if res.status != http.StatusForbidden || !strings.Contains(res.body, "administrators") {
+		t.Errorf("claimed administrator = %d\n%s", res.status, res.body)
+	}
+	if out := h.auditLog(); !strings.Contains(out, `"error":"not_admin"`) || !strings.Contains(out, `"id":"u-claimed"`) {
+		t.Errorf("audit log:\n%s", out)
+	}
+	h.identity.SetAdmin("u-claimed", true)
+	h.clock.Add(people.TTL)
+	b = h.browser()
+	if res := b.signIn(b.get(authorizeQuery(challenge, nil)), "claimed-code"); res.status != http.StatusSeeOther {
+		t.Errorf("administrator by the list = %d\n%s", res.status, res.body)
+	}
+}
+
+// Without an answer of the platform nobody signs in (fail closed); a person the contract
+// refuses signs nobody in, logged by the field; without Admins nobody signs in either.
+func TestAdministratorCheckFailsClosed(t *testing.T) {
+	h := newHarness(t)
+	h.identity.Fail(errors.New("platform down"))
+	b := h.browser()
+	_, challenge := pkce()
+	if res := b.signIn(b.get(authorizeQuery(challenge, nil)), "admin-code"); res.status != http.StatusBadGateway {
+		t.Errorf("administrator check failing = %d\n%s", res.status, res.body)
+	}
+
+	// A fresh harness: nothing of the failure above is cached or rate-limited in the log.
+	h = newHarness(t)
+	var logs lockedBuffer
+	h.server.cfg.Logger = slog.New(slog.NewTextHandler(&logs, nil))
+	b = h.browser()
+	if res := b.signIn(b.get(authorizeQuery(challenge, nil)), "invalid-code"); res.status != http.StatusBadGateway {
+		t.Errorf("invalid person = %d\n%s", res.status, res.body)
+	}
+	if out := logs.String(); !strings.Contains(out, "invalid person: subject") || strings.Contains(out, "u invalid") {
+		t.Errorf("logs = %s", out)
+	}
+	if persons, _ := h.identity.Calls(); persons != 0 {
+		t.Errorf("the platform was asked %d times about a person the contract refuses", persons)
+	}
+
+	h.server.cfg.Admins = nil
+	b = h.browser()
+	if res := b.signIn(b.get(authorizeQuery(challenge, nil)), "admin-code"); res.status != http.StatusBadGateway {
+		t.Errorf("without Admins = %d\n%s", res.status, res.body)
+	}
+	if out := logs.String(); !strings.Contains(out, "no administrator check") {
+		t.Errorf("logs = %s", out)
+	}
+}
+
+// The callback asks the platform's list of people afresh, not the cache: rights given or
+// taken a moment ago count at once (as main did with a live current_user).
+func TestTheCallbackReadsTheAdministratorsFresh(t *testing.T) {
+	h := newHarness(t)
+	_, challenge := pkce()
+	b := h.browser()
+	if res := b.signIn(b.get(authorizeQuery(challenge, nil)), "admin-code"); res.status != http.StatusSeeOther {
+		t.Fatalf("administrator = %d\n%s", res.status, res.body)
+	}
+	before, _ := h.identity.Calls()
+	h.identity.SetAdmin("u-claimed", true)
+	b = h.browser()
+	if res := b.signIn(b.get(authorizeQuery(challenge, nil)), "claimed-code"); res.status != http.StatusSeeOther {
+		t.Errorf("administrator a moment ago = %d\n%s", res.status, res.body)
+	}
+	h.identity.SetAdmin("u-admin", false)
+	b = h.browser()
+	if res := b.signIn(b.get(authorizeQuery(challenge, nil)), "admin-code"); res.status != http.StatusForbidden {
+		t.Errorf("rights taken a moment ago = %d\n%s", res.status, res.body)
+	}
+	if after, _ := h.identity.Calls(); after != before+2 {
+		t.Errorf("the platform was asked %d times for two sign-ins", after-before)
+	}
+}
+
+// A name the contract does not take keeps nobody out: only the subject decides.
+func TestSignInWithAnInvalidName(t *testing.T) {
+	h := newHarness(t)
+	h.server.cfg.SignIn = &fake.SignIn{People: map[string]platform.Person{
+		"long-code": {Subject: "u-admin", Name: strings.Repeat("n", platform.MaxNameBytes+1), Active: true},
+		"utf8-code": {Subject: "u-admin", Name: "\xff", Active: true},
+	}}
+	_, challenge := pkce()
+	for _, code := range []string{"long-code", "utf8-code"} {
+		b := h.browser()
+		if res := b.signIn(b.get(authorizeQuery(challenge, nil)), code); res.status != http.StatusSeeOther || res.location != ConsentPath {
+			t.Errorf("%s = %d %q", code, res.status, res.location)
+		}
+	}
+}
+
+// Who loses administrator rights after signing in cannot admit an agent with the session
+// they still hold: the consent is checked afresh (fail closed if the platform is down).
+func TestConsentOfADemotedAdministrator(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		demote func(h *harness)
+		status int
+	}{
+		{"rights taken", func(h *harness) { h.identity.SetAdmin("u-admin", false) }, http.StatusForbidden},
+		{"platform down", func(h *harness) { h.identity.Fail(errors.New("platform down")) }, http.StatusBadGateway},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newHarness(t)
+			b := h.browser()
+			_, challenge := pkce()
+			page := b.consentAs(challenge, "admin-code")
+			tc.demote(h)
+			res := b.post(ConsentPath, url.Values{"csrf": {csrfOf(t, page.body)}, "action": {"approve"},
+				"name": {"Claude"}, "template": {voiceChoice}})
+			if res.status != tc.status {
+				t.Errorf("consent = %d %q\n%s", res.status, res.location, res.body)
+			}
+			if res := b.get(ConsentPath); res.status != http.StatusBadRequest {
+				t.Errorf("consent page afterwards = %d", res.status)
+			}
+			if tc.status == http.StatusForbidden && !strings.Contains(h.auditLog(), `"error":"not_admin"`) {
+				t.Errorf("audit log:\n%s", h.auditLog())
+			}
+			if n := countAgents(t, h); n != 0 {
+				t.Errorf("%d agents", n)
+			}
+		})
 	}
 }
 
@@ -1043,11 +1179,29 @@ func TestReconnectIsLogged(t *testing.T) {
 	h.server.cfg.Logger = slog.New(slog.NewTextHandler(&log, nil))
 	again := h.device("n8n-kitchen")
 	c, _ = h.server.Check(ctx, uiSession, again.UserCode)
-	r := PairingReconnect{Code: again.UserCode, PairingID: c.PairingID, ClientID: admitted.ClientID, By: adminUser.ID}
+	r := PairingReconnect{Code: again.UserCode, PairingID: c.PairingID, ClientID: admitted.ClientID, By: adminUser.Subject}
 	if _, err := h.server.Reconnect(ctx, uiSession, r); err != nil {
 		t.Fatal(err)
 	}
 	if out := log.String(); strings.Count(out, `msg="agent reconnected"`) != 1 || strings.Contains(out, "agent admitted") {
 		t.Errorf("log:\n%s", out)
 	}
+}
+
+// lockedBuffer is a log the server writes to while a test reads it.
+type lockedBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (b *lockedBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(p)
+}
+
+func (b *lockedBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
 }

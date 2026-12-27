@@ -19,6 +19,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net"
 	"net/http"
@@ -30,6 +31,8 @@ import (
 	"time"
 
 	"github.com/coder/websocket"
+
+	"github.com/home-mandate/ha-home-mandate/platform"
 )
 
 var (
@@ -110,7 +113,7 @@ type Config struct {
 	// Plaintext are the hosts allowed for ws://; the zero value allows loopback only.
 	Plaintext Plaintext
 	// Token is the access token of Home-Mandate's own HA user (or SUPERVISOR_TOKEN).
-	Token Secret
+	Token platform.Secret
 	// RootCAs replaces the system roots for wss:// when set.
 	RootCAs *x509.CertPool
 	// ServerName, if set, is the name the certificate of wss:// is checked against.
@@ -157,6 +160,13 @@ type Client struct {
 	changed   chan struct{} // closed and replaced on every state change
 	permanent error
 	started   bool
+}
+
+// Format prints a Client as its type only, for every verb: its Config holds the token in
+// a field fmt cannot reach the redaction of (platform.Secret.Format), so nothing of the
+// struct is printed.
+func (c *Client) Format(f fmt.State, _ rune) {
+	_, _ = io.WriteString(f, "hass.Client")
 }
 
 // New validates cfg and returns a client that is not yet connected.

@@ -11,7 +11,6 @@ import (
 	"errors"
 	"fmt"
 	"maps"
-	"regexp"
 	"slices"
 	"time"
 
@@ -37,9 +36,9 @@ var (
 // maxDevices bounds the devices of one person.
 const maxDevices = 5
 
-// userIDPattern matches Home Assistant user IDs and the approver strings a mandate may
-// contain (SPEC-v0 schema). Devices must be channels their adapter admits (ChannelCheck).
-var userIDPattern = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
+// An approver's user ID is a subject of the contract (platform.ValidSubject), the form of
+// the approver strings a mandate may contain (SPEC-v0 schema). Devices must be channels
+// their adapter admits (ChannelCheck).
 
 // Approver is a Home Assistant user who answers approval requests (decision F2): on
 // any of their devices, and if UI is set also in the Home-Mandate UI, there for
@@ -142,7 +141,7 @@ func CheckUI(ap Approver, admin bool) error {
 // validate checks ap; each device must pass platform.CheckChannel and the check of its
 // adapter in checks, once. An adapter without a check delivers to nothing.
 func (ap Approver) validate(checks map[string]ChannelCheck) error {
-	if !userIDPattern.MatchString(ap.UserID) {
+	if !platform.ValidSubject(ap.UserID) {
 		return fmt.Errorf("%w: user ID", ErrInvalidApprover)
 	}
 	if len(ap.Devices) > maxDevices {
