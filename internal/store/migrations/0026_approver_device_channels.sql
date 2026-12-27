@@ -21,6 +21,10 @@ INSERT INTO approver_devices_new (user_id, adapter, kind, address, critical)
 DROP TABLE approver_devices;
 ALTER TABLE approver_devices_new RENAME TO approver_devices;
 
+-- Down is lossy: only the push channels of 'hass' fit the table of before; devices of any
+-- other adapter or kind are dropped. The store never runs it (it refuses a database
+-- newer than the binary instead), it is kept like the Down sections of the migrations
+-- before.
 -- +goose Down
 CREATE TABLE approver_devices_old (
     user_id        TEXT NOT NULL REFERENCES approvers (user_id) ON DELETE CASCADE,
