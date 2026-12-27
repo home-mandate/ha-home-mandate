@@ -9,7 +9,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/home-mandate/ha-home-mandate/internal/hass"
 	"github.com/home-mandate/ha-home-mandate/internal/people"
 	"github.com/home-mandate/ha-home-mandate/internal/store"
 )
@@ -103,7 +102,7 @@ func separatePersons(t *testing.T, h *harness) *store.Store {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = st.Close() })
-	if h.persons, err = people.NewStore(st.DB(), people.StoreConfig{SignInSource: hass.AdapterName}); err != nil {
+	if h.persons, err = people.NewStore(st.DB(), people.StoreConfig{SignInSource: people.LegacySource}); err != nil {
 		t.Fatal(err)
 	}
 	h.build()
