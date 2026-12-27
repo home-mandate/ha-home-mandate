@@ -16,6 +16,7 @@ import (
 
 	"github.com/home-mandate/ha-home-mandate/internal/dpop"
 	"github.com/home-mandate/ha-home-mandate/internal/i18n"
+	"github.com/home-mandate/ha-home-mandate/internal/people"
 	"github.com/home-mandate/ha-home-mandate/platform"
 )
 
@@ -146,7 +147,8 @@ func (s *Server) callback(w http.ResponseWriter, r *http.Request) {
 	}
 	user, err := s.cfg.SignIn.Complete(r.Context(), q["code"])
 	if err == nil {
-		err = platform.CheckPerson(user)
+		// Only the subject decides; a name the contract does not take is left out.
+		user, err = people.SignedIn(user)
 	}
 	if err != nil {
 		s.warn("sign-in through Home Assistant failed", "error", err)
@@ -155,17 +157,7 @@ func (s *Server) callback(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// The one rule of administrator rights (internal/people), not what the sign-in says.
-	admin, err := s.isAdmin(r.Context(), user.Subject)
-	if err != nil {
-		s.warn("administrator check failed, sign-in refused", "error", err)
-		s.endSession(w, id)
-		s.fail(w, r, http.StatusBadGateway, i18n.PageSignInFailed)
-		return
-	}
-	if !admin {
-		s.rejectUser(r.Context(), user.Subject, "not_admin")
-		s.endSession(w, id)
-		s.fail(w, r, http.StatusForbidden, i18n.PageNotAdmin)
+	if !s.stillAdmin(w, r, id, user.Subject) {
 		return
 	}
 	newID, err := s.signedIn(r, id, stored, user)
@@ -187,12 +179,36 @@ func (s *Server) callback(w http.ResponseWriter, r *http.Request) {
 	http.Redirect(w, r, next, http.StatusSeeOther)
 }
 
-// isAdmin asks Config.Admins; without it nobody is an administrator.
+// errNoAdministratorCheck is the failure of a server without Config.Admins: nobody signs
+// in, and the log says why.
+var errNoAdministratorCheck = errors.New("oauth: no administrator check")
+
+// isAdmin asks Config.Admins afresh (IsAdminNow); without it the check fails.
 func (s *Server) isAdmin(ctx context.Context, subject string) (bool, error) {
 	if s.cfg.Admins == nil {
-		return false, nil
+		return false, errNoAdministratorCheck
 	}
-	return s.cfg.Admins.IsAdmin(ctx, subject)
+	return s.cfg.Admins.IsAdminNow(ctx, subject)
+}
+
+// stillAdmin checks that subject is an administrator now, at the sign-in and again before
+// a consent or a pairing is carried out. If not, the session ends and the answer is
+// written: 403 for no administrator (audited), 502 if the check fails (fail closed).
+func (s *Server) stillAdmin(w http.ResponseWriter, r *http.Request, id, subject string) bool {
+	admin, err := s.isAdmin(r.Context(), subject)
+	if err != nil {
+		s.warn("administrator check failed, sign-in refused", "error", err)
+		s.endSession(w, id)
+		s.fail(w, r, http.StatusBadGateway, i18n.PageSignInFailed)
+		return false
+	}
+	if !admin {
+		s.rejectUser(r.Context(), subject, "not_admin")
+		s.endSession(w, id)
+		s.fail(w, r, http.StatusForbidden, i18n.PageNotAdmin)
+		return false
+	}
+	return true
 }
 
 // signInState checks the state Home Assistant sent back against the browser's sign-in:
@@ -370,11 +386,17 @@ func (s *Server) consent(w http.ResponseWriter, r *http.Request) {
 			s.renderConsent(w, r, st, name, tmpl, i18n.PageConsentInvalid)
 			return
 		}
+		if !s.stillAdmin(w, r, id, st.user.Subject) {
+			return
+		}
 		s.carryOutConsent(w, r, st, id, form["csrf"], decision{name: name, template: tmpl, templateDigest: shown, by: st.user.Subject})
 	case "reconnect":
 		// Only an agent offered on the page right now: same client, no valid token.
 		if !s.offered(r.Context(), st.client, form["agent"]) {
 			s.renderConsent(w, r, st, st.client.Name, "", i18n.PageReconnectInvalid)
+			return
+		}
+		if !s.stillAdmin(w, r, id, st.user.Subject) {
 			return
 		}
 		s.carryOutConsent(w, r, st, id, form["csrf"], decision{reconnect: form["agent"], by: st.user.Subject})

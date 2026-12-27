@@ -10,7 +10,9 @@ package people
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
+	"strings"
 	"sync"
 	"time"
 
@@ -69,8 +71,7 @@ func New(cfg Config) *Directory {
 }
 
 // all returns the accounts, asking the platform when the last answer is older than TTL.
-// A failed answer is never replaced by an older list. Accounts the contract refuses are
-// left out; a later one with the same subject replaces an earlier one.
+// A failed answer is never replaced by an older list.
 func (d *Directory) all(ctx context.Context) (map[string]platform.Person, error) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
@@ -84,7 +85,17 @@ func (d *Directory) all(ctx context.Context) (map[string]platform.Person, error)
 	if d.failure != nil && now.Sub(d.failedAt) < Retry && !now.Before(d.failedAt) {
 		return nil, d.failure
 	}
-	ctx, cancel := context.WithTimeout(ctx, Timeout)
+	return d.refresh(ctx)
+}
+
+// refresh asks the platform for the accounts and keeps the answer, also a failure; d.mu
+// is held. The call is shared by everyone waiting for it, so it does not end with the
+// caller's context, only after Timeout. Accounts whose subject the contract refuses, and
+// administrators that are not active, are left out; a name the contract refuses is
+// dropped, the account stays. A later account with the same subject replaces an earlier
+// one.
+func (d *Directory) refresh(ctx context.Context) (map[string]platform.Person, error) {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), Timeout)
 	defer cancel()
 	list, err := d.cfg.Identity.Persons(ctx)
 	if err != nil {
@@ -94,14 +105,55 @@ func (d *Directory) all(ctx context.Context) (map[string]platform.Person, error)
 	d.failure = nil
 	bySubject := make(map[string]platform.Person, len(list))
 	for _, p := range list {
-		if err := platform.CheckPerson(p); err != nil {
-			d.cfg.Logger.Warn("person of the adapter left out", "error", err)
-			continue
+		p, ok := d.accept(p)
+		if ok {
+			bySubject[p.Subject] = p
 		}
-		bySubject[p.Subject] = p
 	}
 	d.bySubject, d.at = bySubject, d.cfg.Now()
 	return bySubject, nil
+}
+
+// accept is p as the core keeps it, false if it is left out; both logged.
+func (d *Directory) accept(p platform.Person) (platform.Person, bool) {
+	if !platform.ValidPersonName(p.Name) {
+		d.warn("name of a person of the adapter left out", "name", p.Subject, "admin", p.Admin)
+		p.Name = ""
+	}
+	if err := platform.CheckPerson(p); err != nil {
+		d.warn("person of the adapter left out", fieldOf(err), p.Subject, "admin", p.Admin)
+		return platform.Person{}, false
+	}
+	return p, true
+}
+
+// warn logs msg with the field and the subject if it has the contract's form: never an
+// untrusted value of another form.
+func (d *Directory) warn(msg, field, subject string, more ...any) {
+	args := []any{"field", field}
+	if platform.ValidSubject(subject) {
+		args = append(args, "subject", subject)
+	}
+	d.cfg.Logger.Warn(msg, append(args, more...)...)
+}
+
+// fieldOf is the field an error of the contract names.
+func fieldOf(err error) string {
+	msg := err.Error()
+	return msg[strings.LastIndex(msg, " ")+1:]
+}
+
+// SignedIn is who a sign-in named (platform.SignIn.Complete) as the core takes them: an
+// error wrapping platform.ErrInvalidPerson if the subject is not of the contract's form,
+// a name the contract refuses left out. Rights are never taken from a sign-in.
+func SignedIn(p platform.Person) (platform.Person, error) {
+	if !platform.ValidSubject(p.Subject) {
+		return platform.Person{}, fmt.Errorf("%w: subject", platform.ErrInvalidPerson)
+	}
+	if !platform.ValidPersonName(p.Name) {
+		p.Name = ""
+	}
+	return p, nil
 }
 
 // admin is the one rule of administrator rights: what the adapter reports, for an active
@@ -112,6 +164,22 @@ func admin(p platform.Person) bool { return p.Admin && p.Active }
 // checked, which callers treat as no.
 func (d *Directory) IsAdmin(ctx context.Context, subject string) (bool, error) {
 	all, err := d.all(ctx)
+	if err != nil {
+		return false, err
+	}
+	p, ok := all[subject]
+	return ok && admin(p), nil
+}
+
+// IsAdminNow is IsAdmin with the platform asked now, whatever the cache holds, for the
+// moments that admit agents; the answer, also a failure, is kept for everyone.
+func (d *Directory) IsAdminNow(ctx context.Context, subject string) (bool, error) {
+	if d.cfg.Identity == nil {
+		return false, ErrUnavailable
+	}
+	d.mu.Lock()
+	all, err := d.refresh(ctx)
+	d.mu.Unlock()
 	if err != nil {
 		return false, err
 	}
@@ -161,22 +229,29 @@ type Member struct {
 
 // Household returns the people of the household with an active account that is neither a
 // system account nor Home-Mandate's own, in the adapter's order: one read of the
-// adapter's household per call, the accounts from memory. People the contract refuses are
-// left out. Errors wrap ErrUnavailable.
+// adapter's household per call within Timeout, the accounts from memory. People whose
+// subject or devices the contract refuses are left out, a name it refuses is dropped (the
+// account's is shown). Errors wrap ErrUnavailable.
 func (d *Directory) Household(ctx context.Context) ([]Member, error) {
 	all, err := d.all(ctx)
 	if err != nil {
 		return nil, err
 	}
-	list, err := d.cfg.Identity.HouseholdPersons(ctx)
+	hctx, cancel := context.WithTimeout(ctx, Timeout)
+	defer cancel()
+	list, err := d.cfg.Identity.HouseholdPersons(hctx)
 	if err != nil {
 		return nil, errors.Join(ErrUnavailable, err)
 	}
 	service := d.cfg.Service()
 	out := []Member{}
 	for _, h := range list {
+		if !platform.ValidPersonName(h.Name) {
+			d.warn("name of a person of the household left out", "name", h.Subject)
+			h.Name = ""
+		}
 		if err := platform.CheckHouseholdPerson(h); err != nil {
-			d.cfg.Logger.Warn("person of the household left out", "error", err)
+			d.warn("person of the household left out", fieldOf(err), h.Subject)
 			continue
 		}
 		p, ok := all[h.Subject]

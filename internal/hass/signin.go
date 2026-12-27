@@ -97,8 +97,9 @@ type haTokens struct {
 // Complete exchanges code, looks up the user and revokes the Home Assistant tokens. The
 // person is the user's ID and name, active (Home Assistant signs no deactivated user in);
 // whether they are an administrator is not taken from auth/current_user, whose is_admin
-// counts a deactivated owner too: the core asks Identity.Persons. A user that is no person
-// of the contract's form (platform.CheckPerson) signs nobody in.
+// counts a deactivated owner too: the core asks Identity.Persons. A user whose ID is no
+// subject of the contract's form (platform.ValidSubject) signs nobody in; a name the
+// contract does not take (platform.ValidPersonName) is left out, the user still signs in.
 func (s *SignIn) Complete(ctx context.Context, code string) (platform.Person, error) {
 	if code == "" || len(code) > maxHACodeLen || strings.ContainsFunc(code, func(r rune) bool { return r <= ' ' || r > '~' }) {
 		return platform.Person{}, fmt.Errorf("%w: malformed code", ErrSignInFailed)
@@ -114,9 +115,12 @@ func (s *SignIn) Complete(ctx context.Context, code string) (platform.Person, er
 	if err != nil {
 		return platform.Person{}, fmt.Errorf("%w: %w", ErrSignInFailed, err)
 	}
+	if !platform.ValidSubject(u.ID) {
+		return platform.Person{}, fmt.Errorf("%w: %w: subject", ErrSignInFailed, platform.ErrInvalidPerson)
+	}
 	p := platform.Person{Subject: u.ID, Name: u.Name, Active: true}
-	if err := platform.CheckPerson(p); err != nil {
-		return platform.Person{}, fmt.Errorf("%w: %w", ErrSignInFailed, err)
+	if !platform.ValidPersonName(p.Name) {
+		p.Name = ""
 	}
 	return p, nil
 }

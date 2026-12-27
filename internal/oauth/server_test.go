@@ -640,8 +640,8 @@ func TestOnlyTheListOfPeopleMakesAnAdministrator(t *testing.T) {
 	}
 }
 
-// Without an answer of the platform nobody signs in (fail closed); without Admins nobody
-// is an administrator; a person the contract refuses signs nobody in.
+// Without an answer of the platform nobody signs in (fail closed); a person the contract
+// refuses signs nobody in, logged by the field; without Admins nobody signs in either.
 func TestAdministratorCheckFailsClosed(t *testing.T) {
 	h := newHarness(t)
 	h.identity.Fail(errors.New("platform down"))
@@ -650,15 +650,105 @@ func TestAdministratorCheckFailsClosed(t *testing.T) {
 	if res := b.signIn(b.get(authorizeQuery(challenge, nil)), "admin-code"); res.status != http.StatusBadGateway {
 		t.Errorf("administrator check failing = %d\n%s", res.status, res.body)
 	}
-	h.identity.Fail(nil)
+
+	// A fresh harness: nothing of the failure above is cached or rate-limited in the log.
+	h = newHarness(t)
+	var logs lockedBuffer
+	h.server.cfg.Logger = slog.New(slog.NewTextHandler(&logs, nil))
 	b = h.browser()
 	if res := b.signIn(b.get(authorizeQuery(challenge, nil)), "invalid-code"); res.status != http.StatusBadGateway {
 		t.Errorf("invalid person = %d\n%s", res.status, res.body)
 	}
+	if out := logs.String(); !strings.Contains(out, "invalid person: subject") || strings.Contains(out, "u invalid") {
+		t.Errorf("logs = %s", out)
+	}
+	if persons, _ := h.identity.Calls(); persons != 0 {
+		t.Errorf("the platform was asked %d times about a person the contract refuses", persons)
+	}
+
 	h.server.cfg.Admins = nil
 	b = h.browser()
-	if res := b.signIn(b.get(authorizeQuery(challenge, nil)), "admin-code"); res.status != http.StatusForbidden {
+	if res := b.signIn(b.get(authorizeQuery(challenge, nil)), "admin-code"); res.status != http.StatusBadGateway {
 		t.Errorf("without Admins = %d\n%s", res.status, res.body)
+	}
+	if out := logs.String(); !strings.Contains(out, "no administrator check") {
+		t.Errorf("logs = %s", out)
+	}
+}
+
+// The callback asks the platform's list of people afresh, not the cache: rights given or
+// taken a moment ago count at once (as main did with a live current_user).
+func TestTheCallbackReadsTheAdministratorsFresh(t *testing.T) {
+	h := newHarness(t)
+	_, challenge := pkce()
+	b := h.browser()
+	if res := b.signIn(b.get(authorizeQuery(challenge, nil)), "admin-code"); res.status != http.StatusSeeOther {
+		t.Fatalf("administrator = %d\n%s", res.status, res.body)
+	}
+	before, _ := h.identity.Calls()
+	h.identity.SetAdmin("u-claimed", true)
+	b = h.browser()
+	if res := b.signIn(b.get(authorizeQuery(challenge, nil)), "claimed-code"); res.status != http.StatusSeeOther {
+		t.Errorf("administrator a moment ago = %d\n%s", res.status, res.body)
+	}
+	h.identity.SetAdmin("u-admin", false)
+	b = h.browser()
+	if res := b.signIn(b.get(authorizeQuery(challenge, nil)), "admin-code"); res.status != http.StatusForbidden {
+		t.Errorf("rights taken a moment ago = %d\n%s", res.status, res.body)
+	}
+	if after, _ := h.identity.Calls(); after != before+2 {
+		t.Errorf("the platform was asked %d times for two sign-ins", after-before)
+	}
+}
+
+// A name the contract does not take keeps nobody out: only the subject decides.
+func TestSignInWithAnInvalidName(t *testing.T) {
+	h := newHarness(t)
+	h.server.cfg.SignIn = &fake.SignIn{People: map[string]platform.Person{
+		"long-code": {Subject: "u-admin", Name: strings.Repeat("n", platform.MaxNameBytes+1), Active: true},
+		"utf8-code": {Subject: "u-admin", Name: "\xff", Active: true},
+	}}
+	_, challenge := pkce()
+	for _, code := range []string{"long-code", "utf8-code"} {
+		b := h.browser()
+		if res := b.signIn(b.get(authorizeQuery(challenge, nil)), code); res.status != http.StatusSeeOther || res.location != ConsentPath {
+			t.Errorf("%s = %d %q", code, res.status, res.location)
+		}
+	}
+}
+
+// Who loses administrator rights after signing in cannot admit an agent with the session
+// they still hold: the consent is checked afresh (fail closed if the platform is down).
+func TestConsentOfADemotedAdministrator(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		demote func(h *harness)
+		status int
+	}{
+		{"rights taken", func(h *harness) { h.identity.SetAdmin("u-admin", false) }, http.StatusForbidden},
+		{"platform down", func(h *harness) { h.identity.Fail(errors.New("platform down")) }, http.StatusBadGateway},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newHarness(t)
+			b := h.browser()
+			_, challenge := pkce()
+			page := b.consentAs(challenge, "admin-code")
+			tc.demote(h)
+			res := b.post(ConsentPath, url.Values{"csrf": {csrfOf(t, page.body)}, "action": {"approve"},
+				"name": {"Claude"}, "template": {voiceChoice}})
+			if res.status != tc.status {
+				t.Errorf("consent = %d %q\n%s", res.status, res.location, res.body)
+			}
+			if res := b.get(ConsentPath); res.status != http.StatusBadRequest {
+				t.Errorf("consent page afterwards = %d", res.status)
+			}
+			if tc.status == http.StatusForbidden && !strings.Contains(h.auditLog(), `"error":"not_admin"`) {
+				t.Errorf("audit log:\n%s", h.auditLog())
+			}
+			if n := countAgents(t, h); n != 0 {
+				t.Errorf("%d agents", n)
+			}
+		})
 	}
 }
 
@@ -1096,4 +1186,22 @@ func TestReconnectIsLogged(t *testing.T) {
 	if out := log.String(); strings.Count(out, `msg="agent reconnected"`) != 1 || strings.Contains(out, "agent admitted") {
 		t.Errorf("log:\n%s", out)
 	}
+}
+
+// lockedBuffer is a log the server writes to while a test reads it.
+type lockedBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (b *lockedBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(p)
+}
+
+func (b *lockedBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
 }

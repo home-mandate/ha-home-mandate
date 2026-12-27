@@ -299,6 +299,9 @@ func (s *Server) pair(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	id := s.sessionID(r)
+	if !s.stillAdmin(w, r, id, ps.user.Subject) {
+		return
+	}
 	key, ok := s.findGrant(normalizeUserCode(form["code"]))
 	if !ok {
 		s.sessions.with(id, func(sess *session) { sess.failures++ })

@@ -376,7 +376,7 @@ func (h *harness) build() {
 	srv = New(Config{Store: h.st, Log: h.log, Agents: h.agents, Mandates: h.mandates, Admission: h.adm, Approvers: h.approvers,
 		Logger:    slog.New(slog.NewTextHandler(h.logs, nil)),
 		Approvals: h.approvals, Closed: h.closed, Pairing: h.pairing, Channels: h.channels,
-		People: people.New(people.Config{Identity: hass.NewIdentity(h.ha), Service: func() string { return h.status.ServiceUser }, Now: h.now.Now,
+		People: people.New(people.Config{Identity: hass.NewIdentity(h.ha, nil), Service: func() string { return h.status.ServiceUser }, Now: h.now.Now,
 			Logger: slog.New(slog.NewTextHandler(h.logs, nil))}),
 		Frontend: hass.Ingress{}, Notifier: h.ha, Catalog: h.cat, Marks: h.marks, Renames: h.renames, AreaMoves: h.moves, Status: func() Status { return h.status },
 		UI:    http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, "ui") }),

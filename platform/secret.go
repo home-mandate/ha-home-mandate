@@ -2,7 +2,11 @@
 
 package platform
 
-import "log/slog"
+import (
+	"fmt"
+	"io"
+	"log/slog"
+)
 
 const redacted = "[redacted]"
 
@@ -15,6 +19,16 @@ func (Secret) String() string { return redacted }
 
 // GoString keeps %#v from printing the value.
 func (Secret) GoString() string { return `platform.Secret("` + redacted + `")` }
+
+// Format redacts for every verb of fmt, also those that would print the bytes of a string
+// (%x, %X, %d) and inside structs and slices; %#v gives GoString.
+func (s Secret) Format(f fmt.State, verb rune) {
+	if verb == 'v' && f.Flag('#') {
+		_, _ = io.WriteString(f, s.GoString())
+		return
+	}
+	_, _ = io.WriteString(f, redacted)
+}
 
 // LogValue keeps slog from printing the value.
 func (Secret) LogValue() slog.Value { return slog.StringValue(redacted) }

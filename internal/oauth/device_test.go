@@ -69,6 +69,36 @@ func (b *browser) enterCode(page response, code string) response {
 	return b.post(PairPath, url.Values{"csrf": {csrfOf(b.h.t, page.body)}, "code": {code}})
 }
 
+// Who loses administrator rights after signing in cannot enter a pairing code with the
+// session they still hold: the pairing is checked afresh (fail closed if the platform is
+// down).
+func TestPairingOfADemotedAdministrator(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		demote func(h *harness)
+		status int
+	}{
+		{"rights taken", func(h *harness) { h.identity.SetAdmin("u-admin", false) }, http.StatusForbidden},
+		{"platform down", func(h *harness) { h.identity.Fail(errors.New("platform down")) }, http.StatusBadGateway},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newHarness(t)
+			a := h.device("n8n-kitchen")
+			b, page := h.pairBrowser("admin-code")
+			tc.demote(h)
+			if res := b.enterCode(page, a.UserCode); res.status != tc.status {
+				t.Errorf("pairing = %d %q\n%s", res.status, res.location, res.body)
+			}
+			if res := b.get(ConsentPath); res.status != http.StatusBadRequest {
+				t.Errorf("consent page afterwards = %d", res.status)
+			}
+			if tc.status == http.StatusForbidden && !strings.Contains(h.auditLog(), `"error":"not_admin"`) {
+				t.Errorf("audit log:\n%s", h.auditLog())
+			}
+		})
+	}
+}
+
 // E2E scenario 1 at unit level: pair an agent via code.
 func TestDeviceFlow(t *testing.T) {
 	h := newHarness(t)

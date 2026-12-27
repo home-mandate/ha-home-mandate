@@ -286,8 +286,23 @@ func TestSignInWithUnreachableHomeAssistant(t *testing.T) {
 }
 
 // Home Assistant naming a user whose ID is not of the contract's form signs nobody in.
+// A user whose name the contract does not take (too long, not UTF-8) still signs in,
+// without the name: only the subject decides who signs in.
+func TestSignInKeepsAUserWithAnInvalidName(t *testing.T) {
+	for _, name := range []string{"\xff", strings.Repeat("n", platform.MaxNameBytes+1)} {
+		f := newFakeHAAuth(t)
+		s := newSignIn(t, f, func(context.Context, string, *x509.CertPool, platform.Secret) (User, error) {
+			return User{ID: "u-1", Name: name, IsAdmin: true}, nil
+		})
+		p, err := s.Complete(context.Background(), "ha-code")
+		if want := (platform.Person{Subject: "u-1", Active: true}); err != nil || p != want {
+			t.Errorf("%q: Complete = %+v, %v, want %+v", name, p, err, want)
+		}
+	}
+}
+
 func TestSignInRefusesAnInvalidPerson(t *testing.T) {
-	for _, u := range []User{{ID: "an na"}, {ID: strings.Repeat("u", platform.MaxSubjectLength+1)}, {ID: "u-1", Name: "\xff"}} {
+	for _, u := range []User{{ID: "an na"}, {ID: strings.Repeat("u", platform.MaxSubjectLength+1)}, {ID: "", Name: "Anna"}} {
 		f := newFakeHAAuth(t)
 		s := newSignIn(t, f, func(context.Context, string, *x509.CertPool, platform.Secret) (User, error) { return u, nil })
 		if p, err := s.Complete(context.Background(), "ha-code"); !errors.Is(err, ErrSignInFailed) || p != (platform.Person{}) {

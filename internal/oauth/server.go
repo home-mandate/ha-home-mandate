@@ -1,5 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
+// Package oauth is Home-Mandate's authorization server for agents (ARCHITECTURE
+// section 6): metadata (RFC 8414, RFC 9728), Authorization Code with PKCE, client
+// identification via Client ID Metadata Documents, Resource Indicators (RFC 8707) and the
+// Device Authorization Grant (RFC 8628) as pairing code. Humans sign in with the
+// platform's account (platform.SignIn); only administrators may admit agents. Tokens
+// themselves are managed by internal/agent.
 package oauth
 
 import (
@@ -61,9 +67,10 @@ type (
 		Bind(ctx context.Context, p agent.TokenPair, h agent.Holder) (agent.TokenPair, error)
 	}
 	// Admins tells who is an administrator now (internal/people): the one rule of
-	// administrator rights, also for the sign-ins here.
+	// administrator rights, also for the sign-ins here. IsAdminNow asks the platform
+	// afresh, not a cache: at the sign-in, the consent and the pairing.
 	Admins interface {
-		IsAdmin(ctx context.Context, subject string) (bool, error)
+		IsAdminNow(ctx context.Context, subject string) (bool, error)
 	}
 	// Auditor writes audit entries.
 	Auditor interface {

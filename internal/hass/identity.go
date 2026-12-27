@@ -4,6 +4,8 @@ package hass
 
 import (
 	"context"
+	"io"
+	"log/slog"
 	"net/http"
 	"strings"
 
@@ -18,15 +20,24 @@ type IdentitySource interface {
 
 // Identity are Home Assistant's users and persons as the core's people
 // (platform.Identity).
-type Identity struct{ src IdentitySource }
+type Identity struct {
+	src IdentitySource
+	log *slog.Logger
+}
 
 var _ platform.Identity = Identity{}
 
-// NewIdentity returns the people src reports.
-func NewIdentity(src IdentitySource) Identity { return Identity{src: src} }
+// NewIdentity returns the people src reports; logger receives what was left out of the
+// household (nothing is logged when nil).
+func NewIdentity(src IdentitySource, logger *slog.Logger) Identity {
+	if logger == nil {
+		logger = slog.New(slog.NewTextHandler(io.Discard, nil))
+	}
+	return Identity{src: src, log: logger}
+}
 
-// Identity returns the people of c.
-func (c *Client) Identity() Identity { return Identity{src: c} }
+// Identity returns the people of c, logging to c's logger.
+func (c *Client) Identity() Identity { return NewIdentity(c, c.log) }
 
 // Persons are the users of config/auth/list, in its order: administrators by
 // AuthUser.IsAdmin, the users Home Assistant generated for itself as system accounts.
@@ -50,14 +61,25 @@ func (id Identity) HouseholdPersons(ctx context.Context) ([]platform.HouseholdPe
 	if err != nil {
 		return nil, err
 	}
-	return householdOf(states), nil
+	out, left := householdOf(states)
+	if left.invalid > 0 || left.overLimit > 0 {
+		// Counts only: a tracker that is no reference of the contract's form is not logged.
+		id.log.Warn("home assistant: device trackers of persons left out",
+			"invalid", left.invalid, "over_limit", left.overLimit, "max_per_person", platform.MaxPersonDevices)
+	}
+	return out, nil
 }
 
+// leftOut counts the device trackers householdOf left out: invalid ones (no string, or
+// no reference of the contract's form) and valid ones beyond platform.MaxPersonDevices.
+type leftOut struct{ invalid, overLimit int }
+
 // householdOf reads the persons of states: a user ID that is a non-empty string, a name
-// that is a string, and the device trackers that are strings of the contract's form, at
-// most platform.MaxPersonDevices of them. Whether the user counts is the core's decision.
-func householdOf(states []State) []platform.HouseholdPerson {
+// that is a string, and the device trackers that are strings of the contract's form, the
+// first platform.MaxPersonDevices of them. Whether the user counts is the core's decision.
+func householdOf(states []State) ([]platform.HouseholdPerson, leftOut) {
 	out := []platform.HouseholdPerson{}
+	var left leftOut
 	for _, st := range states {
 		if !strings.HasPrefix(st.EntityID, "person.") {
 			continue
@@ -70,16 +92,19 @@ func householdOf(states []State) []platform.HouseholdPerson {
 		p := platform.HouseholdPerson{Subject: user, Name: name}
 		trackers, _ := st.Attributes["device_trackers"].([]any)
 		for _, t := range trackers {
-			id, ok := t.(string)
-			if !ok || len(p.Devices) == platform.MaxPersonDevices ||
-				platform.CheckHouseholdPerson(platform.HouseholdPerson{Subject: "s", Devices: []string{id}}) != nil {
-				continue
+			ref, ok := t.(string)
+			switch {
+			case !ok || !platform.ValidDeviceRef(ref):
+				left.invalid++
+			case len(p.Devices) == platform.MaxPersonDevices:
+				left.overLimit++
+			default:
+				p.Devices = append(p.Devices, ref)
 			}
-			p.Devices = append(p.Devices, id)
 		}
 		out = append(out, p)
 	}
-	return out
+	return out, left
 }
 
 // ingressUserHeader is where the Supervisor (Ingress) names the Home Assistant user of a

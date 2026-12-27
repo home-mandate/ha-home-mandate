@@ -727,6 +727,25 @@ func TestTokenNeverLogged(t *testing.T) {
 	}
 }
 
+// Neither a Client, which holds the token in an unexported field, nor its Config prints
+// the token, whatever the verb.
+func TestClientAndConfigNeverPrintTheToken(t *testing.T) {
+	cfg := testConfig("ws://127.0.0.1:1/api/websocket")
+	c, err := New(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	hexToken := fmt.Sprintf("%x", fakeToken)
+	for _, verb := range []string{"%v", "%+v", "%#v", "%s", "%d", "%x", "%X", "%q"} {
+		for _, v := range []any{c, cfg, &cfg, struct{ C *Client }{c}} {
+			out := fmt.Sprintf(verb, v)
+			if strings.Contains(out, fakeToken) || strings.Contains(strings.ToLower(out), hexToken) {
+				t.Errorf("%s of %T leaks the token: %s", verb, v, out)
+			}
+		}
+	}
+}
+
 func TestConcurrentRequestsUseIncreasingIDs(t *testing.T) {
 	f := newFakeHA(t)
 	f.handle("get_config", func(fakeMsg) (any, *CommandError) { return map[string]any{}, nil })

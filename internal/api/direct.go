@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/home-mandate/ha-home-mandate/internal/people"
 	"github.com/home-mandate/ha-home-mandate/platform"
 )
 
@@ -35,9 +36,9 @@ const (
 	signInTimeout = 15 * time.Second
 
 	// Sign-ins need no session, and each callback makes the gateway ask Home Assistant
-	// (Config.Direct, hass.SignIn): starts and callbacks are limited per sender (IPv6 by /64) and
-	// overall, and only a few wait for Home Assistant at once. Beyond that the browser is
-	// told to try again; nobody already signed in is affected.
+	// (Config.Direct, hass.SignIn): starts and callbacks are limited per sender (IPv6 by
+	// /64) and overall, and only a few wait for Home Assistant at once. Beyond that the
+	// browser is told to try again; nobody already signed in is affected.
 	signInPeriod    = time.Minute
 	signInPerSender = 10
 	signInOverall   = 60
@@ -247,7 +248,11 @@ func (s *Server) finishSignIn(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, signInBusy, http.StatusSeeOther)
 		return
 	}
-	if err != nil || platform.CheckPerson(user) != nil {
+	if err == nil {
+		// Only the subject decides; a name the contract does not take is left out.
+		user, err = people.SignedIn(user)
+	}
+	if err != nil {
 		s.cfg.Logger.Warn("UI sign-in through Home Assistant failed", "error", err)
 		http.Redirect(w, r, signInFailed, http.StatusSeeOther)
 		return

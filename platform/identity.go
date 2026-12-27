@@ -16,7 +16,7 @@ const (
 	// "_" and "-" (ValidSubject), the form of the user IDs of today's adapter and of the
 	// approvers a mandate may name.
 	MaxSubjectLength = 64
-	// MaxPersonDevices bounds the devices of one person of the household.
+	// MaxPersonDevices bounds the devices of one person of the household (HouseholdPerson).
 	MaxPersonDevices = 64
 )
 
@@ -36,8 +36,9 @@ type Person struct {
 	// Active tells whether the account may sign in at all.
 	Active bool `json:"active"`
 	// System marks an account of the platform itself or of a service, never a person: it
-	// is no approver and no other administrator. The core also never counts its own
-	// account, which the adapter need not know.
+	// is no approver and no other administrator. The core leaves its own account out of
+	// the household and the other administrators as well (not out of its administrator
+	// check), so the adapter need not know it.
 	System bool `json:"system"`
 }
 
@@ -49,8 +50,10 @@ type HouseholdPerson struct {
 	// Name is the person's name, empty if the platform has none (the core then shows the
 	// account's); untrusted text.
 	Name string `json:"name"`
-	// Devices are the adapter's references to the person's devices, opaque to the core:
-	// the adapter's ChannelDirectory finds the owners of its channels with them.
+	// Devices are the adapter's references to the person's devices (ValidDeviceRef), at
+	// most MaxPersonDevices, opaque to the core: the adapter's ChannelDirectory finds the
+	// owners of its channels with them. An adapter that knows more, or references of
+	// another form, reports the first valid ones and logs how many it left out.
 	Devices []string `json:"devices"`
 }
 
@@ -111,7 +114,7 @@ func CheckPerson(p Person) error {
 	switch {
 	case !ValidSubject(p.Subject):
 		field = "subject"
-	case !personName(p.Name):
+	case !ValidPersonName(p.Name):
 		field = "name"
 	case p.Admin && !p.Active:
 		field = "admin"
@@ -130,7 +133,7 @@ func CheckHouseholdPerson(h HouseholdPerson) error {
 	switch {
 	case !ValidSubject(h.Subject):
 		field = "subject"
-	case !personName(h.Name):
+	case !ValidPersonName(h.Name):
 		field = "name"
 	case !personDevices(h.Devices):
 		field = "devices"
@@ -140,8 +143,16 @@ func CheckHouseholdPerson(h HouseholdPerson) error {
 	return fmt.Errorf("%w: %s", ErrInvalidPerson, field)
 }
 
-func personName(s string) bool {
+// ValidPersonName reports whether s is a name of a person: valid UTF-8 within
+// MaxNameBytes, or none.
+func ValidPersonName(s string) bool {
 	return len(s) <= MaxNameBytes && utf8.ValidString(s)
+}
+
+// ValidDeviceRef reports whether ref is a reference to a device of a person of the
+// household: printable ASCII without space within MaxIDLength.
+func ValidDeviceRef(ref string) bool {
+	return identifier(ref, MaxIDLength)
 }
 
 func personDevices(devices []string) bool {
@@ -149,7 +160,7 @@ func personDevices(devices []string) bool {
 		return false
 	}
 	for _, d := range devices {
-		if !identifier(d, MaxIDLength) {
+		if !ValidDeviceRef(d) {
 			return false
 		}
 	}

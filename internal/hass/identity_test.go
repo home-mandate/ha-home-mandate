@@ -3,9 +3,11 @@
 package hass
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"net/http/httptest"
 	"reflect"
 	"strings"
@@ -40,7 +42,7 @@ func newIdentityHousehold() *identityHousehold {
 // counts a deactivated owner, plays no part.
 func TestIdentityPersons(t *testing.T) {
 	h := newIdentityHousehold()
-	got, err := NewIdentity(h).Persons(context.Background())
+	got, err := NewIdentity(h, nil).Persons(context.Background())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -80,7 +82,8 @@ func TestIdentityHouseholdPersons(t *testing.T) {
 		State{EntityID: "personal.x", Attributes: map[string]any{"user_id": "anna"}},
 	)
 	h.states[0].Attributes["friendly_name"] = "Markus M."
-	got, err := NewIdentity(h).HouseholdPersons(context.Background())
+	var logs bytes.Buffer
+	got, err := NewIdentity(h, slog.New(slog.NewTextHandler(&logs, nil))).HouseholdPersons(context.Background())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -104,6 +107,23 @@ func TestIdentityHouseholdPersons(t *testing.T) {
 	if want := []string{"states"}; !reflect.DeepEqual(h.calls, want) {
 		t.Errorf("calls %q, want %q", h.calls, want)
 	}
+	// One warning with the counts of what was left out (three of person.markus_2, the 7 of
+	// person.hm), never the values themselves.
+	out := logs.String()
+	if strings.Count(out, "level=WARN") != 1 || !strings.Contains(out, "invalid=4 over_limit=0") ||
+		strings.Contains(out, "with space") || strings.Contains(out, strings.Repeat("d", platform.MaxIDLength+1)) {
+		t.Errorf("logs = %q", out)
+	}
+}
+
+// A household without anything left out logs nothing.
+func TestIdentityHouseholdLogsNothingWhenComplete(t *testing.T) {
+	h := newIdentityHousehold()
+	h.states[3].Attributes["device_trackers"] = []any{"device_tracker.pixel"}
+	var logs bytes.Buffer
+	if _, err := NewIdentity(h, slog.New(slog.NewTextHandler(&logs, nil))).HouseholdPersons(context.Background()); err != nil || logs.Len() != 0 {
+		t.Errorf("err %v, logs %q", err, logs.String())
+	}
 }
 
 // A person with more device trackers than the contract takes keeps the first ones.
@@ -114,9 +134,13 @@ func TestIdentityHouseholdKeepsTheMostDevices(t *testing.T) {
 		trackers[i] = "device_tracker.t" + strings.Repeat("x", i)
 	}
 	h.states = []State{{EntityID: "person.many", Attributes: map[string]any{"user_id": "markus", "device_trackers": trackers}}}
-	got, err := NewIdentity(h).HouseholdPersons(context.Background())
+	var logs bytes.Buffer
+	got, err := NewIdentity(h, slog.New(slog.NewTextHandler(&logs, nil))).HouseholdPersons(context.Background())
 	if err != nil || len(got) != 1 || len(got[0].Devices) != platform.MaxPersonDevices || platform.CheckHouseholdPerson(got[0]) != nil {
 		t.Fatalf("household = %+v, %v", got, err)
+	}
+	if out := logs.String(); strings.Count(out, "level=WARN") != 1 || !strings.Contains(out, "invalid=0 over_limit=3") {
+		t.Errorf("logs = %q", out)
 	}
 }
 
@@ -124,7 +148,7 @@ func TestIdentityFails(t *testing.T) {
 	for _, call := range []string{"users", "states"} {
 		h := newIdentityHousehold()
 		h.err = map[string]error{call: ErrDisconnected}
-		id := NewIdentity(h)
+		id := NewIdentity(h, nil)
 		var err error
 		if call == "users" {
 			var got []platform.Person
@@ -183,7 +207,7 @@ func FuzzIdentity(f *testing.F) {
 			return
 		}
 		h := &identityHousehold{phoneHousehold: &phoneHousehold{states: states}, users: users}
-		persons, err := NewIdentity(h).Persons(context.Background())
+		persons, err := NewIdentity(h, nil).Persons(context.Background())
 		if err != nil || len(persons) != len(users) {
 			t.Fatalf("persons %d of %d users, %v", len(persons), len(users), err)
 		}
@@ -192,7 +216,7 @@ func FuzzIdentity(f *testing.F) {
 				t.Fatalf("person %+v of %+v", p, users[i])
 			}
 		}
-		household, err := NewIdentity(h).HouseholdPersons(context.Background())
+		household, err := NewIdentity(h, nil).HouseholdPersons(context.Background())
 		if err != nil {
 			t.Fatal(err)
 		}

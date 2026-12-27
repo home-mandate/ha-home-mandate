@@ -164,3 +164,57 @@ func TestSecretRedacts(t *testing.T) {
 		t.Error("the value itself changed")
 	}
 }
+
+// Every verb of fmt redacts, also inside structs and slices, where fmt would otherwise
+// print the bytes of a string kind (%x, %d of the bytes).
+func TestSecretRedactsForEveryVerb(t *testing.T) {
+	const value = "secret-value"
+	s := Secret(value)
+	hex := fmt.Sprintf("%x", value)
+	type holder struct {
+		Token Secret
+		List  []Secret
+	}
+	h := holder{Token: s, List: []Secret{s}}
+	for _, verb := range []string{"%d", "%x", "%X", "%q", "%v", "%+v", "%#v", "%s", "%10s", "%-8q", "%T"} {
+		for _, arg := range []any{s, h, &h} {
+			out := fmt.Sprintf(verb, arg)
+			if strings.Contains(out, value) || strings.Contains(strings.ToLower(out), hex) {
+				t.Errorf("%s of %T shows the value: %s", verb, arg, out)
+			}
+		}
+	}
+	if got := fmt.Sprintf("%d|%x|%q|%s", s, s, s, s); got != "[redacted]|[redacted]|[redacted]|[redacted]" {
+		t.Errorf("verbs = %s", got)
+	}
+}
+
+func TestValidDeviceRef(t *testing.T) {
+	for ref, want := range map[string]bool{
+		"device_tracker.pixel":             true,
+		strings.Repeat("d", MaxIDLength):   true,
+		strings.Repeat("d", MaxIDLength+1): false,
+		"":                                 false,
+		"a b":                              false,
+		"tracker\x00":                      false,
+		"ü":                                false,
+	} {
+		if got := ValidDeviceRef(ref); got != want {
+			t.Errorf("ValidDeviceRef(%q) = %v, want %v", ref, got, want)
+		}
+	}
+}
+
+func TestValidPersonName(t *testing.T) {
+	for name, want := range map[string]bool{
+		"":                                  true,
+		"Markus M.":                         true,
+		strings.Repeat("n", MaxNameBytes):   true,
+		strings.Repeat("n", MaxNameBytes+1): false,
+		"\xff":                              false,
+	} {
+		if got := ValidPersonName(name); got != want {
+			t.Errorf("ValidPersonName(%.20q) = %v, want %v", name, got, want)
+		}
+	}
+}

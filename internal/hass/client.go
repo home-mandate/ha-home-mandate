@@ -19,6 +19,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net"
 	"net/http"
@@ -159,6 +160,13 @@ type Client struct {
 	changed   chan struct{} // closed and replaced on every state change
 	permanent error
 	started   bool
+}
+
+// Format prints a Client as its type only, for every verb: its Config holds the token in
+// a field fmt cannot reach the redaction of (platform.Secret.Format), so nothing of the
+// struct is printed.
+func (c *Client) Format(f fmt.State, _ rune) {
+	_, _ = io.WriteString(f, "hass.Client")
 }
 
 // New validates cfg and returns a client that is not yet connected.

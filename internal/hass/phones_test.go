@@ -76,7 +76,8 @@ func newPhoneHousehold() *phoneHousehold {
 // Channels: not Home-Mandate's own.
 func people(h *phoneHousehold) []platform.HouseholdPerson {
 	var out []platform.HouseholdPerson
-	for _, p := range householdOf(h.states) {
+	household, _ := householdOf(h.states)
+	for _, p := range household {
 		if p.Subject != "hm" {
 			out = append(out, p)
 		}

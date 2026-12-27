@@ -167,8 +167,9 @@ func TestCandidatesReadTheStatesOnce(t *testing.T) {
 	}
 }
 
-// A person the contract refuses (a user ID of another form, a name beyond the limit) is
-// left out and logged by the field, not by the untrusted value.
+// A person the contract refuses (a user ID of another form) is left out; a name beyond the
+// limit is left out, not the person, who falls back to the account's name. Both are
+// logged by the field, not by the untrusted value.
 func TestInvalidPeopleOfTheAdapterAreLeftOut(t *testing.T) {
 	h := newHarness(t)
 	long := strings.Repeat("n", platform.MaxNameBytes+1)
@@ -186,14 +187,18 @@ func TestInvalidPeopleOfTheAdapterAreLeftOut(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	const want = `[{"user_id":"0f1e2d3c4b5a69788796a5b4c3d2e1f0","name":"Gast","is_admin":false},{"user_id":"1a2b3c4d5e6f708192a3b4c5d6e7f809","name":"Anna","is_admin":true},{"user_id":"8f2b1c0d9e7a4b3c8f2b1c0d9e7a4b3c","name":"Markus M.","is_admin":true}]`
+	const want = `[{"user_id":"0f1e2d3c4b5a69788796a5b4c3d2e1f0","name":"Gast","is_admin":false},{"user_id":"0f1e2d3c4b5a69788796a5b4c3d2e1f0","name":"Gast","is_admin":false},{"user_id":"1a2b3c4d5e6f708192a3b4c5d6e7f809","name":"Anna","is_admin":true},{"user_id":"8f2b1c0d9e7a4b3c8f2b1c0d9e7a4b3c","name":"Markus M.","is_admin":true}]`
 	if string(got) != want {
 		t.Errorf("people\n%s\nwant\n%s", got, want)
 	}
 	logs := h.logs.String()
-	for _, field := range []string{"subject", "name"} {
-		if !strings.Contains(logs, "platform: invalid person: "+field) {
-			t.Errorf("log without the field %s: %s", field, logs)
+	for _, line := range []string{
+		`msg="person of the adapter left out" field=subject admin=true`,
+		`msg="person of the household left out" field=subject`,
+		`msg="name of a person of the household left out" field=name subject=` + guestID,
+	} {
+		if !strings.Contains(logs, line) {
+			t.Errorf("log without %s: %s", line, logs)
 		}
 	}
 	if strings.Contains(logs, "an na") || strings.Contains(logs, long) {
@@ -207,8 +212,19 @@ func TestCandidatesFailClosed(t *testing.T) {
 	h := newHarness(t)
 	var list wireApproverList
 	h.ok(http.MethodGet, "/api/approvers", nil, &list)
-	h.ha.set(func(f *fakeHA) { f.err = errHA })
+	var users int
+	h.ha.set(func(f *fakeHA) { f.err = errHA; users = f.userCalls })
 	if r := h.do(http.MethodGet, "/api/approvers", nil); r.errCode() != codeUnavailable {
 		t.Errorf("household down = %d %s", r.code, r.body)
+	}
+	// What failed is the household, not the administrator check: the list of people was
+	// not read again, and an administrator's endpoint that needs no household answers.
+	h.ha.set(func(f *fakeHA) {
+		if f.userCalls != users {
+			t.Errorf("config/auth/list read %d times more", f.userCalls-users)
+		}
+	})
+	if r := h.do(http.MethodGet, "/api/settings", nil); r.code != http.StatusOK {
+		t.Errorf("settings while the household is down = %d %s", r.code, r.body)
 	}
 }
