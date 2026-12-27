@@ -75,6 +75,7 @@ func TestCheckMessage(t *testing.T) {
 		{"choice ID of the longest length", func(m *Message) { m.Choices[0].ID = strings.Repeat("A", MaxKeyLength) }, true},
 		{"choice ID one too long", func(m *Message) { m.Choices[0].ID = strings.Repeat("A", MaxKeyLength+1) }, false},
 		{"choice ID with a dot", func(m *Message) { m.Choices[0].ID = "HM.APPROVE" }, false},
+		{"two choices with the same ID", func(m *Message) { m.Choices[1].ID = m.Choices[0].ID }, false},
 		{"choice without label", func(m *Message) { m.Choices[0].Label = "" }, false},
 		{"choice label one too long", func(m *Message) { m.Choices[0].Label = long + "a" }, false},
 		{"choice label not UTF-8", func(m *Message) { m.Choices[0].Label = "\xff" }, false},
@@ -123,6 +124,11 @@ func TestValidLink(t *testing.T) {
 		"https://ha.example.org/a\\b":         false,
 		"/a\x7f":                              false,
 		"/a\nb":                               false,
+		"/a\u0085b":                           false, // C1 control (NEL)
+		"/a\u009bb":                           false, // C1 control (CSI)
+		"https://ha.example.org/a\u2028b":     false, // line separator
+		"/a\u2029b":                           false, // paragraph separator
+		"/a\u00e4b":                           true,  // a letter beyond ASCII is no control
 		"home_mandate":                        false,
 	} {
 		if got := ValidLink(link); got != want {

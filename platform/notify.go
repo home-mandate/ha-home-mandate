@@ -7,7 +7,9 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"slices"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 )
 
@@ -145,7 +147,7 @@ func CheckChannel(ch Channel) error {
 // CheckMessage returns nil if m has the shape of the contract, else ErrInvalidMessage
 // wrapped with the field: a body, title, body and labels of valid UTF-8 within
 // MaxMessageText runes, at most MaxChoices choices, each with a label and an ID of 1 to
-// MaxKeyLength letters, digits or _ of ASCII, a key of the same form or none, and a link
+// MaxKeyLength letters, digits or _ of ASCII and no two the same, a key of the same form or none, and a link
 // that ValidLink admits or none. CheckMessage does not change m.
 func CheckMessage(m Message) error {
 	if field := checkMessage(m); field != "" {
@@ -167,8 +169,11 @@ func checkMessage(m Message) string {
 	case m.Link != "" && !ValidLink(m.Link):
 		return "link"
 	}
-	for _, c := range m.Choices {
+	for i, c := range m.Choices {
 		if !key(c.ID) || c.Label == "" || !messageText(c.Label) {
+			return "choice"
+		}
+		if slices.ContainsFunc(m.Choices[:i], func(o Choice) bool { return o.ID == c.ID }) {
 			return "choice"
 		}
 	}
@@ -196,10 +201,11 @@ func key(s string) bool {
 
 // ValidLink admits an https address with a host and without user information, or an
 // absolute path of the platform's own interface (not "//", which is another host), both
-// within MaxLinkLength and without spaces, backslashes or control characters: a tap must
-// not open another app or a scheme the device would hand to the system.
+// within MaxLinkLength and without spaces, backslashes, control characters (C0, DEL and
+// C1) or the line and paragraph separators U+2028 and U+2029: a tap must not open another
+// app or a scheme the device would hand to the system.
 func ValidLink(link string) bool {
-	if link == "" || len(link) > MaxLinkLength || strings.IndexFunc(link, func(r rune) bool { return r <= ' ' || r == 0x7f || r == '\\' }) >= 0 {
+	if link == "" || len(link) > MaxLinkLength || strings.IndexFunc(link, forbiddenInLink) >= 0 {
 		return false
 	}
 	if strings.HasPrefix(link, "/") {
@@ -207,4 +213,8 @@ func ValidLink(link string) bool {
 	}
 	u, err := url.Parse(link)
 	return err == nil && u.Scheme == "https" && u.Host != "" && u.User == nil
+}
+
+func forbiddenInLink(r rune) bool {
+	return r == ' ' || r == '\\' || unicode.IsControl(r) || r == '\u2028' || r == '\u2029'
 }
