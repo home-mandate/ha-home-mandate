@@ -1189,8 +1189,9 @@ Decided by the maintainer on 2026-10-01.
    | UI only: devices with the Companion App for approvers | `get_services` (only `notify.mobile_app_*` is used) | no |
    | UI only: neutral hint in the notification bell (F2 B2) | `call_service` `persistent_notification.create`/`dismiss` (only IDs `hm_approval_<32 hex>`), `persistent_notification/get` (cleanup at start) | no |
 
-   Result: everything except receiving the answers to approval requests works without admin
-   rights.
+   Result: for the agents' requests, everything except receiving the answers to approval
+   requests works without admin rights. Knowing who is an administrator (`config/auth/list`)
+   needs them as well, for the UI and for admitting agents.
 
    **Decision (maintainer, 2026-10-01): admin user.** The sole reason is the subscription to
    `mobile_app_notification_action` for the approval answers. The alternative, an HA
