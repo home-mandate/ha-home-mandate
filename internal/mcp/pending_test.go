@@ -5,6 +5,7 @@ package mcp
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"regexp"
@@ -399,7 +400,10 @@ type pushes struct {
 	sent []platform.Message
 }
 
-func (p *pushes) Send(_ context.Context, _ platform.Channel, n platform.Message) error {
+func (p *pushes) Send(_ context.Context, ch platform.Channel, n platform.Message) error {
+	if err := errors.Join(platform.CheckChannel(ch), platform.CheckMessage(n)); err != nil {
+		return err // the real adapter refuses it too
+	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.sent = append(p.sent, n)

@@ -81,6 +81,9 @@ type fakeHA struct {
 
 // Send records m; it takes only push channels of the approvers' adapter.
 func (f *fakeHA) Send(_ context.Context, ch platform.Channel, m platform.Message) error {
+	if err := errors.Join(platform.CheckChannel(ch), platform.CheckMessage(m)); err != nil {
+		return err // the real adapter refuses it too
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.failAll {

@@ -91,6 +91,9 @@ func (f *fakeHA) NotifyServices(context.Context) ([]string, error) {
 
 // Send records a message to a push channel of the approvers' adapter.
 func (f *fakeHA) Send(_ context.Context, ch platform.Channel, n platform.Message) error {
+	if err := errors.Join(platform.CheckChannel(ch), platform.CheckMessage(n)); err != nil {
+		return err // the real adapter refuses it too
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	service := ch.Address
@@ -260,7 +263,10 @@ type recordingNotifier struct {
 	sent []platform.Message
 }
 
-func (n *recordingNotifier) Send(_ context.Context, _ platform.Channel, msg platform.Message) error {
+func (n *recordingNotifier) Send(_ context.Context, ch platform.Channel, msg platform.Message) error {
+	if err := errors.Join(platform.CheckChannel(ch), platform.CheckMessage(msg)); err != nil {
+		return err // the real adapter refuses it too
+	}
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	n.sent = append(n.sent, msg)

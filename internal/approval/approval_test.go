@@ -51,6 +51,9 @@ func newFakeNotifier() *fakeNotifier {
 }
 
 func (f *fakeNotifier) Send(_ context.Context, ch platform.Channel, n platform.Message) error {
+	if err := errors.Join(platform.CheckChannel(ch), platform.CheckMessage(n)); err != nil {
+		return err // the real adapter refuses it too
+	}
 	if ch != PushChannel(ch.Address) {
 		return errors.New("not a push channel")
 	}
