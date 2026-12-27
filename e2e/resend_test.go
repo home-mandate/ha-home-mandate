@@ -22,7 +22,11 @@ const resendLight = "light.bed_light"
 // request and clears it.
 func TestDismissedRequestIsSentAgainOnce(t *testing.T) {
 	notes := watchNotifications(t)
-	s := session(t, newAgent(t, "Dismissed request", askRule(resendLight)))
+	// Long enough for the agent's wait and the delay of the resend.
+	s := session(t, newAgent(t, "Dismissed request", func(d map[string]any) {
+		askRule(resendLight)(d)
+		d["rules"].([]any)[0].(map[string]any)["approval"] = map[string]any{"timeout": "PT170S", "approvers": []any{env.users[adminApprover].id}}
+	}))
 	ready(t, s)
 	id, n := pendingRequest(t, s, notes, resendLight, toggle(haState(t, resendLight)))
 	if !strings.HasPrefix(n.Tag, "hm_request_") || n.Service != approverDevice {
