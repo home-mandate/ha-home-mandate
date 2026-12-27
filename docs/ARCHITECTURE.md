@@ -129,7 +129,24 @@ one). The match is in memory, never a query on an adapter's read loop, and holds
 login made by another process (the command line) as well. The admitting human of a
 template's `$approvers` is added when they are a person with a login of the sign-in source
 (`people.Store.IsPerson`, read from the store, no call to the platform): an administrator
-who signed in is one, the command line's `local-admin` is none.
+who signed in is one, the command line's actor is none. Its ID (`people.CommandLine`,
+`local-admin`) is reserved: `Ensure` refuses it, an approver cannot have it and `IsPerson`
+is false for it even if a row of it exists (made by hand or before it was reserved). An
+admitting user left out of `$approvers` because they are no person is logged (warning with
+`user_id`), the command line's actor is not; so is an approver with devices but no login of
+the sign-in source when a request or a confirmation goes out, as their answers by push
+cannot count. A known login is answered from memory or by a plain read: only a login
+missing from the store takes the write lock (an immediate transaction that looks again
+before it writes), so after a restart requests of the UI, the emergency stop included, are
+not held up by a writer. The sighting of an approver added is written in the transaction
+of the approver, after the check of the list's version: a refused change makes no person.
+A failure to store a person is an internal error (500), at the authorization server's
+sign-in too, logged with `user_id`; an approver whose login belongs to a person of another
+ID is refused on `/user_id`. The match of an answer to an approver is one function
+(`approval.Answerer`) for approvals and certificate confirmations: the login is mapped to
+its person first, and that person must be an approver. Answers in the UI name the user of
+the request (Ingress or direct mode), which is the person under the one sign-in source of
+Home Assistant (G-E5).
 
 ## 4. MCP tools in v0.1
 

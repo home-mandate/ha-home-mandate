@@ -86,3 +86,33 @@ func TestAcknowledgementWithoutLogins(t *testing.T) {
 		t.Errorf("asked without logins: %+v", pushes)
 	}
 }
+
+// The login is mapped to its person before the approvers are asked (review of step 6b):
+// with a source whose subjects are not the persons' IDs, anna's answer from her login
+// confirms.
+func TestAcknowledgementFromALoginOfAnotherIDCounts(t *testing.T) {
+	h := newHarness(t)
+	h.appr.logins = people.Logins{{Source: approval.LegacyAdapter, Subject: "anna-login"}: "anna", {Source: approval.LegacyAdapter, Subject: "ben"}: "ben"}
+	_, _ = ackFor(t, h)
+	pushes := h.ha.takePushes()
+	if len(pushes) == 0 {
+		t.Fatal("nothing delivered")
+	}
+	h.w.Answered(pressed("anna-login", action(t, pushes[0], actionYes)))
+	waitFor(t, func() bool { acks, _ := h.store.Acks(context.Background()); return len(acks) == 1 })
+	if strings.Contains(h.logs.String(), "not acknowledged") {
+		t.Errorf("refused:\n%s", h.logs.String())
+	}
+}
+
+// An approver with devices but no login of the sign-in source is logged when a
+// confirmation is asked for.
+func TestAcknowledgementRecipientWithoutALoginIsLogged(t *testing.T) {
+	h := newHarness(t)
+	h.appr.logins = people.Logins{{Source: approval.LegacyAdapter, Subject: "ben"}: "ben"}
+	_, _ = ackFor(t, h)
+	if logs := h.logs.String(); !strings.Contains(logs, "no login of the sign-in source") || !strings.Contains(logs, "user_id=anna") ||
+		strings.Contains(logs, "user_id=ben") {
+		t.Errorf("not logged as expected:\n%s", logs)
+	}
+}

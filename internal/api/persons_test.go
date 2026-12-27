@@ -5,7 +5,13 @@ package api
 import (
 	"context"
 	"net/http"
+	"path/filepath"
+	"strings"
 	"testing"
+
+	"github.com/home-mandate/ha-home-mandate/internal/hass"
+	"github.com/home-mandate/ha-home-mandate/internal/people"
+	"github.com/home-mandate/ha-home-mandate/internal/store"
 )
 
 // confirmedAs is how the login of Home Assistant's subject came to its person; "" if
@@ -67,5 +73,64 @@ func TestWithoutPersonsNobodyIsLetIn(t *testing.T) {
 	h.build()
 	if r := h.do(http.MethodGet, "/api/agents", nil); r.code != http.StatusInternalServerError || r.errCode() != codeInternal {
 		t.Errorf("without persons = %d %s", r.code, r.body)
+	}
+}
+
+// An approver whose login belongs to a person of another ID is refused on the field of
+// the user ID, not of the devices (review of step 6b).
+func TestApproverOfAnotherPersonIsRefusedOnTheUserID(t *testing.T) {
+	h := newHarness(t)
+	db := h.st.DB()
+	if _, err := db.Exec(`INSERT INTO persons (id, created_at) VALUES ('hm-person-0123456789abcdef0123456789abcdef', '2026-12-01T00:00:00Z')`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`INSERT INTO person_logins (person_id, source, subject, since, confirmed)
+		VALUES ('hm-person-0123456789abcdef0123456789abcdef', 'hass', ?, '2026-12-01T00:00:00Z', 'sign_in')`, annaID); err != nil {
+		t.Fatal(err)
+	}
+	r := h.do(http.MethodPut, "/api/approvers/"+annaID, putBody(nil, true, false, nil))
+	if r.errCode() != codeInvalidInput || r.field() != "/user_id" {
+		t.Errorf("code %d, error %q, field %q", r.code, r.errCode(), r.field())
+	}
+}
+
+// separatePersons gives h a persons store of its own database, returned to be closed: a
+// store that fails while the rest of the gateway works.
+func separatePersons(t *testing.T, h *harness) *store.Store {
+	t.Helper()
+	st, err := store.Open(context.Background(), filepath.Join(t.TempDir(), "persons.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+	if h.persons, err = people.NewStore(st.DB(), people.StoreConfig{SignInSource: hass.AdapterName}); err != nil {
+		t.Fatal(err)
+	}
+	h.build()
+	return st
+}
+
+// If the signed-in administrator cannot be stored as a person, the request is refused as
+// an internal error, and the log names the user.
+func TestFailingPersonsRefuseTheSignedInAdministrator(t *testing.T) {
+	h := newHarness(t)
+	_ = separatePersons(t, h).Close()
+	if r := h.do(http.MethodGet, "/api/agents", nil); r.code != http.StatusInternalServerError || r.errCode() != codeInternal {
+		t.Errorf("request = %d %s", r.code, r.body)
+	}
+	if logs := h.logs.String(); !strings.Contains(logs, "user_id="+adminID) {
+		t.Errorf("logs:\n%s", logs)
+	}
+}
+
+// If the people of the household cannot be stored as persons, they are not offered as
+// approvers: the list fails as an internal error.
+func TestFailingPersonsOfferNoCandidates(t *testing.T) {
+	h := newHarness(t)
+	st := separatePersons(t, h)
+	h.ok(http.MethodGet, "/api/agents", nil, nil) // the administrator is a person now
+	_ = st.Close()
+	if r := h.do(http.MethodGet, "/api/approvers", nil); r.code != http.StatusInternalServerError || r.errCode() != codeInternal {
+		t.Errorf("approvers = %d %s", r.code, r.body)
 	}
 }

@@ -154,7 +154,7 @@ func (s *Server) authenticated(next http.Handler) http.Handler {
 		// A sighting of the sign-in (Ingress or direct mode): from here on the
 		// administrator is a person, e.g. the human admitting an agent (internal/admission).
 		if err := s.ensurePerson(r.Context(), user); err != nil {
-			s.cfg.Logger.Error("person of a signed-in administrator not stored, request refused", "error", err)
+			s.cfg.Logger.Error("person of a signed-in administrator not stored, request refused", "user_id", user, "error", err)
 			writeError(w, err) // an internal error, without details
 			return
 		}

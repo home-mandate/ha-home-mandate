@@ -161,9 +161,11 @@ func (s *Server) callback(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := s.ensurePerson(r.Context(), user.Subject); err != nil {
-		s.warn("person of a signed-in administrator not stored, sign-in refused", "error", err)
+		// A failure of the gateway's own store, not of the sign-in source: internal.
+		s.cfg.Logger.Error("person of a signed-in administrator not stored, sign-in refused",
+			"user_id", loggable(user.Subject), "error", err)
 		s.endSession(w, id)
-		s.fail(w, r, http.StatusBadGateway, i18n.PageSignInFailed)
+		s.fail(w, r, http.StatusInternalServerError, i18n.PageSignInFailed)
 		return
 	}
 	newID, err := s.signedIn(r, id, stored, user)
@@ -183,6 +185,15 @@ func (s *Server) callback(w http.ResponseWriter, r *http.Request) {
 		next = PairPath
 	}
 	http.Redirect(w, r, next, http.StatusSeeOther)
+}
+
+// loggable is a subject as it may appear in the log: the subject if it is a plain term,
+// else "unknown".
+func loggable(subject string) string {
+	if platform.ValidSubject(subject) {
+		return subject
+	}
+	return "unknown"
 }
 
 // errNoPersons is the failure of a server without Config.Persons.

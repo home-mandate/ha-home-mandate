@@ -124,6 +124,7 @@ func serve(ctx context.Context, e env) int {
 		return exitFailure
 	}
 	logger := slog.New(slog.NewJSONHandler(e.stderr, &slog.HandlerOptions{Level: s.cfg.LogLevel}))
+	s.admission.SetLogger(logger)
 	if warning := rootWarning(cfg.Mode, uid); warning != "" {
 		logger.Warn(warning)
 	}

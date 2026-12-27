@@ -158,6 +158,12 @@ func (w *Watcher) RequestAck(ctx context.Context, digest Digest, user string) (P
 	if err != nil {
 		return Pending{}, err
 	}
+	for _, r := range recipients {
+		if len(r.channels.Devices) > 0 && !logins.Has(r.UserID) {
+			w.cfg.Logger.Warn("approver has no login of the sign-in source; their acknowledgements by push do not count",
+				"user_id", r.UserID)
+		}
+	}
 	p := &pendingAck{logins: logins, id: newHex(), nonce: newHex(), digest: digest, cert: cert, requestedBy: user,
 		expires: w.cfg.Now().Add(w.confirmTimeout()), approvers: map[string]bool{}, adapters: map[string]bool{}}
 	for _, r := range recipients {
@@ -337,22 +343,25 @@ func (w *Watcher) Answered(a platform.Answer) {
 		w.cfg.Logger.Warn("certificate acknowledgement answer discarded: unknown, expired or already answered")
 		return
 	}
-	person, known := p.logins.Person(a.Adapter, user)
+	// The login is mapped to its person first, as approval does (S6-F4, S5-F4).
+	person, reason := approval.Answerer(p.logins, p.approvers, p.adapters, a.Adapter, user)
 	switch {
-	case user == "" || !p.approvers[user] || user == w.serviceUser():
+	case reason == approval.ReasonAdapterNotUsed:
+		w.cfg.Logger.Warn("certificate acknowledgement answered over an adapter it was not sent over; not acknowledged",
+			"user_id", approval.Loggable(user), "adapter", approval.Loggable(a.Adapter), "reason", reason)
+		approve = false
+	case reason == approval.ReasonUnknownLogin:
+		// An approver's ID from no login of theirs of the sign-in source.
+		w.cfg.Logger.Warn("certificate acknowledgement answered from no login of an approver; not acknowledged",
+			"user_id", approval.Loggable(user), "adapter", approval.Loggable(a.Adapter), "reason", reason)
+		approve = false
+	case reason != "" || person == w.serviceUser():
 		// Someone who may not confirm pressed the button: the request ends unconfirmed.
 		w.cfg.Logger.Warn("certificate acknowledgement answered by someone who may not confirm; not acknowledged",
 			"user_id", approval.Loggable(user))
 		approve = false
-	case !p.adapters[a.Adapter]:
-		w.cfg.Logger.Warn("certificate acknowledgement answered over an adapter it was not sent over; not acknowledged",
-			"user_id", approval.Loggable(user), "adapter", approval.Loggable(a.Adapter), "reason", approval.ReasonAdapterNotUsed)
-		approve = false
-	case !known || person != user:
-		// An approver's ID from no login of theirs of the sign-in source (S6-F4).
-		w.cfg.Logger.Warn("certificate acknowledgement answered from no login of an approver; not acknowledged",
-			"user_id", approval.Loggable(user), "adapter", approval.Loggable(a.Adapter), "reason", approval.ReasonUnknownLogin)
-		approve = false
+	default:
+		user = person
 	}
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), settleTimeout)

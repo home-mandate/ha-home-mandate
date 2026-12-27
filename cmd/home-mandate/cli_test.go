@@ -644,3 +644,21 @@ func TestApproverAddMakesAPerson(t *testing.T) {
 		t.Errorf("sign-in source %q", s.persons.SignInSource())
 	}
 }
+
+// The command line's own actor cannot be made an approver: it would become a person and
+// stand for the approvers placeholder in the command line's admissions.
+func TestApproverAddRefusesTheCommandLine(t *testing.T) {
+	c := newCLI(t)
+	if code, out, errOut := c.run("", "approver", "add", localAdmin.ID, "mobile_app_pixel_9"); code == exitOK {
+		t.Fatalf("added: %s %s", out, errOut)
+	}
+	e, _, _ := c.env("")
+	s, err := openState(context.Background(), e)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = s.store.Close() }()
+	if list, err := s.approvers.List(context.Background()); err != nil || len(list) != 0 {
+		t.Errorf("approvers = %v, %v", list, err)
+	}
+}

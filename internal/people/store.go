@@ -32,6 +32,12 @@ const LegacySource = "hass"
 // approver of a mandate.
 const IDPrefix = "hm-person-"
 
+// CommandLine is the ID of the actor of the administration commands (audit.Actor
+// local-admin). It is never a person: no login has it as subject, and a person stored
+// under it (a row of an older store, or made by hand) is no person for IsPerson, so that
+// the command line never stands for an admitting human.
+const CommandLine = "local-admin"
+
 // Sighting says how a login came to its person (person_logins.confirmed).
 type Sighting string
 
@@ -65,7 +71,7 @@ type Login struct {
 }
 
 func (l Login) valid() bool {
-	return platform.ValidSubject(l.Source) && platform.ValidSubject(l.Subject)
+	return platform.ValidSubject(l.Source) && platform.ValidSubject(l.Subject) && l.Subject != CommandLine
 }
 
 // Logins are persons by their logins, a snapshot (SignInLogins).
@@ -76,6 +82,16 @@ type Logins map[Login]string
 func (l Logins) Person(source, subject string) (string, bool) {
 	id, ok := l[Login{Source: source, Subject: subject}]
 	return id, ok
+}
+
+// Has tells whether person has a login among l.
+func (l Logins) Has(person string) bool {
+	for _, id := range l {
+		if id == person {
+			return true
+		}
+	}
+	return false
 }
 
 // StoreConfig wires a Store.
@@ -125,51 +141,100 @@ func (s *Store) EnsureSignIn(ctx context.Context, subject string, how Sighting) 
 // Ensure returns the person of login, making the person and the login on its first
 // sighting: a person of LegacySource under the subject as ID, any other under a new ID
 // with IDPrefix. A login of LegacySource whose subject is the ID of a person without
-// that login is ErrLoginConflict, nothing is written.
+// that login is ErrLoginConflict, nothing is written. A login already stored is read
+// without a write lock: only one seen first waits for it.
 func (s *Store) Ensure(ctx context.Context, login Login, how Sighting) (string, error) {
 	if !login.valid() || !how.valid() {
 		return "", ErrInvalidLogin
 	}
-	s.mu.RLock()
-	id, ok := s.known[login]
-	s.mu.RUnlock()
-	if ok {
+	if id, ok := s.remembered(login); ok {
 		return id, nil
 	}
-	id, err := s.ensure(ctx, login, how)
-	if err != nil {
+	id, err := s.find(ctx, s.db, login)
+	if err == nil {
+		s.remember(login, id)
+		return id, nil
+	}
+	if !errors.Is(err, sql.ErrNoRows) {
 		return "", err
 	}
-	s.mu.Lock()
-	s.known[login] = id
-	s.mu.Unlock()
-	return id, nil
-}
-
-// ensure finds or writes the person of login in one transaction; the store begins
-// transactions immediately, so that two sightings of the same login never both write.
-func (s *Store) ensure(ctx context.Context, login Login, how Sighting) (string, error) {
-	tx, err := s.db.BeginTx(ctx, nil)
+	tx, err := s.db.BeginTx(ctx, nil) // immediate: two sightings of a login never both write
 	if err != nil {
 		return "", fmt.Errorf("people: ensure person: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
+	if id, err = s.ensureIn(ctx, tx, login, how); err != nil {
+		return "", err
+	}
+	if err := tx.Commit(); err != nil {
+		return "", fmt.Errorf("people: ensure person: %w", err)
+	}
+	s.remember(login, id)
+	return id, nil
+}
+
+// EnsureSignInTx is Ensure of a subject of the sign-in source within the caller's
+// transaction tx, e.g. of an approver being added together with the approver. Once tx is
+// committed, the caller calls remember; after a rollback it does not.
+func (s *Store) EnsureSignInTx(ctx context.Context, tx *sql.Tx, subject string, how Sighting) (id string, remember func(), err error) {
+	login := Login{Source: s.cfg.SignInSource, Subject: subject}
+	if !login.valid() || !how.valid() {
+		return "", nil, ErrInvalidLogin
+	}
+	if id, ok := s.remembered(login); ok {
+		return id, func() {}, nil
+	}
+	if id, err = s.ensureIn(ctx, tx, login, how); err != nil {
+		return "", nil, err
+	}
+	return id, func() { s.remember(login, id) }, nil
+}
+
+func (s *Store) remembered(login Login) (string, bool) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	id, ok := s.known[login]
+	return id, ok
+}
+
+func (s *Store) remember(login Login, id string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.known[login] = id
+}
+
+// querier is the database or a transaction.
+type querier interface {
+	QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row
+}
+
+// find returns the person of a stored login, sql.ErrNoRows if there is none.
+func (s *Store) find(ctx context.Context, q querier, login Login) (string, error) {
 	var id string
-	err = tx.QueryRowContext(ctx, `SELECT person_id FROM person_logins WHERE source = ? AND subject = ?`, login.Source, login.Subject).Scan(&id)
+	err := q.QueryRowContext(ctx, `SELECT person_id FROM person_logins WHERE source = ? AND subject = ?`, login.Source, login.Subject).Scan(&id)
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
+		return "", sql.ErrNoRows
+	case err != nil:
+		return "", fmt.Errorf("people: ensure person: %w", err)
+	}
+	return id, nil
+}
+
+// ensureIn finds or writes the person of login inside tx, reading again under its lock.
+func (s *Store) ensureIn(ctx context.Context, tx *sql.Tx, login Login, how Sighting) (string, error) {
+	id, err := s.find(ctx, tx, login)
 	if err == nil {
 		return id, nil
 	}
 	if !errors.Is(err, sql.ErrNoRows) {
-		return "", fmt.Errorf("people: ensure person: %w", err)
+		return "", err
 	}
 	if id, err = s.newPerson(ctx, tx, login); err != nil {
 		return "", err
 	}
 	if _, err := tx.ExecContext(ctx, `INSERT INTO person_logins (person_id, source, subject, since, confirmed) VALUES (?, ?, ?, ?, ?)`,
 		id, login.Source, login.Subject, s.now(), string(how)); err != nil {
-		return "", fmt.Errorf("people: ensure person: %w", err)
-	}
-	if err := tx.Commit(); err != nil {
 		return "", fmt.Errorf("people: ensure person: %w", err)
 	}
 	return id, nil
@@ -185,7 +250,11 @@ func (s *Store) newPerson(ctx context.Context, tx *sql.Tx, login Login) (string,
 	if err != nil {
 		return "", fmt.Errorf("people: ensure person: %w", err)
 	}
-	if n, err := res.RowsAffected(); err != nil || n != 1 {
+	n, err := res.RowsAffected()
+	if err != nil {
+		return "", fmt.Errorf("people: ensure person: %w", err)
+	}
+	if n != 1 {
 		// The ID is someone else's (a generated ID cannot repeat: 128 random bits).
 		return "", ErrLoginConflict
 	}
@@ -231,6 +300,9 @@ func (s *Store) SignInLogins(ctx context.Context, ids []string) (Logins, error) 
 // IsPerson tells whether id is a person with a login of the sign-in source: one who can
 // sign in, e.g. the human admitting an agent (not the command line's actor).
 func (s *Store) IsPerson(ctx context.Context, id string) (bool, error) {
+	if id == CommandLine {
+		return false, nil
+	}
 	var ok bool
 	if err := s.db.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM person_logins WHERE person_id = ? AND source = ?)`,
 		id, s.cfg.SignInSource).Scan(&ok); err != nil {

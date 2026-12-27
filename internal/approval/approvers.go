@@ -24,6 +24,9 @@ var (
 	// ErrInvalidApprover means an approver's user ID, devices, channels or language are
 	// invalid.
 	ErrInvalidApprover = errors.New("approval: invalid approver")
+	// ErrInvalidUserID is the ErrInvalidApprover of the user ID: no valid subject, the
+	// command line's actor, or the ID of no person of the sign-in source of its own.
+	ErrInvalidUserID = fmt.Errorf("%w: user ID", ErrInvalidApprover)
 	// ErrApproverNotFound means there is no such approver.
 	ErrApproverNotFound = errors.New("approval: approver not found")
 	// ErrApproversChanged means the approvers changed since the version a change was based
@@ -143,8 +146,9 @@ func CheckUI(ap Approver, admin bool) error {
 // validate checks ap; each device must pass platform.CheckChannel and the check of its
 // adapter in checks, once. An adapter without a check delivers to nothing.
 func (ap Approver) validate(checks map[string]ChannelCheck) error {
-	if !platform.ValidSubject(ap.UserID) {
-		return fmt.Errorf("%w: user ID", ErrInvalidApprover)
+	// The command line's actor is never a person (people.CommandLine).
+	if !platform.ValidSubject(ap.UserID) || ap.UserID == people.CommandLine {
+		return ErrInvalidUserID
 	}
 	if len(ap.Devices) > maxDevices {
 		return fmt.Errorf("%w: more than %d devices", ErrInvalidApprover, maxDevices)
@@ -217,11 +221,11 @@ func NewApprovers(db *sql.DB, rec Recorder, checks map[string]ChannelCheck, pers
 }
 
 // Logins returns the logins of the sign-in source of the approvers ids (people.Store
-// SignInLogins): an answer counts only from one of them. Without persons there are
-// none.
+// SignInLogins): an answer counts only from one of them. Without persons it is
+// ErrNoPersons, and no request goes out.
 func (a *Approvers) Logins(ctx context.Context, ids []string) (people.Logins, error) {
 	if a.persons == nil {
-		return people.Logins{}, nil
+		return nil, ErrNoPersons
 	}
 	return a.persons.SignInLogins(ctx, ids)
 }
@@ -246,8 +250,8 @@ func (a *Approvers) PutIf(ctx context.Context, ap Approver, version string, by a
 	if err := ap.validate(a.checks); err != nil {
 		return err
 	}
-	if err := a.ensurePerson(ctx, ap.UserID); err != nil {
-		return err
+	if a.persons == nil {
+		return ErrNoPersons
 	}
 	tx, err := a.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -255,6 +259,10 @@ func (a *Approvers) PutIf(ctx context.Context, ap Approver, version string, by a
 	}
 	defer func() { _ = tx.Rollback() }()
 	if err := checkVersion(ctx, tx, version); err != nil {
+		return err
+	}
+	remember, err := a.ensurePerson(ctx, tx, ap.UserID)
+	if err != nil {
 		return err
 	}
 	var known int
@@ -283,27 +291,27 @@ func (a *Approvers) PutIf(ctx context.Context, ap Approver, version string, by a
 	if err := tx.Commit(); err != nil {
 		return fmt.Errorf("approval: store approver: %w", err)
 	}
+	remember()
 	return nil
 }
 
-// ensurePerson makes sure the approver userID is a person: their user ID is a subject of
-// the sign-in source, whose person has the same ID (people.LegacySource). If the sign-in
-// source gave another ID, the approver is refused: the approvers name persons by the
-// subjects of Home Assistant until the API names persons otherwise.
-func (a *Approvers) ensurePerson(ctx context.Context, userID string) error {
-	if a.persons == nil {
-		return ErrNoPersons
-	}
-	id, err := a.persons.EnsureSignIn(ctx, userID, people.SightingApprover)
+// ensurePerson makes sure the approver userID is a person within tx, the transaction of
+// the change: a change refused (another version, a device) leaves no person behind. Their
+// user ID is a subject of the sign-in source, whose person has the same ID
+// (people.LegacySource). If the sign-in source gave another ID, the approver is refused:
+// the approvers name persons by the subjects of Home Assistant until the API names
+// persons otherwise. remember is to be called once tx is committed.
+func (a *Approvers) ensurePerson(ctx context.Context, tx *sql.Tx, userID string) (remember func(), err error) {
+	id, remember, err := a.persons.EnsureSignInTx(ctx, tx, userID, people.SightingApprover)
 	switch {
 	case errors.Is(err, people.ErrLoginConflict):
-		return fmt.Errorf("%w: user ID: %w", ErrInvalidApprover, err)
+		return nil, fmt.Errorf("%w: %w", ErrInvalidUserID, err)
 	case err != nil:
-		return fmt.Errorf("approval: store approver: %w", err)
+		return nil, fmt.Errorf("approval: store approver: %w", err)
 	case id != userID:
-		return fmt.Errorf("%w: user ID: the person of the sign-in has another ID", ErrInvalidApprover)
+		return nil, fmt.Errorf("%w: the person of the sign-in has another ID", ErrInvalidUserID)
 	}
-	return nil
+	return remember, nil
 }
 
 // querier is a database or a transaction.

@@ -329,7 +329,13 @@ func TestSignInLogins(t *testing.T) {
 	if none, err := s.SignInLogins(ctx, nil); err != nil || len(none) != 0 {
 		t.Errorf("SignInLogins(nil) = %+v, %v", none, err)
 	}
+	if !got.Has(anna) || got.Has(ben) || got.Has(other) {
+		t.Errorf("Has: %+v", got)
+	}
 	var empty people.Logins
+	if empty.Has(anna) {
+		t.Error("no logins has anna")
+	}
 	if id, ok := empty.Person(people.LegacySource, anna); ok || id != "" {
 		t.Errorf("Person of no logins = %q, %v", id, ok)
 	}
@@ -389,5 +395,97 @@ func TestStoreErrors(t *testing.T) {
 	}
 	if ok, err := s.IsPerson(ctx, anna); err == nil || ok {
 		t.Errorf("IsPerson without a database = %v, %v", ok, err)
+	}
+}
+
+// The command line's actor is never a person: it cannot be seen as a login of any
+// source, and a person under its ID (a row of an older store, or made by hand) is no
+// person either (review of step 6b).
+func TestCommandLineIsNoPerson(t *testing.T) {
+	db := openDB(t)
+	s := newStore(t, db, people.LegacySource)
+	ctx := context.Background()
+	if people.CommandLine != "local-admin" {
+		t.Errorf("CommandLine = %q", people.CommandLine)
+	}
+	for _, source := range []string{people.LegacySource, "openhab"} {
+		if id, err := s.Ensure(ctx, people.Login{Source: source, Subject: people.CommandLine}, people.SightingApprover); !errors.Is(err, people.ErrInvalidLogin) || id != "" {
+			t.Errorf("Ensure of the command line (%s) = %q, %v", source, id, err)
+		}
+	}
+	if _, err := db.Exec(`INSERT INTO persons (id, created_at) VALUES ('local-admin', 't')`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`INSERT INTO person_logins (person_id, source, subject, since, confirmed) VALUES ('local-admin', 'hass', 'local-admin', 't', 'migration')`); err != nil {
+		t.Fatal(err)
+	}
+	if ok, err := s.IsPerson(ctx, people.CommandLine); err != nil || ok {
+		t.Errorf("IsPerson(local-admin) = %v, %v", ok, err)
+	}
+}
+
+// A login already stored is found while another connection holds the write lock: only a
+// login seen first waits for it (review of step 6b).
+func TestEnsureOfAKnownLoginWhileTheDatabaseIsWriteLocked(t *testing.T) {
+	db := openDB(t)
+	ctx := context.Background()
+	if _, err := newStore(t, db, people.LegacySource).Ensure(ctx, people.Login{Source: people.LegacySource, Subject: anna}, people.SightingSignIn); err != nil {
+		t.Fatal(err)
+	}
+	lock, err := db.BeginTx(ctx, nil) // immediate: holds the write lock
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = lock.Rollback() }()
+	if _, err := lock.ExecContext(ctx, `INSERT INTO persons (id, created_at) VALUES ('locker', 't')`); err != nil {
+		t.Fatal(err)
+	}
+	fresh := newStore(t, db, people.LegacySource) // nothing in memory, as after a restart
+	short, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	if id, err := fresh.Ensure(short, people.Login{Source: people.LegacySource, Subject: anna}, people.SightingSignIn); err != nil || id != anna {
+		t.Errorf("Ensure of a stored login under a write lock = %q, %v", id, err)
+	}
+}
+
+// EnsureTx writes the person within the caller's transaction: rolled back, nothing is
+// stored and nothing is remembered; committed and remembered, it is known.
+func TestEnsureTx(t *testing.T) {
+	db := openDB(t)
+	s := newStore(t, db, people.LegacySource)
+	ctx := context.Background()
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	id, remember, err := s.EnsureSignInTx(ctx, tx, anna, people.SightingApprover)
+	if err != nil || id != anna {
+		t.Fatalf("EnsureSignInTx = %q, %v", id, err)
+	}
+	_ = tx.Rollback()
+	if n := countPersons(t, db); n != 0 {
+		t.Errorf("%d persons after a rollback", n)
+	}
+	if ok, err := s.IsPerson(ctx, anna); err != nil || ok {
+		t.Errorf("IsPerson after a rollback = %v, %v", ok, err)
+	}
+	tx, err = db.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if id, remember, err = s.EnsureSignInTx(ctx, tx, anna, people.SightingApprover); err != nil || id != anna {
+		t.Fatalf("EnsureSignInTx = %q, %v", id, err)
+	}
+	if err := tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	remember()
+	_ = db.Close()
+	// From memory now, without the database.
+	if id, err := s.EnsureSignIn(ctx, anna, people.SightingSignIn); err != nil || id != anna {
+		t.Errorf("EnsureSignIn after commit = %q, %v", id, err)
+	}
+	if _, _, err := s.EnsureSignInTx(ctx, nil, people.CommandLine, people.SightingApprover); !errors.Is(err, people.ErrInvalidLogin) {
+		t.Errorf("EnsureSignInTx of the command line = %v", err)
 	}
 }

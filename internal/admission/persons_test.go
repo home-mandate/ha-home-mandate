@@ -3,9 +3,12 @@
 package admission_test
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"log/slog"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/home-mandate/ha-home-mandate/internal/audit"
@@ -78,5 +81,42 @@ func TestAdmittingHumanWithoutPersons(t *testing.T) {
 	req.Template = "hm-voice-cautious"
 	if _, _, err := e.adm.Admit(ctx, req); err == nil {
 		t.Error("admitted although the persons could not be read")
+	}
+}
+
+// The command line's actor is never a person, not even as a stored one (a row from before
+// the actor was reserved, or written by hand): it does not stand for the placeholder.
+func TestCommandLineIsNoPersonEvenAsAStoredOne(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	if _, err := e.db.ExecContext(ctx, `INSERT INTO persons (id, created_at) VALUES (?, '2026-12-01T00:00:00Z')`, people.CommandLine); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.db.ExecContext(ctx, `INSERT INTO person_logins (person_id, source, subject, since, confirmed)
+		VALUES (?, ?, ?, '2026-12-01T00:00:00Z', 'migration')`, people.CommandLine, people.LegacySource, people.CommandLine); err != nil {
+		t.Fatal(err)
+	}
+	got, err := e.adm.ApproversFor(ctx, "hm-voice-cautious", audit.Actor{Kind: audit.ActorUser, ID: people.CommandLine})
+	if err != nil || len(got.People) != 0 {
+		t.Errorf("the command line stands for the placeholder: %v, %v", got.People, err)
+	}
+}
+
+// An admitting human left out of the placeholder because they are no person is logged;
+// the command line's actor, which never is one, is not.
+func TestAdmittingHumanWhoIsNoPersonIsLogged(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	var logs bytes.Buffer
+	e.adm.SetLogger(slog.New(slog.NewTextHandler(&logs, nil)))
+	stranger := audit.Actor{Kind: audit.ActorUser, ID: "0f0e0d0c0b0a09080706050403020100"}
+	for _, by := range []audit.Actor{admin, stranger, {Kind: audit.ActorUser, ID: people.CommandLine}} {
+		if _, err := e.adm.ApproversFor(ctx, "hm-voice-cautious", by); err != nil {
+			t.Fatal(err)
+		}
+	}
+	out := logs.String()
+	if strings.Count(out, "level=WARN") != 1 || !strings.Contains(out, "user_id="+stranger.ID) {
+		t.Errorf("logs:\n%s", out)
 	}
 }

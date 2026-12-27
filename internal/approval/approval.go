@@ -343,6 +343,7 @@ func (s *Service) Start(ctx context.Context, req Request) (Pending, error) {
 	if err != nil {
 		return Pending{}, err
 	}
+	s.warnWithoutLogin(recipients, logins)
 	p := &pending{logins: logins, id: newNonce(), bellID: bellPrefix + newNonce(), tag: tagPrefix + newNonce(), approvers: map[string]bool{},
 		recipients: recipients, req: req, result: make(chan Result, 1), created: s.cfg.Now(),
 		notices: map[string]platform.Message{}, resent: map[string]bool{}, adapters: map[string]bool{}}
@@ -491,6 +492,16 @@ func (s *Service) clearPush(p *pending) {
 			s.remove(ctx, removal{device.Channel, p.tag})
 		}
 	})
+}
+
+// warnWithoutLogin logs every recipient with devices but no login of the sign-in source:
+// their answers by push cannot count (S6-F4).
+func (s *Service) warnWithoutLogin(recipients []recipient, logins people.Logins) {
+	for _, r := range recipients {
+		if len(r.channels.Devices) > 0 && !logins.Has(r.UserID) {
+			s.cfg.Logger.Warn("approver has no login of the sign-in source; their answers by push do not count", "user_id", r.UserID)
+		}
+	}
 }
 
 // userIDs are the approvers of recipients.
@@ -849,7 +860,7 @@ func (s *Service) Answered(a platform.Answer) {
 	case ReasonUnknownLogin:
 		s.cfg.Logger.Warn("approval answer from no login of an approver, request denied",
 			"user_id", res.By, "adapter", Loggable(a.Adapter), "reason", reason)
-	case reasonNoApprover:
+	case ReasonNoApprover:
 		s.cfg.Logger.Warn("approval answer from someone who may not approve, request denied", "user_id", res.By)
 	}
 	if res.Outcome == OutcomeInvalidResponse {
@@ -1013,25 +1024,33 @@ const ReasonAdapterNotUsed = "adapter_not_used"
 // no login of the person it names.
 const ReasonUnknownLogin = "unknown_login"
 
-// reasonNoApprover: the answer is from no approver of the request at all.
-const reasonNoApprover = "no_approver"
+// ReasonNoApprover: the answer is from no approver of the request at all.
+const ReasonNoApprover = "no_approver"
 
 // answerer returns the approver of p who answered over adapter as user, or why the answer
-// does not count: from an adapter p was not sent over, from no login of the sign-in
-// source, from no approver. The caller holds the lock.
+// does not count (Answerer).
 func (p *pending) answerer(adapter, user string) (string, string) {
-	person, known := p.logins.Person(adapter, user)
+	return Answerer(p.logins, p.approvers, p.adapters, adapter, user)
+}
+
+// Answerer returns the person who answered a request by push over adapter as user, or
+// why the answer does not count: the login (adapter, user) must be a login of the
+// sign-in source among logins (S6-F4), its person one of approvers, and adapter one the
+// request went over (S5-F4). The reason is ReasonAdapterNotUsed or ReasonUnknownLogin
+// for an approver's ID, else ReasonNoApprover. approval and ctwatch share it.
+func Answerer(logins people.Logins, approvers, adapters map[string]bool, adapter, user string) (person, reason string) {
+	person, known := logins.Person(adapter, user)
 	switch {
 	case user == "":
-		return "", reasonNoApprover
-	case !p.adapters[adapter] && p.approvers[user]:
+		return "", ReasonNoApprover
+	case !adapters[adapter] && approvers[user]:
 		return "", ReasonAdapterNotUsed
-	case !p.adapters[adapter]:
-		return "", reasonNoApprover
-	case !known && p.approvers[user]:
+	case !adapters[adapter]:
+		return "", ReasonNoApprover
+	case !known && approvers[user]:
 		return "", ReasonUnknownLogin
-	case !known || !p.approvers[person]:
-		return "", reasonNoApprover
+	case !known || !approvers[person]:
+		return "", ReasonNoApprover
 	}
 	return person, ""
 }

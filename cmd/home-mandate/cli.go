@@ -39,7 +39,8 @@ func (s *state) removal() *removal.Service {
 }
 
 // localAdmin is the actor of changes made with the administration commands.
-var localAdmin = audit.Actor{Kind: audit.ActorUser, ID: "local-admin"}
+// Its ID is reserved (people.CommandLine): never a person or an approver.
+var localAdmin = audit.Actor{Kind: audit.ActorUser, ID: people.CommandLine}
 
 // errBrokenLog is reported by audit verify; the details are printed already.
 var errBrokenLog = errors.New("audit log is broken")

@@ -191,7 +191,7 @@ func TestPutMakesTheApproverAPerson(t *testing.T) {
 	if err := without.Put(ctx, Approver{UserID: u2, Devices: phones("mobile_app_anna")}, changer); !errors.Is(err, ErrNoPersons) {
 		t.Errorf("Put without persons = %v", err)
 	}
-	if l, err := without.Logins(ctx, []string{u1}); err != nil || len(l) != 0 {
+	if l, err := without.Logins(ctx, []string{u1}); !errors.Is(err, ErrNoPersons) || l != nil {
 		t.Errorf("Logins without persons = %+v, %v", l, err)
 	}
 	// The persons' store fails: nothing is stored.
@@ -223,5 +223,80 @@ func TestApproverVersionAfterThePersonsMigration(t *testing.T) {
 	var persons int
 	if err := a.db.QueryRow(`SELECT count(*) FROM persons`).Scan(&persons); err != nil || persons != 3 {
 		t.Errorf("%d persons, %v", persons, err)
+	}
+}
+
+// The command line's actor is no person and so no approver (review of step 6b).
+func TestTheCommandLineIsNoApprover(t *testing.T) {
+	a, _ := newApprovers(t)
+	if err := a.Put(context.Background(), Approver{UserID: people.CommandLine, Devices: phones("mobile_app_markus")}, changer); !errors.Is(err, ErrInvalidApprover) {
+		t.Errorf("Put of local-admin = %v", err)
+	}
+	var n int
+	if err := a.db.QueryRow(`SELECT count(*) FROM persons`).Scan(&n); err != nil || n != 0 {
+		t.Errorf("%d persons, %v", n, err)
+	}
+}
+
+// Without persons there are no logins: a request is not started (fail closed).
+func TestWithoutPersonsNoRequestStarts(t *testing.T) {
+	svc, approvers := newService(t, time.Minute, newFakeNotifier())
+	without := NewApprovers(approvers.db, approvers.rec, testChecks, nil)
+	if l, err := without.Logins(context.Background(), []string{u1}); !errors.Is(err, ErrNoPersons) || l != nil {
+		t.Errorf("Logins without persons = %+v, %v", l, err)
+	}
+	svc.cfg.Approvers = without
+	if _, err := svc.Start(context.Background(), request()); !errors.Is(err, ErrNoPersons) {
+		t.Errorf("Start without persons = %v", err)
+	}
+}
+
+// A change based on another version stores nothing, not even the person (review of
+// step 6b: the sighting is part of the change).
+func TestPutOfAnOutdatedVersionMakesNoPerson(t *testing.T) {
+	a, _ := newApprovers(t)
+	ctx := context.Background()
+	if err := a.PutIf(ctx, Approver{UserID: u1, Devices: phones("mobile_app_markus")}, strings.Repeat("0", 32), changer); !errors.Is(err, ErrApproversChanged) {
+		t.Fatalf("PutIf = %v", err)
+	}
+	var n int
+	if err := a.db.QueryRow(`SELECT count(*) FROM persons`).Scan(&n); err != nil || n != 0 {
+		t.Errorf("%d persons after a refused change, %v", n, err)
+	}
+	// A later change of the right version stores the person with the approver.
+	v, err := a.Version(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := a.PutIf(ctx, Approver{UserID: u1, Devices: phones("mobile_app_markus")}, v, changer); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.db.QueryRow(`SELECT count(*) FROM persons`).Scan(&n); err != nil || n != 1 {
+		t.Errorf("%d persons after the change, %v", n, err)
+	}
+}
+
+// An approver with channels but no login of the sign-in source is warned about when a
+// request goes out: they cannot answer by push.
+func TestRecipientWithoutALoginIsLogged(t *testing.T) {
+	e := newLoginsEnv(t)
+	e.svc.CancelAll()
+	persons := testPersons(t, e.approvers.db)
+	id, err := persons.Ensure(context.Background(), people.Login{Source: "openhab", Subject: "anna"}, people.SightingSignIn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.approvers.db.Exec(`INSERT INTO approvers (user_id, created_at) VALUES (?, 't')`, id); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.approvers.db.Exec(`INSERT INTO approver_devices (user_id, address) VALUES (?, 'mobile_app_anna')`, id); err != nil {
+		t.Fatal(err)
+	}
+	e.start(t, id)
+	if logs := e.logs.String(); !strings.Contains(logs, "no login of the sign-in source") || !strings.Contains(logs, "user_id="+id) {
+		t.Errorf("not logged:\n%s", logs)
+	}
+	if strings.Contains(e.logs.String(), "user_id="+u1) {
+		t.Errorf("an approver with a login logged:\n%s", e.logs.String())
 	}
 }
