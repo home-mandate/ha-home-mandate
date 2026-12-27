@@ -27,8 +27,8 @@ type User struct {
 
 // CurrentUser connects once with the access token of a human who signed in, asks
 // auth/current_user and closes the connection. It is how Home-Mandate learns who signed
-// in and whether they are an administrator; the same URL and TLS rules as for its own
-// connection apply. No other command is sent.
+// in, never their rights (those come from the list of users, Identity.Persons); the same
+// URL and TLS rules as for its own connection apply. No other command is sent.
 func CurrentUser(ctx context.Context, wsURL string, roots *x509.CertPool, plaintext Plaintext, serverName string, token platform.Secret) (User, error) {
 	c, err := New(Config{URL: wsURL, Token: token, RootCAs: roots, Plaintext: plaintext, ServerName: serverName})
 	if err != nil {
