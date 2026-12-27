@@ -391,11 +391,14 @@ func (s *Server) testApprover(r *request) (any, error) {
 		lang = i18n.Pick(s.cfg.Status().Language)
 	}
 	n := platform.Message{Title: i18n.T(lang, i18n.ApprovalTestTitle, nil), Body: i18n.T(lang, i18n.ApprovalTestMessage, nil)}
+	if s.cfg.Notifier == nil { // nothing can be sent: a device makes it unavailable
+		if len(list[i].Devices) > 0 {
+			return nil, fail(codeUnavailable)
+		}
+		return nil, nil
+	}
 	sent := 0
 	for _, d := range list[i].Devices {
-		if s.cfg.Notifier == nil {
-			break
-		}
 		if err := s.cfg.Notifier.Send(r.Context(), approval.PushChannel(d.Service), n); err != nil {
 			s.cfg.Logger.Warn("test notification not delivered", "approver", id, "notify_service", d.Service, "error", err)
 			continue
