@@ -28,7 +28,7 @@ func newApprovers(t *testing.T) (*Approvers, func() error) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = st.Close() })
-	return NewApprovers(st.DB(), audit.New(st.DB(), "household:hm-0123456789ab"), testChecks), st.DB().Close
+	return NewApprovers(st.DB(), audit.New(st.DB(), "household:hm-0123456789ab"), testChecks, testPersons(t, st.DB())), st.DB().Close
 }
 
 func TestApprovers(t *testing.T) {

@@ -19,19 +19,28 @@ const resendDelay = 5 * time.Second
 // still be open (issue #49). After resendDelay, if the request is still open, the person
 // gets it again on the devices that had it, under the same key, once per request and
 // person. iOS reports nothing; the tap target covers it. A dismissal from an adapter the
-// request was not sent over is ignored. It may run on the read loop of an adapter: it
+// request was not sent over, or from no login of an approver of the sign-in source, is
+// ignored. It may run on the read loop of an adapter: it
 // never calls one synchronously.
 func (s *Service) Dismissed(d platform.Dismissal) {
-	user := d.User
-	if !strings.HasPrefix(d.Key, tagPrefix) || user == "" {
+	if !strings.HasPrefix(d.Key, tagPrefix) || d.User == "" {
 		return // not ours
 	}
 	s.mu.Lock()
 	p := s.byTag(d.Key)
+	if p == nil || p.done || s.stopped {
+		s.mu.Unlock()
+		return
+	}
+	user, reason := p.answerer(d.Adapter, d.User)
 	// Only once a device of the person has it: a report during the delivery would
 	// otherwise use up the one time.
-	if p == nil || p.done || s.stopped || !p.adapters[d.Adapter] || p.resent[user] || len(p.devicesOf(user)) == 0 {
+	if reason != "" || p.resent[user] || len(p.devicesOf(user)) == 0 {
 		s.mu.Unlock()
+		if reason == ReasonUnknownLogin || reason == ReasonAdapterNotUsed {
+			s.cfg.Logger.Info("dismissal of an approval request ignored", "user_id", Loggable(d.User),
+				"adapter", Loggable(d.Adapter), "reason", reason)
+		}
 		return
 	}
 	p.resent[user] = true

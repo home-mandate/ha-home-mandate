@@ -4,6 +4,7 @@ package approval
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -19,10 +20,21 @@ import (
 
 	"github.com/home-mandate/ha-home-mandate/internal/audit"
 	"github.com/home-mandate/ha-home-mandate/internal/i18n"
+	"github.com/home-mandate/ha-home-mandate/internal/people"
 	"github.com/home-mandate/ha-home-mandate/internal/store"
 	"github.com/home-mandate/ha-home-mandate/internal/testwait"
 	"github.com/home-mandate/ha-home-mandate/platform"
 )
+
+// testPersons are the persons in db, signed in through Home Assistant's adapter.
+func testPersons(t testing.TB, db *sql.DB) *people.Store {
+	t.Helper()
+	s, err := people.NewStore(db, people.StoreConfig{SignInSource: LegacyAdapter})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return s
+}
 
 var update = flag.Bool("update", false, "rewrite the reference notifications in testdata")
 
@@ -117,7 +129,7 @@ func newService(t testing.TB, maxTimeout time.Duration, n Notifier) (*Service, *
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = st.Close() })
-	approvers := NewApprovers(st.DB(), audit.New(st.DB(), "household:hm-0123456789ab"), testChecks)
+	approvers := NewApprovers(st.DB(), audit.New(st.DB(), "household:hm-0123456789ab"), testChecks, testPersons(t, st.DB()))
 	for _, a := range []Approver{{UserID: u1, Devices: phones("mobile_app_markus"), Language: "de"},
 		{UserID: u2, Devices: phones("mobile_app_anna")}, {UserID: u3, Devices: phones("mobile_app_guest")}} {
 		if err := approvers.Put(context.Background(), a, changer); err != nil {

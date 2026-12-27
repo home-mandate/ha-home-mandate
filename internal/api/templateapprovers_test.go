@@ -158,6 +158,8 @@ func TestMandateApproversShowsReach(t *testing.T) {
 	h := newHarness(t)
 	h.withPlaceholder()
 	h.putApproverDirect(approval.Approver{UserID: annaID, Devices: []approval.Device{{Channel: phone("mobile_app_pixel_9"), Critical: true}}})
+	// The administrator signed in (a request of the UI), which made them a person.
+	h.ok(http.MethodGet, "/api/agents", nil, nil)
 	// The template's placeholder becomes the admitting human and the approvers set up.
 	a, _, err := h.adm.Admit(context.Background(), admission.Request{DisplayName: "Voice", Template: "hm-voice-cautious",
 		OAuthClient: "n8n-voice", Resource: "https://hm.example.org/mcp", By: audit.Actor{Kind: audit.ActorUser, ID: adminID}})

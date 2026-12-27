@@ -25,6 +25,7 @@ import (
 	"github.com/home-mandate/ha-home-mandate/internal/hass"
 	"github.com/home-mandate/ha-home-mandate/internal/intent"
 	"github.com/home-mandate/ha-home-mandate/internal/mandate"
+	"github.com/home-mandate/ha-home-mandate/internal/people"
 	"github.com/home-mandate/ha-home-mandate/internal/removal"
 	"github.com/home-mandate/ha-home-mandate/internal/store"
 	"github.com/home-mandate/ha-home-mandate/platform"
@@ -38,7 +39,8 @@ func (s *state) removal() *removal.Service {
 }
 
 // localAdmin is the actor of changes made with the administration commands.
-var localAdmin = audit.Actor{Kind: audit.ActorUser, ID: "local-admin"}
+// Its ID is reserved (people.CommandLine): never a person or an approver.
+var localAdmin = audit.Actor{Kind: audit.ActorUser, ID: people.CommandLine}
 
 // errBrokenLog is reported by audit verify; the details are printed already.
 var errBrokenLog = errors.New("audit log is broken")
@@ -55,6 +57,9 @@ type state struct {
 	mandates  *mandate.Store
 	admission *admission.Store
 	approvers *approval.Approvers
+	// persons are the gateway's persons; serve and the command line keep their own over
+	// the same database.
+	persons *people.Store
 	// journal is the approval journal; serve gives it its logger.
 	journal *approval.Journal
 	// intents is the intent store; serve gives it its logger.
@@ -121,8 +126,18 @@ func openStore(ctx context.Context, dataDir string) (*state, error) {
 	}
 	log := audit.New(st.DB(), household)
 	agents, mandates := agent.New(st.DB(), log), mandate.New(st.DB(), log, household, issuer)
-	approvers := approval.NewApprovers(st.DB(), log, approverChecks)
+	// The gateway's one sign-in source (AN-F1): Home Assistant's adapter, the only one so
+	// far.
+	persons, err := people.NewStore(st.DB(), people.StoreConfig{SignInSource: hass.AdapterName})
+	if err != nil {
+		_ = st.Close()
+		return nil, err
+	}
+	approvers := approval.NewApprovers(st.DB(), log, approverChecks, persons)
 	adm := admission.New(st.DB(), log, agents, mandates, household)
+	// The admitting human stands for the placeholder only as a person (the command line
+	// is none); they became one when they signed in.
+	adm.SetPersons(persons.IsPerson)
 	// The approvers placeholder of templates stands for them, with the admitting human.
 	adm.SetApprovers(func(ctx context.Context) ([]string, error) {
 		list, err := approvers.List(ctx)
@@ -136,7 +151,7 @@ func openStore(ctx context.Context, dataDir string) (*state, error) {
 		return ids, nil
 	})
 	return &state{store: st, household: household, log: log, agents: agents, mandates: mandates,
-		admission: adm, approvers: approvers, journal: approval.NewJournal(st.DB(), nil), intents: intent.New(st.DB(), nil)}, nil
+		admission: adm, approvers: approvers, persons: persons, journal: approval.NewJournal(st.DB(), nil), intents: intent.New(st.DB(), nil)}, nil
 }
 
 // settingMandateIssuer holds the issuer of the mandates this installation stores.

@@ -8,7 +8,6 @@ import (
 	"embed"
 	"errors"
 	"fmt"
-	"regexp"
 	"strings"
 	"time"
 
@@ -139,7 +138,3 @@ func (s *Store) SetHidden(ctx context.Context, name string, hide bool, by audit.
 		return s.record(ctx, tx, by, change)
 	})
 }
-
-// humanUser is the form of a Home Assistant user ID: the admitting human becomes an
-// approver only if they are one (the command line is no person).
-var humanUser = regexp.MustCompile(`^[0-9a-f]{32}$`)

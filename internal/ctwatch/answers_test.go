@@ -45,7 +45,9 @@ func (l *lastRequest) get() platform.Message {
 // monitoring, as it does with the buttons of Home Assistant. An approval request and a
 // confirmation of an acknowledgement end only on the exact choice of their own nonce;
 // the request is approved, and the certificate acknowledged, only by one who may answer,
-// from the adapter it went out over; a dismissal ends nothing; nothing panics. In the
+// from a login of the sign-in source (S6-F4): both also go out over a second adapter,
+// whose answers never count, whatever user they name; a dismissal ends nothing; nothing
+// panics. In the
 // inputs, NONCE stands for the request's nonce, CTNONCE for the confirmation's, and TAG
 // for the request's key, so that the fuzzer reaches the paths behind them.
 //
@@ -58,6 +60,8 @@ func FuzzAnswers(f *testing.F) {
 		{approval.LegacyAdapter, "mallory", "HM_APPROVE_NONCE", "TAG"},
 		{approval.LegacyAdapter, "", "HM_APPROVE_NONCE", "TAG"},
 		{"openhab", "anna", "HM_APPROVE_NONCE", "TAG"},
+		{"openhab", "ben", "HM_DENY_NONCE", ""},
+		{"openhab", "anna", "HM_CT_NO_CTNONCE", ""},
 		{"", "anna", "HM_APPROVE_NONCE", ""},
 		{approval.LegacyAdapter, "anna", "HM_CT_YES_CTNONCE", "hm_ct_CTNONCE"},
 		{approval.LegacyAdapter, "anna", "HM_CT_NO_CTNONCE", ""},
@@ -89,6 +93,9 @@ func FuzzAnswers(f *testing.F) {
 	})
 }
 
+// secondAdapter is an adapter that delivers too but is not the gateway's sign-in source.
+const secondAdapter = "openhab"
+
 // answersEnv is what one fuzz worker of FuzzAnswers keeps between inputs.
 type answersEnv struct {
 	h         *harness
@@ -104,6 +111,14 @@ type answersEnv struct {
 
 func newAnswersEnv(f *testing.F) *answersEnv {
 	e := &answersEnv{h: newHarness(f), push: &lastRequest{}}
+	// The approvers have devices of a second adapter too (S6-F4): the request and the
+	// confirmation go out over it, but only answers of the sign-in source count.
+	e.h.ha.alsoAdapter = secondAdapter
+	for i := range e.h.appr.list {
+		a := &e.h.appr.list[i]
+		a.Devices = append(a.Devices, approval.Device{Channel: platform.Channel{Adapter: secondAdapter, Kind: platform.ChannelPush,
+			Address: a.UserID + "@example"}, Critical: a.Devices[0].Critical})
+	}
 	// The resend after a dismissal waits a millisecond, so that no timer outlives an input.
 	e.approvals = approval.New(approval.Config{Approvers: e.h.appr, Notifier: e.push, MaxTimeout: time.Hour,
 		ResendDelay: time.Millisecond, ServiceUser: func() string { return "hm-service" }})

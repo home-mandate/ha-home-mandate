@@ -16,6 +16,7 @@ import (
 
 	"github.com/home-mandate/ha-home-mandate/internal/audit"
 	"github.com/home-mandate/ha-home-mandate/internal/i18n"
+	"github.com/home-mandate/ha-home-mandate/internal/people"
 	"github.com/home-mandate/ha-home-mandate/platform"
 )
 
@@ -23,6 +24,9 @@ var (
 	// ErrInvalidApprover means an approver's user ID, devices, channels or language are
 	// invalid.
 	ErrInvalidApprover = errors.New("approval: invalid approver")
+	// ErrInvalidUserID is the ErrInvalidApprover of the user ID: no valid subject, the
+	// command line's actor, or the ID of no person of the sign-in source of its own.
+	ErrInvalidUserID = fmt.Errorf("%w: user ID", ErrInvalidApprover)
 	// ErrApproverNotFound means there is no such approver.
 	ErrApproverNotFound = errors.New("approval: approver not found")
 	// ErrApproversChanged means the approvers changed since the version a change was based
@@ -40,7 +44,8 @@ const maxDevices = 5
 // the approver strings a mandate may contain (SPEC-v0 schema). Devices must be channels
 // their adapter admits (ChannelCheck).
 
-// Approver is a Home Assistant user who answers approval requests (decision F2): on
+// Approver is a person who answers approval requests (decision F2), named by the person's
+// ID (internal/people; for a person of Home Assistant their user ID): on
 // any of their devices, and if UI is set also in the Home-Mandate UI, there for
 // critical actions only with UICritical. At least one channel is required.
 type Approver struct {
@@ -141,8 +146,9 @@ func CheckUI(ap Approver, admin bool) error {
 // validate checks ap; each device must pass platform.CheckChannel and the check of its
 // adapter in checks, once. An adapter without a check delivers to nothing.
 func (ap Approver) validate(checks map[string]ChannelCheck) error {
-	if !platform.ValidSubject(ap.UserID) {
-		return fmt.Errorf("%w: user ID", ErrInvalidApprover)
+	// The command line's actor is never a person (people.CommandLine).
+	if !platform.ValidSubject(ap.UserID) || ap.UserID == people.CommandLine {
+		return ErrInvalidUserID
 	}
 	if len(ap.Devices) > maxDevices {
 		return fmt.Errorf("%w: more than %d devices", ErrInvalidApprover, maxDevices)
@@ -192,19 +198,36 @@ type Recorder interface {
 
 // Approvers stores the approvers. Adding and removing someone is recorded in the audit
 // log (approver.changed, SPEC-v0 section 11.1) in the transaction of the change; their
-// channels are local settings.
+// channels are local settings. Every approver is a person (internal/people): one being
+// added is a sighting of their login of the sign-in source.
 type Approvers struct {
-	db     *sql.DB
-	rec    Recorder
-	checks map[string]ChannelCheck
-	now    func() time.Time
+	db      *sql.DB
+	rec     Recorder
+	checks  map[string]ChannelCheck
+	persons *people.Store
+	now     func() time.Time
 }
+
+// ErrNoPersons means approvers are stored or answered without the persons
+// (NewApprovers): nobody is added, and no answer counts.
+var ErrNoPersons = errors.New("approval: no persons")
 
 // NewApprovers returns the approvers in db; rec records who was added or removed. checks
 // holds the check of each adapter by its name: a device is stored only if the check of
-// its adapter admits its channel.
-func NewApprovers(db *sql.DB, rec Recorder, checks map[string]ChannelCheck) *Approvers {
-	return &Approvers{db: db, rec: rec, checks: maps.Clone(checks), now: time.Now}
+// its adapter admits its channel. persons are the gateway's persons in db; without them
+// nobody can be added, and no answer counts.
+func NewApprovers(db *sql.DB, rec Recorder, checks map[string]ChannelCheck, persons *people.Store) *Approvers {
+	return &Approvers{db: db, rec: rec, checks: maps.Clone(checks), persons: persons, now: time.Now}
+}
+
+// Logins returns the logins of the sign-in source of the approvers ids (people.Store
+// SignInLogins): an answer counts only from one of them. Without persons it is
+// ErrNoPersons, and no request goes out.
+func (a *Approvers) Logins(ctx context.Context, ids []string) (people.Logins, error) {
+	if a.persons == nil {
+		return nil, ErrNoPersons
+	}
+	return a.persons.SignInLogins(ctx, ids)
 }
 
 // Put adds or replaces an approver with all their channels; by made the change.
@@ -227,12 +250,19 @@ func (a *Approvers) PutIf(ctx context.Context, ap Approver, version string, by a
 	if err := ap.validate(a.checks); err != nil {
 		return err
 	}
+	if a.persons == nil {
+		return ErrNoPersons
+	}
 	tx, err := a.db.BeginTx(ctx, nil)
 	if err != nil {
 		return fmt.Errorf("approval: store approver: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
 	if err := checkVersion(ctx, tx, version); err != nil {
+		return err
+	}
+	remember, err := a.ensurePerson(ctx, tx, ap.UserID)
+	if err != nil {
 		return err
 	}
 	var known int
@@ -261,7 +291,27 @@ func (a *Approvers) PutIf(ctx context.Context, ap Approver, version string, by a
 	if err := tx.Commit(); err != nil {
 		return fmt.Errorf("approval: store approver: %w", err)
 	}
+	remember()
 	return nil
+}
+
+// ensurePerson makes sure the approver userID is a person within tx, the transaction of
+// the change: a change refused (another version, a device) leaves no person behind. Their
+// user ID is a subject of the sign-in source, whose person has the same ID
+// (people.LegacySource). If the sign-in source gave another ID, the approver is refused:
+// the approvers name persons by the subjects of Home Assistant until the API names
+// persons otherwise. remember is to be called once tx is committed.
+func (a *Approvers) ensurePerson(ctx context.Context, tx *sql.Tx, userID string) (remember func(), err error) {
+	id, remember, err := a.persons.EnsureSignInTx(ctx, tx, userID, people.SightingApprover)
+	switch {
+	case errors.Is(err, people.ErrLoginConflict):
+		return nil, fmt.Errorf("%w: %w", ErrInvalidUserID, err)
+	case err != nil:
+		return nil, fmt.Errorf("approval: store approver: %w", err)
+	case id != userID:
+		return nil, fmt.Errorf("%w: the person of the sign-in has another ID", ErrInvalidUserID)
+	}
+	return remember, nil
 }
 
 // querier is a database or a transaction.

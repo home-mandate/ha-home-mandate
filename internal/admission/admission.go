@@ -18,6 +18,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"regexp"
 	"strings"
 	"sync"
@@ -30,6 +31,8 @@ import (
 	"github.com/home-mandate/ha-home-mandate/internal/agent"
 	"github.com/home-mandate/ha-home-mandate/internal/audit"
 	"github.com/home-mandate/ha-home-mandate/internal/mandate"
+	"github.com/home-mandate/ha-home-mandate/internal/people"
+	"github.com/home-mandate/ha-home-mandate/platform"
 )
 
 var (
@@ -95,6 +98,24 @@ type Store struct {
 	mu        sync.Mutex
 	now       func() time.Time
 	approvers func(context.Context) ([]string, error)
+	isPerson  func(context.Context, string) (bool, error)
+	logger    *slog.Logger
+}
+
+// SetPersons names how to tell whether the admitting human is a person with a login of
+// the gateway's sign-in source (people.Store.IsPerson): only then do they stand for the
+// approvers placeholder. Without it, no admitting human does.
+func (s *Store) SetPersons(isPerson func(context.Context, string) (bool, error)) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.isPerson = isPerson
+}
+
+// SetLogger names where warnings go (default: nowhere).
+func (s *Store) SetLogger(l *slog.Logger) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.logger = l
 }
 
 // SetApprovers names where the approvers set up in Home-Mandate come from; they stand in
@@ -351,16 +372,27 @@ func (s *Store) mandateFor(ctx context.Context, tx *sql.Tx, templateName string,
 	return info, nil
 }
 
-// people stand in for the approvers placeholder: the admitting human, if a person, and
-// every approver set up in Home-Mandate.
+// people stand in for the approvers placeholder: the admitting human, if a person with a
+// login of the sign-in source (SetPersons; the command line's actor is none), and every
+// approver set up in Home-Mandate. Whether they are a person is read from the store, no
+// platform is asked.
 func (s *Store) people(ctx context.Context, by audit.Actor) ([]string, error) {
 	var out []string
-	if by.Kind == audit.ActorUser && humanUser.MatchString(by.ID) {
-		out = append(out, by.ID)
-	}
 	s.mu.Lock()
-	list := s.approvers
+	list, isPerson, logger := s.approvers, s.isPerson, s.logger
 	s.mu.Unlock()
+	if by.Kind == audit.ActorUser && isPerson != nil {
+		person, err := isPerson(ctx, by.ID)
+		switch {
+		case err != nil:
+			return nil, fmt.Errorf("admission: read person: %w", err)
+		case person:
+			out = append(out, by.ID)
+		case by.ID != people.CommandLine && logger != nil:
+			logger.Warn("admitting user is no person with a login of the sign-in source; left out of the approvers placeholder",
+				"user_id", loggable(by.ID))
+		}
+	}
 	if list == nil {
 		return out, nil
 	}
@@ -369,6 +401,15 @@ func (s *Store) people(ctx context.Context, by audit.Actor) ([]string, error) {
 		return nil, fmt.Errorf("admission: read approvers: %w", err)
 	}
 	return append(out, more...), nil
+}
+
+// loggable is a user ID as it may appear in the log: the ID if it is a plain term, else
+// "unknown".
+func loggable(id string) string {
+	if platform.ValidSubject(id) {
+		return id
+	}
+	return "unknown"
 }
 
 // digest identifies a template's content as SPEC-v0 section 3.2 computes digests (over

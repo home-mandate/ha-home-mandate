@@ -17,6 +17,7 @@ import (
 	"github.com/home-mandate/ha-home-mandate/internal/approval"
 	"github.com/home-mandate/ha-home-mandate/internal/audit"
 	"github.com/home-mandate/ha-home-mandate/internal/i18n"
+	"github.com/home-mandate/ha-home-mandate/internal/people"
 	"github.com/home-mandate/ha-home-mandate/platform"
 )
 
@@ -47,9 +48,11 @@ type Bell interface {
 	Clear(ctx context.Context, key string) error
 }
 
-// Approvers lists the configured approvers (approval.Approvers).
+// Approvers lists the configured approvers and their logins of the gateway's sign-in
+// source (approval.Approvers).
 type Approvers interface {
 	List(ctx context.Context) ([]approval.Approver, error)
+	Logins(ctx context.Context, ids []string) (people.Logins, error)
 }
 
 // Config configures a Watcher.

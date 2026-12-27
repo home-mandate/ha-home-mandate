@@ -14,6 +14,7 @@ import (
 
 	"github.com/home-mandate/ha-home-mandate/internal/approval"
 	"github.com/home-mandate/ha-home-mandate/internal/i18n"
+	"github.com/home-mandate/ha-home-mandate/internal/people"
 	"github.com/home-mandate/ha-home-mandate/platform"
 )
 
@@ -62,6 +63,9 @@ type pendingAck struct {
 	// the sending succeeded or not): a reply may be lost although the message arrived. An
 	// answer from another adapter ends it unconfirmed (S5-F4).
 	adapters map[string]bool
+	// logins are the approvers' logins of the gateway's sign-in source when it was asked
+	// for (S6-F4): only an answer from one of them counts, matched in memory.
+	logins people.Logins
 }
 
 // Pending is a confirmation as the UI shows it.
@@ -146,7 +150,21 @@ func (w *Watcher) RequestAck(ctx context.Context, digest Digest, user string) (P
 	if err != nil {
 		return Pending{}, err
 	}
-	p := &pendingAck{id: newHex(), nonce: newHex(), digest: digest, cert: cert, requestedBy: user,
+	ids := make([]string, len(recipients))
+	for i, r := range recipients {
+		ids[i] = r.UserID
+	}
+	logins, err := w.cfg.Approvers.Logins(ctx, ids)
+	if err != nil {
+		return Pending{}, err
+	}
+	for _, r := range recipients {
+		if len(r.channels.Devices) > 0 && !logins.Has(r.UserID) {
+			w.cfg.Logger.Warn("approver has no login of the sign-in source; their acknowledgements by push do not count",
+				"user_id", r.UserID)
+		}
+	}
+	p := &pendingAck{logins: logins, id: newHex(), nonce: newHex(), digest: digest, cert: cert, requestedBy: user,
 		expires: w.cfg.Now().Add(w.confirmTimeout()), approvers: map[string]bool{}, adapters: map[string]bool{}}
 	for _, r := range recipients {
 		p.approvers[r.UserID] = true
@@ -289,8 +307,9 @@ var _ platform.Inbox = (*Watcher)(nil)
 
 // Answered takes a choice made on a confirmation's message (platform.Inbox). It may run on
 // the read loop of an adapter: it never calls one synchronously. An answer from someone
-// who may not confirm, from no user, or from an adapter the confirmation was not sent
-// over ends it unconfirmed.
+// who may not confirm, from no user, from an adapter the confirmation was not sent over,
+// or from no login of an approver of the gateway's sign-in source (S6-F4) ends it
+// unconfirmed.
 func (w *Watcher) Answered(a platform.Answer) {
 	var nonce string
 	approve := false
@@ -324,16 +343,25 @@ func (w *Watcher) Answered(a platform.Answer) {
 		w.cfg.Logger.Warn("certificate acknowledgement answer discarded: unknown, expired or already answered")
 		return
 	}
+	// The login is mapped to its person first, as approval does (S6-F4, S5-F4).
+	person, reason := approval.Answerer(p.logins, p.approvers, p.adapters, a.Adapter, user)
 	switch {
-	case user == "" || !p.approvers[user] || user == w.serviceUser():
+	case reason == approval.ReasonAdapterNotUsed:
+		w.cfg.Logger.Warn("certificate acknowledgement answered over an adapter it was not sent over; not acknowledged",
+			"user_id", approval.Loggable(user), "adapter", approval.Loggable(a.Adapter), "reason", reason)
+		approve = false
+	case reason == approval.ReasonUnknownLogin:
+		// An approver's ID from no login of theirs of the sign-in source.
+		w.cfg.Logger.Warn("certificate acknowledgement answered from no login of an approver; not acknowledged",
+			"user_id", approval.Loggable(user), "adapter", approval.Loggable(a.Adapter), "reason", reason)
+		approve = false
+	case reason != "" || person == w.serviceUser():
 		// Someone who may not confirm pressed the button: the request ends unconfirmed.
 		w.cfg.Logger.Warn("certificate acknowledgement answered by someone who may not confirm; not acknowledged",
 			"user_id", approval.Loggable(user))
 		approve = false
-	case !p.adapters[a.Adapter]:
-		w.cfg.Logger.Warn("certificate acknowledgement answered over an adapter it was not sent over; not acknowledged",
-			"user_id", approval.Loggable(user), "adapter", approval.Loggable(a.Adapter), "reason", approval.ReasonAdapterNotUsed)
-		approve = false
+	default:
+		user = person
 	}
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), settleTimeout)

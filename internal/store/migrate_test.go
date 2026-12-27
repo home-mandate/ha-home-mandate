@@ -674,3 +674,132 @@ func TestApproverDeviceChannelsMigration(t *testing.T) {
 		t.Errorf("foreign key check: %d, %v", fk, err)
 	}
 }
+
+// Migration 0027 stores the persons (gateway step 6b, S6-F3): every approver of a database
+// of 0026 becomes a person with the same ID and a login of Home Assistant's adapter whose
+// subject is that ID, confirmed by the migration. The approvers and their devices stay as
+// they were; an approver needs a person, a login exists once per source and subject, and
+// removing a person removes their logins, their approver entry and its devices.
+func TestPersonsMigration(t *testing.T) {
+	ctx := context.Background()
+	db := openRaw(t)
+	if err := migrate(ctx, db, upTo(t, 26)); err != nil {
+		t.Fatal(err)
+	}
+	if tableExists(t, db, "persons") || tableExists(t, db, "person_logins") {
+		t.Fatal("persons before 0027")
+	}
+	if _, err := db.Exec(`INSERT INTO approvers (user_id, language, ui, ui_critical, created_at) VALUES
+		('u1', 'de', 1, 1, '2026-10-01T00:00:00Z'), ('u2', '', 0, 0, '2026-10-02T00:00:00Z'), ('u3', 'en', 1, 0, '2026-10-03T00:00:00Z')`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`INSERT INTO approver_devices (user_id, adapter, kind, address, critical) VALUES
+		('u1', 'hass', 'push', 'mobile_app_iphone', 1), ('u1', 'hass', 'push', 'mobile_app_mac', 0),
+		('u2', 'hass', 'push', 'mobile_app_pixel_9', 0), ('u2', 'other', 'push', 'anna@example', 1)`); err != nil {
+		t.Fatal(err)
+	}
+	snapshot := func() string {
+		t.Helper()
+		var approvers, devices sql.NullString
+		if err := db.QueryRow(`SELECT group_concat(user_id || ' ' || language || ' ' || ui || ui_critical || ' ' || created_at, ';')
+			FROM (SELECT * FROM approvers ORDER BY user_id)`).Scan(&approvers); err != nil {
+			t.Fatal(err)
+		}
+		if err := db.QueryRow(`SELECT group_concat(user_id || ' ' || adapter || '/' || kind || '/' || address || ' ' || critical, ';')
+			FROM (SELECT * FROM approver_devices ORDER BY user_id, address, adapter, kind)`).Scan(&devices); err != nil {
+			t.Fatal(err)
+		}
+		return approvers.String + "|" + devices.String
+	}
+	before := snapshot()
+	if err := migrate(ctx, db, embeddedMigrations()); err != nil {
+		t.Fatal(err)
+	}
+	if after := snapshot(); after != before {
+		t.Errorf("approvers and devices after the migration\n%s\nwant\n%s", after, before)
+	}
+	var persons, logins string
+	if err := db.QueryRow(`SELECT group_concat(id || ' ' || created_at, ';') FROM (SELECT * FROM persons ORDER BY id)`).Scan(&persons); err != nil {
+		t.Fatal(err)
+	}
+	if want := "u1 2026-10-01T00:00:00Z;u2 2026-10-02T00:00:00Z;u3 2026-10-03T00:00:00Z"; persons != want {
+		t.Errorf("persons %q, want %q", persons, want)
+	}
+	if err := db.QueryRow(`SELECT group_concat(person_id || ' ' || source || '/' || subject || ' ' || since || ' ' || confirmed, ';')
+		FROM (SELECT * FROM person_logins ORDER BY person_id)`).Scan(&logins); err != nil {
+		t.Fatal(err)
+	}
+	if want := "u1 hass/u1 2026-10-01T00:00:00Z migration;u2 hass/u2 2026-10-02T00:00:00Z migration;u3 hass/u3 2026-10-03T00:00:00Z migration"; logins != want {
+		t.Errorf("logins %q, want %q", logins, want)
+	}
+	for _, leftover := range []string{"approvers_new", "approver_devices_new"} {
+		if tableExists(t, db, leftover) {
+			t.Errorf("the table %s of the rebuild is left over", leftover)
+		}
+	}
+	var schema string
+	if err := db.QueryRow(`SELECT sql FROM sqlite_schema WHERE name = 'approver_devices'`).Scan(&schema); err != nil ||
+		strings.Contains(schema, "approvers_new") || !strings.Contains(schema, `"approvers"`) {
+		t.Errorf("approver_devices refers elsewhere: %s, %v", schema, err)
+	}
+	login := func(person, source, subject, confirmed string) string {
+		return `INSERT INTO person_logins (person_id, source, subject, since, confirmed) VALUES ('` + person + `', '` + source + `', '` + subject + `', 't', '` + confirmed + `')`
+	}
+	for _, tc := range []struct {
+		stmt string
+		ok   bool
+	}{
+		{`INSERT INTO approvers (user_id, created_at) VALUES ('nobody', 't')`, false}, // an approver is a person
+		{`INSERT INTO persons (id, created_at) VALUES ('u4', 't')`, true},
+		{`INSERT INTO persons (id, created_at) VALUES ('u4', 't')`, false},
+		{`INSERT INTO persons (id, created_at) VALUES ('', 't')`, false},
+		{`INSERT INTO approvers (user_id, created_at) VALUES ('u4', 't')`, true},
+		{login("u4", "hass", "u1", "sign_in"), false}, // a login exists once, it never moves
+		{login("u1", "hass", "u1", "sign_in"), false},
+		{login("u4", "other", "u1", "sign_in"), true}, // the same subject of another source
+		{login("u1", "other", "anna", "sign_in"), true},
+		{login("u1", "third", "anna", "sign_in"), true}, // a person may have several logins
+		{login("nobody", "hass", "x1", "sign_in"), false},
+		{login("u4", "", "x2", "sign_in"), false},
+		{login("u4", "hass", "", "sign_in"), false},
+		{login("u4", "hass", "x3", ""), false},
+		{`INSERT INTO person_logins (person_id, source, subject, since) VALUES ('u4', 'hass', 'x4', 't')`, false},
+	} {
+		if _, err := db.Exec(tc.stmt); (err == nil) != tc.ok {
+			t.Errorf("%s: err = %v, want ok %v", tc.stmt, err, tc.ok)
+		}
+	}
+	count := func(query string) int {
+		t.Helper()
+		var n int
+		if err := db.QueryRow(query).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	// Removing an approver keeps the person; removing a person removes everything of theirs.
+	if _, err := db.Exec(`DELETE FROM approvers WHERE user_id = 'u2'`); err != nil {
+		t.Fatal(err)
+	}
+	if n := count(`SELECT count(*) FROM approver_devices WHERE user_id = 'u2'`); n != 0 {
+		t.Errorf("devices of a removed approver: %d", n)
+	}
+	if n := count(`SELECT count(*) FROM persons WHERE id = 'u2'`) + count(`SELECT count(*) FROM person_logins WHERE person_id = 'u2'`); n != 2 {
+		t.Errorf("person and login of a removed approver: %d, want 2", n)
+	}
+	if _, err := db.Exec(`DELETE FROM persons WHERE id = 'u1'`); err != nil {
+		t.Fatal(err)
+	}
+	for _, q := range []string{`SELECT count(*) FROM approvers WHERE user_id = 'u1'`, `SELECT count(*) FROM approver_devices WHERE user_id = 'u1'`,
+		`SELECT count(*) FROM person_logins WHERE person_id = 'u1'`} {
+		if n := count(q); n != 0 {
+			t.Errorf("%s after removing the person = %d", q, n)
+		}
+	}
+	if n := count(`SELECT count(*) FROM approvers`); n != 2 {
+		t.Errorf("approvers left %d, want u3 and u4", n)
+	}
+	if n := count(`SELECT count(*) FROM pragma_foreign_key_check`); n != 0 {
+		t.Errorf("foreign key check: %d", n)
+	}
+}

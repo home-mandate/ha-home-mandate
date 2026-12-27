@@ -96,6 +96,10 @@ type Config struct {
 	// People are the platform's people: administrators, names and the household
 	// (internal/people over the adapter's platform.Identity); nil counts nobody.
 	People *people.Directory
+	// Persons are the gateway's persons (people.Store): whoever the sign-in source names
+	// for a request, and the household's candidates for approvers, become persons on
+	// first sighting. Nil: nobody is let in.
+	Persons *people.Store
 	// Frontend names the user of a request through the platform's own interface (Ingress,
 	// hass.Ingress); nil names nobody. Only requests from Proxy are asked.
 	Frontend platform.Frontend

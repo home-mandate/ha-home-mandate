@@ -26,6 +26,7 @@ import (
 	"github.com/home-mandate/ha-home-mandate/internal/audit"
 	"github.com/home-mandate/ha-home-mandate/internal/dpop"
 	"github.com/home-mandate/ha-home-mandate/internal/i18n"
+	"github.com/home-mandate/ha-home-mandate/internal/people"
 	"github.com/home-mandate/ha-home-mandate/platform"
 )
 
@@ -72,6 +73,10 @@ type (
 	Admins interface {
 		IsAdminNow(ctx context.Context, subject string) (bool, error)
 	}
+	// Persons make a subject of the sign-in source a person on its first sighting.
+	Persons interface {
+		EnsureSignIn(ctx context.Context, subject string, how people.Sighting) (string, error)
+	}
 	// Auditor writes audit entries.
 	Auditor interface {
 		Append(ctx context.Context, e audit.Entry) (int64, error)
@@ -86,8 +91,12 @@ type Config struct {
 	Resource string
 	// SignIn signs humans in with the platform (platform.SignIn, hass.SignIn with
 	// CallbackPath); only administrators by Admins may admit agents.
-	SignIn    platform.SignIn
-	Admins    Admins
+	SignIn platform.SignIn
+	Admins Admins
+	// Persons are the gateway's persons (people.Store): an administrator who signs in
+	// becomes one before admitting anyone, so that the admission takes them from the
+	// store. Nil: nobody signs in.
+	Persons   Persons
 	Clients   ClientResolver
 	Admission Admitter
 	Tokens    Refresher

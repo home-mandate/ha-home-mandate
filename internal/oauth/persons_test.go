@@ -1,0 +1,82 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+package oauth
+
+import (
+	"bytes"
+	"context"
+	"log/slog"
+	"net/http"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/home-mandate/ha-home-mandate/internal/people"
+	"github.com/home-mandate/ha-home-mandate/internal/store"
+)
+
+// Gateway step 6b: an administrator who signs in for an admission becomes a person with
+// a login of the sign-in source before the admission runs; one who is no administrator
+// does not.
+func TestSignInMakesTheAdministratorAPerson(t *testing.T) {
+	h := newHarness(t)
+	ctx := context.Background()
+	b := h.browser()
+	_, challenge := pkce()
+	if page := b.consentAs(challenge, "admin-code"); page.status != http.StatusOK {
+		t.Fatalf("consent = %d", page.status)
+	}
+	if ok, err := h.persons.IsPerson(ctx, adminUser.Subject); err != nil || !ok {
+		t.Errorf("the administrator is no person after signing in: %v, %v", ok, err)
+	}
+	plain := h.browser()
+	back := plain.signIn(plain.get(authorizeQuery(challenge, nil)), "plain-code")
+	if back.status != http.StatusForbidden {
+		t.Fatalf("sign-in of no administrator = %d", back.status)
+	}
+	if ok, err := h.persons.IsPerson(ctx, "u-plain"); err != nil || ok {
+		t.Errorf("a refused user became a person: %v, %v", ok, err)
+	}
+}
+
+// Without the persons, or if they cannot be stored, nobody signs in: an internal error
+// (500), logged with the user ID.
+func TestSignInWithoutPersons(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		persons func(t *testing.T) Persons
+	}{
+		{"no persons", func(*testing.T) Persons { return nil }},
+		{"persons that cannot be stored", failingPersons},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newHarness(t)
+			var logs bytes.Buffer
+			h.server.cfg.Logger = slog.New(slog.NewTextHandler(&logs, nil))
+			h.server.cfg.Persons = tc.persons(t)
+			b := h.browser()
+			_, challenge := pkce()
+			if back := b.signIn(b.get(authorizeQuery(challenge, nil)), "admin-code"); back.status != http.StatusInternalServerError {
+				t.Errorf("sign-in = %d", back.status)
+			}
+			if !strings.Contains(logs.String(), "user_id="+adminUser.Subject) {
+				t.Errorf("logs:\n%s", logs.String())
+			}
+		})
+	}
+}
+
+// failingPersons is a persons store whose database is closed.
+func failingPersons(t *testing.T) Persons {
+	t.Helper()
+	st, err := store.Open(context.Background(), filepath.Join(t.TempDir(), "persons.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	persons, err := people.NewStore(st.DB(), people.StoreConfig{SignInSource: people.LegacySource})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = st.Close()
+	return persons
+}
