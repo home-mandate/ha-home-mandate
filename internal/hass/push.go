@@ -70,7 +70,8 @@ func NotificationOf(m platform.Message) Notification {
 
 // ReadAnswer reads a mobile_app_notification_action event: the button pressed (data.action)
 // and the user whose device pressed it (context.user_id, which Home Assistant sets from the
-// app's token; empty if it did not). It reports false for data that is no JSON object.
+// app's token; empty if it did not). It reports false for data json.Unmarshal refuses into
+// a struct (`null` gives true with empty fields).
 // Both stay as Home Assistant sent them; the core decides what counts.
 func ReadAnswer(e Event) (platform.Answer, bool) {
 	var data struct {
@@ -84,7 +85,7 @@ func ReadAnswer(e Event) (platform.Answer, bool) {
 
 // ReadDismissal reads a mobile_app_notification_cleared event (Android): the tag of the
 // notification removed (data.tag) and the user of the device. It reports false for data
-// that is no JSON object.
+// json.Unmarshal refuses into a struct (`null` gives true with empty fields).
 func ReadDismissal(e Event) (platform.Dismissal, bool) {
 	var data struct {
 		Tag string `json:"tag"`
