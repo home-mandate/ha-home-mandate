@@ -159,8 +159,8 @@ func (e *answersEnv) fill(s string) string {
 	return strings.ReplaceAll(strings.ReplaceAll(s, "NONCE", e.nonce), "TAG", e.tag)
 }
 
-// confirmationCounts are the removals and acknowledgements before an input.
-type confirmationCounts struct{ cleared, acks int }
+// confirmationCounts are the removals, acknowledgements and changes before an input.
+type confirmationCounts struct{ cleared, acks, changes int }
 
 func (e *answersEnv) counts(t *testing.T) confirmationCounts {
 	t.Helper()
@@ -170,7 +170,7 @@ func (e *answersEnv) counts(t *testing.T) confirmationCounts {
 	}
 	e.h.ha.mu.Lock()
 	defer e.h.ha.mu.Unlock()
-	return confirmationCounts{cleared: len(e.h.ha.cleared), acks: len(acks)}
+	return confirmationCounts{cleared: len(e.h.ha.cleared), acks: len(acks), changes: int(e.h.changes.Load())}
 }
 
 // checkRequest checks what the answer choice did to the approval request p: may tells
@@ -224,14 +224,8 @@ func checkConfirmation(t *testing.T, h *harness, choice, nonce string, may bool,
 	if !yes && !no {
 		t.Fatalf("the confirmation ended on %q", choice)
 	}
-	// The settling runs in the background: wait until it decided (the log is of this input
-	// only) and removed the notifications.
-	waitFor(t, func() bool {
-		logs := h.logs.String()
-		return strings.Contains(logs, "certificate acknowledgement not confirmed") ||
-			strings.Contains(logs, "certificate acknowledged as the household's") ||
-			strings.Contains(logs, "certificate acknowledgement not stored")
-	})
+	// The settling runs in the background and reports a change when it is done.
+	waitFor(t, func() bool { return int(h.changes.Load()) > before.changes })
 	h.ha.mu.Lock()
 	cleared := len(h.ha.cleared)
 	h.ha.mu.Unlock()

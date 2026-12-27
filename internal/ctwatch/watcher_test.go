@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -193,7 +194,7 @@ type harness struct {
 	key     *fakeKey
 	appr    *fakeApprovers
 	admins  map[string]bool
-	changes int
+	changes atomic.Int64 // calls of OnChange, also from the settling in the background
 	logs    *syncBuffer
 	audit   *audit.Log
 }
@@ -242,7 +243,7 @@ func newHarness(t testing.TB) *harness {
 		UserName:    func(_ context.Context, u string) string { return map[string]string{"anna": "Anna"}[u] },
 		Notifier:    h.ha, Bell: fakeBell{h.ha}, Language: func() i18n.Lang { return i18n.EN },
 		ConfirmTimeout: func() time.Duration { return 5 * time.Minute }, Link: func() string { return "/hm/system" },
-		OnChange: func() { h.changes++ }, Now: h.clock.now, Audit: h.audit,
+		OnChange: func() { h.changes.Add(1) }, Now: h.clock.now, Audit: h.audit,
 		Logger: slog.New(slog.NewTextHandler(h.logs, nil))})
 	return h
 }
@@ -293,7 +294,7 @@ func TestFirstRoundIsOneInventory(t *testing.T) {
 	if p := h.ha.takePushes(); len(p) != 0 {
 		t.Fatalf("repeated: %+v", p)
 	}
-	if !strings.Contains(h.logs.String(), "could not be read") || h.changes < 2 {
+	if !strings.Contains(h.logs.String(), "could not be read") || h.changes.Load() < 2 {
 		t.Error("unread entries not logged or no change announced")
 	}
 }
