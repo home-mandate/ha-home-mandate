@@ -1181,11 +1181,11 @@ Decided by the maintainer on 2026-10-01.
    | Catalog (entities, devices, areas, floors, labels) | `config/entity_registry/list`, `config/entity_registry/get_entries` (the device classes of covers), `config/device_registry/list`, `config/area_registry/list`, `config/floor_registry/list`, `config/label_registry/list` | no (only modifying commands require admin) |
    | Track state and registry changes | `subscribe_events` with `state_changed`, `*_registry_updated` | no (on the allowlist) |
    | Perform an action, send a notification | `call_service` (e.g. `lock.unlock`, `notify.mobile_app_*`) | no |
-   | Check the signed-in human (admin?) | `auth/current_user` | no |
+   | Who the signed-in human is (direct mode and the authorization server; never their rights) | `auth/current_user` with the human's token | no |
    | Household time zone, units, language | `get_config` | no |
    | Select approvers | `config/auth/list` | **yes** – replacement without admin: `person.*` entities via `get_states` (attribute `user_id`) |
    | **Receive answers to approval requests** | `subscribe_events` with `mobile_app_notification_action` (not on the allowlist); `subscribe_trigger` as the alternative also requires admin | **yes** |
-   | UI only: who is an administrator, names of users (decisions U2, D15) | `config/auth/list` | **yes** |
+   | Who is an administrator, names of users, for the UI and the authorization server's sign-in, consent and pairing (decisions U2, D15, S6-F2) | `config/auth/list` | **yes** |
    | UI only: devices with the Companion App for approvers | `get_services` (only `notify.mobile_app_*` is used) | no |
    | UI only: neutral hint in the notification bell (F2 B2) | `call_service` `persistent_notification.create`/`dismiss` (only IDs `hm_approval_<32 hex>`), `persistent_notification/get` (cleanup at start) | no |
 
