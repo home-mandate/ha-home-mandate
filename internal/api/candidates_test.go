@@ -5,8 +5,10 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/home-mandate/ha-home-mandate/internal/approval"
@@ -64,12 +66,13 @@ func (h *hostileChannels) Channels(_ context.Context, person func(string) bool) 
 		{Channel: push("no-name")},
 		{Channel: platform.Channel{Adapter: "other", Kind: "mail", Address: "x"}, Name: "Mail"},
 		{Channel: push("ownerless"), Name: "Someone's", Owner: serviceID},
+		{Channel: push("refused"), Name: "Refused"},
 	}, h.err
 }
 
 func (*hostileChannels) CheckChannel(ch platform.Channel) error {
-	if ch.Adapter != "other" {
-		return platform.ErrInvalidChannel
+	if ch.Adapter != "other" || ch.Address == "refused" {
+		return fmt.Errorf("%w: refused by its adapter", platform.ErrInvalidChannel)
 	}
 	return platform.CheckChannel(ch)
 }
@@ -88,7 +91,8 @@ func TestApproverCandidatesFromTheDirectory(t *testing.T) {
 	h.ok(http.MethodGet, "/api/approvers", nil, &list)
 	got, _ := json.Marshal(list.Candidates.Devices)
 	if want := `[{"service":"anna@example","name":"Anna's watch","suggest_critical":false,"owner_user_id":"` + annaID + `"},` +
-		`{"service":"ownerless","name":"Someone's","suggest_critical":false,"owner_user_id":null}]`; string(got) != want {
+		`{"service":"ownerless","name":"Someone's","suggest_critical":false,"owner_user_id":null},` +
+		`{"service":"refused","name":"Refused","suggest_critical":false,"owner_user_id":null}]`; string(got) != want {
 		t.Errorf("devices %s, want %s", got, want)
 	}
 	if want := []string{adminID}; !slices.Equal(dir.persons, want) {
@@ -100,6 +104,15 @@ func TestApproverCandidatesFromTheDirectory(t *testing.T) {
 	if err != nil || len(stored) != 1 || !slices.Equal(stored[0].Devices, []approval.Device{{Channel: platform.Channel{Adapter: "other",
 		Kind: platform.ChannelPush, Address: "anna@example"}, Critical: true}}) {
 		t.Errorf("stored %+v, %v", stored, err)
+	}
+	// A device the adapter's check refuses is invalid input, and the log says why.
+	h.ok(http.MethodGet, "/api/approvers", nil, &list)
+	if r := h.do(http.MethodPut, "/api/approvers/"+annaID, map[string]any{"devices": []map[string]any{dev("refused", true)}, "ui": false,
+		"ui_critical": false, "language": nil, "base_version": list.Version}); r.errCode() != codeInvalidInput {
+		t.Errorf("refused device = %d %s", r.code, r.body)
+	}
+	if logs := h.logs.String(); !strings.Contains(logs, "approver not stored") || !strings.Contains(logs, "refused by its adapter") {
+		t.Errorf("log = %s", logs)
 	}
 	dir.err = errHA
 	if r := h.do(http.MethodGet, "/api/approvers", nil); r.errCode() != codeUnavailable {

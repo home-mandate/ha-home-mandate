@@ -93,6 +93,11 @@ func TestPutApproverChecksTheChannelOfEachDevice(t *testing.T) {
 			if (err == nil) != tc.ok || err != nil && !errors.Is(err, ErrInvalidApprover) {
 				t.Fatalf("Put = %v, want ok %v", err, tc.ok)
 			}
+			// The cause stays: a twin, or why the contract or the adapter refused it.
+			if want := errDuplicateDevice; err != nil && tc.name == "the same channel twice" && !errors.Is(err, want) ||
+				err != nil && tc.name != "the same channel twice" && !errors.Is(err, platform.ErrInvalidChannel) {
+				t.Errorf("Put = %v, cause lost", err)
+			}
 			list, err := a.List(context.Background())
 			if err != nil {
 				t.Fatal(err)

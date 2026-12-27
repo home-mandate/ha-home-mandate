@@ -149,9 +149,11 @@ func (ap Approver) validate(checks map[string]ChannelCheck) error {
 		return fmt.Errorf("%w: more than %d devices", ErrInvalidApprover, maxDevices)
 	}
 	for i, d := range ap.Devices {
-		if checkDevice(d.Channel, checks) != nil ||
-			slices.ContainsFunc(ap.Devices[:i], func(other Device) bool { return other.Channel == d.Channel }) {
-			return fmt.Errorf("%w: device %q: each device once, a channel its adapter can deliver to", ErrInvalidApprover, d.Channel.Address)
+		if slices.ContainsFunc(ap.Devices[:i], func(other Device) bool { return other.Channel == d.Channel }) {
+			return fmt.Errorf("%w: device %q: %w", ErrInvalidApprover, d.Channel.Address, errDuplicateDevice)
+		}
+		if err := checkDevice(d.Channel, checks); err != nil {
+			return fmt.Errorf("%w: device %q: %w", ErrInvalidApprover, d.Channel.Address, err)
 		}
 	}
 	switch {
@@ -168,14 +170,18 @@ func (ap Approver) validate(checks map[string]ChannelCheck) error {
 	return nil
 }
 
-// checkDevice applies the contract's and the adapter's check to ch.
+// errDuplicateDevice means a person has the same channel twice.
+var errDuplicateDevice = errors.New("each device once")
+
+// checkDevice applies the contract's and the adapter's check to ch; the error says why
+// it was refused (platform.ErrInvalidChannel).
 func checkDevice(ch platform.Channel, checks map[string]ChannelCheck) error {
 	if err := platform.CheckChannel(ch); err != nil {
 		return err
 	}
 	check := checks[ch.Adapter]
 	if check == nil {
-		return fmt.Errorf("%w: adapter", platform.ErrInvalidChannel)
+		return fmt.Errorf("%w: adapter: no such adapter", platform.ErrInvalidChannel)
 	}
 	return check(ch)
 }

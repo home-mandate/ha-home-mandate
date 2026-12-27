@@ -126,7 +126,7 @@ func CheckChannel(ch platform.Channel) error {
 	case ch.Kind != platform.ChannelPush:
 		return fmt.Errorf("%w: kind", platform.ErrInvalidChannel)
 	case !ValidNotifyService(ch.Address):
-		return fmt.Errorf("%w: address", platform.ErrInvalidChannel)
+		return fmt.Errorf("%w: address: a notify service of the Companion App (mobile_app_…)", platform.ErrInvalidChannel)
 	}
 	return nil
 }

@@ -9,6 +9,7 @@ import (
 	"errors"
 	"io"
 	"io/fs"
+	"log/slog"
 	"maps"
 	"net/http"
 	"net/http/httptest"
@@ -42,6 +43,24 @@ const (
 	remote         = supervisorAddr + ":40404"
 	supervisorAddr = "172.30.32.2"
 )
+
+// lockedBuffer is a buffer the server may write to from any goroutine.
+type lockedBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (b *lockedBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(p)
+}
+
+func (b *lockedBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
+}
 
 // phone is the push channel of a device with Home Assistant's Companion App.
 func phone(service string) platform.Channel {
@@ -217,6 +236,7 @@ type harness struct {
 	notifier  *recordingNotifier
 	closed    *fakeClosed
 	now       *clock
+	logs      *lockedBuffer // what the server logs
 	status    Status
 	pairing   Pairing
 	direct    SignIn // direct mode on when set
@@ -327,6 +347,7 @@ func newHarness(t testing.TB) *harness {
 		status: Status{HAConnected: true, HASince: testStart.Add(-time.Hour), HAVersion: "2026.9.4", ServiceUser: serviceID,
 			TimeZone: "Europe/Berlin", Language: "de", Country: "DE", Units: map[string]string{"temperature": "°C", "length": "km", "extra": "x"}}}
 	h.channels = hass.NewPhones(h.ha)
+	h.logs = &lockedBuffer{}
 	h.build()
 	return h
 }
@@ -339,6 +360,7 @@ func (h *harness) build() {
 		IsAdmin:     func(ctx context.Context, u string) (bool, error) { return srv.IsAdmin(ctx, u) },
 		OnOpened:    func(o approval.Open) { srv.ApprovalOpened(o) }})
 	srv = New(Config{Store: h.st, Log: h.log, Agents: h.agents, Mandates: h.mandates, Admission: h.adm, Approvers: h.approvers,
+		Logger:    slog.New(slog.NewTextHandler(h.logs, nil)),
 		Approvals: h.approvals, Closed: h.closed, Pairing: h.pairing, HA: h.ha, Channels: h.channels, Notifier: h.ha, Catalog: h.cat, Marks: h.marks, Renames: h.renames, AreaMoves: h.moves, Status: func() Status { return h.status },
 		UI:    http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, "ui") }),
 		Proxy: netip.MustParseAddr(supervisorAddr), Principal: household, Mode: "app", Version: "0.1.0", Commit: "abc123", MCPURL: "https://hm.example.org:8765/mcp",

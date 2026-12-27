@@ -207,6 +207,9 @@ func (s *Server) putApprover(r *request) (any, error) {
 		case errors.Is(err, approval.ErrApproversChanged):
 			return nil, fail(codeConflict)
 		case errors.Is(err, approval.ErrInvalidApprover):
+			// The error names the address of a device the adapter offered (CheckCandidate:
+			// printable ASCII) and why it was refused.
+			s.cfg.Logger.Warn("approver not stored", "approver", id, "error", err)
 			return nil, failField(codeInvalidInput, "/devices")
 		}
 		return nil, err
