@@ -4,6 +4,7 @@ package approval
 
 import (
 	"context"
+	"log/slog"
 	"reflect"
 	"strings"
 	"testing"
@@ -22,6 +23,7 @@ type adapterEnv struct {
 	push     *fake.Notifier
 	pending  Pending
 	delivery fake.Delivery // u1's
+	logs     *safeBuffer
 }
 
 func newAdapterEnv(t *testing.T) adapterEnv {
@@ -29,6 +31,8 @@ func newAdapterEnv(t *testing.T) adapterEnv {
 	push := &fake.Notifier{Adapter: PushAdapter}
 	svc, _ := newService(t, time.Minute, push)
 	svc.cfg.ResendDelay, svc.cfg.Clearer = time.Millisecond, push
+	logs := &safeBuffer{}
+	svc.cfg.Logger = slog.New(slog.NewTextHandler(logs, nil))
 	p, err := svc.Start(context.Background(), request())
 	if err != nil {
 		t.Fatal(err)
@@ -44,7 +48,7 @@ func newAdapterEnv(t *testing.T) adapterEnv {
 			t.Fatalf("sent to %+v", d.Channel)
 		}
 	}
-	return adapterEnv{svc: svc, push: push, pending: p, delivery: sent[0]}
+	return adapterEnv{svc: svc, push: push, pending: p, delivery: sent[0], logs: logs}
 }
 
 // A request goes out as the contract's message: approve and deny as choices, the
@@ -72,9 +76,13 @@ func TestRequestIsAMessageOfTheContract(t *testing.T) {
 // counts as an answer of anyone else: invalid_response, and the approvers are warned.
 func TestAnswerFromAnotherAdapterIsInvalid(t *testing.T) {
 	e := newAdapterEnv(t)
-	e.svc.Answered(platform.Answer{Adapter: "openhab", User: u1, Choice: e.delivery.Message.Choices[0].ID})
+	e.svc.Answered(platform.Answer{Adapter: "open hab\nlevel=ERROR", User: u1, Choice: e.delivery.Message.Choices[0].ID})
 	if res := result(t, e.pending); res.Outcome != OutcomeInvalidResponse || res.By != u1 {
 		t.Errorf("result = %+v", res)
+	}
+	if logs := e.logs.String(); !strings.Contains(logs, "reason=adapter_not_used") || !strings.Contains(logs, "adapter=unknown") ||
+		strings.Contains(logs, "open hab") {
+		t.Errorf("adapter not logged safely:\n%s", logs)
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), testwait.Long)
 	defer cancel()

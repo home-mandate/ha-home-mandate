@@ -74,6 +74,9 @@ type fakeHA struct {
 	cleared []string
 	bell    map[string]platform.Message
 	failAll bool
+	// lostReply delivers a message and then reports an error, as when the reply of
+	// Home Assistant is lost.
+	lostReply bool
 }
 
 // Send records m; it takes only push channels of the approvers' adapter.
@@ -87,6 +90,9 @@ func (f *fakeHA) Send(_ context.Context, ch platform.Channel, m platform.Message
 		return errors.New("not a push channel")
 	}
 	f.pushes = append(f.pushes, sent{ch.Address, m})
+	if f.lostReply {
+		return errors.New("reply lost")
+	}
 	return nil
 }
 
@@ -552,12 +558,59 @@ func TestAcknowledgementAnsweredOverAnotherAdapter(t *testing.T) {
 	if st, _ := h.w.Status(context.Background()); len(st.Pending) != 0 {
 		t.Fatalf("still pending: %+v", st.Pending)
 	}
-	if !strings.Contains(h.logs.String(), "may not confirm") {
-		t.Errorf("not logged as an answer of someone who may not confirm:\n%s", h.logs.String())
+	if !strings.Contains(h.logs.String(), "adapter=openhab reason=adapter_not_used") {
+		t.Errorf("not logged as an answer over another adapter:\n%s", h.logs.String())
 	}
 	h.w.Dismissed(platform.Dismissal{Adapter: approval.PushAdapter, User: "anna", Key: pushes[0].n.Key}) // ignored
 	if p := h.ha.takePushes(); len(p) != 0 {
 		t.Errorf("a dismissed confirmation was sent again: %+v", p)
+	}
+}
+
+func TestAcknowledgementAnsweredAfterALostReply(t *testing.T) {
+	h := newHarness(t)
+	p := foreign("a", t0, t0.Add(90*24*time.Hour))
+	h.spotter.add(p)
+	h.round()
+	h.ha.takePushes()
+	h.ha.lostReply = true // delivered, but the sender hears an error; the UI keeps it pending
+	if _, err := h.w.RequestAck(context.Background(), p.Digest, "anna"); err != nil {
+		t.Fatal(err)
+	}
+	h.ha.lostReply = false
+	pushes := h.ha.takePushes()
+	if len(pushes) == 0 {
+		t.Fatal("nothing delivered")
+	}
+	h.w.Answered(pressed("anna", action(t, pushes[0], actionYes)))
+	waitFor(t, func() bool { acks, _ := h.store.Acks(context.Background()); return len(acks) == 1 })
+}
+
+func TestAcknowledgementOverAnotherAdapterIsLogged(t *testing.T) {
+	h := newHarness(t)
+	_, _ = ackFor(t, h)
+	pushes := h.ha.takePushes()
+	answer := pressed("anna", action(t, pushes[0], actionYes))
+	answer.Adapter = "open hab\n"
+	h.w.Answered(answer)
+	waitFor(t, func() bool { return strings.Contains(h.logs.String(), "not confirmed") })
+	logs := h.logs.String()
+	if !strings.Contains(logs, "reason=adapter_not_used") || !strings.Contains(logs, "adapter=unknown") {
+		t.Errorf("adapter not logged safely:\n%s", logs)
+	}
+	if strings.Contains(logs, "open hab") {
+		t.Errorf("raw adapter in the log:\n%s", logs)
+	}
+}
+
+func TestAcknowledgementAnswerLogsNoRawUser(t *testing.T) {
+	h := newHarness(t)
+	_, _ = ackFor(t, h)
+	pushes := h.ha.takePushes()
+	h.w.Answered(pressed("evil user\nlevel=ERROR", action(t, pushes[0], actionYes)))
+	waitFor(t, func() bool { return strings.Contains(h.logs.String(), "not confirmed") })
+	if logs := h.logs.String(); strings.Contains(logs, "evil user") {
+		t.Errorf("raw user in the log:\n%s", logs)
 	}
 }
 

@@ -57,7 +57,11 @@ type pendingAck struct {
 	expires     time.Time
 	approvers   map[string]bool
 	uiUsers     []string
-	delivered   []platform.Channel // the devices the request reached
+	delivered   []platform.Channel // the devices the request reached, for clearing
+	// adapters are those the request was attempted over (recorded before sending, whether
+	// the sending succeeded or not): a reply may be lost although the message arrived. An
+	// answer from another adapter ends it unconfirmed (S5-F4).
+	adapters map[string]bool
 }
 
 // Pending is a confirmation as the UI shows it.
@@ -143,9 +147,12 @@ func (w *Watcher) RequestAck(ctx context.Context, digest Digest, user string) (P
 		return Pending{}, err
 	}
 	p := &pendingAck{id: newHex(), nonce: newHex(), digest: digest, cert: cert, requestedBy: user,
-		expires: w.cfg.Now().Add(w.confirmTimeout()), approvers: map[string]bool{}}
+		expires: w.cfg.Now().Add(w.confirmTimeout()), approvers: map[string]bool{}, adapters: map[string]bool{}}
 	for _, r := range recipients {
 		p.approvers[r.UserID] = true
+		if w.cfg.Notifier != nil && len(r.channels.Devices) > 0 {
+			p.adapters[approval.PushAdapter] = true
+		}
 		if r.channels.UI {
 			p.uiUsers = append(p.uiUsers, r.UserID)
 		}
@@ -316,16 +323,23 @@ func (w *Watcher) Answered(a platform.Answer) {
 		w.cfg.Logger.Warn("certificate acknowledgement answer discarded: unknown, expired or already answered")
 		return
 	}
-	if user == "" || !p.approvers[user] || user == w.serviceUser() || !p.sentOver(a.Adapter) {
+	switch {
+	case user == "" || !p.approvers[user] || user == w.serviceUser():
 		// Someone who may not confirm pressed the button: the request ends unconfirmed.
-		w.cfg.Logger.Warn("certificate acknowledgement answered by someone who may not confirm; not acknowledged", "user_id", user)
+		w.cfg.Logger.Warn("certificate acknowledgement answered by someone who may not confirm; not acknowledged",
+			"user_id", approval.Loggable(user))
+		approve = false
+	case !p.adapters[a.Adapter]:
+		w.cfg.Logger.Warn("certificate acknowledgement answered over an adapter it was not sent over; not acknowledged",
+			"user_id", approval.Loggable(user), "adapter", approval.Loggable(a.Adapter), "reason", approval.ReasonAdapterNotUsed)
 		approve = false
 	}
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), settleTimeout)
 		defer cancel()
 		if approve && !w.mayConfirmByPush(ctx, user) {
-			w.cfg.Logger.Warn("certificate acknowledgement answered by someone who may no longer confirm; not acknowledged", "user_id", user)
+			w.cfg.Logger.Warn("certificate acknowledgement answered by someone who may no longer confirm; not acknowledged",
+				"user_id", approval.Loggable(user))
 			approve = false
 		}
 		w.settle(ctx, p, user, ViaPush, approve)
@@ -350,7 +364,8 @@ func (w *Watcher) settle(ctx context.Context, p *pendingAck, user string, via Vi
 	defer w.cfg.OnChange()
 	w.clearDelivered(ctx, p)
 	if !approve {
-		w.cfg.Logger.Info("certificate acknowledgement not confirmed", "digest", p.digest.String(), "by", user, "via", string(via))
+		w.cfg.Logger.Info("certificate acknowledgement not confirmed", "digest", p.digest.String(), "by", approval.Loggable(user),
+			"via", string(via))
 		return
 	}
 	if err := w.cfg.Store.Acknowledge(ctx, Ack{Digest: p.digest, By: user, Via: via, At: w.cfg.Now()}, w.recordAck(ctx, p.digest, user)); err != nil {
@@ -375,11 +390,6 @@ func (w *Watcher) settle(ctx context.Context, p *pendingAck, user string, via Vi
 // Dismissed ignores a confirmation's message removed without an answer: it is not sent
 // again, the UI shows the confirmation while it waits (platform.Inbox).
 func (w *Watcher) Dismissed(platform.Dismissal) {}
-
-// sentOver tells whether p went out over adapter.
-func (p *pendingAck) sentOver(adapter string) bool {
-	return slices.ContainsFunc(p.delivered, func(ch platform.Channel) bool { return ch.Adapter == adapter })
-}
 
 func (w *Watcher) clearDelivered(ctx context.Context, p *pendingAck) {
 	if w.cfg.Notifier == nil {

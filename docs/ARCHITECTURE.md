@@ -576,8 +576,11 @@ the stop are checked on every request.
   be open and the user must be an approver; otherwise the answer is discarded and logged.
   An answer with an open nonce from anyone else (also Home-Mandate's own HA user, no user,
   or an adapter the request did not go out over) ends the request as `invalid_response` and
-  warns the approvers (decision W8, 2026-10-02; S5-F4). The confirmation of a certificate
-  acknowledgement holds the same rules and ends unconfirmed.
+  warns the approvers (decision W8, 2026-10-02; S5-F4). The adapters a request goes out over
+  are recorded before sending, so a message that arrived although its sending reported an
+  error can still be answered; an answer over another adapter is logged with the adapter
+  and `reason=adapter_not_used`, both as plain terms or `unknown`. The confirmation of a
+  certificate acknowledgement holds the same rules and ends unconfirmed.
 - A tap on the notification (issues #49, #53) opens where the request can be answered:
   `data.url` (iOS) and `data.clickAction` (Android) are the request's own page in direct
   mode (`<public URL>/ui/requests/<request ID>`, section 12), in the app the panel with

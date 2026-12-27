@@ -249,8 +249,9 @@ type pending struct {
 	// notices is the message each person got, for sending it again once after it was
 	// dismissed (resent); in memory only, it carries the nonce.
 	notices map[string]platform.Message
-	// adapters are those the request goes out over; an answer from another counts as one
-	// from anyone else (S5-F4).
+	// adapters are those the request was attempted over (recorded before sending, whether
+	// the sending succeeded or not), not those known to have reached anyone; an answer
+	// from another counts as one from anyone else (S5-F4).
 	adapters   map[string]bool
 	resent     map[string]bool
 	reasked    bool // asked again after a reconnect (Reconnected)
@@ -804,18 +805,19 @@ func (s *Service) Answered(a platform.Answer) {
 	}
 	user := a.User
 	if !noncePattern.MatchString(nonce) {
-		s.cfg.Logger.Warn("approval answer discarded: malformed", "user_id", loggable(user))
+		s.cfg.Logger.Warn("approval answer discarded: malformed", "user_id", Loggable(user))
 		return
 	}
 	s.mu.Lock()
 	p, ok := s.pending[hashKey(nonce)]
 	if !ok || p.done || s.stopped {
 		s.mu.Unlock()
-		s.cfg.Logger.Warn("approval answer discarded: unknown, expired or already answered", "user_id", loggable(user))
+		s.cfg.Logger.Warn("approval answer discarded: unknown, expired or already answered", "user_id", Loggable(user))
 		return
 	}
 	p.done = true
 	res := Result{Outcome: OutcomeRejected, By: user, Via: ViaPush, At: s.cfg.Now()}
+	wrongAdapter := user != "" && p.approvers[user] && !p.adapters[a.Adapter]
 	switch {
 	case user == "" || !p.approvers[user] || !p.adapters[a.Adapter]:
 		res.Outcome = OutcomeInvalidResponse
@@ -827,8 +829,14 @@ func (s *Service) Answered(a platform.Answer) {
 	}
 	p.result <- res
 	s.mu.Unlock()
-	if res.Outcome == OutcomeInvalidResponse {
+	switch {
+	case wrongAdapter:
+		s.cfg.Logger.Warn("approval answer over an adapter the request was not sent over, request denied",
+			"user_id", res.By, "adapter", Loggable(a.Adapter), "reason", ReasonAdapterNotUsed)
+	case res.Outcome == OutcomeInvalidResponse:
 		s.cfg.Logger.Warn("approval answer from someone who may not approve, request denied", "user_id", res.By)
+	}
+	if res.Outcome == OutcomeInvalidResponse {
 		go s.warn(p, res.By)
 	}
 }
@@ -971,13 +979,18 @@ func sanitize(s string, limit int) string {
 	return untrusted.ForNotification(s, limit)
 }
 
-// loggable is a user ID from Home Assistant as it may appear in the log.
-func loggable(user string) string {
-	if userIDPattern.MatchString(user) {
-		return user
+// Loggable is a user ID or an adapter name from an answer as it may appear in the log:
+// the value if it is a plain term, else "unknown". Answers are untrusted.
+func Loggable(term string) string {
+	if userIDPattern.MatchString(term) {
+		return term
 	}
 	return unknownUser
 }
+
+// ReasonAdapterNotUsed is logged when an answer comes from an adapter the request was
+// not sent over (S5-F4).
+const ReasonAdapterNotUsed = "adapter_not_used"
 
 func newNonce() string {
 	var b [nonceBytes]byte
