@@ -86,8 +86,8 @@ contract of `platform`. Since step 5b the approvers' devices are channels of an 
 candidates for them come from the adapter's channel directory (`hass.Phones`):
 `internal/approval/approvers.go` and `internal/api/approvers.go` left the list. The API
 still reads Home Assistant's users and people (`api.go`, `auth.go`: who is an
-administrator, the persons that can be approvers) until the core has a model of people
-(step 6).
+administrator; `people.go`: the persons that can be approvers, which took this import
+over from `approvers.go`) until the core has a model of people (step 6).
 
 ## 4. MCP tools in v0.1
 

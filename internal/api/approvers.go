@@ -257,7 +257,10 @@ func approverOf(id string, devices []wireApproverDevice, ui, uiCritical bool, la
 	}
 	for _, d := range devices {
 		i := slices.IndexFunc(known, func(c wireCandidateDevice) bool { return c.Service == d.Service })
-		if i < 0 || slices.ContainsFunc(known[i+1:], func(c wireCandidateDevice) bool { return c.Service == d.Service }) {
+		// The same address offered as two different channels is ambiguous on the wire.
+		if i < 0 || slices.ContainsFunc(known[i+1:], func(c wireCandidateDevice) bool {
+			return c.Service == d.Service && c.channel != known[i].channel
+		}) {
 			return approval.Approver{}, failField(codeInvalidInput, "/devices")
 		}
 		ap.Devices = append(ap.Devices, approval.Device{Channel: known[i].channel, Critical: d.Critical})

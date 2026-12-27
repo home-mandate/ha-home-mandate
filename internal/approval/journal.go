@@ -587,6 +587,8 @@ func (j *Journal) Announce(ctx context.Context, n Notifier) (int, error) {
 		if err := json.Unmarshal([]byte(o.decision), &d); err != nil {
 			j.logger.Error("notice after a restart: journal decision unreadable, the notice names no agent or device", "id", o.id, "error", err)
 		}
+		// Nobody readable to tell counts as delivered, as for an unreadable column before:
+		// the error above is the only trace, the notice is not kept for ever.
 		delivered := len(devices) == 0
 		for _, dev := range devices {
 			if err := n.Send(ctx, dev.Channel, buildNotice(i18n.Pick(dev.Lang), o.notice, d, o.tag)); err != nil {

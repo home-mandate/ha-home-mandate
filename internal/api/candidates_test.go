@@ -71,6 +71,8 @@ func (h *hostileChannels) Channels(_ context.Context, person func(string) bool) 
 		{Channel: push("bad-owner"), Name: "Bad owner", Owner: "an na"},
 		{Channel: push("twin"), Name: "Twin of other"},
 		{Channel: platform.Channel{Adapter: "third", Kind: platform.ChannelPush, Address: "twin"}, Name: "Twin of third"},
+		{Channel: push("double"), Name: "Double"},
+		{Channel: push("double"), Name: "Double"},
 	}, h.err
 }
 
@@ -102,7 +104,9 @@ func TestApproverCandidatesFromTheDirectory(t *testing.T) {
 		`{"service":"long-name","name":"long-name","suggest_critical":false,"owner_user_id":"` + annaID + `"},` +
 		`{"service":"bad-owner","name":"Bad owner","suggest_critical":false,"owner_user_id":null},` +
 		`{"service":"twin","name":"Twin of other","suggest_critical":false,"owner_user_id":null},` +
-		`{"service":"twin","name":"Twin of third","suggest_critical":false,"owner_user_id":null}]`; string(got) != want {
+		`{"service":"twin","name":"Twin of third","suggest_critical":false,"owner_user_id":null},` +
+		`{"service":"double","name":"Double","suggest_critical":false,"owner_user_id":null},` +
+		`{"service":"double","name":"Double","suggest_critical":false,"owner_user_id":null}]`; string(got) != want {
 		t.Errorf("devices %s, want %s", got, want)
 	}
 	if want := []string{adminID}; !slices.Equal(dir.persons, want) {
@@ -135,6 +139,10 @@ func TestApproverCandidatesFromTheDirectory(t *testing.T) {
 		"ui_critical": false, "language": nil, "base_version": list.Version}); r.errCode() != codeInvalidInput {
 		t.Errorf("ambiguous device = %d %s", r.code, r.body)
 	}
+	// The same channel offered twice is still one device.
+	h.ok(http.MethodGet, "/api/approvers", nil, &list)
+	h.ok(http.MethodPut, "/api/approvers/"+annaID, map[string]any{"devices": []map[string]any{dev("double", false)}, "ui": false,
+		"ui_critical": false, "language": nil, "base_version": list.Version}, &list)
 	dir.err = errHA
 	if r := h.do(http.MethodGet, "/api/approvers", nil); r.errCode() != codeUnavailable {
 		t.Errorf("directory down = %d", r.code)
