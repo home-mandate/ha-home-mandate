@@ -6,6 +6,7 @@ package e2e
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"os"
 	"strings"
@@ -43,6 +44,7 @@ func TestUpdateKeepsAgentsMandatesAndLog(t *testing.T) {
 		ui.ok(http.MethodPut, "api/devices/critical", map[string]any{"entity_id": id, "critical": true}, nil)
 	}
 	checkCritical(t, "before the update")
+	phonesBefore := approverPhones(t, ui)
 	openToken := newAgent(t, "Update open", openAskRule)
 	open := session(t, openToken)
 	ready(t, open)
@@ -67,6 +69,11 @@ func TestUpdateKeepsAgentsMandatesAndLog(t *testing.T) {
 		t.Errorf("approvers after the update:\n%s\nwant\n%s", got, approvers)
 	}
 	checkCritical(t, "after the update")
+	// The phones stay as the UI shows them, and so does the version of the approvers
+	// (migration 0026 makes them channels of the Home Assistant adapter).
+	if got := approverPhones(t, uiLogin(t, adminApprover)); got != phonesBefore {
+		t.Errorf("approvers in the UI after the update:\n%s\nwant\n%s", got, phonesBefore)
+	}
 
 	if got := cli(t, "", "agent", "list"); got != agents {
 		t.Errorf("agents after the update:\n%s\nwant\n%s", got, agents)
@@ -110,6 +117,31 @@ func setUpApprovers(t *testing.T) string {
 		}
 	}
 	return list
+}
+
+// approverPhones returns the approvers with their devices and the version of the list, as
+// the UI's API shows them.
+func approverPhones(t *testing.T, ui *uiClient) string {
+	t.Helper()
+	var list struct {
+		Approvers []struct {
+			UserID  string `json:"user_id"`
+			Devices []struct {
+				Service  string `json:"service"`
+				Critical bool   `json:"critical"`
+			} `json:"devices"`
+		} `json:"approvers"`
+		Version string `json:"version"`
+	}
+	ui.ok(http.MethodGet, "api/approvers", nil, &list)
+	var out strings.Builder
+	for _, ap := range list.Approvers {
+		fmt.Fprintf(&out, "%s %v\n", ap.UserID, ap.Devices)
+	}
+	if len(list.Approvers) < 2 || list.Version == "" {
+		t.Fatalf("approvers in the UI: %s", out.String())
+	}
+	return out.String() + "version " + list.Version
 }
 
 // openAskRule makes every action on restartLight need a confirmation, with an approval
