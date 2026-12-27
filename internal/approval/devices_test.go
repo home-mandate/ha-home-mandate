@@ -175,9 +175,10 @@ func TestRequestsGoOverTheAdaptersOfTheDevices(t *testing.T) {
 	}
 }
 
-// Rows of the journal written before 0026 name only a notify service: they are phones of
-// Home Assistant. Rows of today name the channel. A device with parts of both forms, or a
-// column that is no JSON, is left out and reported.
+// Rows of the journal written by 0.1.x name only a notify service: they are phones of Home
+// Assistant. Rows of today name the channel with all its parts. A device of neither form
+// (empty, null, a user alone, parts of a channel, parts of both forms, a channel the
+// contract refuses), or a column that is no JSON, is left out and reported.
 func TestDecodeNotified(t *testing.T) {
 	for _, tc := range []struct {
 		name, column string
@@ -194,6 +195,15 @@ func TestDecodeNotified(t *testing.T) {
 		{"null", `null`, []Notified{}, false},
 		{"parts of both forms", `[{"user_id":"u1","service":"mobile_app_markus","address":"mobile_app_anna"},{"user_id":"u2","service":"mobile_app_anna"}]`,
 			[]Notified{{"u2", phone("mobile_app_anna"), ""}}, true},
+		{"an empty device", `[{}]`, []Notified{}, true},
+		{"a null device", `[null,{"user_id":"u2","service":"mobile_app_anna"}]`, []Notified{{"u2", phone("mobile_app_anna"), ""}}, true},
+		{"only a user and a language", `[{"user_id":"u1","lang":"de"}]`, []Notified{}, true},
+		{"an adapter alone", `[{"user_id":"u1","adapter":"hass"}]`, []Notified{}, true},
+		{"a new form without an address", `[{"user_id":"u1","adapter":"hass","kind":"push","lang":"de"}]`, []Notified{}, true},
+		{"a new form without a kind", `[{"user_id":"u1","adapter":"hass","address":"mobile_app_markus"}]`, []Notified{}, true},
+		{"a new form of an unknown kind", `[{"user_id":"u1","adapter":"hass","kind":"mail","address":"mobile_app_markus"}]`, []Notified{}, true},
+		{"a new form with a space in the address", `[{"user_id":"u1","adapter":"hass","kind":"push","address":"mobile app"}]`, []Notified{}, true},
+		{"an old form with an adapter", `[{"user_id":"u1","service":"mobile_app_markus","adapter":"hass"}]`, []Notified{}, true},
 		{"no JSON", `[{"user_id":`, []Notified{}, true},
 		{"a wrong type", `[{"user_id":7,"service":"mobile_app_markus","lang":"de"}]`, []Notified{{"", phone("mobile_app_markus"), "de"}}, true},
 	} {
@@ -273,7 +283,8 @@ func TestUnreadableJournalDevices(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, err := je.db.Exec(`UPDATE approval_journal SET notified = ? WHERE id = ?`,
-		`[{"user_id":"`+u1+`","service":"mobile_app_markus","address":"mobile_app_x"},{"user_id":"`+u2+`","service":"mobile_app_anna","lang":"en"}]`, idExecuting); err != nil {
+		`[{"user_id":"`+u1+`","service":"mobile_app_markus","address":"mobile_app_x"},{},null,{"user_id":"`+u1+`","lang":"de"},`+
+			`{"adapter":"hass"},{"user_id":"`+u2+`","service":"mobile_app_anna","lang":"en"}]`, idExecuting); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := je.journal.Recover(ctx, je.log); err != nil {
@@ -288,8 +299,12 @@ func TestUnreadableJournalDevices(t *testing.T) {
 	if c := je.notifier.count(); c != 1 {
 		t.Errorf("%d notices sent, want 1", c)
 	}
-	if strings.Count(je.logs.String(), "notice after a restart not sent: journal row unreadable") != 2 {
-		t.Errorf("log = %s", je.logs.String())
+	// Each row's unreadable devices are logged once, with the row; the notice still went
+	// to the device that could be read.
+	logs := je.logs.String()
+	if strings.Count(logs, "journal devices unreadable") != 2 || !strings.Contains(logs, "id="+idOpen) || !strings.Contains(logs, "id="+idExecuting) ||
+		strings.Contains(logs, "not sent") {
+		t.Errorf("log = %s", logs)
 	}
 	for _, r := range je.rows(t) {
 		if r.Notice != "" {
