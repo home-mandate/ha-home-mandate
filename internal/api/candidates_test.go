@@ -67,32 +67,42 @@ func (h *hostileChannels) Channels(_ context.Context, person func(string) bool) 
 		{Channel: platform.Channel{Adapter: "other", Kind: "mail", Address: "x"}, Name: "Mail"},
 		{Channel: push("ownerless"), Name: "Someone's", Owner: serviceID},
 		{Channel: push("refused"), Name: "Refused"},
+		{Channel: push("long-name"), Name: strings.Repeat("n", platform.MaxNameBytes+1), Owner: annaID},
+		{Channel: push("bad-owner"), Name: "Bad owner", Owner: "an na"},
+		{Channel: push("twin"), Name: "Twin of other"},
+		{Channel: platform.Channel{Adapter: "third", Kind: platform.ChannelPush, Address: "twin"}, Name: "Twin of third"},
 	}, h.err
 }
 
 func (*hostileChannels) CheckChannel(ch platform.Channel) error {
-	if ch.Adapter != "other" || ch.Address == "refused" {
+	if ch.Adapter != "other" && ch.Adapter != "third" || ch.Address == "refused" {
 		return fmt.Errorf("%w: refused by its adapter", platform.ErrInvalidChannel)
 	}
 	return platform.CheckChannel(ch)
 }
 
 // The API takes the candidates from the adapter's channel directory: it tells the adapter
-// who counts as a person, leaves out what the contract refuses, shows an owner only if they
-// are a person, and maps a failing directory to unavailable. A device saved is the
-// candidate's channel.
+// who counts as a person, leaves out a channel the contract refuses, shows the address
+// for a name it refuses and no owner for an owner it refuses or who is no person, and
+// maps a failing directory to unavailable. A device saved is the candidate's channel; an
+// address offered for two channels is ambiguous and refused.
 func TestApproverCandidatesFromTheDirectory(t *testing.T) {
 	h := newHarness(t)
 	dir := &hostileChannels{}
 	h.channels = dir
-	h.approvers = approval.NewApprovers(h.st.DB(), h.log, map[string]approval.ChannelCheck{"other": dir.CheckChannel})
+	h.approvers = approval.NewApprovers(h.st.DB(), h.log, map[string]approval.ChannelCheck{"other": dir.CheckChannel, "third": dir.CheckChannel})
 	h.build()
 	var list wireApproverList
 	h.ok(http.MethodGet, "/api/approvers", nil, &list)
 	got, _ := json.Marshal(list.Candidates.Devices)
 	if want := `[{"service":"anna@example","name":"Anna's watch","suggest_critical":false,"owner_user_id":"` + annaID + `"},` +
+		`{"service":"no-name","name":"no-name","suggest_critical":false,"owner_user_id":null},` +
 		`{"service":"ownerless","name":"Someone's","suggest_critical":false,"owner_user_id":null},` +
-		`{"service":"refused","name":"Refused","suggest_critical":false,"owner_user_id":null}]`; string(got) != want {
+		`{"service":"refused","name":"Refused","suggest_critical":false,"owner_user_id":null},` +
+		`{"service":"long-name","name":"long-name","suggest_critical":false,"owner_user_id":"` + annaID + `"},` +
+		`{"service":"bad-owner","name":"Bad owner","suggest_critical":false,"owner_user_id":null},` +
+		`{"service":"twin","name":"Twin of other","suggest_critical":false,"owner_user_id":null},` +
+		`{"service":"twin","name":"Twin of third","suggest_critical":false,"owner_user_id":null}]`; string(got) != want {
 		t.Errorf("devices %s, want %s", got, want)
 	}
 	if want := []string{adminID}; !slices.Equal(dir.persons, want) {
@@ -113,6 +123,17 @@ func TestApproverCandidatesFromTheDirectory(t *testing.T) {
 	}
 	if logs := h.logs.String(); !strings.Contains(logs, "approver not stored") || !strings.Contains(logs, "refused by its adapter") {
 		t.Errorf("log = %s", logs)
+	}
+	for _, want := range []string{`address=long-name field=name`, `address=bad-owner field=owner`, `address=no-name field=name`} {
+		if !strings.Contains(h.logs.String(), want) {
+			t.Errorf("log without %q: %s", want, h.logs.String())
+		}
+	}
+	// The same address under two adapters: which one is meant cannot be told.
+	h.ok(http.MethodGet, "/api/approvers", nil, &list)
+	if r := h.do(http.MethodPut, "/api/approvers/"+annaID, map[string]any{"devices": []map[string]any{dev("twin", true)}, "ui": false,
+		"ui_critical": false, "language": nil, "base_version": list.Version}); r.errCode() != codeInvalidInput {
+		t.Errorf("ambiguous device = %d %s", r.code, r.body)
 	}
 	dir.err = errHA
 	if r := h.do(http.MethodGet, "/api/approvers", nil); r.errCode() != codeUnavailable {

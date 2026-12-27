@@ -76,8 +76,9 @@ var approversVersionPattern = regexp.MustCompile(`^[0-9a-f]{32}$`)
 
 // candidates are the people (person.* with a Home Assistant user, not Home-Mandate's own)
 // and the devices the adapter's channel directory offers (Config.Channels), with the
-// device's owner if they are one of the people. A candidate the contract refuses
-// (platform.CheckCandidate) is left out.
+// device's owner if they are one of the people. A candidate whose channel the contract
+// refuses is left out; one whose name or owner it refuses (platform.CheckCandidate) keeps
+// its address as name, or has no owner.
 func (s *Server) candidates(ctx context.Context) (wireCandidates, error) {
 	ctx, cancel := context.WithTimeout(ctx, candidatesTimeout)
 	defer cancel()
@@ -97,8 +98,8 @@ func (s *Server) candidates(ctx context.Context) (wireCandidates, error) {
 		return wireCandidates{}, errors.Join(errHAUnavailable, err)
 	}
 	for _, c := range channels {
-		if err := platform.CheckCandidate(c); err != nil {
-			s.cfg.Logger.Warn("approver device of the adapter left out", "error", err)
+		c, ok := s.usableCandidate(c)
+		if !ok {
 			continue
 		}
 		d := wireCandidateDevice{Service: c.Channel.Address, Name: c.Name, SuggestCritical: c.SuggestCritical, channel: c.Channel}
@@ -108,6 +109,25 @@ func (s *Server) candidates(ctx context.Context) (wireCandidates, error) {
 		out.Devices = append(out.Devices, d)
 	}
 	return out, nil
+}
+
+// usableCandidate is c as the settings can show it: false if the contract refuses its
+// channel; a name the contract refuses is replaced by the address, an owner it refuses
+// left out. The address is logged only once the contract admitted it.
+func (s *Server) usableCandidate(c platform.ChannelCandidate) (platform.ChannelCandidate, bool) {
+	if err := platform.CheckChannel(c.Channel); err != nil {
+		s.cfg.Logger.Warn("approver device of the adapter left out", "error", err)
+		return c, false
+	}
+	if named := (platform.ChannelCandidate{Channel: c.Channel, Name: c.Name}); platform.CheckCandidate(named) != nil {
+		s.cfg.Logger.Warn("approver device of the adapter shown by its address", "address", c.Channel.Address, "field", "name")
+		c.Name = c.Channel.Address
+	}
+	if platform.CheckCandidate(c) != nil {
+		s.cfg.Logger.Warn("approver device of the adapter shown without its owner", "address", c.Channel.Address, "field", "owner")
+		c.Owner = ""
+	}
+	return c, true
 }
 
 func (s *Server) approverList(ctx context.Context) (wireApproverList, error) {
@@ -224,7 +244,9 @@ func (s *Server) putApprover(r *request) (any, error) {
 }
 
 // approverOf applies the rules of saving (decision F2) that need no Home Assistant:
-// known devices, at most five, a channel, ui_critical only with ui, a UI language.
+// known devices, each named by an address that only one candidate has (the wire carries
+// no adapter or kind until step 6), at most five, a channel, ui_critical only with ui, a
+// UI language.
 func approverOf(id string, devices []wireApproverDevice, ui, uiCritical bool, lang *string, known []wireCandidateDevice) (approval.Approver, error) {
 	ap := approval.Approver{UserID: id, UI: ui, UICritical: uiCritical}
 	if lang != nil {
@@ -235,7 +257,7 @@ func approverOf(id string, devices []wireApproverDevice, ui, uiCritical bool, la
 	}
 	for _, d := range devices {
 		i := slices.IndexFunc(known, func(c wireCandidateDevice) bool { return c.Service == d.Service })
-		if i < 0 {
+		if i < 0 || slices.ContainsFunc(known[i+1:], func(c wireCandidateDevice) bool { return c.Service == d.Service }) {
 			return approval.Approver{}, failField(codeInvalidInput, "/devices")
 		}
 		ap.Devices = append(ap.Devices, approval.Device{Channel: known[i].channel, Critical: d.Critical})
