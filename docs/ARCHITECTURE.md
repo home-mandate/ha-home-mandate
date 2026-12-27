@@ -896,9 +896,10 @@ the stop are checked on every request.
   The row holds the request ID (the one the UI knows), agent, entity, action, the digest
   of the effective call (domain, service, entity and data in whole steps, RFC 8785, SHA-256), created and
   expiry time, the tag, the devices notified with their approver and language (as
-  channels, `{"user_id", "adapter", "kind", "address", "lang"}`; rows written before 0.2
+  channels, `{"user_id", "adapter", "kind", "address", "lang"}`; rows written by 0.1.x
   name only the notify service, `{"user_id", "service", "lang"}`, and are read as phones
-  of Home Assistant; written
+  of Home Assistant; a device in neither form, or one with a channel the contract
+  refuses, is left out and logged, the others are told; written
   as planned, then narrowed to the devices the request reached once the delivery is
   over), and the
   agent, request, mandate (ID and digest) and evaluation of the audit entry. Never the
