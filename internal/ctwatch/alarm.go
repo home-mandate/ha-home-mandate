@@ -102,8 +102,8 @@ func (w *Watcher) tellApprovers(ctx context.Context, notice func(i18n.Lang) plat
 		n.Link = link
 		for _, d := range a.Devices {
 			tried++
-			if err := w.cfg.Notifier.Send(ctx, approval.PushChannel(d.Service), n); err != nil {
-				w.cfg.Logger.Warn("certificate monitoring: notification not delivered", "approver", a.UserID, "notify_service", d.Service, "error", err)
+			if err := w.cfg.Notifier.Send(ctx, d.Channel, n); err != nil {
+				w.cfg.Logger.Warn("certificate monitoring: notification not delivered", "approver", a.UserID, "notify_service", d.Channel.Address, "error", err)
 				continue
 			}
 			reached++

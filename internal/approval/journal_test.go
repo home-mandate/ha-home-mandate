@@ -65,7 +65,7 @@ func newJournalEnv(t *testing.T) *journalEnv {
 	}
 	t.Cleanup(func() { _ = st.Close() })
 	log := audit.New(st.DB(), "household:hm-0123456789ab")
-	approvers := NewApprovers(st.DB(), log)
+	approvers := NewApprovers(st.DB(), log, testChecks)
 	for _, a := range []Approver{{UserID: u1, Devices: phones("mobile_app_markus", "mobile_app_tablet"), Language: "de"},
 		{UserID: u2, Devices: phones("mobile_app_anna")}} {
 		if err := approvers.Put(context.Background(), a, changer); err != nil {
@@ -155,7 +155,7 @@ func TestRequestIsJournaledBeforeAnyoneIsNotified(t *testing.T) {
 	if err := json.Unmarshal([]byte(row.Notified), &notified); err != nil {
 		t.Fatal(err)
 	}
-	want := []Notified{{u1, "mobile_app_markus", "de"}, {u1, "mobile_app_tablet", "de"}, {u2, "mobile_app_anna", "en"}}
+	want := []Notified{{u1, phone("mobile_app_markus"), "de"}, {u1, phone("mobile_app_tablet"), "de"}, {u2, phone("mobile_app_anna"), "en"}}
 	if !slices.Equal(notified, want) {
 		t.Errorf("notified = %+v", notified)
 	}
@@ -267,7 +267,7 @@ func (je *journalEnv) open(t *testing.T, id string) Opened {
 	req := journaled()
 	req.Record.AgentRef = "apr_" + id
 	o := Opened{ID: id, Tag: tagPrefix + id, Request: req, Created: je.now, Expires: je.now.Add(time.Minute),
-		Notified: []Notified{{u1, "mobile_app_markus", "de"}, {u2, "mobile_app_anna", "en"}}}
+		Notified: []Notified{{u1, phone("mobile_app_markus"), "de"}, {u2, phone("mobile_app_anna"), "en"}}}
 	if err := je.journal.Open(context.Background(), o); err != nil {
 		t.Fatal(err)
 	}
@@ -635,7 +635,7 @@ func TestJournalListsOnlyTheDevicesReached(t *testing.T) {
 	if err := json.Unmarshal([]byte(je.rows(t)[0].Notified), &notified); err != nil {
 		t.Fatal(err)
 	}
-	want := []Notified{{u1, "mobile_app_markus", "de"}, {u2, "mobile_app_anna", "en"}}
+	want := []Notified{{u1, phone("mobile_app_markus"), "de"}, {u2, phone("mobile_app_anna"), "en"}}
 	if !slices.Equal(notified, want) {
 		t.Errorf("notified = %+v", notified)
 	}

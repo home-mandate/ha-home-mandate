@@ -28,7 +28,7 @@ type adapterEnv struct {
 
 func newAdapterEnv(t *testing.T) adapterEnv {
 	t.Helper()
-	push := &fake.Notifier{Adapter: PushAdapter}
+	push := &fake.Notifier{Adapter: LegacyAdapter}
 	svc, _ := newService(t, time.Minute, push)
 	svc.cfg.ResendDelay, svc.cfg.Clearer = time.Millisecond, push
 	logs := &safeBuffer{}
@@ -44,7 +44,7 @@ func newAdapterEnv(t *testing.T) adapterEnv {
 		t.Fatal(err)
 	}
 	for _, d := range sent {
-		if d.Channel != PushChannel("mobile_app_markus") && d.Channel != PushChannel("mobile_app_anna") {
+		if d.Channel != phone("mobile_app_markus") && d.Channel != phone("mobile_app_anna") {
 			t.Fatalf("sent to %+v", d.Channel)
 		}
 	}
@@ -103,7 +103,7 @@ func TestDismissalFromAnotherAdapterIsIgnored(t *testing.T) {
 	e := newAdapterEnv(t)
 	key := e.delivery.Message.Key
 	e.svc.Dismissed(platform.Dismissal{Adapter: "openhab", User: u1, Key: key})
-	e.svc.Dismissed(platform.Dismissal{Adapter: PushAdapter, Key: key})
+	e.svc.Dismissed(platform.Dismissal{Adapter: LegacyAdapter, Key: key})
 	time.Sleep(testwait.Never) // the resend waits 1 ms; nothing must come
 	if n := len(e.push.Sent()); n != 2 {
 		t.Fatalf("%d messages after dismissals that are not ours, want 2", n)
@@ -123,7 +123,7 @@ func TestDismissalFromAnotherAdapterIsIgnored(t *testing.T) {
 // The neutral bell gets the contract's message: no choices, nothing of the request.
 func TestBellIsAMessageOfTheContract(t *testing.T) {
 	board := &fake.Board{}
-	push := &fake.Notifier{Adapter: PushAdapter}
+	push := &fake.Notifier{Adapter: LegacyAdapter}
 	svc, approvers := newService(t, time.Minute, push)
 	if err := approvers.Put(context.Background(), Approver{UserID: u1, Devices: phones("mobile_app_markus"), UI: true, Language: "de"}, changer); err != nil {
 		t.Fatal(err)

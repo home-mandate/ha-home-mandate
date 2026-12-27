@@ -152,7 +152,7 @@ func TestApprovalEvents(t *testing.T) {
 	h := newHarness(t)
 	srv := h.wsServer()
 	h.putApprover(approval.Approver{UserID: annaID, UI: true})
-	h.putApprover(approval.Approver{UserID: adminID, Devices: []approval.Device{{Service: "mobile_app_iphone_von_markus", Critical: true}}})
+	h.putApprover(approval.Approver{UserID: adminID, Devices: []approval.Device{{Channel: phone("mobile_app_iphone_von_markus"), Critical: true}}})
 	markus, anna := h.open(srv, adminID), h.open(srv, annaID)
 	id, done := h.ask(lightRequest(annaID, adminID))
 	om, oa := markus.until("approval.opened"), anna.until("approval.opened")

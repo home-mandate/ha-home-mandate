@@ -4,14 +4,12 @@ package api
 
 import (
 	"context"
-	"errors"
 	"net/http"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/home-mandate/ha-home-mandate/internal/approval"
-	"github.com/home-mandate/ha-home-mandate/internal/hass"
 )
 
 func TestApproverCandidates(t *testing.T) {
@@ -54,29 +52,6 @@ func TestApproverCandidates(t *testing.T) {
 	h.ha.set(func(f *fakeHA) { f.err = errHA })
 	if r := h.do(http.MethodGet, "/api/approvers", nil); r.errCode() != codeUnavailable {
 		t.Errorf("Home Assistant down = %d", r.code)
-	}
-}
-
-func TestSlugify(t *testing.T) {
-	for in, want := range map[string]string{
-		"iPhone von Markus": "iphone_von_markus", "Küchen-iPad": "kuchen_ipad", "  Pixel 9  ": "pixel_9", "Straße 1": "strasse_1",
-		"___": "", "Ä--Ö": "a_o", "az AZ 09": "az_az_09",
-	} {
-		if got := slugify(in); got != want {
-			t.Errorf("slugify(%q) = %q, want %q", in, got, want)
-		}
-	}
-	for _, tc := range []struct {
-		d    hass.Device
-		want bool
-	}{
-		{hass.Device{Manufacturer: "Apple", Model: "iPhone15,2"}, true}, {hass.Device{Manufacturer: "Apple", Model: "iPad13,1"}, true},
-		{hass.Device{Manufacturer: "Apple", Model: "Mac14,2"}, false}, {hass.Device{Manufacturer: "Google", Model: "iPhone"}, false},
-		{hass.Device{}, false},
-	} {
-		if got := isIOS(tc.d); got != tc.want {
-			t.Errorf("isIOS(%+v) = %v", tc.d, got)
-		}
 	}
 }
 
@@ -171,8 +146,8 @@ func TestDeleteApprover(t *testing.T) {
 // The test notification: only to the stored devices, neutral, no buttons, limited.
 func TestTestApprover(t *testing.T) {
 	h := newHarness(t)
-	h.putApprover(approval.Approver{UserID: adminID, Language: "de", Devices: []approval.Device{{Service: "mobile_app_iphone_von_markus", Critical: true},
-		{Service: "mobile_app_macbook_pro"}}})
+	h.putApprover(approval.Approver{UserID: adminID, Language: "de", Devices: []approval.Device{{Channel: phone("mobile_app_iphone_von_markus"), Critical: true},
+		{Channel: phone("mobile_app_macbook_pro")}}})
 	h.putApprover(approval.Approver{UserID: annaID, UI: true})
 	h.ok(http.MethodPost, "/api/approvers/"+adminID+"/test", nil, nil)
 	sent := h.ha.sent()
@@ -217,18 +192,6 @@ func TestTestApprover(t *testing.T) {
 	}
 	if !limited {
 		t.Error("test notifications not limited")
-	}
-}
-
-func TestUnavailableOr(t *testing.T) {
-	for _, err := range []error{errUsersUnavailable, hass.ErrDisconnected} {
-		var e *apiError
-		if !errors.As(unavailableOr(err), &e) || e.code != codeUnavailable {
-			t.Errorf("unavailableOr(%v) = %v", err, unavailableOr(err))
-		}
-	}
-	if err := unavailableOr(errHA); err != errHA {
-		t.Errorf("other error = %v", err)
 	}
 }
 

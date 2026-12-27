@@ -20,6 +20,7 @@ import (
 
 	"github.com/home-mandate/ha-home-mandate/internal/approval"
 	"github.com/home-mandate/ha-home-mandate/internal/audit"
+	"github.com/home-mandate/ha-home-mandate/platform"
 )
 
 // cli runs commands against one temporary data directory in container mode.
@@ -381,7 +382,7 @@ func TestApproverCommands(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := s.approvers.Put(context.Background(), approval.Approver{UserID: "4d5e6f", Devices: []approval.Device{{Service: "mobile_app_iphone", Critical: true}},
+	if err := s.approvers.Put(context.Background(), approval.Approver{UserID: "4d5e6f", Devices: []approval.Device{{Channel: phoneChannel("mobile_app_iphone"), Critical: true}},
 		UI: true, UICritical: true}, localAdmin); err != nil {
 		t.Fatal(err)
 	}
@@ -597,5 +598,21 @@ func TestRemoveCommands(t *testing.T) {
 	}
 	if code, _, _ := c.run("", "mandate", "remove", "m-none"); code != exitFailure {
 		t.Errorf("remove unknown mandate: exit %d", code)
+	}
+}
+
+// approver list shows a phone of Home Assistant as its notify service, as before; a
+// channel of another adapter or kind with adapter, kind and address.
+func TestDevicesText(t *testing.T) {
+	devices := []approval.Device{
+		{Channel: phoneChannel("mobile_app_iphone"), Critical: true},
+		{Channel: phoneChannel("mobile_app_mac")},
+		{Channel: platform.Channel{Adapter: "other", Kind: platform.ChannelPush, Address: "anna@example"}, Critical: true},
+	}
+	if got, want := devicesText(devices), "notify.mobile_app_iphone,notify.mobile_app_mac:no-critical,other/push/anna@example"; got != want {
+		t.Errorf("devicesText = %q, want %q", got, want)
+	}
+	if got := devicesText(nil); got != "-" {
+		t.Errorf("no devices = %q", got)
 	}
 }

@@ -5,6 +5,7 @@
 package e2e
 
 import (
+	"regexp"
 	"strings"
 	"testing"
 )
@@ -24,9 +25,17 @@ func TestZZLogsContainNoSecrets(t *testing.T) {
 	}
 	// The UI's search text, CSRF tokens and pairing codes never appear either (TESTING.md §4).
 	// The buttons and tags of certificate acknowledgements carry their nonce too (S5-F9).
-	for _, prefix := range []string{"hma_", "hmr_", "hmd_", "hmc_", "HM_APPROVE_", "HM_DENY_", "HM_CT_", "hm_ct_", "Haus-T\u00fcr-Suche"} {
+	for _, prefix := range []string{"hma_", "hmr_", "hmd_", "hmc_", "HM_APPROVE_", "HM_DENY_", "HM_CT_", "Haus-T\u00fcr-Suche"} {
 		if strings.Contains(logs, prefix) {
 			t.Errorf("something that looks like a token, code or nonce (%s) appears in the gateway logs", prefix)
 		}
 	}
+	// The tags of acknowledgements are hm_ct_ and the nonce; the bell's own IDs hm_ct_alarm
+	// and hm_ct_unavailable carry none and may be logged.
+	if ctTag.MatchString(logs) {
+		t.Error("the tag of a certificate acknowledgement (hm_ct_ and its nonce) appears in the gateway logs")
+	}
 }
+
+// ctTag is the tag of a certificate acknowledgement: hm_ct_ and a nonce of 32 hex digits.
+var ctTag = regexp.MustCompile(`hm_ct_[0-9a-f]{32}`)

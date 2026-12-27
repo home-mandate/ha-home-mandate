@@ -5,7 +5,7 @@
 // Extended-A/B, Latin Extended Additional, Greek and Cyrillic, dropping its combining
 // marks and lowering the case. DO NOT EDIT by hand; regenerate instead.
 
-package untrusted
+package textfold
 
 // baseLetters maps a precomposed letter to its base letter in lower case.
 var baseLetters = map[rune]string{

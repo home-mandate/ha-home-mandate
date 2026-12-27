@@ -15,6 +15,7 @@ import (
 
 	"github.com/home-mandate/ha-home-mandate/internal/audit"
 	"github.com/home-mandate/ha-home-mandate/internal/store"
+	"github.com/home-mandate/ha-home-mandate/platform"
 )
 
 // changer is who changes the approvers in tests.
@@ -27,7 +28,7 @@ func newApprovers(t *testing.T) (*Approvers, func() error) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = st.Close() })
-	return NewApprovers(st.DB(), audit.New(st.DB(), "household:hm-0123456789ab")), st.DB().Close
+	return NewApprovers(st.DB(), audit.New(st.DB(), "household:hm-0123456789ab"), testChecks), st.DB().Close
 }
 
 func TestApprovers(t *testing.T) {
@@ -40,12 +41,12 @@ func TestApprovers(t *testing.T) {
 		t.Fatal(err)
 	}
 	// Replacing keeps one entry with the new values, devices included.
-	if err := a.Put(ctx, Approver{UserID: u1, Devices: []Device{{Service: "mobile_app_markus", Critical: true}, {Service: "mobile_app_mac"}},
+	if err := a.Put(ctx, Approver{UserID: u1, Devices: []Device{{Channel: phone("mobile_app_markus"), Critical: true}, {Channel: phone("mobile_app_mac")}},
 		UI: true, UICritical: true, Language: "de"}, changer); err != nil {
 		t.Fatal(err)
 	}
 	list, err := a.List(ctx)
-	if err != nil || len(list) != 2 || list[0].UserID != u1 || !slices.Equal(list[0].Devices, []Device{{Service: "mobile_app_mac"}, {Service: "mobile_app_markus", Critical: true}}) ||
+	if err != nil || len(list) != 2 || list[0].UserID != u1 || !slices.Equal(list[0].Devices, []Device{{Channel: phone("mobile_app_mac")}, {Channel: phone("mobile_app_markus"), Critical: true}}) ||
 		!list[0].UI || !list[0].UICritical || list[0].Language != "de" || list[0].CreatedAt.IsZero() {
 		t.Fatalf("list = %+v, %v", list, err)
 	}
@@ -80,7 +81,7 @@ func TestPutApproverChannels(t *testing.T) {
 	devices := func(n int) []Device {
 		out := make([]Device, n)
 		for i := range out {
-			out[i] = Device{Service: "mobile_app_" + string(rune('a'+i)), Critical: i%2 == 0}
+			out[i] = Device{Channel: phone("mobile_app_" + string(rune('a'+i))), Critical: i%2 == 0}
 		}
 		return out
 	}
@@ -90,7 +91,7 @@ func TestPutApproverChannels(t *testing.T) {
 		ok   bool
 	}{
 		{"one device", Approver{Devices: devices(1)}, true},
-		{"only a device without critical actions", Approver{Devices: []Device{{Service: "mobile_app_mac"}}}, true},
+		{"only a device without critical actions", Approver{Devices: []Device{{Channel: phone("mobile_app_mac")}}}, true},
 		{"five devices", Approver{Devices: devices(5)}, true},
 		{"UI only", Approver{UI: true}, true},
 		{"UI only, also critical", Approver{UI: true, UICritical: true}, true},
@@ -102,7 +103,7 @@ func TestPutApproverChannels(t *testing.T) {
 		{"critical in the UI without UI, with device", Approver{Devices: devices(1), UICritical: true}, false},
 		{"six devices", Approver{Devices: devices(6)}, false},
 		{"duplicate device", Approver{Devices: phones("mobile_app_a", "mobile_app_a")}, false},
-		{"duplicate device, differing switch", Approver{Devices: []Device{{Service: "mobile_app_a", Critical: true}, {Service: "mobile_app_a"}}}, false},
+		{"duplicate device, differing switch", Approver{Devices: []Device{{Channel: phone("mobile_app_a"), Critical: true}, {Channel: phone("mobile_app_a")}}}, false},
 		{"empty device name", Approver{Devices: phones("")}, false},
 		{"device with notify prefix", Approver{Devices: phones("notify.mobile_app_x")}, false},
 		{"device upper case", Approver{Devices: phones("Mobile")}, false},
@@ -167,8 +168,8 @@ func TestCheckUI(t *testing.T) {
 // Devices of the combination tables: P a phone (critical actions too, the default for
 // phones), M the Mac app (no critical actions, its default: no unlocking).
 var (
-	devP = Device{Service: "mobile_app_phone", Critical: true}
-	devM = Device{Service: "mobile_app_mac"}
+	devP = Device{Channel: phone("mobile_app_phone"), Critical: true}
+	devM = Device{Channel: phone("mobile_app_mac")}
 )
 
 // configs are the eleven valid channel configurations: devices none, P, M or P+M × UI
@@ -188,13 +189,13 @@ var configs = map[string]Approver{
 }
 
 // notified names the devices of a channel set: "-", "P", "M" or "PM".
-func notified(services []string) string {
+func notified(channels []platform.Channel) string {
 	out := ""
-	for _, s := range services {
+	for _, s := range channels {
 		switch s {
-		case devP.Service:
+		case devP.Channel:
 			out += "P"
-		case devM.Service:
+		case devM.Channel:
 			out += "M"
 		default:
 			out += "?"
@@ -281,7 +282,7 @@ func TestChannelsCombinations(t *testing.T) {
 			t.Fatalf("unknown config %q", c.config)
 		}
 		ap.UserID = u1
-		if err := ap.validate(); err != nil {
+		if err := ap.validate(testChecks); err != nil {
 			t.Fatalf("%s is no valid configuration: %v", c.config, err)
 		}
 		got := ap.Channels(c.critical, c.admin)

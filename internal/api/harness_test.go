@@ -9,6 +9,7 @@ import (
 	"errors"
 	"io"
 	"io/fs"
+	"log/slog"
 	"maps"
 	"net/http"
 	"net/http/httptest"
@@ -42,6 +43,29 @@ const (
 	remote         = supervisorAddr + ":40404"
 	supervisorAddr = "172.30.32.2"
 )
+
+// lockedBuffer is a buffer the server may write to from any goroutine.
+type lockedBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (b *lockedBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(p)
+}
+
+func (b *lockedBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
+}
+
+// phone is the push channel of a device with Home Assistant's Companion App.
+func phone(service string) platform.Channel {
+	return platform.Channel{Adapter: hass.AdapterName, Kind: platform.ChannelPush, Address: service}
+}
 
 // fakeHA is a scriptable Home Assistant.
 type fakeHA struct {
@@ -97,7 +121,7 @@ func (f *fakeHA) Send(_ context.Context, ch platform.Channel, n platform.Message
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	service := ch.Address
-	if ch != approval.PushChannel(service) {
+	if ch != phone(service) {
 		return errors.New("not a push channel")
 	}
 	if err := f.notifyErr[service]; err != nil {
@@ -197,6 +221,7 @@ type harness struct {
 	srv       *Server
 	h         http.Handler
 	ha        *fakeHA
+	channels  platform.ChannelDirectory // hass.Phones of ha unless a test sets another
 	cat       *fakeCatalog
 	marks     *fakeMarks
 	renames   *catalog.Renames
@@ -211,6 +236,7 @@ type harness struct {
 	notifier  *recordingNotifier
 	closed    *fakeClosed
 	now       *clock
+	logs      *lockedBuffer // what the server logs
 	status    Status
 	pairing   Pairing
 	direct    SignIn // direct mode on when set
@@ -317,9 +343,11 @@ func newHarness(t testing.TB) *harness {
 		t.Fatal(err)
 	}
 	h := &harness{t: t, ha: fakeHousehold(), cat: house(), marks: &fakeMarks{set: map[string]string{}}, renames: renames, moves: moves, st: st, log: log, agents: agents, mandates: mandates, adm: adm,
-		approvers: approval.NewApprovers(st.DB(), log), notifier: &recordingNotifier{}, closed: &fakeClosed{byID: map[string]approval.Closed{}}, now: &clock{t: testStart},
+		approvers: approval.NewApprovers(st.DB(), log, map[string]approval.ChannelCheck{hass.AdapterName: hass.CheckChannel}), notifier: &recordingNotifier{}, closed: &fakeClosed{byID: map[string]approval.Closed{}}, now: &clock{t: testStart},
 		status: Status{HAConnected: true, HASince: testStart.Add(-time.Hour), HAVersion: "2026.9.4", ServiceUser: serviceID,
 			TimeZone: "Europe/Berlin", Language: "de", Country: "DE", Units: map[string]string{"temperature": "°C", "length": "km", "extra": "x"}}}
+	h.channels = hass.NewPhones(h.ha)
+	h.logs = &lockedBuffer{}
 	h.build()
 	return h
 }
@@ -332,7 +360,8 @@ func (h *harness) build() {
 		IsAdmin:     func(ctx context.Context, u string) (bool, error) { return srv.IsAdmin(ctx, u) },
 		OnOpened:    func(o approval.Open) { srv.ApprovalOpened(o) }})
 	srv = New(Config{Store: h.st, Log: h.log, Agents: h.agents, Mandates: h.mandates, Admission: h.adm, Approvers: h.approvers,
-		Approvals: h.approvals, Closed: h.closed, Pairing: h.pairing, HA: h.ha, Notifier: h.ha, Catalog: h.cat, Marks: h.marks, Renames: h.renames, AreaMoves: h.moves, Status: func() Status { return h.status },
+		Logger:    slog.New(slog.NewTextHandler(h.logs, nil)),
+		Approvals: h.approvals, Closed: h.closed, Pairing: h.pairing, HA: h.ha, Channels: h.channels, Notifier: h.ha, Catalog: h.cat, Marks: h.marks, Renames: h.renames, AreaMoves: h.moves, Status: func() Status { return h.status },
 		UI:    http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, "ui") }),
 		Proxy: netip.MustParseAddr(supervisorAddr), Principal: household, Mode: "app", Version: "0.1.0", Commit: "abc123", MCPURL: "https://hm.example.org:8765/mcp",
 		TLS: func() TLSStatus { return TLSStatus{Present: true, ValidUntil: testStart.Add(90 * 24 * time.Hour)} }, Retention: 30 * 24 * time.Hour, ApprovalTimeout: 5 * time.Minute,

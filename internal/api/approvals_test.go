@@ -85,14 +85,14 @@ func TestAnswerCombinations(t *testing.T) {
 		{"approver with UI", &approval.Approver{UserID: annaID, UI: true}, annaID, false, true},
 		{"UI, critical without ui_critical", &approval.Approver{UserID: annaID, UI: true}, annaID, true, false},
 		{"UI and ui_critical, critical", &approval.Approver{UserID: annaID, UI: true, UICritical: true}, annaID, true, true},
-		{"device only", &approval.Approver{UserID: annaID, Devices: []approval.Device{{Service: "mobile_app_pixel_9", Critical: true}}}, annaID, false, false},
+		{"device only", &approval.Approver{UserID: annaID, Devices: []approval.Device{{Channel: phone("mobile_app_pixel_9"), Critical: true}}}, annaID, false, false},
 		{"not an approver of it", &approval.Approver{UserID: annaID, UI: true}, adminID, false, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			h := newHarness(t)
 			h.putApprover(*tc.ap)
 			// A second approver on a phone, so that every request reaches someone.
-			h.putApprover(approval.Approver{UserID: guestID, Devices: []approval.Device{{Service: "mobile_app_old_phone", Critical: true}}})
+			h.putApprover(approval.Approver{UserID: guestID, Devices: []approval.Device{{Channel: phone("mobile_app_old_phone"), Critical: true}}})
 			if tc.user == adminID { // an administrator with the UI, but no approver of this request
 				h.putApprover(approval.Approver{UserID: adminID, UI: true, UICritical: true})
 			}

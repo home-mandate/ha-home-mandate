@@ -19,9 +19,9 @@ import (
 // told both times (SPEC-v0 section 11.6 item 4).
 func TestAuditModeIsProposedConfirmedAndTold(t *testing.T) {
 	h := newHarness(t)
-	h.putApprover(approval.Approver{UserID: annaID, Language: "de", Devices: []approval.Device{{Service: "mobile_app_pixel_9"}}})
+	h.putApprover(approval.Approver{UserID: annaID, Language: "de", Devices: []approval.Device{{Channel: phone("mobile_app_pixel_9")}}})
 	// An approver the mandate does not name is not told.
-	h.putApprover(approval.Approver{UserID: guestID, Devices: []approval.Device{{Service: "mobile_app_old_phone"}}})
+	h.putApprover(approval.Approver{UserID: guestID, Devices: []approval.Device{{Channel: phone("mobile_app_old_phone")}}})
 	voice := h.admit("Voice")
 	m := h.mandateOf(voice.ClientID)
 	d := draft(t)

@@ -128,7 +128,7 @@ func TestRemovalMissedDuringTheGapFollowsWithTheReconnect(t *testing.T) {
 func TestMissedRemovalsAreBounded(t *testing.T) {
 	je := newJournalEnv(t)
 	for range maxMissedRemovals + 10 {
-		je.svc.missedRemoval("mobile_app_markus", "hm_request_x")
+		je.svc.missedRemoval(removal{phone("mobile_app_markus"), "hm_request_x"})
 	}
 	je.svc.mu.Lock()
 	defer je.svc.mu.Unlock()

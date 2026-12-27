@@ -11,6 +11,8 @@ import (
 	"strings"
 	"unicode"
 	"unicode/utf8"
+
+	"github.com/home-mandate/ha-home-mandate/platform/textfold"
 )
 
 const (
@@ -132,32 +134,8 @@ func CleanSearch(text string) (string, bool) {
 	return out, utf8.RuneCountInString(out) <= SearchMax
 }
 
-// Fold makes text comparable for the search, ignoring case and accents: letters are
-// lowered, precomposed letters lose their marks (é and e+U+0301 both become e), all
-// combining marks go, and ß, ẞ, ς, ſ, İ and ı fold to ss, ss, σ, s, i and i. Folding can
-// only widen a match, never narrow it.
+// Fold makes text comparable for the search, ignoring case and accents (textfold.Fold):
+// folding can only widen a match, never narrow it.
 func Fold(text string) string {
-	var b strings.Builder
-	for _, r := range text {
-		switch r {
-		case 'ß', 'ẞ':
-			b.WriteString("ss")
-			continue
-		case 'ς':
-			r = 'σ'
-		case 'ſ':
-			r = 's'
-		case 'İ', 'ı':
-			r = 'i'
-		}
-		if unicode.Is(unicode.M, r) {
-			continue
-		}
-		if base, ok := baseLetters[r]; ok {
-			b.WriteString(base)
-			continue
-		}
-		b.WriteRune(unicode.ToLower(r))
-	}
-	return b.String()
+	return textfold.Fold(text)
 }

@@ -39,9 +39,6 @@ type (
 	HA interface {
 		ListUsers(ctx context.Context) ([]hass.AuthUser, error)
 		GetStates(ctx context.Context) ([]hass.State, error)
-		ListEntities(ctx context.Context) ([]hass.EntityEntry, error)
-		ListDevices(ctx context.Context) ([]hass.Device, error)
-		NotifyServices(ctx context.Context) ([]string, error)
 	}
 	// Notifier sends messages to the devices of approvers (platform.Notifier).
 	Notifier interface {
@@ -102,6 +99,9 @@ type Config struct {
 	// Pairing is nil when OAuth is off (no public URL): agents cannot be admitted then.
 	Pairing Pairing
 	HA      HA
+	// Channels are the devices the adapter can deliver to, the candidates for approvers'
+	// devices (hass.Phones); nil offers none.
+	Channels platform.ChannelDirectory
 	// Notifier sends the test notification and the notices of audit mode; nil sends
 	// nothing.
 	Notifier Notifier

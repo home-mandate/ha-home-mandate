@@ -99,7 +99,7 @@ func TestSessionCountry(t *testing.T) {
 
 func TestSystem(t *testing.T) {
 	h := newHarness(t)
-	h.putApprover(approval.Approver{UserID: adminID, Devices: []approval.Device{{Service: "mobile_app_iphone_von_markus", Critical: true}}})
+	h.putApprover(approval.Approver{UserID: adminID, Devices: []approval.Device{{Channel: phone("mobile_app_iphone_von_markus"), Critical: true}}})
 	var sys wireSystem
 	h.ok(http.MethodGet, "/api/system", nil, &sys)
 	if sys.Mode != "app" || sys.Version != "0.1.0" || sys.Commit != "abc123" || sys.ServerTime != "2026-10-03T10:00:00.000Z" ||

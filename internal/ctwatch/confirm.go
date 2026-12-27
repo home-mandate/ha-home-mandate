@@ -150,8 +150,10 @@ func (w *Watcher) RequestAck(ctx context.Context, digest Digest, user string) (P
 		expires: w.cfg.Now().Add(w.confirmTimeout()), approvers: map[string]bool{}, adapters: map[string]bool{}}
 	for _, r := range recipients {
 		p.approvers[r.UserID] = true
-		if w.cfg.Notifier != nil && len(r.channels.Devices) > 0 {
-			p.adapters[approval.PushAdapter] = true
+		if w.cfg.Notifier != nil {
+			for _, ch := range r.channels.Devices {
+				p.adapters[ch.Adapter] = true
+			}
 		}
 		if r.channels.UI {
 			p.uiUsers = append(p.uiUsers, r.UserID)
@@ -221,10 +223,9 @@ func (w *Watcher) deliver(ctx context.Context, p *pendingAck, recipients []recip
 			Choices: []platform.Choice{{ID: actionYes + p.nonce, Label: i18n.T(lang, i18n.CTConfirmYes, nil)},
 				{ID: actionNo + p.nonce, Label: i18n.T(lang, i18n.CTConfirmNo, nil), Destructive: true}},
 			Key: tagPrefix + p.nonce, Sticky: true, Link: link}
-		for _, device := range r.channels.Devices {
-			ch := approval.PushChannel(device)
+		for _, ch := range r.channels.Devices {
 			if err := w.cfg.Notifier.Send(ctx, ch, n); err != nil {
-				w.cfg.Logger.Warn("certificate acknowledgement not delivered", "approver", r.UserID, "notify_service", device, "error", err)
+				w.cfg.Logger.Warn("certificate acknowledgement not delivered", "approver", r.UserID, "notify_service", ch.Address, "error", err)
 				continue
 			}
 			reached = append(reached, ch)

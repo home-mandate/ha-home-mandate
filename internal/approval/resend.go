@@ -53,11 +53,11 @@ func (s *Service) byTag(tag string) *pending {
 }
 
 // devicesOf returns the devices of user the request reached; the caller holds the lock.
-func (p *pending) devicesOf(user string) []string {
-	var devices []string
+func (p *pending) devicesOf(user string) []platform.Channel {
+	var devices []platform.Channel
 	for _, d := range p.delivered {
 		if d.UserID == user {
-			devices = append(devices, d.Service)
+			devices = append(devices, d.Channel)
 		}
 	}
 	return devices
@@ -82,14 +82,14 @@ func (s *Service) resend(p *pending, user string) {
 // send delivers n to devices while p is open. If the request ended meanwhile, what was
 // sent is removed again: the end's own clearing may have come before it. It returns the
 // devices the delivery failed for.
-func (s *Service) send(ctx context.Context, p *pending, user string, devices []string, n platform.Message) (failed []string) {
-	var sent []string
+func (s *Service) send(ctx context.Context, p *pending, user string, devices []platform.Channel, n platform.Message) (failed []platform.Channel) {
+	var sent []platform.Channel
 	for _, device := range devices {
 		if s.ended(p) || s.answersStopped() {
 			break
 		}
-		if err := s.cfg.Notifier.Send(ctx, PushChannel(device), n); err != nil {
-			s.cfg.Logger.Warn("approval request not sent again", "approver", user, "notify_service", device, "error", err)
+		if err := s.cfg.Notifier.Send(ctx, device, n); err != nil {
+			s.cfg.Logger.Warn("approval request not sent again", "approver", user, "notify_service", device.Address, "error", err)
 			failed = append(failed, device)
 			continue
 		}

@@ -217,7 +217,7 @@ func (a approverAnchor) tell(ctx context.Context, title, message i18n.Key, args 
 		}
 		n := platform.Message{Title: i18n.T(lang, title, nil), Body: i18n.T(lang, message, args)}
 		for _, d := range ap.Devices {
-			if a.notify(ctx, approval.PushChannel(d.Service), n) == nil {
+			if a.notify(ctx, d.Channel, n) == nil {
 				reached++
 			}
 		}

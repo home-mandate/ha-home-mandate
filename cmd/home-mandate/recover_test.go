@@ -43,7 +43,7 @@ func TestRequestsEndedByARestartAreRecordedAndAnnounced(t *testing.T) {
 			Evaluation: &audit.Evaluation{Decision: "ask", Reason: "rule", RuleID: ptr("r-locks"), ApprovalTimeout: "PT2M"},
 		}}}
 	if err := s.journal.Open(ctx, approval.Opened{ID: strings.Repeat("1", 32), Tag: "hm_request_1", Request: req, Created: now, Expires: now.Add(time.Minute),
-		Notified: []approval.Notified{{UserID: ownerID, Service: "mobile_app_markus", Lang: "de"}}}); err != nil {
+		Notified: []approval.Notified{{UserID: ownerID, Channel: phoneChannel("mobile_app_markus"), Lang: "de"}}}); err != nil {
 		t.Fatal(err)
 	}
 

@@ -16,7 +16,7 @@ import (
 const tapURL = "https://hm.example.org/ui/#/audit/requests"
 
 func clearedEvent(tag, userID string) platform.Dismissal {
-	return platform.Dismissal{Adapter: PushAdapter, User: userID, Key: tag}
+	return platform.Dismissal{Adapter: LegacyAdapter, User: userID, Key: tag}
 }
 
 // quiet fails if a notification arrives within d.
