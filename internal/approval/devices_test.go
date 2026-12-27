@@ -160,11 +160,16 @@ func TestRequestsGoOverTheAdaptersOfTheDevices(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// The second request, the warning about the first answer comes in any order.
 	sent, err = other.WaitSent(ctx, 3)
 	if err != nil {
 		t.Fatal(err)
 	}
-	other.Press(svc, u1, sent[len(sent)-1], 0)
+	second := slices.IndexFunc(sent, func(d fake.Delivery) bool { return len(d.Message.Choices) > 0 && d.Message.Key != sent[0].Message.Key })
+	if second < 0 {
+		t.Fatalf("no second request in %+v", sent)
+	}
+	other.Press(svc, u1, sent[second], 0)
 	if res := result(t, p); res.Outcome != OutcomeApproved {
 		t.Errorf("answer from the device's adapter = %+v", res)
 	}
