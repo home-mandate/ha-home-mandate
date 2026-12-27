@@ -1,0 +1,108 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+package api
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"slices"
+	"testing"
+
+	"github.com/home-mandate/ha-home-mandate/internal/approval"
+	"github.com/home-mandate/ha-home-mandate/platform"
+)
+
+// The candidates of the approvers' settings, byte for byte as before gateway step 5b moved
+// their discovery into the adapter: people, devices with names, owners and the suggestion
+// for critical requests, also when a person whose user is no candidate (Home-Mandate's own)
+// tracks a device of someone else, when two people track one device (the later one counts),
+// and with trackers that are no device or no string.
+func TestApproverCandidatesUnchanged(t *testing.T) {
+	h := newHarness(t)
+	h.ha.set(func(f *fakeHA) {
+		for i, st := range f.states {
+			if st.EntityID == "person.hm" {
+				f.states[i].Attributes["device_trackers"] = []any{"device_tracker.pixel", "device_tracker.gone", 7}
+			}
+			if st.EntityID == "person.gast" { // a later person tracking the Mac too: the last one counts
+				f.states[i].Attributes["device_trackers"] = []any{"device_tracker.mac"}
+			}
+		}
+	})
+	var list wireApproverList
+	h.ok(http.MethodGet, "/api/approvers", nil, &list)
+	got, err := json.Marshal(list.Candidates)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const want = `{"people":[{"user_id":"0f1e2d3c4b5a69788796a5b4c3d2e1f0","name":"Gast","is_admin":false},{"user_id":"1a2b3c4d5e6f708192a3b4c5d6e7f809","name":"Anna","is_admin":true},{"user_id":"8f2b1c0d9e7a4b3c8f2b1c0d9e7a4b3c","name":"Markus M.","is_admin":true}],"devices":[{"service":"mobile_app_iphone_von_markus","name":"iPhone von Markus","suggest_critical":true,"owner_user_id":"8f2b1c0d9e7a4b3c8f2b1c0d9e7a4b3c"},{"service":"mobile_app_kuchen_ipad","name":"Küchen-iPad","suggest_critical":true,"owner_user_id":null},{"service":"mobile_app_macbook_pro","name":"Arbeits-Mac \u003cb\u003e","suggest_critical":false,"owner_user_id":"0f1e2d3c4b5a69788796a5b4c3d2e1f0"},{"service":"mobile_app_old_phone","name":"mobile_app_old_phone","suggest_critical":false,"owner_user_id":null},{"service":"mobile_app_pixel_9","name":"Pixel 9","suggest_critical":false,"owner_user_id":"1a2b3c4d5e6f708192a3b4c5d6e7f809"}]}`
+	if string(got) != want {
+		t.Errorf("candidates\n%s\nwant\n%s", got, want)
+	}
+}
+
+// hostileChannels is an adapter that offers channels the contract refuses, names a user
+// that is no person as owner and fails when told so.
+type hostileChannels struct {
+	err     error
+	persons []string
+}
+
+func (h *hostileChannels) Channels(_ context.Context, person func(string) bool) ([]platform.ChannelCandidate, error) {
+	for _, u := range []string{adminID, serviceID, "nobody"} {
+		if person(u) {
+			h.persons = append(h.persons, u)
+		}
+	}
+	push := func(address string) platform.Channel {
+		return platform.Channel{Adapter: "other", Kind: platform.ChannelPush, Address: address}
+	}
+	return []platform.ChannelCandidate{
+		{Channel: push("anna@example"), Name: "Anna's watch", Owner: annaID},
+		{Channel: push("bad address"), Name: "Bad"},
+		{Channel: push("no-name")},
+		{Channel: platform.Channel{Adapter: "other", Kind: "mail", Address: "x"}, Name: "Mail"},
+		{Channel: push("ownerless"), Name: "Someone's", Owner: serviceID},
+	}, h.err
+}
+
+func (*hostileChannels) CheckChannel(ch platform.Channel) error {
+	if ch.Adapter != "other" {
+		return platform.ErrInvalidChannel
+	}
+	return platform.CheckChannel(ch)
+}
+
+// The API takes the candidates from the adapter's channel directory: it tells the adapter
+// who counts as a person, leaves out what the contract refuses, shows an owner only if they
+// are a person, and maps a failing directory to unavailable. A device saved is the
+// candidate's channel.
+func TestApproverCandidatesFromTheDirectory(t *testing.T) {
+	h := newHarness(t)
+	dir := &hostileChannels{}
+	h.channels = dir
+	h.approvers = approval.NewApprovers(h.st.DB(), h.log, map[string]approval.ChannelCheck{"other": dir.CheckChannel})
+	h.build()
+	var list wireApproverList
+	h.ok(http.MethodGet, "/api/approvers", nil, &list)
+	got, _ := json.Marshal(list.Candidates.Devices)
+	if want := `[{"service":"anna@example","name":"Anna's watch","suggest_critical":false,"owner_user_id":"` + annaID + `"},` +
+		`{"service":"ownerless","name":"Someone's","suggest_critical":false,"owner_user_id":null}]`; string(got) != want {
+		t.Errorf("devices %s, want %s", got, want)
+	}
+	if want := []string{adminID}; !slices.Equal(dir.persons, want) {
+		t.Errorf("persons %q, want %q", dir.persons, want)
+	}
+	h.ok(http.MethodPut, "/api/approvers/"+annaID, map[string]any{"devices": []map[string]any{dev("anna@example", true)}, "ui": false,
+		"ui_critical": false, "language": nil, "base_version": list.Version}, &list)
+	stored, err := h.approvers.List(context.Background())
+	if err != nil || len(stored) != 1 || !slices.Equal(stored[0].Devices, []approval.Device{{Channel: platform.Channel{Adapter: "other",
+		Kind: platform.ChannelPush, Address: "anna@example"}, Critical: true}}) {
+		t.Errorf("stored %+v, %v", stored, err)
+	}
+	dir.err = errHA
+	if r := h.do(http.MethodGet, "/api/approvers", nil); r.errCode() != codeUnavailable {
+		t.Errorf("directory down = %d", r.code)
+	}
+}

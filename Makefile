@@ -45,6 +45,7 @@ FUZZ_TARGETS := \
 	internal/config:FuzzAppOptions \
 	internal/catalog:FuzzEvents \
 	internal/catalog:FuzzDirectory \
+	internal/approval:FuzzDecodeNotified \
 	internal/untrusted:FuzzClean
 
 # Coverage thresholds per package (docs/TESTING.md section 2). The strict packages are

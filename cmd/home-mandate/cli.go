@@ -27,6 +27,7 @@ import (
 	"github.com/home-mandate/ha-home-mandate/internal/mandate"
 	"github.com/home-mandate/ha-home-mandate/internal/removal"
 	"github.com/home-mandate/ha-home-mandate/internal/store"
+	"github.com/home-mandate/ha-home-mandate/platform"
 )
 
 const databaseFile = "home-mandate.db"
@@ -120,7 +121,7 @@ func openStore(ctx context.Context, dataDir string) (*state, error) {
 	}
 	log := audit.New(st.DB(), household)
 	agents, mandates := agent.New(st.DB(), log), mandate.New(st.DB(), log, household, issuer)
-	approvers := approval.NewApprovers(st.DB(), log)
+	approvers := approval.NewApprovers(st.DB(), log, approverChecks)
 	adm := admission.New(st.DB(), log, agents, mandates, household)
 	// The approvers placeholder of templates stands for them, with the admitting human.
 	adm.SetApprovers(func(ctx context.Context) ([]string, error) {
@@ -286,8 +287,8 @@ func approverCommand(ctx context.Context, e env, args []string) int {
 	case (len(args) == 3 || len(args) == 4) && args[0] == "add":
 		ap := approval.Approver{UserID: args[1], Devices: parseDevices(args[2])}
 		for _, d := range ap.Devices {
-			if !hass.ValidNotifyService(d.Service) {
-				return usageError(e, fmt.Sprintf("%q is no device of the Companion App: approver add needs notify services like mobile_app_pixel_9", d.Service))
+			if !hass.ValidNotifyService(d.Channel.Address) {
+				return usageError(e, fmt.Sprintf("%q is no device of the Companion App: approver add needs notify services like mobile_app_pixel_9", d.Channel.Address))
 			}
 		}
 		if len(args) == 4 {
@@ -321,13 +322,23 @@ func approverCommand(ctx context.Context, e env, args []string) int {
 // noCritical marks a device without critical requests (Mac app, Android: no unlocking).
 const noCritical = ":no-critical"
 
-// parseDevices reads SERVICE[:no-critical],…; anything else is left for the validation
-// to refuse.
+// approverChecks are the checks of the adapters approvers' devices are stored for: so far
+// the phones of Home Assistant's Companion App.
+var approverChecks = map[string]approval.ChannelCheck{hass.AdapterName: hass.CheckChannel}
+
+// phoneChannel is the push channel of the notify service of a device with the Companion
+// App.
+func phoneChannel(service string) platform.Channel {
+	return platform.Channel{Adapter: hass.AdapterName, Kind: platform.ChannelPush, Address: service}
+}
+
+// parseDevices reads SERVICE[:no-critical],… as phones of Home Assistant; anything else is
+// left for the validation to refuse.
 func parseDevices(arg string) []approval.Device {
 	var out []approval.Device
 	for _, part := range strings.Split(arg, ",") {
 		service, without := strings.CutSuffix(part, noCritical)
-		out = append(out, approval.Device{Service: service, Critical: !without})
+		out = append(out, approval.Device{Channel: phoneChannel(service), Critical: !without})
 	}
 	return out
 }
@@ -338,7 +349,10 @@ func devicesText(devices []approval.Device) string {
 	}
 	out := make([]string, len(devices))
 	for i, d := range devices {
-		out[i] = "notify." + d.Service
+		out[i] = "notify." + d.Channel.Address
+		if d.Channel != phoneChannel(d.Channel.Address) {
+			out[i] = d.Channel.Adapter + "/" + string(d.Channel.Kind) + "/" + d.Channel.Address
+		}
 		if !d.Critical {
 			out[i] += noCritical
 		}

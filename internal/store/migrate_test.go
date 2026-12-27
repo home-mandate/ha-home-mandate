@@ -224,7 +224,8 @@ func TestApproverChannelsMigrationKeepsPhones(t *testing.T) {
 	if err := migrate(ctx, db, embeddedMigrations()); err != nil {
 		t.Fatal(err)
 	}
-	rows, err := db.Query(`SELECT a.user_id, d.notify_service, a.language, a.ui, a.ui_critical, d.critical
+	// Since 0026 the notify service is the address of a push channel of Home Assistant.
+	rows, err := db.Query(`SELECT a.user_id, d.adapter || '/' || d.kind || '/' || d.address, a.language, a.ui, a.ui_critical, d.critical
 		FROM approvers a JOIN approver_devices d USING (user_id) ORDER BY a.user_id`)
 	if err != nil {
 		t.Fatal(err)
@@ -240,7 +241,7 @@ func TestApproverChannelsMigrationKeepsPhones(t *testing.T) {
 		got = append(got, fmt.Sprintf("%s %s %q ui=%d ui_critical=%d critical=%d", user, service, lang, ui, uiCritical, critical))
 	}
 	// The phones of before keep critical requests; the UI starts switched off.
-	if want := []string{`u1 mobile_app_pixel "de" ui=0 ui_critical=0 critical=1`, `u2 mobile_app_iphone "" ui=0 ui_critical=0 critical=1`}; !slices.Equal(got, want) {
+	if want := []string{`u1 hass/push/mobile_app_pixel "de" ui=0 ui_critical=0 critical=1`, `u2 hass/push/mobile_app_iphone "" ui=0 ui_critical=0 critical=1`}; !slices.Equal(got, want) {
 		t.Errorf("after migration %q, want %q", got, want)
 	}
 	if _, err := db.Exec(`UPDATE approvers SET ui_critical = 1 WHERE user_id = 'u1'`); err == nil {
@@ -566,5 +567,110 @@ func TestDirectKeysMigration(t *testing.T) {
 		if _, err := db.Exec(tc.stmt); (err == nil) != tc.ok {
 			t.Errorf("%s: err = %v, want ok %v", tc.stmt, err, tc.ok)
 		}
+	}
+}
+
+// Migration 0026 turns the approvers' devices into channels of an adapter (gateway step 5b):
+// every phone of a database of 0025 (an update from 0.1.6) becomes a push channel of the
+// Home Assistant adapter with its notify service as address and its switch for critical
+// requests unchanged. A device is one per person, adapter, kind and address, the critical
+// switch and the cascade with its approver stay, and no part of a channel may be empty.
+func TestApproverDeviceChannelsMigration(t *testing.T) {
+	ctx := context.Background()
+	db := openRaw(t)
+	if err := migrate(ctx, db, upTo(t, 25)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`INSERT INTO approvers (user_id, language, ui, ui_critical, created_at) VALUES
+		('u1', 'de', 1, 1, '2026-10-01T00:00:00Z'), ('u2', '', 0, 0, '2026-10-02T00:00:00Z'), ('u3', 'en', 1, 0, '2026-10-03T00:00:00Z')`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`INSERT INTO approver_devices (user_id, notify_service, critical) VALUES
+		('u1', 'mobile_app_iphone', 1), ('u1', 'mobile_app_mac', 0), ('u2', 'mobile_app_pixel_9', 0), ('u2', 'mobile_app_iphone', 1)`); err != nil {
+		t.Fatal(err)
+	}
+	if err := migrate(ctx, db, embeddedMigrations()); err != nil {
+		t.Fatal(err)
+	}
+	devices := func() []string {
+		t.Helper()
+		rows, err := db.Query(`SELECT user_id, adapter, kind, address, critical FROM approver_devices ORDER BY user_id, address, adapter, kind`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer rows.Close()
+		var got []string
+		for rows.Next() {
+			var user, adapter, kind, address string
+			var critical int
+			if err := rows.Scan(&user, &adapter, &kind, &address, &critical); err != nil {
+				t.Fatal(err)
+			}
+			got = append(got, fmt.Sprintf("%s %s/%s/%s critical=%d", user, adapter, kind, address, critical))
+		}
+		if err := rows.Err(); err != nil {
+			t.Fatal(err)
+		}
+		return got
+	}
+	want := []string{
+		"u1 hass/push/mobile_app_iphone critical=1", "u1 hass/push/mobile_app_mac critical=0",
+		"u2 hass/push/mobile_app_iphone critical=1", "u2 hass/push/mobile_app_pixel_9 critical=0",
+	}
+	if got := devices(); !slices.Equal(got, want) {
+		t.Fatalf("devices after the migration %q, want %q", got, want)
+	}
+	var approvers string
+	if err := db.QueryRow(`SELECT group_concat(user_id || ' ' || language || ' ' || ui || ui_critical || ' ' || created_at, ';')
+		FROM (SELECT * FROM approvers ORDER BY user_id)`).Scan(&approvers); err != nil {
+		t.Fatal(err)
+	}
+	if want := "u1 de 11 2026-10-01T00:00:00Z;u2  00 2026-10-02T00:00:00Z;u3 en 10 2026-10-03T00:00:00Z"; approvers != want {
+		t.Errorf("approvers after the migration %q, want %q", approvers, want)
+	}
+	if tableExists(t, db, "approver_devices_new") {
+		t.Error("the table of the rebuild is left over")
+	}
+	insert := func(user, adapter, kind, address, critical string) string {
+		return `INSERT INTO approver_devices (user_id, adapter, kind, address, critical) VALUES ('` + user + `', '` + adapter + `', '` + kind + `', '` + address + `', ` + critical + `)`
+	}
+	for _, tc := range []struct {
+		stmt string
+		ok   bool
+	}{
+		{insert("u1", "hass", "push", "mobile_app_iphone", "1"), false}, // the same device twice
+		{insert("u1", "other", "push", "mobile_app_iphone", "1"), true}, // the same address of another adapter
+		{insert("u1", "hass", "mail", "mobile_app_iphone", "1"), true},  // or of another kind
+		{insert("u3", "hass", "push", "mobile_app_iphone", "0"), true},  // another person's device
+		{insert("u1", "hass", "push", "mobile_app_tablet", "2"), false}, // critical is a switch
+		{insert("u1", "", "push", "mobile_app_tablet", "1"), false},
+		{insert("u1", "hass", "", "mobile_app_tablet", "1"), false},
+		{insert("u1", "hass", "push", "", "1"), false},
+		{insert("nobody", "hass", "push", "mobile_app_tablet", "1"), false}, // no such approver
+		{`INSERT INTO approver_devices (user_id, address) VALUES ('u3', 'mobile_app_tablet')`, true},
+		{`INSERT INTO approver_devices (user_id, notify_service) VALUES ('u3', 'mobile_app_old')`, false},
+	} {
+		if _, err := db.Exec(tc.stmt); (err == nil) != tc.ok {
+			t.Errorf("%s: err = %v, want ok %v", tc.stmt, err, tc.ok)
+		}
+	}
+	// Defaults: a device without adapter and kind is a phone of Home Assistant, with
+	// critical requests.
+	var adapter, kind string
+	var critical int
+	if err := db.QueryRow(`SELECT adapter, kind, critical FROM approver_devices WHERE address = 'mobile_app_tablet'`).Scan(&adapter, &kind, &critical); err != nil ||
+		adapter != "hass" || kind != "push" || critical != 1 {
+		t.Errorf("defaults %s/%s critical=%d, %v", adapter, kind, critical, err)
+	}
+	if _, err := db.Exec(`DELETE FROM approvers WHERE user_id = 'u1'`); err != nil {
+		t.Fatal(err)
+	}
+	var n int
+	if err := db.QueryRow(`SELECT count(*) FROM approver_devices WHERE user_id = 'u1'`).Scan(&n); err != nil || n != 0 {
+		t.Errorf("devices of a removed approver: %d, %v", n, err)
+	}
+	var fk int
+	if err := db.QueryRow(`SELECT count(*) FROM pragma_foreign_key_check`).Scan(&fk); err != nil || fk != 0 {
+		t.Errorf("foreign key check: %d, %v", fk, err)
 	}
 }

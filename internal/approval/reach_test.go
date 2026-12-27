@@ -22,8 +22,8 @@ func TestReachOfPeople(t *testing.T) {
 	a, _ := newApprovers(t)
 	ctx := context.Background()
 	for _, ap := range []Approver{
-		{UserID: u1, Devices: []Device{{Service: "mobile_app_iphone", Critical: true}}},
-		{UserID: u2, Devices: []Device{{Service: "mobile_app_pixel"}}},
+		{UserID: u1, Devices: []Device{{Channel: phone("mobile_app_iphone"), Critical: true}}},
+		{UserID: u2, Devices: []Device{{Channel: phone("mobile_app_pixel")}}},
 		{UserID: u3, UI: true},
 		{UserID: ownUser, Devices: phones("mobile_app_service")},
 	} {
@@ -55,10 +55,10 @@ func TestReachOfCoverage(t *testing.T) {
 	a, _ := newApprovers(t)
 	ctx := context.Background()
 	for _, ap := range []Approver{
-		{UserID: u1, Devices: []Device{{Service: "mobile_app_iphone", Critical: true}}},
-		{UserID: u2, Devices: []Device{{Service: "mobile_app_pixel"}}},
+		{UserID: u1, Devices: []Device{{Channel: phone("mobile_app_iphone"), Critical: true}}},
+		{UserID: u2, Devices: []Device{{Channel: phone("mobile_app_pixel")}}},
 		{UserID: u3, UI: true}, // only while an administrator
-		{UserID: ownUser, Devices: []Device{{Service: "mobile_app_service", Critical: true}}},
+		{UserID: ownUser, Devices: []Device{{Channel: phone("mobile_app_service"), Critical: true}}},
 	} {
 		if err := a.Put(ctx, ap, changer); err != nil {
 			t.Fatal(err)

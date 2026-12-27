@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -54,7 +55,7 @@ func (f *fakeNotifier) Send(_ context.Context, ch platform.Channel, n platform.M
 	if err := errors.Join(platform.CheckChannel(ch), platform.CheckMessage(n)); err != nil {
 		return err // the real adapter refuses it too
 	}
-	if ch != PushChannel(ch.Address) {
+	if ch != phone(ch.Address) {
 		return errors.New("not a push channel")
 	}
 	service := ch.Address
@@ -116,7 +117,7 @@ func newService(t testing.TB, maxTimeout time.Duration, n Notifier) (*Service, *
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = st.Close() })
-	approvers := NewApprovers(st.DB(), audit.New(st.DB(), "household:hm-0123456789ab"))
+	approvers := NewApprovers(st.DB(), audit.New(st.DB(), "household:hm-0123456789ab"), testChecks)
 	for _, a := range []Approver{{UserID: u1, Devices: phones("mobile_app_markus"), Language: "de"},
 		{UserID: u2, Devices: phones("mobile_app_anna")}, {UserID: u3, Devices: phones("mobile_app_guest")}} {
 		if err := approvers.Put(context.Background(), a, changer); err != nil {
@@ -127,11 +128,28 @@ func newService(t testing.TB, maxTimeout time.Duration, n Notifier) (*Service, *
 	return svc, approvers
 }
 
+// phone is the push channel of a phone with Home Assistant's Companion App.
+func phone(service string) platform.Channel {
+	return platform.Channel{Adapter: LegacyAdapter, Kind: platform.ChannelPush, Address: service}
+}
+
+// phonePattern is the form of a notify service of the Companion App, as the adapter
+// checks it (hass.ValidNotifyService, which this package does not import).
+var phonePattern = regexp.MustCompile(`^mobile_app_[a-z0-9_]{1,53}$`)
+
+// testChecks admit the phones of the legacy adapter, as the Home Assistant adapter does.
+var testChecks = map[string]ChannelCheck{LegacyAdapter: func(ch platform.Channel) error {
+	if ch.Kind != platform.ChannelPush || !phonePattern.MatchString(ch.Address) {
+		return platform.ErrInvalidChannel
+	}
+	return nil
+}}
+
 // phones are devices that may also answer critical requests (default of a phone).
 func phones(services ...string) []Device {
 	out := make([]Device, len(services))
 	for i, s := range services {
-		out[i] = Device{Service: s, Critical: true}
+		out[i] = Device{Channel: phone(s), Critical: true}
 	}
 	return out
 }
@@ -178,7 +196,7 @@ func nonceOf(t *testing.T, s sent) string {
 // event is the answer of userID's device: the choice action, through the approvers'
 // adapter.
 func event(action, userID string) platform.Answer {
-	return platform.Answer{Adapter: PushAdapter, User: userID, Choice: action}
+	return platform.Answer{Adapter: LegacyAdapter, User: userID, Choice: action}
 }
 
 // E2E scenario 2 at unit level: an approver confirms.

@@ -29,6 +29,11 @@ type clock struct {
 	t  time.Time
 }
 
+// phone is the push channel of a phone with Home Assistant's Companion App.
+func phone(service string) platform.Channel {
+	return platform.Channel{Adapter: approval.LegacyAdapter, Kind: platform.ChannelPush, Address: service}
+}
+
 func (c *clock) now() time.Time { c.mu.Lock(); defer c.mu.Unlock(); return c.t }
 func (c *clock) advance(d time.Duration) {
 	c.mu.Lock()
@@ -90,7 +95,7 @@ func (f *fakeHA) Send(_ context.Context, ch platform.Channel, m platform.Message
 	if f.failAll {
 		return errors.New("offline")
 	}
-	if ch != approval.PushChannel(ch.Address) {
+	if ch != phone(ch.Address) {
 		return errors.New("not a push channel")
 	}
 	f.pushes = append(f.pushes, sent{ch.Address, m})
@@ -233,9 +238,9 @@ func newHarness(t testing.TB) *harness {
 		crtsh: &fakeSource{name: SourceCrtSh}, ha: &fakeHA{bell: map[string]platform.Message{}},
 		key: &fakeKey{key: digestOf("own-key")}, admins: map[string]bool{"anna": true, "ben": true}, logs: &syncBuffer{}}
 	h.appr = &fakeApprovers{list: []approval.Approver{
-		{UserID: "anna", Devices: []approval.Device{{Service: "mobile_app_iphone", Critical: true}}, UI: true, UICritical: true, Language: "de"},
-		{UserID: "ben", Devices: []approval.Device{{Service: "mobile_app_pixel"}}, UI: true},
-		{UserID: "hm-service", Devices: []approval.Device{{Service: "mobile_app_hm", Critical: true}}, UI: true, UICritical: true},
+		{UserID: "anna", Devices: []approval.Device{{Channel: phone("mobile_app_iphone"), Critical: true}}, UI: true, UICritical: true, Language: "de"},
+		{UserID: "ben", Devices: []approval.Device{{Channel: phone("mobile_app_pixel")}}, UI: true},
+		{UserID: "hm-service", Devices: []approval.Device{{Channel: phone("mobile_app_hm"), Critical: true}}, UI: true, UICritical: true},
 	}}
 	h.w = New(Config{Name: watchedName, Store: s, Sources: []Source{h.spotter, h.crtsh}, Key: h.key, Approvers: h.appr,
 		IsAdmin:     func(_ context.Context, u string) (bool, error) { return h.admins[u], nil },
@@ -472,7 +477,7 @@ func action(t testing.TB, s sent, prefix string) string {
 }
 
 func pressed(user, act string) platform.Answer {
-	return platform.Answer{Adapter: approval.PushAdapter, User: user, Choice: act}
+	return platform.Answer{Adapter: approval.LegacyAdapter, User: user, Choice: act}
 }
 
 // waitFor polls until cond holds; settling after a button runs in the background.
@@ -572,7 +577,7 @@ func TestAcknowledgementAnsweredOverAnotherAdapter(t *testing.T) {
 	if !strings.Contains(h.logs.String(), "adapter=openhab reason=adapter_not_used") {
 		t.Errorf("not logged as an answer over another adapter:\n%s", h.logs.String())
 	}
-	h.w.Dismissed(platform.Dismissal{Adapter: approval.PushAdapter, User: "anna", Key: pushes[0].n.Key}) // ignored
+	h.w.Dismissed(platform.Dismissal{Adapter: approval.LegacyAdapter, User: "anna", Key: pushes[0].n.Key}) // ignored
 	if p := h.ha.takePushes(); len(p) != 0 {
 		t.Errorf("a dismissed confirmation was sent again: %+v", p)
 	}
@@ -629,7 +634,7 @@ func TestAcknowledgementEventsThatAreNotOurs(t *testing.T) {
 	h := newHarness(t)
 	_, _ = ackFor(t, h)
 	for _, e := range []platform.Answer{
-		{Adapter: approval.PushAdapter, User: "anna"},
+		{Adapter: approval.LegacyAdapter, User: "anna"},
 		pressed("anna", "HM_APPROVE_00112233445566778899aabbccddeeff"),
 		pressed("anna", actionYes+"short"),
 		pressed("anna", actionYes+strings.Repeat("0", 32)),
@@ -698,7 +703,7 @@ func TestAcknowledgementRefusals(t *testing.T) {
 	}
 	h.spotter.add(p)
 	h.round()
-	h.appr.list = []approval.Approver{{UserID: "ben", Devices: []approval.Device{{Service: "mobile_app_pixel"}}}}
+	h.appr.list = []approval.Approver{{UserID: "ben", Devices: []approval.Device{{Channel: phone("mobile_app_pixel")}}}}
 	if _, err := h.w.RequestAck(ctx, p.Digest, "anna"); !errors.Is(err, ErrNoApprover) {
 		t.Fatalf("nobody for critical requests: %v", err)
 	}
@@ -711,7 +716,7 @@ func TestAcknowledgementRefusals(t *testing.T) {
 	}
 	// Every device unreachable, nobody in the UI.
 	h.appr.err = nil
-	h.appr.list = []approval.Approver{{UserID: "anna", Devices: []approval.Device{{Service: "mobile_app_iphone", Critical: true}}}}
+	h.appr.list = []approval.Approver{{UserID: "anna", Devices: []approval.Device{{Channel: phone("mobile_app_iphone"), Critical: true}}}}
 	h.ha.failAll = true
 	if _, err := h.w.RequestAck(ctx, p.Digest, "anna"); !errors.Is(err, ErrNoApprover) {
 		t.Fatalf("no device reached: %v", err)

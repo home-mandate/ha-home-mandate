@@ -10,13 +10,14 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"maps"
 	"regexp"
 	"slices"
 	"time"
 
 	"github.com/home-mandate/ha-home-mandate/internal/audit"
-	"github.com/home-mandate/ha-home-mandate/internal/hass"
 	"github.com/home-mandate/ha-home-mandate/internal/i18n"
+	"github.com/home-mandate/ha-home-mandate/platform"
 )
 
 var (
@@ -37,8 +38,7 @@ var (
 const maxDevices = 5
 
 // userIDPattern matches Home Assistant user IDs and the approver strings a mandate may
-// contain (SPEC-v0 schema). Devices must be notify services of the Companion App
-// (hass.ValidNotifyService).
+// contain (SPEC-v0 schema). Devices must be channels their adapter admits (ChannelCheck).
 var userIDPattern = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
 
 // Approver is a Home Assistant user who answers approval requests (decision F2): on
@@ -53,17 +53,28 @@ type Approver struct {
 	CreatedAt  time.Time
 }
 
-// Device is a device with the Home Assistant Companion App. Critical tells whether it
-// also gets critical requests: a phone asks for unlocking before a button counts (iOS),
-// the Mac app and Android do not, so the UI proposes on only for iOS (decision S11).
+// Device is a device of a person that an adapter delivers messages to, e.g. a phone with
+// Home Assistant's Companion App (adapter hass, kind push, the notify service
+// mobile_app_pixel_9 as address). Critical tells whether it also gets critical requests:
+// a phone asks for unlocking before a button counts (iOS), the Mac app and Android do not,
+// so the UI proposes on only for iOS (decision S11).
 type Device struct {
-	Service  string // notify service, e.g. mobile_app_pixel_9 for notify.mobile_app_pixel_9
+	Channel  platform.Channel
 	Critical bool
 }
 
+// LegacyAdapter is the adapter of every device stored before channels had adapters
+// (migration 0026 sets it) and of the devices in journal rows of the old form: Home
+// Assistant's (hass.AdapterName, which cmd/home-mandate checks).
+const LegacyAdapter = "hass"
+
+// ChannelCheck is an adapter's check of a channel it is to deliver to
+// (platform.ChannelDirectory.CheckChannel): nil if it can.
+type ChannelCheck func(platform.Channel) error
+
 // Channels is how one approver is reached for one request.
 type Channels struct {
-	Devices []string // notify services
+	Devices []platform.Channel
 	UI      bool
 }
 
@@ -76,10 +87,10 @@ func (c Channels) Reachable() bool {
 // action only those with Critical; the UI only for an administrator and, for a critical
 // action, only with UICritical (a browser asks for no unlocking).
 func (ap Approver) Channels(critical, admin bool) Channels {
-	var devices []string
+	var devices []platform.Channel
 	for _, d := range ap.Devices {
 		if !critical || d.Critical {
-			devices = append(devices, d.Service)
+			devices = append(devices, d.Channel)
 		}
 	}
 	return Channels{Devices: devices, UI: ap.UI && admin && (!critical || ap.UICritical)}
@@ -128,7 +139,9 @@ func CheckUI(ap Approver, admin bool) error {
 	return nil
 }
 
-func (ap Approver) validate() error {
+// validate checks ap; each device must pass platform.CheckChannel and the check of its
+// adapter in checks, once. An adapter without a check delivers to nothing.
+func (ap Approver) validate(checks map[string]ChannelCheck) error {
 	if !userIDPattern.MatchString(ap.UserID) {
 		return fmt.Errorf("%w: user ID", ErrInvalidApprover)
 	}
@@ -136,9 +149,9 @@ func (ap Approver) validate() error {
 		return fmt.Errorf("%w: more than %d devices", ErrInvalidApprover, maxDevices)
 	}
 	for i, d := range ap.Devices {
-		if !hass.ValidNotifyService(d.Service) ||
-			slices.ContainsFunc(ap.Devices[:i], func(other Device) bool { return other.Service == d.Service }) {
-			return fmt.Errorf("%w: device %q: each device once, a notify service of the Companion App (mobile_app_…)", ErrInvalidApprover, d.Service)
+		if checkDevice(d.Channel, checks) != nil ||
+			slices.ContainsFunc(ap.Devices[:i], func(other Device) bool { return other.Channel == d.Channel }) {
+			return fmt.Errorf("%w: device %q: each device once, a channel its adapter can deliver to", ErrInvalidApprover, d.Channel.Address)
 		}
 	}
 	switch {
@@ -155,6 +168,18 @@ func (ap Approver) validate() error {
 	return nil
 }
 
+// checkDevice applies the contract's and the adapter's check to ch.
+func checkDevice(ch platform.Channel, checks map[string]ChannelCheck) error {
+	if err := platform.CheckChannel(ch); err != nil {
+		return err
+	}
+	check := checks[ch.Adapter]
+	if check == nil {
+		return fmt.Errorf("%w: adapter", platform.ErrInvalidChannel)
+	}
+	return check(ch)
+}
+
 // Recorder writes audit entries within a transaction (audit.Log).
 type Recorder interface {
 	AppendTx(ctx context.Context, tx *sql.Tx, e audit.Entry) (int64, error)
@@ -164,14 +189,17 @@ type Recorder interface {
 // log (approver.changed, SPEC-v0 section 11.1) in the transaction of the change; their
 // channels are local settings.
 type Approvers struct {
-	db  *sql.DB
-	rec Recorder
-	now func() time.Time
+	db     *sql.DB
+	rec    Recorder
+	checks map[string]ChannelCheck
+	now    func() time.Time
 }
 
-// NewApprovers returns the approvers in db; rec records who was added or removed.
-func NewApprovers(db *sql.DB, rec Recorder) *Approvers {
-	return &Approvers{db: db, rec: rec, now: time.Now}
+// NewApprovers returns the approvers in db; rec records who was added or removed. checks
+// holds the check of each adapter by its name: a device is stored only if the check of
+// its adapter admits its channel.
+func NewApprovers(db *sql.DB, rec Recorder, checks map[string]ChannelCheck) *Approvers {
+	return &Approvers{db: db, rec: rec, checks: maps.Clone(checks), now: time.Now}
 }
 
 // Put adds or replaces an approver with all their channels; by made the change.
@@ -191,7 +219,7 @@ func (a *Approvers) record(ctx context.Context, tx *sql.Tx, by audit.Actor, chan
 // the check (the command line). Another version means ErrApproversChanged. Someone who
 // was no approver before is an approver.changed audit entry with by as actor.
 func (a *Approvers) PutIf(ctx context.Context, ap Approver, version string, by audit.Actor) error {
-	if err := ap.validate(); err != nil {
+	if err := ap.validate(a.checks); err != nil {
 		return err
 	}
 	tx, err := a.db.BeginTx(ctx, nil)
@@ -215,8 +243,8 @@ func (a *Approvers) PutIf(ctx context.Context, ap Approver, version string, by a
 		return fmt.Errorf("approval: store devices: %w", err)
 	}
 	for _, d := range ap.Devices {
-		if _, err := tx.ExecContext(ctx, `INSERT INTO approver_devices (user_id, notify_service, critical) VALUES (?, ?, ?)`,
-			ap.UserID, d.Service, d.Critical); err != nil {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO approver_devices (user_id, adapter, kind, address, critical) VALUES (?, ?, ?, ?, ?)`,
+			ap.UserID, d.Channel.Adapter, d.Channel.Kind, d.Channel.Address, d.Critical); err != nil {
 			return fmt.Errorf("approval: store devices: %w", err)
 		}
 	}
@@ -236,7 +264,8 @@ type querier interface {
 	QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error)
 }
 
-// List returns the approvers by user ID, each with their devices in name order.
+// List returns the approvers by user ID, each with their devices in the order of address,
+// adapter and kind.
 func (a *Approvers) List(ctx context.Context) ([]Approver, error) {
 	return list(ctx, a.db)
 }
@@ -252,12 +281,19 @@ func (a *Approvers) Version(ctx context.Context) (string, error) {
 	return versionOf(l), nil
 }
 
+// versionOf hashes list. A push channel of the legacy adapter is written as its address
+// alone, as before channels had adapters, so that the version of approvers stored before
+// stays the same; any other channel with adapter, kind and address. The forms cannot be
+// mistaken for each other: after a quoted address comes the switch, never a quote.
 func versionOf(list []Approver) string {
 	h := sha256.New()
 	for _, ap := range list {
 		fmt.Fprintf(h, "%q %q %t %t", ap.UserID, ap.Language, ap.UI, ap.UICritical)
 		for _, d := range ap.Devices {
-			fmt.Fprintf(h, " %q %t", d.Service, d.Critical)
+			if ch := d.Channel; ch.Adapter != LegacyAdapter || ch.Kind != platform.ChannelPush {
+				fmt.Fprintf(h, " %q %q", ch.Adapter, ch.Kind)
+			}
+			fmt.Fprintf(h, " %q %t", d.Channel.Address, d.Critical)
 		}
 		h.Write([]byte{'\n'})
 	}
@@ -280,8 +316,8 @@ func checkVersion(ctx context.Context, tx *sql.Tx, version string) error {
 }
 
 func list(ctx context.Context, q querier) ([]Approver, error) {
-	rows, err := q.QueryContext(ctx, `SELECT a.user_id, a.language, a.ui, a.ui_critical, a.created_at, d.notify_service, d.critical
-		FROM approvers a LEFT JOIN approver_devices d USING (user_id) ORDER BY a.user_id, d.notify_service`)
+	rows, err := q.QueryContext(ctx, `SELECT a.user_id, a.language, a.ui, a.ui_critical, a.created_at, d.adapter, d.kind, d.address, d.critical
+		FROM approvers a LEFT JOIN approver_devices d USING (user_id) ORDER BY a.user_id, d.address, d.adapter, d.kind`)
 	if err != nil {
 		return nil, fmt.Errorf("approval: list approvers: %w", err)
 	}
@@ -290,18 +326,19 @@ func list(ctx context.Context, q querier) ([]Approver, error) {
 	for rows.Next() {
 		var ap Approver
 		var created string
-		var service sql.NullString
+		var adapter, kind, address sql.NullString
 		var critical sql.NullBool
-		if err := rows.Scan(&ap.UserID, &ap.Language, &ap.UI, &ap.UICritical, &created, &service, &critical); err != nil {
+		if err := rows.Scan(&ap.UserID, &ap.Language, &ap.UI, &ap.UICritical, &created, &adapter, &kind, &address, &critical); err != nil {
 			return nil, fmt.Errorf("approval: list approvers: %w", err)
 		}
-		device := Device{Service: service.String, Critical: critical.Bool}
+		device := Device{Channel: platform.Channel{Adapter: adapter.String, Kind: platform.ChannelKind(kind.String), Address: address.String},
+			Critical: critical.Bool}
 		if n := len(list); n > 0 && list[n-1].UserID == ap.UserID {
 			list[n-1].Devices = append(list[n-1].Devices, device)
 			continue
 		}
 		ap.CreatedAt, _ = time.Parse(time.RFC3339Nano, created)
-		if service.Valid {
+		if address.Valid {
 			ap.Devices = []Device{device}
 		}
 		list = append(list, ap)

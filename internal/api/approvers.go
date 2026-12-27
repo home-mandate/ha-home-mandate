@@ -7,13 +7,10 @@ import (
 	"errors"
 	"regexp"
 	"slices"
-	"strings"
 	"time"
 
 	"github.com/home-mandate/ha-home-mandate/internal/approval"
-	"github.com/home-mandate/ha-home-mandate/internal/hass"
 	"github.com/home-mandate/ha-home-mandate/internal/i18n"
-	"github.com/home-mandate/ha-home-mandate/internal/untrusted"
 	"github.com/home-mandate/ha-home-mandate/platform"
 )
 
@@ -52,11 +49,13 @@ type wirePerson struct {
 	IsAdmin bool   `json:"is_admin"`
 }
 
+// wireCandidateDevice is a candidate channel; service is the channel's address.
 type wireCandidateDevice struct {
 	Service         string  `json:"service"`
 	Name            string  `json:"name"`
 	SuggestCritical bool    `json:"suggest_critical"`
 	OwnerUserID     *string `json:"owner_user_id"`
+	channel         platform.Channel
 }
 
 type wireCandidates struct {
@@ -76,121 +75,39 @@ type wireApproverList struct {
 var approversVersionPattern = regexp.MustCompile(`^[0-9a-f]{32}$`)
 
 // candidates are the people (person.* with a Home Assistant user, not Home-Mandate's own)
-// and the devices with the Companion App. A device's notify service is
-// mobile_app_<slug of its registered name>; its owner is the user of the person whose
-// device tracker it has; critical requests are suggested only for iOS (decision S11).
+// and the devices the adapter's channel directory offers (Config.Channels), with the
+// device's owner if they are one of the people. A candidate the contract refuses
+// (platform.CheckCandidate) is left out.
 func (s *Server) candidates(ctx context.Context) (wireCandidates, error) {
 	ctx, cancel := context.WithTimeout(ctx, candidatesTimeout)
 	defer cancel()
-	out := wireCandidates{}
-	users, err := s.users.all(ctx)
+	people, err := s.people(ctx)
 	if err != nil {
 		return wireCandidates{}, err
 	}
-	states, err := s.cfg.HA.GetStates(ctx)
+	out := wireCandidates{People: people, Devices: []wireCandidateDevice{}}
+	if s.cfg.Channels == nil {
+		return out, nil
+	}
+	isPerson := func(user string) bool {
+		return slices.ContainsFunc(people, func(p wirePerson) bool { return p.UserID == user })
+	}
+	channels, err := s.cfg.Channels.Channels(ctx, isPerson)
 	if err != nil {
 		return wireCandidates{}, errors.Join(errHAUnavailable, err)
 	}
-	services, err := s.cfg.HA.NotifyServices(ctx)
-	if err != nil {
-		return wireCandidates{}, errors.Join(errHAUnavailable, err)
+	for _, c := range channels {
+		if err := platform.CheckCandidate(c); err != nil {
+			s.cfg.Logger.Warn("approver device of the adapter left out", "error", err)
+			continue
+		}
+		d := wireCandidateDevice{Service: c.Channel.Address, Name: c.Name, SuggestCritical: c.SuggestCritical, channel: c.Channel}
+		if isPerson(c.Owner) {
+			d.OwnerUserID = optional(c.Owner)
+		}
+		out.Devices = append(out.Devices, d)
 	}
-	entities, err := s.cfg.HA.ListEntities(ctx)
-	if err != nil {
-		return wireCandidates{}, errors.Join(errHAUnavailable, err)
-	}
-	devices, err := s.cfg.HA.ListDevices(ctx)
-	if err != nil {
-		return wireCandidates{}, errors.Join(errHAUnavailable, err)
-	}
-	people, owner := s.people(states, entities, users)
-	out.People = people
-	out.Devices = appDevices(services, devices, owner)
 	return out, nil
-}
-
-// people are the persons with an active Home Assistant user (not Home-Mandate's own, no
-// system user), sorted by user ID, and the owner of each device they track.
-func (s *Server) people(states []hass.State, entities []hass.EntityEntry, users map[string]hass.AuthUser) ([]wirePerson, map[string]string) {
-	self := s.cfg.Status().ServiceUser
-	deviceOfEntity := map[string]string{}
-	for _, e := range entities {
-		deviceOfEntity[e.EntityID] = e.DeviceID
-	}
-	people, owner := []wirePerson{}, map[string]string{} // device ID → user ID
-	for _, st := range states {
-		if !strings.HasPrefix(st.EntityID, "person.") {
-			continue
-		}
-		user, _ := st.Attributes["user_id"].(string)
-		u, ok := users[user]
-		if !ok || user == self || u.SystemGenerated || !u.IsActive {
-			continue
-		}
-		name, _ := st.Attributes["friendly_name"].(string)
-		if name == "" {
-			name = u.Name
-		}
-		people = append(people, wirePerson{UserID: user, Name: name, IsAdmin: u.IsAdmin()})
-		trackers, _ := st.Attributes["device_trackers"].([]any)
-		for _, t := range trackers {
-			if id, ok := t.(string); ok && deviceOfEntity[id] != "" {
-				owner[deviceOfEntity[id]] = user
-			}
-		}
-	}
-	slices.SortFunc(people, func(a, b wirePerson) int { return strings.Compare(a.UserID, b.UserID) })
-	return people, owner
-}
-
-// appDevices are the notify services of the Companion App with the device each belongs
-// to (mobile_app_<slug of its registered name>); unknown ones keep the service as name.
-func appDevices(services []string, devices []hass.Device, owner map[string]string) []wireCandidateDevice {
-	byService := map[string]hass.Device{}
-	for _, d := range devices {
-		if d.Name != "" {
-			byService["mobile_app_"+slugify(d.Name)] = d
-		}
-	}
-	out := []wireCandidateDevice{}
-	for _, service := range services {
-		c := wireCandidateDevice{Service: service, Name: service}
-		if d, ok := byService[service]; ok {
-			c.Name = d.Name
-			if d.NameByUser != "" {
-				c.Name = d.NameByUser
-			}
-			c.SuggestCritical = isIOS(d)
-			c.OwnerUserID = optional(owner[d.ID])
-		}
-		out = append(out, c)
-	}
-	return out
-}
-
-// isIOS tells an iPhone or iPad: their app asks for unlocking before a notification
-// button counts. The Mac app, Android and anything unknown do not.
-func isIOS(d hass.Device) bool {
-	return d.Manufacturer == "Apple" && (strings.HasPrefix(d.Model, "iPhone") || strings.HasPrefix(d.Model, "iPad"))
-}
-
-// slugify is Home Assistant's slugify with "_" for the notify service of a Companion
-// App: letters without accents in lower case, everything else joined into "_".
-func slugify(name string) string {
-	var b strings.Builder
-	sep := false
-	for _, r := range untrusted.Fold(name) {
-		if r >= 'a' && r <= 'z' || r >= '0' && r <= '9' {
-			if sep && b.Len() > 0 {
-				b.WriteByte('_')
-			}
-			sep = false
-			b.WriteRune(r)
-			continue
-		}
-		sep = true
-	}
-	return b.String()
 }
 
 func (s *Server) approverList(ctx context.Context) (wireApproverList, error) {
@@ -221,23 +138,11 @@ func (s *Server) approverList(ctx context.Context) (wireApproverList, error) {
 			w.Name = *n
 		}
 		for _, d := range ap.Devices {
-			w.Devices = append(w.Devices, wireApproverDevice{Service: d.Service, Critical: d.Critical})
+			w.Devices = append(w.Devices, wireApproverDevice{Service: d.Channel.Address, Critical: d.Critical})
 		}
 		out.Approvers = append(out.Approvers, w)
 	}
 	return out, nil
-}
-
-// errHAUnavailable means Home Assistant did not answer what the API asked.
-var errHAUnavailable = errors.New("api: home assistant unavailable")
-
-// unavailableOr maps a failure to ask Home Assistant to unavailable.
-func unavailableOr(err error) error {
-	if errors.Is(err, errUsersUnavailable) || errors.Is(err, errHAUnavailable) || errors.Is(err, hass.ErrDisconnected) ||
-		errors.Is(err, context.DeadlineExceeded) {
-		return fail(codeUnavailable)
-	}
-	return err
 }
 
 func (s *Server) getApprovers(r *request) (any, error) {
@@ -326,10 +231,11 @@ func approverOf(id string, devices []wireApproverDevice, ui, uiCritical bool, la
 		ap.Language = *lang
 	}
 	for _, d := range devices {
-		if !slices.ContainsFunc(known, func(c wireCandidateDevice) bool { return c.Service == d.Service }) {
+		i := slices.IndexFunc(known, func(c wireCandidateDevice) bool { return c.Service == d.Service })
+		if i < 0 {
 			return approval.Approver{}, failField(codeInvalidInput, "/devices")
 		}
-		ap.Devices = append(ap.Devices, approval.Device{Service: d.Service, Critical: d.Critical})
+		ap.Devices = append(ap.Devices, approval.Device{Channel: known[i].channel, Critical: d.Critical})
 	}
 	switch {
 	case len(ap.Devices) > 5, len(ap.Devices) == 0 && !ap.UI:
@@ -399,8 +305,8 @@ func (s *Server) testApprover(r *request) (any, error) {
 	}
 	sent := 0
 	for _, d := range list[i].Devices {
-		if err := s.cfg.Notifier.Send(r.Context(), approval.PushChannel(d.Service), n); err != nil {
-			s.cfg.Logger.Warn("test notification not delivered", "approver", id, "notify_service", d.Service, "error", err)
+		if err := s.cfg.Notifier.Send(r.Context(), d.Channel, n); err != nil {
+			s.cfg.Logger.Warn("test notification not delivered", "approver", id, "notify_service", d.Channel.Address, "error", err)
 			continue
 		}
 		sent++

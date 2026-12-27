@@ -807,7 +807,7 @@ func TestCriticalRequestsSkipDevicesWithoutCritical(t *testing.T) {
 		e.svc.CancelAll()
 		wait(t, ch)
 	}
-	if got := []int{countRequests(e.notifier, devP.Service), countRequests(e.notifier, devM.Service)}; got[0] != 2 || got[1] != 1 {
+	if got := []int{countRequests(e.notifier, devP.Channel.Address), countRequests(e.notifier, devM.Channel.Address)}; got[0] != 2 || got[1] != 1 {
 		t.Errorf("requests to phone and Mac = %v, want [2 1]", got)
 	}
 	e.put(t, Approver{UserID: u1, Devices: []Device{devM}})

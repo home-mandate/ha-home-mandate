@@ -94,16 +94,6 @@ const (
 
 var noncePattern = regexp.MustCompile(`^[0-9a-f]{32}$`)
 
-// PushAdapter is the adapter the devices of approvers are reached through: so far they
-// are the notify services of Home Assistant's Companion App (Device.Service). It equals
-// hass.AdapterName, which cmd/home-mandate checks.
-const PushAdapter = "hass"
-
-// PushChannel is the channel of a device of an approver.
-func PushChannel(service string) platform.Channel {
-	return platform.Channel{Adapter: PushAdapter, Kind: platform.ChannelPush, Address: service}
-}
-
 // Interfaces to the rest of Home-Mandate.
 type (
 	// Notifier sends messages to people's devices (platform.Notifier).
@@ -348,8 +338,8 @@ func (s *Service) Start(ctx context.Context, req Request) (Pending, error) {
 	p.expires = p.created.Add(s.timeout(req))
 	for _, r := range recipients {
 		p.approvers[r.UserID] = true
-		if len(r.channels.Devices) > 0 {
-			p.adapters[PushAdapter] = true
+		for _, ch := range r.channels.Devices {
+			p.adapters[ch.Adapter] = true
 		}
 	}
 	if err := s.enter(ctx, p); err != nil {
@@ -425,7 +415,7 @@ func (s *Service) enter(ctx context.Context, p *pending) error {
 	for _, r := range p.recipients {
 		lang := string(s.language(r.Approver))
 		for _, device := range r.channels.Devices {
-			notified = append(notified, Notified{UserID: r.UserID, Service: device, Lang: lang})
+			notified = append(notified, Notified{UserID: r.UserID, Channel: device, Lang: lang})
 		}
 	}
 	err := s.cfg.Journal.Open(context.WithoutCancel(ctx), Opened{ID: p.id, Tag: p.tag, Request: p.req, Created: p.created,
@@ -487,7 +477,7 @@ func (s *Service) clearPush(p *pending) {
 		ctx, cancel := context.WithTimeout(context.Background(), warnTimeout)
 		defer cancel()
 		for _, device := range delivered {
-			s.remove(ctx, removal{device.Service, p.tag})
+			s.remove(ctx, removal{device.Channel, p.tag})
 		}
 	})
 }
@@ -535,12 +525,12 @@ func (s *Service) deliver(ctx context.Context, p *pending, nonce string) (reache
 			if s.ended(p) {
 				return reached, uiUsers
 			}
-			if err := s.cfg.Notifier.Send(ctx, PushChannel(device), n); err != nil {
-				s.cfg.Logger.Warn("approval request not delivered", "approver", r.UserID, "notify_service", device, "error", err)
+			if err := s.cfg.Notifier.Send(ctx, device, n); err != nil {
+				s.cfg.Logger.Warn("approval request not delivered", "approver", r.UserID, "notify_service", device.Address, "error", err)
 				continue
 			}
 			s.mu.Lock()
-			p.delivered = append(p.delivered, Notified{UserID: r.UserID, Service: device, Lang: string(lang)})
+			p.delivered = append(p.delivered, Notified{UserID: r.UserID, Channel: device, Lang: string(lang)})
 			s.mu.Unlock()
 			ok = true
 		}
@@ -851,7 +841,7 @@ func (s *Service) warn(p *pending, user string) {
 			i18n.Args{"user": user, "agent": sanitize(p.req.Agent, maxName), "device": sanitize(p.req.Device, maxName),
 				"action": i18n.ActionName(lang, p.req.Action)})}
 		for _, device := range r.channels.Devices {
-			if err := s.cfg.Notifier.Send(ctx, PushChannel(device), n); err != nil {
+			if err := s.cfg.Notifier.Send(ctx, device, n); err != nil {
 				s.cfg.Logger.Error("warning about an invalid approval answer not delivered", "approver", r.UserID, "error", err)
 			}
 		}

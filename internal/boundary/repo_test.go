@@ -14,15 +14,12 @@ import (
 // is not the way to fix R1: use the platform package.
 var stillImportTheAdapter = []string{
 	"internal/api/api.go",
-	"internal/api/approvers.go",
-	"internal/api/approvers_test.go",
 	"internal/api/auth.go",
 	"internal/api/direct.go",
 	"internal/api/direct_test.go",
 	"internal/api/harness_test.go",
 	"internal/api/session_test.go",
 	"internal/api/system.go",
-	"internal/approval/approvers.go",
 	"internal/catalog/catalog_test.go",
 	"internal/catalog/fuzz_test.go",
 	"internal/catalog/replay_test.go",

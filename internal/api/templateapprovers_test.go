@@ -37,7 +37,7 @@ func TestTemplateApproversShowsWhoMayApprove(t *testing.T) {
 	h := newHarness(t)
 	h.withPlaceholder()
 	// Anna has a phone that does not get critical requests.
-	h.putApproverDirect(approval.Approver{UserID: annaID, Devices: []approval.Device{{Service: "mobile_app_pixel_9"}}})
+	h.putApproverDirect(approval.Approver{UserID: annaID, Devices: []approval.Device{{Channel: phone("mobile_app_pixel_9")}}})
 	var got wireTemplateApprovers
 	h.ok(http.MethodGet, "/api/templates/hm-voice-cautious/approvers", nil, &got)
 	if len(got.People) != 2 {
@@ -59,7 +59,7 @@ func TestTemplateApproversShowsWhoMayApprove(t *testing.T) {
 	}
 
 	// With a phone for critical requests, nobody is warned.
-	h.putApproverDirect(approval.Approver{UserID: annaID, Devices: []approval.Device{{Service: "mobile_app_pixel_9", Critical: true}}})
+	h.putApproverDirect(approval.Approver{UserID: annaID, Devices: []approval.Device{{Channel: phone("mobile_app_pixel_9"), Critical: true}}})
 	h.ok(http.MethodGet, "/api/templates/hm-voice-cautious/approvers", nil, &got)
 	if got.Critical != approval.CoverageReachable || got.People[1].Critical != approval.ReachPush {
 		t.Errorf("critical = %s, anna = %+v", got.Critical, got.People[1])
@@ -96,7 +96,7 @@ func TestTemplateApproversExplicitAndServiceUser(t *testing.T) {
 	}), audit.Actor{Kind: audit.ActorUser, ID: adminID}); err != nil {
 		t.Fatal(err)
 	}
-	h.putApproverDirect(approval.Approver{UserID: serviceID, Devices: []approval.Device{{Service: "mobile_app_old_phone", Critical: true}}})
+	h.putApproverDirect(approval.Approver{UserID: serviceID, Devices: []approval.Device{{Channel: phone("mobile_app_old_phone"), Critical: true}}})
 	var got wireTemplateApprovers
 	h.ok(http.MethodGet, "/api/templates/named/approvers", nil, &got)
 	if len(got.People) != 2 || got.People[0].Name != nil || got.People[0].Normal != approval.ReachNone ||
@@ -111,7 +111,7 @@ func TestTemplateApproversExplicitAndServiceUser(t *testing.T) {
 func TestTemplateApproversWithoutHomeAssistantIsUnknown(t *testing.T) {
 	h := newHarness(t)
 	h.withPlaceholder()
-	h.putApproverDirect(approval.Approver{UserID: annaID, Devices: []approval.Device{{Service: "mobile_app_pixel_9", Critical: true}}})
+	h.putApproverDirect(approval.Approver{UserID: annaID, Devices: []approval.Device{{Channel: phone("mobile_app_pixel_9"), Critical: true}}})
 	// Signed in while Home Assistant answered; then it stops answering.
 	h.ok(http.MethodGet, "/api/templates/hm-voice-cautious/approvers", nil, nil)
 	h.ha.set(func(f *fakeHA) { f.usersErr = errHA })
@@ -157,7 +157,7 @@ func TestTemplateApproversRefuses(t *testing.T) {
 func TestMandateApproversShowsReach(t *testing.T) {
 	h := newHarness(t)
 	h.withPlaceholder()
-	h.putApproverDirect(approval.Approver{UserID: annaID, Devices: []approval.Device{{Service: "mobile_app_pixel_9", Critical: true}}})
+	h.putApproverDirect(approval.Approver{UserID: annaID, Devices: []approval.Device{{Channel: phone("mobile_app_pixel_9"), Critical: true}}})
 	// The template's placeholder becomes the admitting human and the approvers set up.
 	a, _, err := h.adm.Admit(context.Background(), admission.Request{DisplayName: "Voice", Template: "hm-voice-cautious",
 		OAuthClient: "n8n-voice", Resource: "https://hm.example.org/mcp", By: audit.Actor{Kind: audit.ActorUser, ID: adminID}})
@@ -175,7 +175,7 @@ func TestMandateApproversShowsReach(t *testing.T) {
 		t.Errorf("coverage = %s %s", got.Normal, got.Critical)
 	}
 	// Anna's phone no longer gets critical requests: nobody does.
-	h.putApproverDirect(approval.Approver{UserID: annaID, Devices: []approval.Device{{Service: "mobile_app_pixel_9"}}})
+	h.putApproverDirect(approval.Approver{UserID: annaID, Devices: []approval.Device{{Channel: phone("mobile_app_pixel_9")}}})
 	h.ok(http.MethodGet, path, nil, &got)
 	if got.Critical != approval.CoverageNobody {
 		t.Errorf("critical = %s", got.Critical)

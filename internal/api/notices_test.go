@@ -194,7 +194,7 @@ func TestRolloutAnnouncesOnlyUpdatedMandates(t *testing.T) {
 func TestAuditModeNoticeNamesTheProposerAndLogsUnreached(t *testing.T) {
 	h := newHarness(t)
 	log := h.recordLog()
-	h.putApprover(approval.Approver{UserID: annaID, Language: "en", Devices: []approval.Device{{Service: "mobile_app_pixel_9"}}})
+	h.putApprover(approval.Approver{UserID: annaID, Language: "en", Devices: []approval.Device{{Channel: phone("mobile_app_pixel_9")}}})
 	voice := h.admit("Voice")
 	info, err := h.srv.cfg.Mandates.Get(context.Background(), h.mandateOf(voice.ClientID).ID)
 	if err != nil {

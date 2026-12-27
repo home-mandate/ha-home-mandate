@@ -278,12 +278,12 @@ func TestApproverAnchorTellsEveryDevice(t *testing.T) {
 	var got []sent
 	a := approverAnchor{
 		approvers: fakeApprovers{list: []approval.Approver{
-			{UserID: "u1", Language: "en", Devices: []approval.Device{{Service: "mobile_app_a"}, {Service: "mobile_app_broken"}}},
-			{UserID: "u2", Devices: []approval.Device{{Service: "mobile_app_b"}}},
+			{UserID: "u1", Language: "en", Devices: []approval.Device{{Channel: phoneChannel("mobile_app_a")}, {Channel: phoneChannel("mobile_app_broken")}}},
+			{UserID: "u2", Devices: []approval.Device{{Channel: phoneChannel("mobile_app_b")}}},
 		}},
 		notify: func(_ context.Context, ch platform.Channel, n platform.Message) error {
 			service := ch.Address
-			if ch != approval.PushChannel(service) {
+			if ch != phoneChannel(service) {
 				return errors.New("not a push channel")
 			}
 			if service == "mobile_app_broken" {
@@ -424,10 +424,11 @@ func TestCheckpointerRunStopsWithTheContext(t *testing.T) {
 	}
 }
 
-// The core forms the channels of approvers' devices for the Home Assistant adapter, whose
-// answers name the same adapter: otherwise every answer would count as one of anyone else.
-func TestApproversAreReachedThroughTheHomeAssistantAdapter(t *testing.T) {
-	if approval.PushAdapter != hass.AdapterName {
-		t.Fatalf("approval.PushAdapter = %q, hass.AdapterName = %q", approval.PushAdapter, hass.AdapterName)
+// Devices stored before channels had adapters, and those of journal rows of that time, are
+// phones of the Home Assistant adapter, whose answers name the same adapter: otherwise
+// every answer to them would count as one of anyone else.
+func TestTheLegacyAdapterIsHomeAssistants(t *testing.T) {
+	if approval.LegacyAdapter != hass.AdapterName {
+		t.Fatalf("approval.LegacyAdapter = %q, hass.AdapterName = %q", approval.LegacyAdapter, hass.AdapterName)
 	}
 }

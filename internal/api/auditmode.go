@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"slices"
 
-	"github.com/home-mandate/ha-home-mandate/internal/approval"
 	"github.com/home-mandate/ha-home-mandate/internal/i18n"
 	"github.com/home-mandate/ha-home-mandate/internal/mandate"
 	"github.com/home-mandate/ha-home-mandate/internal/untrusted"
@@ -133,7 +132,7 @@ func (s *Server) tellApprovers(ctx context.Context, info mandate.Info, doc []byt
 			}
 			n := platform.Message{Title: i18n.T(lang, title, nil), Body: i18n.T(lang, message, args)}
 			for _, d := range ap.Devices {
-				if err := s.cfg.Notifier.Send(ctx, approval.PushChannel(d.Service), n); err == nil {
+				if err := s.cfg.Notifier.Send(ctx, d.Channel, n); err == nil {
 					reached++
 				}
 			}

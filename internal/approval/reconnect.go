@@ -16,7 +16,8 @@ const maxMissedRemovals = 256
 
 // removal is a notification to remove from a device.
 type removal struct {
-	service, tag string
+	channel platform.Channel
+	tag     string
 }
 
 // Home Assistant takes connections before its integrations are up: for a while after a
@@ -32,7 +33,7 @@ const (
 type missedAsk struct {
 	p       *pending
 	person  Approver
-	devices []string
+	devices []platform.Channel
 }
 
 // Reconnected runs after the connection to Home Assistant came back (issue #34). Answers
@@ -124,18 +125,18 @@ func withNote(m platform.Message, note string) platform.Message {
 
 // remove removes a notification; if that fails it waits for the next connection.
 func (s *Service) remove(ctx context.Context, r removal) {
-	if err := s.cfg.Clearer.Clear(ctx, PushChannel(r.service), r.tag); err != nil {
-		s.cfg.Logger.Warn("notification of an ended approval request not removed", "notify_service", r.service, "error", err)
-		s.missedRemoval(r.service, r.tag)
+	if err := s.cfg.Clearer.Clear(ctx, r.channel, r.tag); err != nil {
+		s.cfg.Logger.Warn("notification of an ended approval request not removed", "notify_service", r.channel.Address, "error", err)
+		s.missedRemoval(r)
 	}
 }
 
 // missedRemoval keeps a removal for the next connection.
-func (s *Service) missedRemoval(service, tag string) {
+func (s *Service) missedRemoval(r removal) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if len(s.missed) == maxMissedRemovals {
 		s.missed = append([]removal(nil), s.missed[1:]...)
 	}
-	s.missed = append(s.missed, removal{service, tag})
+	s.missed = append(s.missed, r)
 }

@@ -46,11 +46,52 @@ const (
 )
 
 // Notified is one device a request was sent to, with the language of its approver, so
-// that the notification can be cleared or replaced after a restart.
+// that the notification can be cleared or replaced after a restart. In the journal it is
+// {"user_id", "adapter", "kind", "address", "lang"}; rows written before channels had
+// adapters hold {"user_id", "service", "lang"} instead, read by decodeNotified.
 type Notified struct {
-	UserID  string `json:"user_id"`
-	Service string `json:"service"`
-	Lang    string `json:"lang"`
+	UserID string `json:"user_id"`
+	platform.Channel
+	Lang string `json:"lang"`
+}
+
+// storedNotified is a device of the journal's notified column in either form.
+type storedNotified struct {
+	UserID  string               `json:"user_id"`
+	Adapter string               `json:"adapter"`
+	Kind    platform.ChannelKind `json:"kind"`
+	Address string               `json:"address"`
+	Service string               `json:"service"` // the old form: a notify service of the legacy adapter
+	Lang    string               `json:"lang"`
+}
+
+// errNotified means a device in the journal's notified column has neither form.
+var errNotified = errors.New("approval: journal device of no known form")
+
+// decodeNotified reads the notified column: a device in the old form (only a service)
+// is a push channel of LegacyAdapter with the service as address, one in the new form
+// (adapter, kind, address and no service) the channel it names. A device with parts of
+// both is left out and reported, as is a column json.Unmarshal refuses; the devices read
+// up to an error are returned with it. Channels are not checked here: the adapter refuses
+// one it cannot deliver to when the notice is sent.
+func decodeNotified(data []byte) ([]Notified, error) {
+	var stored []storedNotified
+	err := json.Unmarshal(data, &stored)
+	out := make([]Notified, 0, len(stored))
+	for _, d := range stored {
+		n := Notified{UserID: d.UserID, Lang: d.Lang}
+		switch {
+		case d.Adapter == "" && d.Kind == "" && d.Address == "":
+			n.Channel = platform.Channel{Adapter: LegacyAdapter, Kind: platform.ChannelPush, Address: d.Service}
+		case d.Service == "":
+			n.Channel = platform.Channel{Adapter: d.Adapter, Kind: d.Kind, Address: d.Address}
+		default:
+			err = errors.Join(err, errNotified)
+			continue
+		}
+		out = append(out, n)
+	}
+	return out, err
 }
 
 // Record is what the journal keeps of a request beyond Request: the parts of its audit
@@ -528,15 +569,15 @@ func (j *Journal) Announce(ctx context.Context, n Notifier) (int, error) {
 		return 0, fmt.Errorf("%w: %w", ErrJournal, err)
 	}
 	for _, o := range list {
-		var devices []Notified
+		devices, err := decodeNotified([]byte(o.notified))
 		var d decision
-		if err := errors.Join(json.Unmarshal([]byte(o.notified), &devices), json.Unmarshal([]byte(o.decision), &d)); err != nil {
+		if err := errors.Join(err, json.Unmarshal([]byte(o.decision), &d)); err != nil {
 			j.logger.Error("notice after a restart not sent: journal row unreadable", "error", err)
 		}
 		delivered := len(devices) == 0
 		for _, dev := range devices {
-			if err := n.Send(ctx, PushChannel(dev.Service), buildNotice(i18n.Pick(dev.Lang), o.notice, d, o.tag)); err != nil {
-				j.logger.Warn("notice after a restart not delivered", "approver", dev.UserID, "notify_service", dev.Service, "error", err)
+			if err := n.Send(ctx, dev.Channel, buildNotice(i18n.Pick(dev.Lang), o.notice, d, o.tag)); err != nil {
+				j.logger.Warn("notice after a restart not delivered", "approver", dev.UserID, "notify_service", dev.Address, "error", err)
 				continue
 			}
 			delivered = true

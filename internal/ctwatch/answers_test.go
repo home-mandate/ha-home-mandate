@@ -53,21 +53,21 @@ func (l *lastRequest) get() platform.Message {
 // and the confirmation still open, and what an input ended is opened anew for the next.
 func FuzzAnswers(f *testing.F) {
 	for _, seed := range []struct{ adapter, user, choice, key string }{
-		{approval.PushAdapter, "anna", "HM_APPROVE_NONCE", ""},
-		{approval.PushAdapter, "ben", "HM_DENY_NONCE", "TAG"},
-		{approval.PushAdapter, "mallory", "HM_APPROVE_NONCE", "TAG"},
-		{approval.PushAdapter, "", "HM_APPROVE_NONCE", "TAG"},
+		{approval.LegacyAdapter, "anna", "HM_APPROVE_NONCE", ""},
+		{approval.LegacyAdapter, "ben", "HM_DENY_NONCE", "TAG"},
+		{approval.LegacyAdapter, "mallory", "HM_APPROVE_NONCE", "TAG"},
+		{approval.LegacyAdapter, "", "HM_APPROVE_NONCE", "TAG"},
 		{"openhab", "anna", "HM_APPROVE_NONCE", "TAG"},
 		{"", "anna", "HM_APPROVE_NONCE", ""},
-		{approval.PushAdapter, "anna", "HM_CT_YES_CTNONCE", "hm_ct_CTNONCE"},
-		{approval.PushAdapter, "anna", "HM_CT_NO_CTNONCE", ""},
-		{approval.PushAdapter, "ben", "HM_CT_YES_CTNONCE", ""},
-		{approval.PushAdapter, "hm-service", "HM_CT_YES_CTNONCE", ""},
+		{approval.LegacyAdapter, "anna", "HM_CT_YES_CTNONCE", "hm_ct_CTNONCE"},
+		{approval.LegacyAdapter, "anna", "HM_CT_NO_CTNONCE", ""},
+		{approval.LegacyAdapter, "ben", "HM_CT_YES_CTNONCE", ""},
+		{approval.LegacyAdapter, "hm-service", "HM_CT_YES_CTNONCE", ""},
 		{"openhab", "anna", "HM_CT_YES_CTNONCE", ""},
-		{approval.PushAdapter, "", "HM_CT_YES_CTNONCE", ""},
-		{approval.PushAdapter, "anna", "HM_CT_YES_CTNONCEx", ""},
-		{approval.PushAdapter, "anna", "HM_APPROVE_00000000000000000000000000000000", ""},
-		{approval.PushAdapter, "anna", "OPEN_GARAGE", "hm_request_"},
+		{approval.LegacyAdapter, "", "HM_CT_YES_CTNONCE", ""},
+		{approval.LegacyAdapter, "anna", "HM_CT_YES_CTNONCEx", ""},
+		{approval.LegacyAdapter, "anna", "HM_APPROVE_00000000000000000000000000000000", ""},
+		{approval.LegacyAdapter, "anna", "OPEN_GARAGE", "hm_request_"},
 	} {
 		f.Add(seed.adapter, seed.user, seed.choice, seed.key)
 	}
@@ -83,7 +83,7 @@ func FuzzAnswers(f *testing.F) {
 		e.approvals.Answered(answer)
 		e.h.w.Answered(answer)
 
-		ours := adapter == approval.PushAdapter
+		ours := adapter == approval.LegacyAdapter
 		checkRequest(t, e.approvals, e.request, choice, e.nonce, ours && (user == "anna" || user == "ben"))
 		e.acknowledged = checkConfirmation(t, e.h, choice, e.ctNonce, ours && user == "anna", before)
 	})

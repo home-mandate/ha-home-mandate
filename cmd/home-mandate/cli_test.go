@@ -381,7 +381,7 @@ func TestApproverCommands(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := s.approvers.Put(context.Background(), approval.Approver{UserID: "4d5e6f", Devices: []approval.Device{{Service: "mobile_app_iphone", Critical: true}},
+	if err := s.approvers.Put(context.Background(), approval.Approver{UserID: "4d5e6f", Devices: []approval.Device{{Channel: phoneChannel("mobile_app_iphone"), Critical: true}},
 		UI: true, UICritical: true}, localAdmin); err != nil {
 		t.Fatal(err)
 	}
