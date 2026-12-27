@@ -458,7 +458,7 @@ func TestEnsureTx(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	id, remember, err := s.EnsureSignInTx(ctx, tx, anna, people.SightingApprover)
+	id, _, err := s.EnsureSignInTx(ctx, tx, anna, people.SightingApprover) // never remembered
 	if err != nil || id != anna {
 		t.Fatalf("EnsureSignInTx = %q, %v", id, err)
 	}
@@ -473,7 +473,8 @@ func TestEnsureTx(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if id, remember, err = s.EnsureSignInTx(ctx, tx, anna, people.SightingApprover); err != nil || id != anna {
+	id, remember, err := s.EnsureSignInTx(ctx, tx, anna, people.SightingApprover)
+	if err != nil || id != anna {
 		t.Fatalf("EnsureSignInTx = %q, %v", id, err)
 	}
 	if err := tx.Commit(); err != nil {
