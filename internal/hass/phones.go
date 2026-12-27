@@ -38,6 +38,10 @@ func (c *Client) Phones() Phones { return Phones{src: c} }
 // last person (person.*) in the order of the states whose device trackers include an
 // entity of the device and whose user person admits; critical requests are suggested
 // only for iOS (decision S11).
+//
+// The core reads the states as well, for the people themselves (internal/api people):
+// two reads per list of candidates until people discovery moves into this adapter with
+// the person model (#238 step 6).
 func (p Phones) Channels(ctx context.Context, person func(user string) bool) ([]platform.ChannelCandidate, error) {
 	states, err := p.src.GetStates(ctx)
 	if err != nil {

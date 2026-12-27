@@ -18,6 +18,8 @@ var stillImportTheAdapter = []string{
 	"internal/api/direct.go",
 	"internal/api/direct_test.go",
 	"internal/api/harness_test.go",
+	"internal/api/people.go",      // people of Home Assistant: into the adapter with the person model (step 6)
+	"internal/api/people_test.go", // the same
 	"internal/api/session_test.go",
 	"internal/api/system.go",
 	"internal/catalog/catalog_test.go",
