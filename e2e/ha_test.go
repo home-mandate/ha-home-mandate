@@ -219,6 +219,7 @@ type notification struct {
 	Title   string
 	Message string
 	Actions []string
+	Tag     string // data.tag, empty without one
 }
 
 // watchNotifications reports every notify service call from now on.
@@ -255,6 +256,7 @@ func watchNotifications(t *testing.T) <-chan notification {
 								Actions []struct {
 									Action string `json:"action"`
 								} `json:"actions"`
+								Tag string `json:"tag"`
 							} `json:"data"`
 						} `json:"service_data"`
 					} `json:"data"`
@@ -264,7 +266,8 @@ func watchNotifications(t *testing.T) <-chan notification {
 			if json.Unmarshal(raw, &ev) != nil || ev.Event.Data.Domain != "notify" || !strings.HasPrefix(ev.Event.Data.Service, "mobile_app_") {
 				continue
 			}
-			n := notification{Service: ev.Event.Data.Service, Title: ev.Event.Data.ServiceData.Title, Message: ev.Event.Data.ServiceData.Message}
+			n := notification{Service: ev.Event.Data.Service, Title: ev.Event.Data.ServiceData.Title, Message: ev.Event.Data.ServiceData.Message,
+				Tag: ev.Event.Data.ServiceData.Data.Tag}
 			for _, a := range ev.Event.Data.ServiceData.Data.Actions {
 				n.Actions = append(n.Actions, a.Action)
 			}
@@ -379,8 +382,21 @@ func nextNotificationWhere(t *testing.T, ch <-chan notification, match func(noti
 // Home Assistant sets context.user_id to the user of the token.
 func answer(t *testing.T, user, action string) {
 	t.Helper()
-	body, _ := json.Marshal(map[string]string{"action": action})
-	req, _ := http.NewRequest(http.MethodPost, env.haURL+"/api/events/mobile_app_notification_action", bytes.NewReader(body))
+	fire(t, user, "mobile_app_notification_action", map[string]string{"action": action})
+}
+
+// dismiss fires mobile_app_notification_cleared as user, the way the companion app on
+// Android does when the notification with tag is swiped away.
+func dismiss(t *testing.T, user, tag string) {
+	t.Helper()
+	fire(t, user, "mobile_app_notification_cleared", map[string]string{"tag": tag})
+}
+
+// fire fires the event with data as user.
+func fire(t *testing.T, user, event string, data map[string]string) {
+	t.Helper()
+	body, _ := json.Marshal(data)
+	req, _ := http.NewRequest(http.MethodPost, env.haURL+"/api/events/"+event, bytes.NewReader(body))
 	req.Header.Set("Authorization", "Bearer "+env.users[user].token)
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := httpClient().Do(req)
@@ -389,6 +405,6 @@ func answer(t *testing.T, user, action string) {
 	}
 	resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		t.Fatalf("firing the answer as %s: status %d", user, resp.StatusCode)
+		t.Fatalf("firing %s as %s: status %d", event, user, resp.StatusCode)
 	}
 }

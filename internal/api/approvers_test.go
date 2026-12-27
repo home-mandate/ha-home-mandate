@@ -192,6 +192,11 @@ func TestTestApprover(t *testing.T) {
 	if r := h.do(http.MethodPost, "/api/approvers/"+adminID+"/test", nil); r.errCode() != codeUnavailable {
 		t.Errorf("nothing delivered = %d", r.code)
 	}
+	h.now.Add(testPeriodApprover)
+	h.srv.cfg.Notifier = nil // nothing to send with
+	if r := h.do(http.MethodPost, "/api/approvers/"+adminID+"/test", nil); r.errCode() != codeUnavailable {
+		t.Errorf("without a notifier = %d", r.code)
+	}
 	if r := h.do(http.MethodPost, "/api/approvers/"+guestID+"/test", nil); r.errCode() != codeNotFound {
 		t.Errorf("no approver = %d", r.code)
 	}

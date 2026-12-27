@@ -23,7 +23,8 @@ func TestZZLogsContainNoSecrets(t *testing.T) {
 		}
 	}
 	// The UI's search text, CSRF tokens and pairing codes never appear either (TESTING.md §4).
-	for _, prefix := range []string{"hma_", "hmr_", "hmd_", "hmc_", "HM_APPROVE_", "HM_DENY_", "Haus-T\u00fcr-Suche"} {
+	// The buttons and tags of certificate acknowledgements carry their nonce too (S5-F9).
+	for _, prefix := range []string{"hma_", "hmr_", "hmd_", "hmc_", "HM_APPROVE_", "HM_DENY_", "HM_CT_", "hm_ct_", "Haus-T\u00fcr-Suche"} {
 		if strings.Contains(logs, prefix) {
 			t.Errorf("something that looks like a token, code or nonce (%s) appears in the gateway logs", prefix)
 		}

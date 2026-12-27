@@ -12,8 +12,8 @@ import (
 	"time"
 
 	"github.com/home-mandate/ha-home-mandate/internal/audit"
-	"github.com/home-mandate/ha-home-mandate/internal/hass"
 	"github.com/home-mandate/ha-home-mandate/internal/testwait"
+	"github.com/home-mandate/ha-home-mandate/platform"
 )
 
 // Tests for decision F2 (answering on a phone or in the Home-Mandate UI) and F1
@@ -47,7 +47,7 @@ func (f *fakeAdmins) fail(err error) {
 
 type bellCall struct {
 	id string
-	n  hass.Notification
+	n  platform.Message
 }
 
 // fakeBell records the persistent notifications (the bell in Home Assistant).
@@ -58,7 +58,7 @@ type fakeBell struct {
 	fail    bool
 }
 
-func (f *fakeBell) Ring(_ context.Context, id string, n hass.Notification) error {
+func (f *fakeBell) Ring(_ context.Context, id string, n platform.Message) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.fail {
@@ -194,7 +194,7 @@ func TestAnswerInTheUICombinations(t *testing.T) {
 						t.Fatal("a refused answer ended the request")
 					}
 					// The request goes on: the approver u1 can still answer on the phone.
-					e.svc.HandleEvent(event("HM_DENY_"+nonceOf(t, e.notifier.next(t)), u1))
+					e.svc.Answered(event("HM_DENY_"+nonceOf(t, e.notifier.next(t)), u1))
 					if a := wait(t, ch); a.res.Outcome != OutcomeRejected || a.res.By != u1 || a.res.Via != ViaPush {
 						t.Errorf("after the refused answer: %+v", a.res)
 					}
@@ -315,7 +315,7 @@ func TestSecondAnswerAfterTheEnd(t *testing.T) {
 		want Result
 	}{
 		{"approved on the phone", func(e *channelEnv, _ *testing.T, _, nonce string) {
-			e.svc.HandleEvent(event("HM_APPROVE_"+nonce, u1))
+			e.svc.Answered(event("HM_APPROVE_"+nonce, u1))
 		}, Result{Outcome: OutcomeApproved, By: u1, Via: ViaPush}},
 		{"rejected in the UI", func(e *channelEnv, t *testing.T, id, _ string) {
 			if _, err := e.svc.Answer(context.Background(), id, u2, false); err != nil {
@@ -323,7 +323,7 @@ func TestSecondAnswerAfterTheEnd(t *testing.T) {
 			}
 		}, Result{Outcome: OutcomeRejected, By: u2, Via: ViaUI}},
 		{"invalid answer on the phone", func(e *channelEnv, _ *testing.T, _, nonce string) {
-			e.svc.HandleEvent(event("HM_APPROVE_"+nonce, u3))
+			e.svc.Answered(event("HM_APPROVE_"+nonce, u3))
 		}, Result{Outcome: OutcomeInvalidResponse, By: u3, Via: ViaPush}},
 		{"timed out", func(*channelEnv, *testing.T, string, string) {}, Result{Outcome: OutcomeTimeout}},
 		{"agent revoked", func(e *channelEnv, _ *testing.T, _, _ string) { e.svc.CancelAgent("hm-client:voice") },
@@ -359,7 +359,7 @@ func TestSecondAnswerAfterTheEnd(t *testing.T) {
 				}
 				switch second {
 				case "phone":
-					e.svc.HandleEvent(event("HM_DENY_"+nonce, u1))
+					e.svc.Answered(event("HM_DENY_"+nonce, u1))
 					if !strings.Contains(buf.String(), "approval answer discarded") {
 						t.Errorf("late phone answer not logged:\n%s", buf.String())
 					}
@@ -392,7 +392,7 @@ func TestPhoneAndUIRace(t *testing.T) {
 		var uiRes Result
 		var uiErr error
 		wg.Add(2)
-		go func() { defer wg.Done(); <-start; e.svc.HandleEvent(event("HM_APPROVE_"+nonce, u1)) }()
+		go func() { defer wg.Done(); <-start; e.svc.Answered(event("HM_APPROVE_"+nonce, u1)) }()
 		go func() { defer wg.Done(); <-start; uiRes, uiErr = e.svc.Answer(context.Background(), id, u2, false) }()
 		close(start)
 		wg.Wait()
@@ -522,13 +522,13 @@ func TestBellCombinations(t *testing.T) {
 				cleared[0] != rung[0].id {
 				t.Errorf("bell id %q / %q (request %q)", rung[0].id, cleared[0], id)
 			}
-			text := rung[0].n.Title + " " + rung[0].n.Message
+			text := rung[0].n.Title + " " + rung[0].n.Body
 			for _, secret := range []string{"Voice assistant", "Front door", "parcel", "unlock", nonce, "http", "[", "]("} {
 				if strings.Contains(text, secret) {
 					t.Errorf("bell text contains %q: %q", secret, text)
 				}
 			}
-			if len(rung[0].n.Actions) != 0 || rung[0].n.Message == "" {
+			if len(rung[0].n.Choices) != 0 || rung[0].n.Body == "" {
 				t.Errorf("bell = %+v", rung[0].n)
 			}
 		})
@@ -539,7 +539,7 @@ func TestBellCombinations(t *testing.T) {
 func TestBellIsClearedAtEveryEnd(t *testing.T) {
 	for name, end := range map[string]func(e *channelEnv, t *testing.T, id, nonce string, cancel context.CancelFunc){
 		"phone answer": func(e *channelEnv, _ *testing.T, _, nonce string, _ context.CancelFunc) {
-			e.svc.HandleEvent(event("HM_APPROVE_"+nonce, u1))
+			e.svc.Answered(event("HM_APPROVE_"+nonce, u1))
 		},
 		"UI answer": func(e *channelEnv, t *testing.T, id, _ string, _ context.CancelFunc) {
 			if _, err := e.svc.Answer(context.Background(), id, u2, true); err != nil {
@@ -748,7 +748,7 @@ func TestWithdrawnApprover(t *testing.T) {
 	if _, err := e.svc.Answer(context.Background(), id, u2, true); !errors.Is(err, ErrNotApprover) {
 		t.Errorf("UI answer after withdrawal: %v", err)
 	}
-	e.svc.HandleEvent(event("HM_APPROVE_"+nonce, u2))
+	e.svc.Answered(event("HM_APPROVE_"+nonce, u2))
 	if a := wait(t, ch); a.res.Outcome != OutcomeInvalidResponse || a.res.By != u2 {
 		t.Errorf("phone answer after withdrawal: %+v", a.res)
 	}
@@ -772,7 +772,7 @@ func TestThreeWayRace(t *testing.T) {
 		var uiErr error
 		var cancelled int
 		wg.Add(3)
-		go func() { defer wg.Done(); <-start; e.svc.HandleEvent(event("HM_APPROVE_"+nonce, u1)) }()
+		go func() { defer wg.Done(); <-start; e.svc.Answered(event("HM_APPROVE_"+nonce, u1)) }()
 		go func() { defer wg.Done(); <-start; _, uiErr = e.svc.Answer(context.Background(), id, u2, false) }()
 		go func() { defer wg.Done(); <-start; cancelled = e.svc.CancelAll() }()
 		close(start)

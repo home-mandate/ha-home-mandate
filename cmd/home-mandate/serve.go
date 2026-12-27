@@ -333,7 +333,7 @@ func newGateway(ctx context.Context, s *state, logger *slog.Logger) (*gateway, e
 	// Until the API exists nobody is an administrator, the bell is off and nothing is
 	// announced; Home Assistant events may arrive before newGateway returns.
 	var uiAPI atomic.Pointer[api.Server]
-	approvals := approval.New(approval.Config{Approvers: s.approvers, Notifier: client, Language: g.householdLanguage,
+	approvals := approval.New(approval.Config{Approvers: s.approvers, Notifier: client.Push(), Language: g.householdLanguage,
 		MaxTimeout: s.cfg.ApprovalTimeout, ServiceUser: g.serviceUser, Logger: logger,
 		IsAdmin: func(ctx context.Context, user string) (bool, error) {
 			if a := uiAPI.Load(); a != nil {
@@ -352,12 +352,12 @@ func newGateway(ctx context.Context, s *state, logger *slog.Logger) (*gateway, e
 				a.ApprovalOpened(o)
 			}
 		},
-		Journal: s.journal, Clearer: client})
+		Journal: s.journal, Clearer: client.Push()})
 	g.approvals = approvals
-	if _, err := client.SubscribeEvents(ctx, hass.EventMobileAppNotificationAction, hass.Optional, approvals.HandleEvent); err != nil {
+	if _, err := client.SubscribeEvents(ctx, hass.EventMobileAppNotificationAction, hass.Optional, hass.Answers(approvals)); err != nil {
 		return nil, fmt.Errorf("subscribe %s: %w", hass.EventMobileAppNotificationAction, err)
 	}
-	if _, err := client.SubscribeEvents(ctx, hass.EventMobileAppNotificationCleared, hass.Optional, approvals.HandleCleared); err != nil {
+	if _, err := client.SubscribeEvents(ctx, hass.EventMobileAppNotificationCleared, hass.Optional, hass.Dismissals(approvals)); err != nil {
 		return nil, fmt.Errorf("subscribe %s: %w", hass.EventMobileAppNotificationCleared, err)
 	}
 
@@ -406,7 +406,7 @@ func newGateway(ctx context.Context, s *state, logger *slog.Logger) (*gateway, e
 	}
 	g.ct = ct.watcher
 	apiCfg := api.Config{Proxy: trustedProxy(ctx, s.cfg, lookupHost, logger), Store: s.store, Log: s.log, Agents: s.agents, Mandates: s.mandates, Admission: s.admission,
-		Approvers: s.approvers, Approvals: approvals, Closed: s.journal, HA: client, Catalog: g.catalog, Marks: g.marks, Renames: g.renames, AreaMoves: g.moves, Status: g.status, UI: webui.Handler(),
+		Approvers: s.approvers, Approvals: approvals, Closed: s.journal, HA: client, Notifier: client.Push(), Catalog: g.catalog, Marks: g.marks, Renames: g.renames, AreaMoves: g.moves, Status: g.status, UI: webui.Handler(),
 		Principal: s.household, Mode: string(s.cfg.Mode), Version: version, Commit: commit, Retention: retention,
 		ApprovalTimeout: s.cfg.ApprovalTimeout, TLS: g.tlsStatus, Logger: logger}
 	if as != nil {
@@ -438,7 +438,7 @@ func newGateway(ctx context.Context, s *state, logger *slog.Logger) (*gateway, e
 		logger.Info("UI in direct mode", "url", g.uiAddress())
 	}
 	// Many renames in an hour hint at a broken integration: the approvers are told.
-	approvers := approverAnchor{approvers: s.approvers, notify: client.Notify, language: g.householdLanguage}
+	approvers := approverAnchor{approvers: s.approvers, notify: client.Push().Send, language: g.householdLanguage}
 	flood := &floodNotice{now: time.Now, tell: func(ctx context.Context, count int) error {
 		return approvers.tell(ctx, i18n.RenameFloodTitle, i18n.RenameFloodMessage, i18n.Args{"count": fmt.Sprint(count)})
 	}}
@@ -782,7 +782,7 @@ func (g *gateway) askAgain(ctx context.Context) {
 func (g *gateway) announceRecovered() {
 	ctx, cancel := context.WithTimeout(context.Background(), bellCleanup)
 	defer cancel()
-	n, err := g.state.journal.Announce(ctx, g.client)
+	n, err := g.state.journal.Announce(ctx, g.client.Push())
 	if err != nil {
 		g.logger.Error("approvers not told about requests the restart ended", "error", err)
 		return
@@ -877,7 +877,7 @@ func (g *gateway) run(ctx context.Context) int {
 	// Checkpoints anchor the audit log; once a day their position goes to the approvers.
 	wg.Go(func() {
 		checkpointer{log: g.state.log, settings: g.state.store, now: time.Now, logger: g.logger,
-			anchor: approverAnchor{approvers: g.state.approvers, notify: g.client.Notify, language: g.householdLanguage}}.run(ctx)
+			anchor: approverAnchor{approvers: g.state.approvers, notify: g.client.Push().Send, language: g.householdLanguage}}.run(ctx)
 	})
 	wg.Go(func() { g.api.RunTail(ctx) })
 	wg.Go(func() { g.api.RunVerifier(ctx) })

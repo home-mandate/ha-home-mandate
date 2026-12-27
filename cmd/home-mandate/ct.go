@@ -69,7 +69,7 @@ func (g *gateway) newCTWatch(ctx context.Context, client *hass.Client, uiAPI *at
 			}
 			return ""
 		},
-		Notifier: client, Bell: client.Bell(), Language: g.householdLanguage,
+		Notifier: client.Push(), Bell: client.Bell(), Language: g.householdLanguage,
 		ConfirmTimeout: func() time.Duration { return cfg.ApprovalTimeout },
 		Link:           g.uiLink,
 		OnChange: func() {
@@ -78,7 +78,7 @@ func (g *gateway) newCTWatch(ctx context.Context, client *hass.Client, uiAPI *at
 			}
 		},
 		Logger: logger})
-	if _, err := client.SubscribeEvents(ctx, hass.EventMobileAppNotificationAction, hass.Optional, w.HandleEvent); err != nil {
+	if _, err := client.SubscribeEvents(ctx, hass.EventMobileAppNotificationAction, hass.Optional, hass.Answers(w)); err != nil {
 		return ctSetting{}, fmt.Errorf("subscribe %s for certificate monitoring: %w", hass.EventMobileAppNotificationAction, err)
 	}
 	logger.Info("certificate monitoring on", "name", name, "own_key", key != nil)

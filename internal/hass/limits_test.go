@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/home-mandate/ha-home-mandate/platform"
 )
 
 // Texts, actions and tap targets are accepted up to their limit, counted in characters (runes)
@@ -21,7 +23,7 @@ func TestNotificationsUpToTheirLimits(t *testing.T) {
 	c, _ := startClient(t, testConfig(f.url()))
 	waitReady(t, c)
 	longest := strings.Repeat("ä", maxNotifyText) // two bytes each: the limit is in characters
-	if err := c.Bell().Ring(context.Background(), testBellID, Notification{Title: longest, Message: longest}); err != nil {
+	if err := c.Bell().Ring(context.Background(), testBellID, platform.Message{Title: longest, Body: longest}); err != nil {
 		t.Fatalf("bell with title and message of %d characters: %v", maxNotifyText, err)
 	}
 	<-got

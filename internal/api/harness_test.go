@@ -30,6 +30,7 @@ import (
 	"github.com/home-mandate/ha-home-mandate/internal/hass"
 	"github.com/home-mandate/ha-home-mandate/internal/mandate"
 	"github.com/home-mandate/ha-home-mandate/internal/store"
+	"github.com/home-mandate/ha-home-mandate/platform"
 )
 
 const (
@@ -88,13 +89,21 @@ func (f *fakeHA) NotifyServices(context.Context) ([]string, error) {
 	return f.services, f.err
 }
 
-func (f *fakeHA) Notify(_ context.Context, service string, n hass.Notification) error {
+// Send records a message to a push channel of the approvers' adapter.
+func (f *fakeHA) Send(_ context.Context, ch platform.Channel, n platform.Message) error {
+	if err := errors.Join(platform.CheckChannel(ch), platform.CheckMessage(n)); err != nil {
+		return err // the real adapter refuses it too
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	service := ch.Address
+	if ch != approval.PushChannel(service) {
+		return errors.New("not a push channel")
+	}
 	if err := f.notifyErr[service]; err != nil {
 		return err
 	}
-	f.notified = append(f.notified, service+"|"+n.Title+"|"+n.Message+"|"+strings.Repeat("A", len(n.Actions)))
+	f.notified = append(f.notified, service+"|"+n.Title+"|"+n.Body+"|"+strings.Repeat("A", len(n.Choices)))
 	return nil
 }
 
@@ -251,10 +260,13 @@ func (f *fakeClosed) set(id string, c approval.Closed) {
 // recordingNotifier takes the pushes of the approval service.
 type recordingNotifier struct {
 	mu   sync.Mutex
-	sent []hass.Notification
+	sent []platform.Message
 }
 
-func (n *recordingNotifier) Notify(_ context.Context, _ string, msg hass.Notification) error {
+func (n *recordingNotifier) Send(_ context.Context, ch platform.Channel, msg platform.Message) error {
+	if err := errors.Join(platform.CheckChannel(ch), platform.CheckMessage(msg)); err != nil {
+		return err // the real adapter refuses it too
+	}
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	n.sent = append(n.sent, msg)
@@ -320,7 +332,7 @@ func (h *harness) build() {
 		IsAdmin:     func(ctx context.Context, u string) (bool, error) { return srv.IsAdmin(ctx, u) },
 		OnOpened:    func(o approval.Open) { srv.ApprovalOpened(o) }})
 	srv = New(Config{Store: h.st, Log: h.log, Agents: h.agents, Mandates: h.mandates, Admission: h.adm, Approvers: h.approvers,
-		Approvals: h.approvals, Closed: h.closed, Pairing: h.pairing, HA: h.ha, Catalog: h.cat, Marks: h.marks, Renames: h.renames, AreaMoves: h.moves, Status: func() Status { return h.status },
+		Approvals: h.approvals, Closed: h.closed, Pairing: h.pairing, HA: h.ha, Notifier: h.ha, Catalog: h.cat, Marks: h.marks, Renames: h.renames, AreaMoves: h.moves, Status: func() Status { return h.status },
 		UI:    http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, "ui") }),
 		Proxy: netip.MustParseAddr(supervisorAddr), Principal: household, Mode: "app", Version: "0.1.0", Commit: "abc123", MCPURL: "https://hm.example.org:8765/mcp",
 		TLS: func() TLSStatus { return TLSStatus{Present: true, ValidUntil: testStart.Add(90 * 24 * time.Hour)} }, Retention: 30 * 24 * time.Hour, ApprovalTimeout: 5 * time.Minute,

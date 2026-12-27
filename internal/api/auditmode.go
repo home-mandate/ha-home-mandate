@@ -7,10 +7,11 @@ import (
 	"encoding/json"
 	"slices"
 
-	"github.com/home-mandate/ha-home-mandate/internal/hass"
+	"github.com/home-mandate/ha-home-mandate/internal/approval"
 	"github.com/home-mandate/ha-home-mandate/internal/i18n"
 	"github.com/home-mandate/ha-home-mandate/internal/mandate"
 	"github.com/home-mandate/ha-home-mandate/internal/untrusted"
+	"github.com/home-mandate/ha-home-mandate/platform"
 )
 
 // wirePending is a version of a mandate that switches audit mode on and waits for a
@@ -117,7 +118,7 @@ func (s *Server) tellApprovers(ctx context.Context, info mandate.Info, doc []byt
 	args := i18n.Args{"mandate": untrusted.Clean(nameOf(info), untrusted.Max), "by": untrusted.Clean(byName, untrusted.Max),
 		"digest": shortDigest(info.Digest)}
 	reached := 0
-	if s.cfg.Approvers != nil && s.cfg.HA != nil {
+	if s.cfg.Approvers != nil && s.cfg.Notifier != nil {
 		approvers, err := s.cfg.Approvers.List(ctx)
 		if err != nil {
 			s.cfg.Logger.Error("approvers not read for the audit mode notice", "mandate", info.ID, "error", err)
@@ -130,9 +131,9 @@ func (s *Server) tellApprovers(ctx context.Context, info mandate.Info, doc []byt
 			if l, ok := i18n.Parse(ap.Language); ok {
 				lang = l
 			}
-			n := hass.Notification{Title: i18n.T(lang, title, nil), Message: i18n.T(lang, message, args)}
+			n := platform.Message{Title: i18n.T(lang, title, nil), Body: i18n.T(lang, message, args)}
 			for _, d := range ap.Devices {
-				if err := s.cfg.HA.Notify(ctx, d.Service, n); err == nil {
+				if err := s.cfg.Notifier.Send(ctx, approval.PushChannel(d.Service), n); err == nil {
 					reached++
 				}
 			}

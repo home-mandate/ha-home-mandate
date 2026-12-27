@@ -5,21 +5,21 @@ package ctwatch
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/home-mandate/ha-home-mandate/internal/approval"
 	"github.com/home-mandate/ha-home-mandate/internal/audit"
-	"github.com/home-mandate/ha-home-mandate/internal/hass"
 	"github.com/home-mandate/ha-home-mandate/internal/i18n"
 	"github.com/home-mandate/ha-home-mandate/internal/testwait"
+	"github.com/home-mandate/ha-home-mandate/platform"
 )
 
 const watchedName = "home.example.org"
@@ -66,38 +66,59 @@ func (f *fakeSource) fail(err error) { f.mu.Lock(); defer f.mu.Unlock(); f.err =
 
 type sent struct {
 	service string
-	n       hass.Notification
+	n       platform.Message
 }
 
 type fakeHA struct {
 	mu      sync.Mutex
 	pushes  []sent
 	cleared []string
-	bell    map[string]hass.Notification
+	bell    map[string]platform.Message
 	failAll bool
+	// lostReply delivers a message and then reports an error, as when the reply of
+	// Home Assistant is lost.
+	lostReply bool
 }
 
-func (f *fakeHA) Notify(_ context.Context, service string, n hass.Notification) error {
+// Send records m; it takes only push channels of the approvers' adapter.
+func (f *fakeHA) Send(_ context.Context, ch platform.Channel, m platform.Message) error {
+	if err := errors.Join(platform.CheckChannel(ch), platform.CheckMessage(m)); err != nil {
+		return err // the real adapter refuses it too
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.failAll {
 		return errors.New("offline")
 	}
-	f.pushes = append(f.pushes, sent{service, n})
+	if ch != approval.PushChannel(ch.Address) {
+		return errors.New("not a push channel")
+	}
+	f.pushes = append(f.pushes, sent{ch.Address, m})
+	if f.lostReply {
+		return errors.New("reply lost")
+	}
 	return nil
 }
 
-func (f *fakeHA) ClearNotification(_ context.Context, service, tag string) error {
+func (f *fakeHA) Clear(_ context.Context, ch platform.Channel, key string) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.failAll {
 		return errors.New("offline")
 	}
-	f.cleared = append(f.cleared, service+"/"+tag)
+	f.cleared = append(f.cleared, ch.Address+"/"+key)
 	return nil
 }
 
-func (f *fakeHA) Ring(_ context.Context, id string, n hass.Notification) error {
+// fakeBell is the bell of a fakeHA.
+type fakeBell struct{ *fakeHA }
+
+func (b fakeBell) Ring(ctx context.Context, id string, n platform.Message) error {
+	return b.ring(ctx, id, n)
+}
+func (b fakeBell) Clear(ctx context.Context, id string) error { return b.clearBell(ctx, id) }
+
+func (f *fakeHA) ring(_ context.Context, id string, n platform.Message) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.failAll {
@@ -107,7 +128,7 @@ func (f *fakeHA) Ring(_ context.Context, id string, n hass.Notification) error {
 	return nil
 }
 
-func (f *fakeHA) Clear(_ context.Context, id string) error {
+func (f *fakeHA) clearBell(_ context.Context, id string) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.failAll {
@@ -125,7 +146,7 @@ func (f *fakeHA) takePushes() []sent {
 	return out
 }
 
-func (f *fakeHA) bellShows(id string) (hass.Notification, bool) {
+func (f *fakeHA) bellShows(id string) (platform.Message, bool) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	n, ok := f.bell[id]
@@ -163,7 +184,7 @@ func (k *fakeKey) Key(_ context.Context, recheck bool) (Digest, error) {
 }
 
 type harness struct {
-	t       *testing.T
+	t       testing.TB
 	w       *Watcher
 	store   *Store
 	clock   *clock
@@ -173,7 +194,7 @@ type harness struct {
 	key     *fakeKey
 	appr    *fakeApprovers
 	admins  map[string]bool
-	changes int
+	changes atomic.Int64 // calls of OnChange, also from the settling in the background
 	logs    *syncBuffer
 	audit   *audit.Log
 }
@@ -190,6 +211,13 @@ func (b *syncBuffer) Write(p []byte) (int, error) {
 	return b.buf.Write(p)
 }
 
+// reset drops what was written so far.
+func (b *syncBuffer) reset() {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.buf.Reset()
+}
+
 func (b *syncBuffer) String() string {
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -198,11 +226,11 @@ func (b *syncBuffer) String() string {
 
 // Approvers: anna (iPhone, critical; UI with critical), ben (Android not critical; UI
 // without critical), and Home-Mandate's own user.
-func newHarness(t *testing.T) *harness {
+func newHarness(t testing.TB) *harness {
 	t.Helper()
 	s, db := newStore(t)
 	h := &harness{t: t, store: s, audit: audit.New(db, "household:t"), clock: &clock{t: t0}, spotter: &fakeSource{name: SourceCertSpotter},
-		crtsh: &fakeSource{name: SourceCrtSh}, ha: &fakeHA{bell: map[string]hass.Notification{}},
+		crtsh: &fakeSource{name: SourceCrtSh}, ha: &fakeHA{bell: map[string]platform.Message{}},
 		key: &fakeKey{key: digestOf("own-key")}, admins: map[string]bool{"anna": true, "ben": true}, logs: &syncBuffer{}}
 	h.appr = &fakeApprovers{list: []approval.Approver{
 		{UserID: "anna", Devices: []approval.Device{{Service: "mobile_app_iphone", Critical: true}}, UI: true, UICritical: true, Language: "de"},
@@ -213,9 +241,9 @@ func newHarness(t *testing.T) *harness {
 		IsAdmin:     func(_ context.Context, u string) (bool, error) { return h.admins[u], nil },
 		ServiceUser: func() string { return "hm-service" },
 		UserName:    func(_ context.Context, u string) string { return map[string]string{"anna": "Anna"}[u] },
-		Notifier:    h.ha, Bell: h.ha, Language: func() i18n.Lang { return i18n.EN },
+		Notifier:    h.ha, Bell: fakeBell{h.ha}, Language: func() i18n.Lang { return i18n.EN },
 		ConfirmTimeout: func() time.Duration { return 5 * time.Minute }, Link: func() string { return "/hm/system" },
-		OnChange: func() { h.changes++ }, Now: h.clock.now, Audit: h.audit,
+		OnChange: func() { h.changes.Add(1) }, Now: h.clock.now, Audit: h.audit,
 		Logger: slog.New(slog.NewTextHandler(h.logs, nil))})
 	return h
 }
@@ -243,17 +271,17 @@ func TestFirstRoundIsOneInventory(t *testing.T) {
 		t.Fatalf("%d pushes: %+v", len(pushes), pushes)
 	}
 	for _, p := range pushes {
-		if !strings.Contains(p.n.Title, watchedName) || !strings.Contains(p.n.Message, ": 2") || p.n.URL != "/hm/system" {
+		if !strings.Contains(p.n.Title, watchedName) || !strings.Contains(p.n.Body, ": 2") || p.n.Link != "/hm/system" {
 			t.Errorf("inventory %+v", p)
 		}
-		if strings.Contains(p.n.Message, "[click]") || strings.Contains(p.n.Message, "(https") || strings.Contains(p.n.Message, "://") {
-			t.Errorf("issuer not cleaned: %q", p.n.Message)
+		if strings.Contains(p.n.Body, "[click]") || strings.Contains(p.n.Body, "(https") || strings.Contains(p.n.Body, "://") {
+			t.Errorf("issuer not cleaned: %q", p.n.Body)
 		}
 	}
 	if !strings.Contains(pushes[0].n.Title, "Bestandsaufnahme") {
 		t.Errorf("anna's notice is not in German: %q", pushes[0].n.Title)
 	}
-	if n, ok := h.ha.bellShows(bellAlarm); !ok || !strings.Contains(n.Message, ": 2") {
+	if n, ok := h.ha.bellShows(bellAlarm); !ok || !strings.Contains(n.Body, ": 2") {
 		t.Fatalf("bell %+v %v", n, ok)
 	}
 	certs, _ := h.store.Certs(context.Background())
@@ -266,7 +294,7 @@ func TestFirstRoundIsOneInventory(t *testing.T) {
 	if p := h.ha.takePushes(); len(p) != 0 {
 		t.Fatalf("repeated: %+v", p)
 	}
-	if !strings.Contains(h.logs.String(), "could not be read") || h.changes < 2 {
+	if !strings.Contains(h.logs.String(), "could not be read") || h.changes.Load() < 2 {
 		t.Error("unread entries not logged or no change announced")
 	}
 }
@@ -288,8 +316,8 @@ func TestLaterAlarmNamesTheCertificate(t *testing.T) {
 		t.Fatalf("%d pushes", len(pushes))
 	}
 	en := pushes[1].n
-	if !strings.Contains(en.Title, "not obtained") || !strings.Contains(en.Message, "not valid yet") ||
-		!strings.Contains(en.Message, "More of them: 1") || !strings.Contains(en.Message, "2026-11-14") {
+	if !strings.Contains(en.Title, "not obtained") || !strings.Contains(en.Body, "not valid yet") ||
+		!strings.Contains(en.Body, "More of them: 1") || !strings.Contains(en.Body, "2026-11-14") {
 		t.Fatalf("alarm first, then the count: %+v", en)
 	}
 	// Only a past exposure is new: it is reported as such.
@@ -380,7 +408,7 @@ func TestMonitoringNotPossibleAfter24Hours(t *testing.T) {
 	h.clock.advance(time.Minute)
 	h.round()
 	n, ok := h.ha.bellShows(bellUnavailable)
-	if !ok || !strings.Contains(n.Message, watchedName) {
+	if !ok || !strings.Contains(n.Body, watchedName) {
 		t.Fatalf("not rung: %+v", n)
 	}
 	st, _ := h.w.Status(context.Background())
@@ -388,7 +416,7 @@ func TestMonitoringNotPossibleAfter24Hours(t *testing.T) {
 		t.Fatalf("status %+v", st)
 	}
 	// It rings once: when someone dismissed it, the next round does not bring it back.
-	_ = h.ha.Clear(context.Background(), bellUnavailable)
+	_ = h.ha.clearBell(context.Background(), bellUnavailable)
 	h.clock.advance(Interval)
 	h.round()
 	if _, ok := h.ha.bellShows(bellUnavailable); ok {
@@ -419,7 +447,7 @@ func TestBellAndNotificationFailuresAreRetried(t *testing.T) {
 }
 
 // ackFor asks for an acknowledgement of a fresh alarm and returns it and the alarm.
-func ackFor(t *testing.T, h *harness) (Pending, Parsed) {
+func ackFor(t testing.TB, h *harness) (Pending, Parsed) {
 	t.Helper()
 	p := foreign("a", t0, t0.Add(90*24*time.Hour))
 	h.spotter.add(p)
@@ -432,20 +460,19 @@ func ackFor(t *testing.T, h *harness) (Pending, Parsed) {
 	return pending, p
 }
 
-func action(t *testing.T, s sent, prefix string) string {
+func action(t testing.TB, s sent, prefix string) string {
 	t.Helper()
-	for _, a := range s.n.Actions {
-		if strings.HasPrefix(a.Action, prefix) {
-			return a.Action
+	for _, c := range s.n.Choices {
+		if strings.HasPrefix(c.ID, prefix) {
+			return c.ID
 		}
 	}
 	t.Fatalf("no %s action in %+v", prefix, s.n)
 	return ""
 }
 
-func pressed(user, act string) hass.Event {
-	data, _ := json.Marshal(map[string]string{"action": act})
-	return hass.Event{EventType: hass.EventMobileAppNotificationAction, Data: data, Context: hass.EventContext{UserID: user}}
+func pressed(user, act string) platform.Answer {
+	return platform.Answer{Adapter: approval.PushAdapter, User: user, Choice: act}
 }
 
 // waitFor polls until cond holds; settling after a button runs in the background.
@@ -465,10 +492,10 @@ func TestAcknowledgementConfirmedOnThePhone(t *testing.T) {
 	pending, p := ackFor(t, h)
 	pushes := h.ha.takePushes()
 	// Like a critical request: only anna's iPhone; ben's phone asks for no unlocking.
-	if len(pushes) != 1 || pushes[0].service != "mobile_app_iphone" || !pushes[0].n.Sticky || pushes[0].n.Tag == "" {
+	if len(pushes) != 1 || pushes[0].service != "mobile_app_iphone" || !pushes[0].n.Sticky || pushes[0].n.Key == "" {
 		t.Fatalf("pushes %+v", pushes)
 	}
-	if !strings.Contains(pushes[0].n.Message, "Anna") || len(pushes[0].n.Actions) != 2 || !pushes[0].n.Actions[1].Destructive {
+	if !strings.Contains(pushes[0].n.Body, "Anna") || len(pushes[0].n.Choices) != 2 || !pushes[0].n.Choices[1].Destructive {
 		t.Fatalf("request %+v", pushes[0].n)
 	}
 	if !slices.Equal(pending.UIUsers, []string{"anna"}) || pending.RequestedBy != "anna" {
@@ -478,7 +505,7 @@ func TestAcknowledgementConfirmedOnThePhone(t *testing.T) {
 	if err != nil || again.ID != pending.ID || len(h.ha.takePushes()) != 0 {
 		t.Fatalf("a second request for the same certificate: %+v %v", again, err)
 	}
-	h.w.HandleEvent(pressed("anna", action(t, pushes[0], actionYes)))
+	h.w.Answered(pressed("anna", action(t, pushes[0], actionYes)))
 	waitFor(t, func() bool { acks, _ := h.store.Acks(context.Background()); return len(acks) == 1 })
 	acks, _ := h.store.Acks(context.Background())
 	if acks[0].By != "anna" || acks[0].Via != ViaPush || acks[0].Digest != p.Digest {
@@ -492,11 +519,11 @@ func TestAcknowledgementConfirmedOnThePhone(t *testing.T) {
 		t.Fatalf("cleared %v", cleared)
 	}
 	info := h.ha.takePushes()
-	if len(info) != 2 || !strings.Contains(info[1].n.Message, "on the phone") {
+	if len(info) != 2 || !strings.Contains(info[1].n.Body, "on the phone") {
 		t.Fatalf("approvers not told who confirmed: %+v", info)
 	}
 	// The button again does nothing.
-	h.w.HandleEvent(pressed("anna", action(t, pushes[0], actionYes)))
+	h.w.Answered(pressed("anna", action(t, pushes[0], actionYes)))
 	st, _ := h.w.Status(context.Background())
 	if len(st.Pending) != 0 || len(st.Certs) != 1 || st.Certs[0].Result != None || st.Certs[0].Ack == nil {
 		t.Fatalf("status %+v", st)
@@ -514,7 +541,7 @@ func TestAcknowledgementButtonsOfOthersAndNo(t *testing.T) {
 			h := newHarness(t)
 			_, _ = ackFor(t, h)
 			pushes := h.ha.takePushes()
-			h.w.HandleEvent(pressed(tc.user, action(t, pushes[0], tc.prefix)))
+			h.w.Answered(pressed(tc.user, action(t, pushes[0], tc.prefix)))
 			waitFor(t, func() bool { h.ha.mu.Lock(); defer h.ha.mu.Unlock(); return len(h.ha.cleared) == 1 })
 			if acks, _ := h.store.Acks(context.Background()); len(acks) != 0 {
 				t.Fatal("acknowledged")
@@ -526,16 +553,88 @@ func TestAcknowledgementButtonsOfOthersAndNo(t *testing.T) {
 	}
 }
 
+// S5-F4: the right button of an approver counts only from the adapter the confirmation
+// went out over; from another it ends unconfirmed, as one of someone who may not confirm.
+func TestAcknowledgementAnsweredOverAnotherAdapter(t *testing.T) {
+	h := newHarness(t)
+	_, _ = ackFor(t, h)
+	pushes := h.ha.takePushes()
+	answer := pressed("anna", action(t, pushes[0], actionYes))
+	answer.Adapter = "openhab"
+	h.w.Answered(answer)
+	waitFor(t, func() bool { h.ha.mu.Lock(); defer h.ha.mu.Unlock(); return len(h.ha.cleared) == 1 })
+	if acks, _ := h.store.Acks(context.Background()); len(acks) != 0 {
+		t.Fatal("acknowledged over another adapter")
+	}
+	if st, _ := h.w.Status(context.Background()); len(st.Pending) != 0 {
+		t.Fatalf("still pending: %+v", st.Pending)
+	}
+	if !strings.Contains(h.logs.String(), "adapter=openhab reason=adapter_not_used") {
+		t.Errorf("not logged as an answer over another adapter:\n%s", h.logs.String())
+	}
+	h.w.Dismissed(platform.Dismissal{Adapter: approval.PushAdapter, User: "anna", Key: pushes[0].n.Key}) // ignored
+	if p := h.ha.takePushes(); len(p) != 0 {
+		t.Errorf("a dismissed confirmation was sent again: %+v", p)
+	}
+}
+
+func TestAcknowledgementAnsweredAfterALostReply(t *testing.T) {
+	h := newHarness(t)
+	p := foreign("a", t0, t0.Add(90*24*time.Hour))
+	h.spotter.add(p)
+	h.round()
+	h.ha.takePushes()
+	h.ha.lostReply = true // delivered, but the sender hears an error; the UI keeps it pending
+	if _, err := h.w.RequestAck(context.Background(), p.Digest, "anna"); err != nil {
+		t.Fatal(err)
+	}
+	h.ha.lostReply = false
+	pushes := h.ha.takePushes()
+	if len(pushes) == 0 {
+		t.Fatal("nothing delivered")
+	}
+	h.w.Answered(pressed("anna", action(t, pushes[0], actionYes)))
+	waitFor(t, func() bool { acks, _ := h.store.Acks(context.Background()); return len(acks) == 1 })
+}
+
+func TestAcknowledgementOverAnotherAdapterIsLogged(t *testing.T) {
+	h := newHarness(t)
+	_, _ = ackFor(t, h)
+	pushes := h.ha.takePushes()
+	answer := pressed("anna", action(t, pushes[0], actionYes))
+	answer.Adapter = "open hab\n"
+	h.w.Answered(answer)
+	waitFor(t, func() bool { return strings.Contains(h.logs.String(), "not confirmed") })
+	logs := h.logs.String()
+	if !strings.Contains(logs, "reason=adapter_not_used") || !strings.Contains(logs, "adapter=unknown") {
+		t.Errorf("adapter not logged safely:\n%s", logs)
+	}
+	if strings.Contains(logs, "open hab") {
+		t.Errorf("raw adapter in the log:\n%s", logs)
+	}
+}
+
+func TestAcknowledgementAnswerLogsNoRawUser(t *testing.T) {
+	h := newHarness(t)
+	_, _ = ackFor(t, h)
+	pushes := h.ha.takePushes()
+	h.w.Answered(pressed("evil user\nlevel=ERROR", action(t, pushes[0], actionYes)))
+	waitFor(t, func() bool { return strings.Contains(h.logs.String(), "not confirmed") })
+	if logs := h.logs.String(); strings.Contains(logs, "evil user") {
+		t.Errorf("raw user in the log:\n%s", logs)
+	}
+}
+
 func TestAcknowledgementEventsThatAreNotOurs(t *testing.T) {
 	h := newHarness(t)
 	_, _ = ackFor(t, h)
-	for _, e := range []hass.Event{
-		{Data: json.RawMessage(`not json`)},
+	for _, e := range []platform.Answer{
+		{Adapter: approval.PushAdapter, User: "anna"},
 		pressed("anna", "HM_APPROVE_00112233445566778899aabbccddeeff"),
 		pressed("anna", actionYes+"short"),
 		pressed("anna", actionYes+strings.Repeat("0", 32)),
 	} {
-		h.w.HandleEvent(e)
+		h.w.Answered(e)
 	}
 	st, _ := h.w.Status(context.Background())
 	if len(st.Pending) != 1 {
@@ -568,7 +667,7 @@ func TestAcknowledgementInTheUI(t *testing.T) {
 	if len(acks) != 1 || acks[0].Via != ViaUI {
 		t.Fatalf("%+v", acks)
 	}
-	if info := h.ha.takePushes(); len(info) != 3 || !strings.Contains(info[2].n.Message, "in Home-Mandate") {
+	if info := h.ha.takePushes(); len(info) != 3 || !strings.Contains(info[2].n.Body, "in Home-Mandate") {
 		t.Fatalf("approvers not told: %+v", info)
 	}
 	if err := h.w.AnswerAck(ctx, pending.ID, "anna", true); !errors.Is(err, ErrNotPending) {
@@ -849,7 +948,7 @@ func TestBellsAfterARestart(t *testing.T) {
 	h := newHarness(t)
 	h.spotter.add(foreign("a", t0, t0.Add(90*24*time.Hour)))
 	h.round()
-	h.ha.bell[bellUnavailable] = hass.Notification{Message: "left from before"}
+	h.ha.bell[bellUnavailable] = platform.Message{Body: "left from before"}
 	restarted := New(h.w.cfg)
 	restarted.Round(context.Background())
 	if _, ok := h.ha.bellShows(bellUnavailable); ok {
@@ -865,7 +964,7 @@ func TestBellRingsOnlyWhenTheCountChanges(t *testing.T) {
 	h := newHarness(t)
 	h.spotter.add(foreign("a", t0, t0.Add(90*24*time.Hour)))
 	h.round()
-	_ = h.ha.Clear(context.Background(), bellAlarm)
+	_ = h.ha.clearBell(context.Background(), bellAlarm)
 	h.clock.advance(Interval)
 	h.round()
 	if _, ok := h.ha.bellShows(bellAlarm); ok {
@@ -874,7 +973,7 @@ func TestBellRingsOnlyWhenTheCountChanges(t *testing.T) {
 	h.spotter.add(foreign("b", t0, t0.Add(90*24*time.Hour)))
 	h.clock.advance(Interval)
 	h.round()
-	if n, ok := h.ha.bellShows(bellAlarm); !ok || !strings.Contains(n.Message, ": 2") {
+	if n, ok := h.ha.bellShows(bellAlarm); !ok || !strings.Contains(n.Body, ": 2") {
 		t.Fatalf("not rung with the new count: %+v", n)
 	}
 }
@@ -886,7 +985,7 @@ func TestPushAnswerOfAnApproverRemovedMeanwhile(t *testing.T) {
 	_, _ = ackFor(t, h)
 	pushes := h.ha.takePushes()
 	h.appr.list = h.appr.list[1:] // anna is no approver any more
-	h.w.HandleEvent(pressed("anna", action(t, pushes[0], actionYes)))
+	h.w.Answered(pressed("anna", action(t, pushes[0], actionYes)))
 	waitFor(t, func() bool { return strings.Contains(h.logs.String(), "may no longer confirm") })
 	if acks, _ := h.store.Acks(context.Background()); len(acks) != 0 {
 		t.Fatal("acknowledged")
@@ -922,7 +1021,7 @@ func TestEventsAfterTheStopAreIgnored(t *testing.T) {
 	_, _ = ackFor(t, h)
 	pushes := h.ha.takePushes()
 	h.w.stop()
-	h.w.HandleEvent(pressed("anna", action(t, pushes[0], actionYes)))
+	h.w.Answered(pressed("anna", action(t, pushes[0], actionYes)))
 	if st, _ := h.w.Status(context.Background()); len(st.Pending) != 1 {
 		t.Fatal("taken after the stop")
 	}

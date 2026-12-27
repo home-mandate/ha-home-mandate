@@ -4,36 +4,33 @@ package approval
 
 import (
 	"context"
-	"encoding/json"
 	"strings"
 	"time"
 
-	"github.com/home-mandate/ha-home-mandate/internal/hass"
+	"github.com/home-mandate/ha-home-mandate/platform"
 )
 
 // resendDelay is how long a cleared notification waits before it is sent again: pressing
 // a button clears it too, and the answer must end the request first.
 const resendDelay = 5 * time.Second
 
-// HandleCleared takes a mobile_app_notification_cleared event (Android): a request's
-// notification was swiped away or dismissed by a tap while the request may still be open
-// (issue #49). After resendDelay, if the request is still open, the person gets it again
-// on the devices that had it, under the same tag, once per request and person. iOS reports
-// nothing; the tap target covers it. It runs on the read loop of the Home Assistant
-// client: it never calls the client synchronously.
-func (s *Service) HandleCleared(e hass.Event) {
-	var data struct {
-		Tag string `json:"tag"`
-	}
-	user := e.Context.UserID
-	if err := json.Unmarshal(e.Data, &data); err != nil || !strings.HasPrefix(data.Tag, tagPrefix) || user == "" {
+// Dismissed takes a dismissal of a request's message (platform.Inbox; the Companion App
+// reports it on Android): it was swiped away or dismissed by a tap while the request may
+// still be open (issue #49). After resendDelay, if the request is still open, the person
+// gets it again on the devices that had it, under the same key, once per request and
+// person. iOS reports nothing; the tap target covers it. A dismissal from an adapter the
+// request was not sent over is ignored. It may run on the read loop of an adapter: it
+// never calls one synchronously.
+func (s *Service) Dismissed(d platform.Dismissal) {
+	user := d.User
+	if !strings.HasPrefix(d.Key, tagPrefix) || user == "" {
 		return // not ours
 	}
 	s.mu.Lock()
-	p := s.byTag(data.Tag)
+	p := s.byTag(d.Key)
 	// Only once a device of the person has it: a report during the delivery would
 	// otherwise use up the one time.
-	if p == nil || p.done || s.stopped || p.resent[user] || len(p.devicesOf(user)) == 0 {
+	if p == nil || p.done || s.stopped || !p.adapters[d.Adapter] || p.resent[user] || len(p.devicesOf(user)) == 0 {
 		s.mu.Unlock()
 		return
 	}
@@ -85,13 +82,13 @@ func (s *Service) resend(p *pending, user string) {
 // send delivers n to devices while p is open. If the request ended meanwhile, what was
 // sent is removed again: the end's own clearing may have come before it. It returns the
 // devices the delivery failed for.
-func (s *Service) send(ctx context.Context, p *pending, user string, devices []string, n hass.Notification) (failed []string) {
+func (s *Service) send(ctx context.Context, p *pending, user string, devices []string, n platform.Message) (failed []string) {
 	var sent []string
 	for _, device := range devices {
 		if s.ended(p) || s.answersStopped() {
 			break
 		}
-		if err := s.cfg.Notifier.Notify(ctx, device, n); err != nil {
+		if err := s.cfg.Notifier.Send(ctx, PushChannel(device), n); err != nil {
 			s.cfg.Logger.Warn("approval request not sent again", "approver", user, "notify_service", device, "error", err)
 			failed = append(failed, device)
 			continue

@@ -17,10 +17,10 @@ import (
 	"time"
 
 	"github.com/home-mandate/ha-home-mandate/internal/audit"
-	"github.com/home-mandate/ha-home-mandate/internal/hass"
 	"github.com/home-mandate/ha-home-mandate/internal/i18n"
 	"github.com/home-mandate/ha-home-mandate/internal/store"
 	"github.com/home-mandate/ha-home-mandate/internal/testwait"
+	"github.com/home-mandate/ha-home-mandate/platform"
 )
 
 // Tests of the approval journal (issue #27, SPEC-v0 section 11.1 items 8 and 9).
@@ -34,10 +34,10 @@ type fakeClearer struct {
 	err  error
 }
 
-func (f *fakeClearer) ClearNotification(_ context.Context, service, tag string) error {
+func (f *fakeClearer) Clear(_ context.Context, ch platform.Channel, tag string) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.done = append(f.done, cleared{service, tag})
+	f.done = append(f.done, cleared{ch.Address, tag})
 	return f.err
 }
 
@@ -138,7 +138,7 @@ func TestRequestIsJournaledBeforeAnyoneIsNotified(t *testing.T) {
 	ch := je.ask(journaled())
 	s := je.notifier.next(t)
 	nonce := nonceOf(t, s)
-	je.svc.HandleEvent(event("HM_APPROVE_"+nonce, u2))
+	je.svc.Answered(event("HM_APPROVE_"+nonce, u2))
 	a := wait(t, ch)
 	if a.err != nil || a.res.Outcome != OutcomeApproved {
 		t.Fatalf("result = %+v, %v", a.res, a.err)
@@ -148,8 +148,8 @@ func TestRequestIsJournaledBeforeAnyoneIsNotified(t *testing.T) {
 		t.Fatalf("journal before the first notification = %+v", before)
 	}
 	row := before[0]
-	if s.n.Tag != row.Tag || !strings.HasPrefix(row.Tag, tagPrefix) || strings.Contains(row.Tag, nonce) || strings.Contains(row.Tag, row.ID) {
-		t.Errorf("tag %q, notification tag %q", row.Tag, s.n.Tag)
+	if s.n.Key != row.Tag || !strings.HasPrefix(row.Tag, tagPrefix) || strings.Contains(row.Tag, nonce) || strings.Contains(row.Tag, row.ID) {
+		t.Errorf("tag %q, notification tag %q", row.Tag, s.n.Key)
 	}
 	var notified []Notified
 	if err := json.Unmarshal([]byte(row.Notified), &notified); err != nil {
@@ -202,8 +202,8 @@ func TestRequestIsDeniedWithoutTheJournal(t *testing.T) {
 // (and only those), by its tag.
 func TestNotificationsAreClearedHoweverTheRequestEnds(t *testing.T) {
 	for name, end := range map[string]func(je *journalEnv, nonce string){
-		"answered":       func(je *journalEnv, nonce string) { je.svc.HandleEvent(event("HM_DENY_"+nonce, u2)) },
-		"invalid answer": func(je *journalEnv, nonce string) { je.svc.HandleEvent(event("HM_APPROVE_"+nonce, u3)) },
+		"answered":       func(je *journalEnv, nonce string) { je.svc.Answered(event("HM_DENY_"+nonce, u2)) },
+		"invalid answer": func(je *journalEnv, nonce string) { je.svc.Answered(event("HM_APPROVE_"+nonce, u3)) },
 		"revoked":        func(je *journalEnv, _ string) { je.svc.CancelAgent("hm-client:voice") },
 		"emergency stop": func(je *journalEnv, _ string) { je.svc.CancelAll() },
 		"timeout":        func(*journalEnv, string) {},
@@ -220,7 +220,7 @@ func TestNotificationsAreClearedHoweverTheRequestEnds(t *testing.T) {
 			end(je, nonceOf(t, s))
 			a := wait(t, ch)
 			je.svc.background.Wait()
-			want := []cleared{{"mobile_app_markus", s.n.Tag}, {"mobile_app_anna", s.n.Tag}}
+			want := []cleared{{"mobile_app_markus", s.n.Key}, {"mobile_app_anna", s.n.Key}}
 			if got := je.clearer.list(); !slices.Equal(got, want) {
 				t.Errorf("%s (%s): cleared %+v", name, a.res.Outcome, got)
 			}
@@ -233,7 +233,7 @@ func TestClearingFailuresAreLogged(t *testing.T) {
 	je.clearer.err = errors.New("disconnected")
 	ch := je.ask(journaled())
 	s := je.notifier.next(t)
-	je.svc.HandleEvent(event("HM_APPROVE_"+nonceOf(t, s), u1))
+	je.svc.Answered(event("HM_APPROVE_"+nonceOf(t, s), u1))
 	wait(t, ch)
 	je.svc.background.Wait()
 	if !strings.Contains(je.logs.String(), "notification of an ended approval request not removed") {
@@ -483,12 +483,12 @@ func TestAnnounceReplacesTheNotificationsOnce(t *testing.T) {
 		t.Errorf("log = %s", je.logs.String())
 	}
 	sent := []sent{je.notifier.next(t), je.notifier.next(t)}
-	if sent[0].service != "mobile_app_markus" || sent[0].n.Tag != tagPrefix+idOpen || len(sent[0].n.Actions) != 0 ||
-		sent[0].n.Title != "Freigabe-Anfrage beendet" || !strings.Contains(sent[0].n.Message, "„Front door“") ||
-		!strings.Contains(sent[0].n.Message, "nichts ausgeführt") {
+	if sent[0].service != "mobile_app_markus" || sent[0].n.Key != tagPrefix+idOpen || len(sent[0].n.Choices) != 0 ||
+		sent[0].n.Title != "Freigabe-Anfrage beendet" || !strings.Contains(sent[0].n.Body, "„Front door“") ||
+		!strings.Contains(sent[0].n.Body, "nichts ausgeführt") {
 		t.Errorf("interrupted notice = %+v", sent[0])
 	}
-	if sent[1].n.Tag != tagPrefix+idExecuting || sent[1].n.Title != "Bitte prüfen: Front door" || len(sent[1].n.Actions) != 0 {
+	if sent[1].n.Key != tagPrefix+idExecuting || sent[1].n.Title != "Bitte prüfen: Front door" || len(sent[1].n.Choices) != 0 {
 		t.Errorf("unknown notice = %+v", sent[1])
 	}
 	if n, err := je.journal.Announce(ctx, je.notifier); err != nil || n != 0 {
@@ -524,12 +524,12 @@ func TestAnnounceKeepsANoticeThatReachedNobody(t *testing.T) {
 func TestNoticeTexts(t *testing.T) {
 	d := decision{Agent: &audit.Agent{DisplayName: "Voice\u202e [x](y)"}, Request: &audit.Request{Resource: audit.Resource{EntityID: "lock.front_door"}, Action: "unlock"}}
 	n := buildNotice(i18n.EN, noticeInterrupted, d, "hm_request_x")
-	if n.Title != "Approval request ended" || !strings.Contains(n.Message, "Voice x y") || !strings.Contains(n.Message, "“lock.front_door”") ||
-		!strings.Contains(n.Message, "Nothing was executed") || n.Tag != "hm_request_x" {
+	if n.Title != "Approval request ended" || !strings.Contains(n.Body, "Voice x y") || !strings.Contains(n.Body, "“lock.front_door”") ||
+		!strings.Contains(n.Body, "Nothing was executed") || n.Key != "hm_request_x" {
 		t.Errorf("interrupted = %+v", n)
 	}
 	n = buildNotice(i18n.EN, noticeUnknown, decision{}, "hm_request_x")
-	if n.Title != "Please check: " || !strings.Contains(n.Message, "will not be repeated") {
+	if n.Title != "Please check: " || !strings.Contains(n.Body, "will not be repeated") {
 		t.Errorf("unknown without context = %+v", n)
 	}
 }
@@ -616,8 +616,6 @@ func TestJournalReportsDatabaseErrors(t *testing.T) {
 	}
 }
 
-var _ Clearer = (*hass.Client)(nil)
-
 // After the delivery the journal lists only the devices the request reached, so that a
 // notice after a restart goes to no device that never had the request.
 func TestJournalListsOnlyTheDevicesReached(t *testing.T) {
@@ -641,7 +639,7 @@ func TestJournalListsOnlyTheDevicesReached(t *testing.T) {
 	if !slices.Equal(notified, want) {
 		t.Errorf("notified = %+v", notified)
 	}
-	je.svc.HandleEvent(event("HM_DENY_"+nonceOf(t, s), u2))
+	je.svc.Answered(event("HM_DENY_"+nonceOf(t, s), u2))
 	wait(t, ch)
 }
 
@@ -650,7 +648,7 @@ func TestAFailedUpdateOfTheDevicesIsLogged(t *testing.T) {
 	je.svc.cfg.Journal = staleJournal{je.journal}
 	ch := je.ask(journaled())
 	s := je.notifier.next(t)
-	je.svc.HandleEvent(event("HM_DENY_"+nonceOf(t, s), u2))
+	je.svc.Answered(event("HM_DENY_"+nonceOf(t, s), u2))
 	if a := wait(t, ch); a.err != nil || a.res.Outcome != OutcomeRejected {
 		t.Errorf("result = %+v, %v", a.res, a.err)
 	}
@@ -672,9 +670,9 @@ type slowClearer struct {
 	fakeClearer
 }
 
-func (s *slowClearer) ClearNotification(ctx context.Context, service, tag string) error {
+func (s *slowClearer) Clear(ctx context.Context, ch platform.Channel, tag string) error {
 	<-s.release
-	return s.fakeClearer.ClearNotification(ctx, service, tag)
+	return s.fakeClearer.Clear(ctx, ch, tag)
 }
 
 // On shutdown the removals of notifications of ended requests are waited for, bounded.
@@ -684,7 +682,7 @@ func TestDrainWaitsForRemovalsBounded(t *testing.T) {
 	je.svc.cfg.Clearer = slow
 	ch := je.ask(journaled())
 	s := je.notifier.next(t)
-	je.svc.HandleEvent(event("HM_DENY_"+nonceOf(t, s), u2))
+	je.svc.Answered(event("HM_DENY_"+nonceOf(t, s), u2))
 	wait(t, ch)
 	if je.svc.Drain(50 * time.Millisecond) {
 		t.Error("Drain reported done while removals were pending")

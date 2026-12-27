@@ -14,6 +14,7 @@ import (
 	"github.com/home-mandate/ha-home-mandate/internal/hass"
 	"github.com/home-mandate/ha-home-mandate/internal/i18n"
 	"github.com/home-mandate/ha-home-mandate/internal/untrusted"
+	"github.com/home-mandate/ha-home-mandate/platform"
 )
 
 const (
@@ -389,10 +390,16 @@ func (s *Server) testApprover(r *request) (any, error) {
 	if !ok {
 		lang = i18n.Pick(s.cfg.Status().Language)
 	}
-	n := hass.Notification{Title: i18n.T(lang, i18n.ApprovalTestTitle, nil), Message: i18n.T(lang, i18n.ApprovalTestMessage, nil)}
+	n := platform.Message{Title: i18n.T(lang, i18n.ApprovalTestTitle, nil), Body: i18n.T(lang, i18n.ApprovalTestMessage, nil)}
+	if s.cfg.Notifier == nil { // nothing can be sent: a device makes it unavailable
+		if len(list[i].Devices) > 0 {
+			return nil, fail(codeUnavailable)
+		}
+		return nil, nil
+	}
 	sent := 0
 	for _, d := range list[i].Devices {
-		if err := s.cfg.HA.Notify(r.Context(), d.Service, n); err != nil {
+		if err := s.cfg.Notifier.Send(r.Context(), approval.PushChannel(d.Service), n); err != nil {
 			s.cfg.Logger.Warn("test notification not delivered", "approver", id, "notify_service", d.Service, "error", err)
 			continue
 		}

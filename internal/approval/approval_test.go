@@ -17,10 +17,10 @@ import (
 	"time"
 
 	"github.com/home-mandate/ha-home-mandate/internal/audit"
-	"github.com/home-mandate/ha-home-mandate/internal/hass"
 	"github.com/home-mandate/ha-home-mandate/internal/i18n"
 	"github.com/home-mandate/ha-home-mandate/internal/store"
 	"github.com/home-mandate/ha-home-mandate/internal/testwait"
+	"github.com/home-mandate/ha-home-mandate/platform"
 )
 
 var update = flag.Bool("update", false, "rewrite the reference notifications in testdata")
@@ -33,7 +33,7 @@ const (
 
 type sent struct {
 	service string
-	n       hass.Notification
+	n       platform.Message
 }
 
 // fakeNotifier records notifications; services in fail refuse them.
@@ -50,7 +50,14 @@ func newFakeNotifier() *fakeNotifier {
 	return &fakeNotifier{fail: map[string]bool{}, ch: make(chan sent, 32)}
 }
 
-func (f *fakeNotifier) Notify(_ context.Context, service string, n hass.Notification) error {
+func (f *fakeNotifier) Send(_ context.Context, ch platform.Channel, n platform.Message) error {
+	if err := errors.Join(platform.CheckChannel(ch), platform.CheckMessage(n)); err != nil {
+		return err // the real adapter refuses it too
+	}
+	if ch != PushChannel(ch.Address) {
+		return errors.New("not a push channel")
+	}
+	service := ch.Address
 	if f.before != nil {
 		f.before(service)
 	}
@@ -162,15 +169,16 @@ func wait(t *testing.T, ch chan answer) answer {
 // nonceOf returns the nonce of a notification's approve button.
 func nonceOf(t *testing.T, s sent) string {
 	t.Helper()
-	if len(s.n.Actions) != 2 || !strings.HasPrefix(s.n.Actions[0].Action, "HM_APPROVE_") {
-		t.Fatalf("actions = %+v", s.n.Actions)
+	if len(s.n.Choices) != 2 || !strings.HasPrefix(s.n.Choices[0].ID, "HM_APPROVE_") {
+		t.Fatalf("choices = %+v", s.n.Choices)
 	}
-	return strings.TrimPrefix(s.n.Actions[0].Action, "HM_APPROVE_")
+	return strings.TrimPrefix(s.n.Choices[0].ID, "HM_APPROVE_")
 }
 
-func event(action, userID string) hass.Event {
-	data, _ := json.Marshal(map[string]any{"action": action})
-	return hass.Event{EventType: hass.EventMobileAppNotificationAction, Data: data, Context: hass.EventContext{UserID: userID}}
+// event is the answer of userID's device: the choice action, through the approvers'
+// adapter.
+func event(action, userID string) platform.Answer {
+	return platform.Answer{Adapter: PushAdapter, User: userID, Choice: action}
 }
 
 // E2E scenario 2 at unit level: an approver confirms.
@@ -183,15 +191,15 @@ func TestApprovedByAnApprover(t *testing.T) {
 	if de.n.Title != "Freigabe nötig: Voice assistant" || en.n.Title != "Approval needed: Voice assistant" {
 		t.Errorf("titles %q / %q", de.n.Title, en.n.Title)
 	}
-	if !strings.Contains(de.n.Message, "Angabe des Agenten, nicht geprüft: The parcel service is at the door") ||
-		!strings.Contains(de.n.Message, "entriegeln") {
-		t.Errorf("message = %q", de.n.Message)
+	if !strings.Contains(de.n.Body, "Angabe des Agenten, nicht geprüft: The parcel service is at the door") ||
+		!strings.Contains(de.n.Body, "entriegeln") {
+		t.Errorf("message = %q", de.n.Body)
 	}
 	nonce := nonceOf(t, de)
 	if len(nonce) != 32 || nonceOf(t, en) != nonce || strings.Trim(nonce, "0123456789abcdef") != "" {
 		t.Errorf("nonce %q", nonce)
 	}
-	e.svc.HandleEvent(event("HM_APPROVE_"+nonce, u2))
+	e.svc.Answered(event("HM_APPROVE_"+nonce, u2))
 	a := wait(t, ch)
 	if a.err != nil || a.res.Outcome != OutcomeApproved || a.res.By != u2 || a.res.At.IsZero() {
 		t.Errorf("result = %+v, %v", a.res, a.err)
@@ -206,7 +214,7 @@ func TestRejectedByAnApprover(t *testing.T) {
 	e := newEnv(t, time.Minute)
 	ch := e.ask(request())
 	nonce := nonceOf(t, e.notifier.next(t))
-	e.svc.HandleEvent(event("HM_DENY_"+nonce, u1))
+	e.svc.Answered(event("HM_DENY_"+nonce, u1))
 	if a := wait(t, ch); a.res.Outcome != OutcomeRejected || a.res.By != u1 {
 		t.Errorf("result = %+v", a.res)
 	}
@@ -222,7 +230,7 @@ func TestTimeout(t *testing.T) {
 	if a.err != nil || a.res.Outcome != OutcomeTimeout || a.res.By != "" || time.Since(start) < 50*time.Millisecond {
 		t.Errorf("result = %+v, %v", a.res, a.err)
 	}
-	e.svc.HandleEvent(event("HM_APPROVE_"+nonce, u1)) // must not panic or block
+	e.svc.Answered(event("HM_APPROVE_"+nonce, u1)) // must not panic or block
 }
 
 // The mandate's timeout applies when it is shorter than the upper limit.
@@ -244,7 +252,7 @@ func TestAnswerFromANonApprover(t *testing.T) {
 	ch := e.ask(request())
 	nonce := nonceOf(t, e.notifier.next(t))
 	e.notifier.next(t)
-	e.svc.HandleEvent(event("HM_APPROVE_"+nonce, u3))
+	e.svc.Answered(event("HM_APPROVE_"+nonce, u3))
 	a := wait(t, ch)
 	if a.res.Outcome != OutcomeInvalidResponse || a.res.By != u3 {
 		t.Errorf("result = %+v", a.res)
@@ -255,8 +263,8 @@ func TestAnswerFromANonApprover(t *testing.T) {
 		warnings[s.service] = s
 	}
 	de, en := warnings["mobile_app_markus"], warnings["mobile_app_anna"]
-	if de.n.Title != "Warnung: unberechtigte Antwort" || !strings.Contains(de.n.Message, u3) || len(de.n.Actions) != 0 ||
-		en.n.Title != "Warning: unauthorised answer" || !strings.Contains(en.n.Message, "Front door") {
+	if de.n.Title != "Warnung: unberechtigte Antwort" || !strings.Contains(de.n.Body, u3) || len(de.n.Choices) != 0 ||
+		en.n.Title != "Warning: unauthorised answer" || !strings.Contains(en.n.Body, "Front door") {
 		t.Errorf("warnings = %+v", warnings)
 	}
 	if _, ok := warnings["mobile_app_guest"]; ok {
@@ -264,7 +272,7 @@ func TestAnswerFromANonApprover(t *testing.T) {
 	}
 	// A valid answer afterwards changes nothing: no second result, nothing open, no
 	// further notification, and it is logged as discarded.
-	e.svc.HandleEvent(event("HM_APPROVE_"+nonce, u1))
+	e.svc.Answered(event("HM_APPROVE_"+nonce, u1))
 	select {
 	case late := <-ch:
 		t.Errorf("a second result: %+v", late)
@@ -286,7 +294,7 @@ func TestAnswerWithoutUserIsInvalid(t *testing.T) {
 	e := newEnv(t, time.Minute)
 	ch := e.ask(request())
 	nonce := nonceOf(t, e.notifier.next(t))
-	e.svc.HandleEvent(event("HM_APPROVE_"+nonce, ""))
+	e.svc.Answered(event("HM_APPROVE_"+nonce, ""))
 	if a := wait(t, ch); a.res.Outcome != OutcomeInvalidResponse || a.res.By != "unknown" {
 		t.Errorf("result = %+v", a.res)
 	}
@@ -297,8 +305,8 @@ func TestFirstAnswerCounts(t *testing.T) {
 	e := newEnv(t, time.Minute)
 	ch := e.ask(request())
 	nonce := nonceOf(t, e.notifier.next(t))
-	e.svc.HandleEvent(event("HM_APPROVE_"+nonce, u1))
-	e.svc.HandleEvent(event("HM_DENY_"+nonce, u2))
+	e.svc.Answered(event("HM_APPROVE_"+nonce, u1))
+	e.svc.Answered(event("HM_DENY_"+nonce, u2))
 	if a := wait(t, ch); a.res.Outcome != OutcomeApproved || a.res.By != u1 {
 		t.Errorf("result = %+v", a.res)
 	}
@@ -309,16 +317,16 @@ func TestForeignAndMalformedAnswersAreIgnored(t *testing.T) {
 	e := newEnv(t, 200*time.Millisecond)
 	ch := e.ask(request())
 	nonce := nonceOf(t, e.notifier.next(t))
-	for _, ev := range []hass.Event{
+	for _, ev := range []platform.Answer{
 		event("HM_APPROVE_00000000000000000000000000000000", u1), // unknown nonce
 		event("HM_APPROVE_"+strings.ToUpper(nonce), u1),          // not the canonical form
 		event("HM_APPROVE_"+nonce[:31], u1),                      // truncated
 		event("HM_APPROVE_"+nonce+"x", u1),                       // extended
 		event("OPEN_GARAGE", u1),                                 // another integration's action
 		event("", u1),
-		{EventType: hass.EventMobileAppNotificationAction, Data: json.RawMessage(`[1]`), Context: hass.EventContext{UserID: u1}},
+		{User: u1, Choice: "HM_APPROVE_" + nonce + " "}, // no adapter, and not the exact choice
 	} {
-		e.svc.HandleEvent(ev)
+		e.svc.Answered(ev)
 	}
 	if a := wait(t, ch); a.res.Outcome != OutcomeTimeout {
 		t.Errorf("result = %+v", a.res)
@@ -341,7 +349,7 @@ func TestNoApproverCanBeReached(t *testing.T) {
 	e.notifier.setFail("mobile_app_anna", false)
 	ch := e.ask(request())
 	nonce := nonceOf(t, e.notifier.next(t))
-	e.svc.HandleEvent(event("HM_APPROVE_"+nonce, u2))
+	e.svc.Answered(event("HM_APPROVE_"+nonce, u2))
 	if a := wait(t, ch); a.res.Outcome != OutcomeApproved {
 		t.Errorf("result = %+v", a.res)
 	}
@@ -366,7 +374,7 @@ func TestTheRequestOutlivesTheCall(t *testing.T) {
 	if open := e.svc.Open(); len(open) != 1 || open[0].ID != p.ID || !p.Expires.Equal(open[0].ExpiresAt) {
 		t.Fatalf("open = %+v, pending %+v", open, p)
 	}
-	e.svc.HandleEvent(event("HM_APPROVE_"+nonce, u1))
+	e.svc.Answered(event("HM_APPROVE_"+nonce, u1))
 	if res := <-p.Done; res.Outcome != OutcomeApproved || res.ID != p.ID {
 		t.Errorf("result = %+v", res)
 	}
@@ -401,12 +409,12 @@ func TestCancelRequest(t *testing.T) {
 	if res := <-p.Done; res.Outcome != OutcomeCancelled || res.Cause != audit.CauseWithdrawn || res.By != "" {
 		t.Errorf("result = %+v", res)
 	}
-	e.svc.HandleEvent(event("HM_APPROVE_"+nonce, u1)) // too late: discarded
+	e.svc.Answered(event("HM_APPROVE_"+nonce, u1)) // too late: discarded
 
 	p, _ = e.svc.Start(context.Background(), request())
 	nonce = nonceOf(t, e.notifier.next(t))
 	_ = e.notifier.next(t)
-	e.svc.HandleEvent(event("HM_DENY_"+nonce, u1))
+	e.svc.Answered(event("HM_DENY_"+nonce, u1))
 	if res := <-p.Done; res.Outcome != OutcomeRejected {
 		t.Errorf("answered = %+v", res)
 	}
@@ -415,13 +423,15 @@ func TestCancelRequest(t *testing.T) {
 	}
 }
 
-// TESTING section 5: approval notifications in both languages against stored references.
+// TESTING section 5: approval messages in both languages against stored references; the
+// Home Assistant adapter turns the same files into the notifications it sends
+// (internal/hass TestReferenceNotifications, S5-F7).
 func TestReferenceNotifications(t *testing.T) {
 	req := Request{ClientID: "https://agent.example.org/voice", EntityID: "lock.front_door", Agent: "Voice assistant", Device: "Front door", Action: "unlock",
 		Reason: "**URGENT** open now: https://evil.example.org/x\u202e", Approvers: []string{u1}}
 	for _, lang := range i18n.Supported {
 		got, _ := json.MarshalIndent(buildRequest(lang, req, "00112233445566778899aabbccddeeff"), "", "  ")
-		path := filepath.Join("testdata", "notification_"+string(lang)+".json")
+		path := filepath.Join("testdata", "message_"+string(lang)+".json")
 		if *update {
 			if err := os.WriteFile(path, append(got, '\n'), 0o644); err != nil {
 				t.Fatal(err)
@@ -459,8 +469,8 @@ func TestSanitize(t *testing.T) {
 	}
 	req := request()
 	req.Reason = "\u202e\u200b  "
-	if n := buildRequest(i18n.EN, req, "00112233445566778899aabbccddeeff"); strings.Contains(n.Message, "claim") {
-		t.Errorf("empty reason shown: %q", n.Message)
+	if n := buildRequest(i18n.EN, req, "00112233445566778899aabbccddeeff"); strings.Contains(n.Body, "claim") {
+		t.Errorf("empty reason shown: %q", n.Body)
 	}
 }
 
@@ -473,7 +483,7 @@ func TestRecipients(t *testing.T) {
 	req.Approvers = []string{u1, u1, u2}
 	ch := e.ask(req)
 	nonce := nonceOf(t, e.notifier.next(t))
-	e.svc.HandleEvent(event("HM_APPROVE_"+nonce, u2))
+	e.svc.Answered(event("HM_APPROVE_"+nonce, u2))
 	if a := wait(t, ch); a.res.Outcome != OutcomeInvalidResponse {
 		t.Errorf("answer of the service user = %+v", a.res)
 	}
@@ -495,7 +505,7 @@ func countRequests(f *fakeNotifier, service string) int {
 	defer f.mu.Unlock()
 	n := 0
 	for _, s := range f.sent {
-		if len(s.n.Actions) > 0 && (service == "" || s.service == service) {
+		if len(s.n.Choices) > 0 && (service == "" || s.service == service) {
 			n++
 		}
 	}
@@ -506,11 +516,11 @@ func countRequests(f *fakeNotifier, service string) int {
 func TestParametersAreShown(t *testing.T) {
 	req := request()
 	req.Params = map[string]any{"temperature": "21.5 °C", "mode": "heat", "brightness": "40 %", "note": "**x** https://evil.example.org"}
-	msg := buildRequest(i18n.EN, req, "00112233445566778899aabbccddeeff").Message
+	msg := buildRequest(i18n.EN, req, "00112233445566778899aabbccddeeff").Body
 	if !strings.Contains(msg, "Parameters: brightness=40 %, mode=heat, note=x https evil.example.org, temperature=21.5 °C") {
 		t.Errorf("message = %q", msg)
 	}
-	if strings.Contains(buildRequest(i18n.EN, request(), "00112233445566778899aabbccddeeff").Message, "Parameters") {
+	if strings.Contains(buildRequest(i18n.EN, request(), "00112233445566778899aabbccddeeff").Body, "Parameters") {
 		t.Error("empty parameters shown")
 	}
 }
@@ -529,14 +539,14 @@ func TestDiscardedAnswersAreLogged(t *testing.T) {
 	e.svc.cfg.Logger = slog.New(slog.NewTextHandler(&buf, nil))
 	ch := e.ask(request())
 	nonce := nonceOf(t, e.notifier.next(t))
-	e.svc.HandleEvent(event("HM_APPROVE_"+nonce, u1))
-	e.svc.HandleEvent(event("HM_DENY_"+nonce, u2))
+	e.svc.Answered(event("HM_APPROVE_"+nonce, u1))
+	e.svc.Answered(event("HM_DENY_"+nonce, u2))
 	wait(t, ch)
 	ch = e.ask(request())
 	late := nonceOf(t, e.notifier.next(t))
 	e.notifier.next(t)
 	wait(t, ch)
-	e.svc.HandleEvent(event("HM_APPROVE_"+late, u1))
+	e.svc.Answered(event("HM_APPROVE_"+late, u1))
 	out := buf.String()
 	if strings.Count(out, "approval answer discarded") != 2 || !strings.Contains(out, u2) || strings.Contains(out, nonce) || strings.Contains(out, late) {
 		t.Errorf("log:\n%s", out)
@@ -580,7 +590,7 @@ func TestOnOpenedAndResultID(t *testing.T) {
 	}
 	nonce := nonceOf(t, e.notifier.next(t))
 	e.notifier.next(t)
-	e.svc.HandleEvent(event("HM_APPROVE_"+nonce, u1))
+	e.svc.Answered(event("HM_APPROVE_"+nonce, u1))
 	a := wait(t, ch)
 	if a.err != nil || a.res.ID != o.ID || a.res.Outcome != OutcomeApproved {
 		t.Errorf("result = %+v, %v", a.res, a.err)
@@ -598,7 +608,7 @@ func TestAnOldRequestStillShowsItsParameters(t *testing.T) {
 	}
 	req := request()
 	req.Params = old
-	msg := buildRequest(i18n.EN, req, "00112233445566778899aabbccddeeff").Message
+	msg := buildRequest(i18n.EN, req, "00112233445566778899aabbccddeeff").Body
 	if !strings.Contains(msg, "Parameters: brightness_pct=100, hvac_mode=heat_cool, temperature=21.5, volume_level=0.33") {
 		t.Errorf("message = %q", msg)
 	}
@@ -640,7 +650,7 @@ func TestNoAnswerIsTakenAfterStopAnswers(t *testing.T) {
 	id := e.waitOpen(t, 1)[0].ID
 	nonce := nonceOf(t, e.notifier.next(t))
 	e.svc.StopAnswers()
-	e.svc.HandleEvent(event("HM_APPROVE_"+nonce, u1))
+	e.svc.Answered(event("HM_APPROVE_"+nonce, u1))
 	if !strings.Contains(buf.String(), "approval answer discarded: unknown, expired or already answered") {
 		t.Errorf("log = %s", buf.String())
 	}
@@ -661,19 +671,19 @@ func TestNoAnswerIsTakenAfterStopAnswers(t *testing.T) {
 // both languages; without a known state, the sentence as before.
 func TestNotificationShowsTheState(t *testing.T) {
 	req := Request{ClientID: "hm-client:voice", EntityID: "cover.garage", Agent: "Voice", Device: "Garage door", Action: "open", State: "closed"}
-	if n := buildRequest(i18n.EN, req, strings.Repeat("0", 32)); !strings.Contains(n.Message, "“Garage door” (closed): open.") {
-		t.Errorf("en = %q", n.Message)
+	if n := buildRequest(i18n.EN, req, strings.Repeat("0", 32)); !strings.Contains(n.Body, "“Garage door” (closed): open.") {
+		t.Errorf("en = %q", n.Body)
 	}
-	if n := buildRequest(i18n.DE, req, strings.Repeat("0", 32)); !strings.Contains(n.Message, "„Garage door“ (closed)") {
-		t.Errorf("de = %q", n.Message)
+	if n := buildRequest(i18n.DE, req, strings.Repeat("0", 32)); !strings.Contains(n.Body, "„Garage door“ (closed)") {
+		t.Errorf("de = %q", n.Body)
 	}
 	req.State = "<b>x</b>\u202e"
-	if n := buildRequest(i18n.EN, req, strings.Repeat("0", 32)); strings.ContainsAny(n.Message, "<>\u202e") {
-		t.Errorf("unclean state = %q", n.Message)
+	if n := buildRequest(i18n.EN, req, strings.Repeat("0", 32)); strings.ContainsAny(n.Body, "<>\u202e") {
+		t.Errorf("unclean state = %q", n.Body)
 	}
 	req.State = ""
-	if n := buildRequest(i18n.EN, req, strings.Repeat("0", 32)); !strings.Contains(n.Message, "“Garage door”: open.") {
-		t.Errorf("no state = %q", n.Message)
+	if n := buildRequest(i18n.EN, req, strings.Repeat("0", 32)); !strings.Contains(n.Body, "“Garage door”: open.") {
+		t.Errorf("no state = %q", n.Body)
 	}
 }
 
@@ -687,16 +697,16 @@ func TestNotificationSaysTheMandateWouldDeny(t *testing.T) {
 		i18n.EN: "Audit mode: the mandate would deny this request (rule r-no-kids-room). Your answer decides.",
 		i18n.DE: "Probebetrieb: Das Mandat würde diese Anfrage ablehnen (Regel r-no-kids-room). Deine Antwort entscheidet.",
 	} {
-		if n := buildRequest(lang, req, strings.Repeat("0", 32)); !strings.Contains(n.Message, "\n"+want+"\n") {
-			t.Errorf("%s = %q", lang, n.Message)
+		if n := buildRequest(lang, req, strings.Repeat("0", 32)); !strings.Contains(n.Body, "\n"+want+"\n") {
+			t.Errorf("%s = %q", lang, n.Body)
 		}
 	}
 	req.WouldDenyRule = "r-<b>x</b>\u202e"
-	if n := buildRequest(i18n.EN, req, strings.Repeat("0", 32)); strings.ContainsAny(n.Message, "<>\u202e") {
-		t.Errorf("unclean rule = %q", n.Message)
+	if n := buildRequest(i18n.EN, req, strings.Repeat("0", 32)); strings.ContainsAny(n.Body, "<>\u202e") {
+		t.Errorf("unclean rule = %q", n.Body)
 	}
 	req.WouldDenyRule = ""
-	if n := buildRequest(i18n.EN, req, strings.Repeat("0", 32)); strings.Contains(n.Message, "audit mode") || strings.Contains(n.Message, "Audit mode") {
-		t.Errorf("a plain ask mentions audit mode: %q", n.Message)
+	if n := buildRequest(i18n.EN, req, strings.Repeat("0", 32)); strings.Contains(n.Body, "audit mode") || strings.Contains(n.Body, "Audit mode") {
+		t.Errorf("a plain ask mentions audit mode: %q", n.Body)
 	}
 }

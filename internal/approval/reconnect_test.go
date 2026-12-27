@@ -35,14 +35,14 @@ func TestOpenRequestAsksAgainAfterAReconnect(t *testing.T) {
 		if !ok {
 			t.Fatalf("%s not asked again: %v", before.service, got)
 		}
-		if s.n.Tag != before.n.Tag || !slices.Equal(s.n.Actions, before.n.Actions) {
+		if s.n.Key != before.n.Key || !slices.Equal(s.n.Choices, before.n.Choices) {
 			t.Errorf("%s: tag or buttons changed: %+v", before.service, s.n)
 		}
-		if !strings.HasSuffix(s.n.Message, "\n"+before.n.Message) {
-			t.Errorf("%s: message = %q", before.service, s.n.Message)
+		if !strings.HasSuffix(s.n.Body, "\n"+before.n.Body) {
+			t.Errorf("%s: message = %q", before.service, s.n.Body)
 		}
 	}
-	je.svc.HandleEvent(event("HM_APPROVE_"+nonceOf(t, first), u1))
+	je.svc.Answered(event("HM_APPROVE_"+nonceOf(t, first), u1))
 	if a := wait(t, ch); a.res.Outcome != OutcomeApproved {
 		t.Errorf("answer after the reconnect = %s", a.res.Outcome)
 	}
@@ -63,8 +63,8 @@ func TestAskingAgainUsesTheApproversLanguage(t *testing.T) {
 	}
 	for range 3 {
 		s := je.notifier.next(t)
-		if note, ok := want[s.service]; ok && !strings.HasPrefix(s.n.Message, note+"\n") {
-			t.Errorf("%s: message = %q", s.service, s.n.Message)
+		if note, ok := want[s.service]; ok && !strings.HasPrefix(s.n.Body, note+"\n") {
+			t.Errorf("%s: message = %q", s.service, s.n.Body)
 		}
 	}
 }
@@ -85,7 +85,7 @@ func TestOnlyOpenRequestsAskAgainOnDevicesThatHadThem(t *testing.T) {
 		t.Errorf("asked again on %v", again)
 	}
 
-	je.svc.HandleEvent(event("HM_DENY_"+nonceOf(t, s), u1))
+	je.svc.Answered(event("HM_DENY_"+nonceOf(t, s), u1))
 	wait(t, ch)
 	je.svc.background.Wait()
 	before := je.notifier.count()
@@ -102,7 +102,7 @@ func TestRemovalMissedDuringTheGapFollowsWithTheReconnect(t *testing.T) {
 	je.clearer.err = errors.New("disconnected")
 	ch := je.ask(journaled())
 	s := je.notifier.next(t)
-	je.svc.HandleEvent(event("HM_DENY_"+nonceOf(t, s), u1))
+	je.svc.Answered(event("HM_DENY_"+nonceOf(t, s), u1))
 	wait(t, ch)
 	je.svc.background.Wait()
 	failed := len(je.clearer.list())
@@ -180,7 +180,7 @@ func TestRemovalIsRetriedWhileTheNotifyServiceIsNotThereYet(t *testing.T) {
 	je.clearer.err = errors.New("disconnected")
 	ch := je.ask(journaled())
 	s := je.notifier.next(t)
-	je.svc.HandleEvent(event("HM_DENY_"+nonceOf(t, s), u1))
+	je.svc.Answered(event("HM_DENY_"+nonceOf(t, s), u1))
 	wait(t, ch)
 	je.svc.background.Wait()
 
@@ -219,10 +219,10 @@ func TestAskingAgainIsRetriedWhileTheNotifyServiceIsNotThereYet(t *testing.T) {
 	}
 	je.notifier.setFail(s.service, false)
 	again := je.notifier.next(t)
-	if again.service != s.service || !strings.HasSuffix(again.n.Message, "\n"+s.n.Message) {
+	if again.service != s.service || !strings.HasSuffix(again.n.Body, "\n"+s.n.Body) {
 		t.Errorf("asked again = %+v", again)
 	}
-	je.svc.HandleEvent(event("HM_APPROVE_"+nonceOf(t, again), u1))
+	je.svc.Answered(event("HM_APPROVE_"+nonceOf(t, again), u1))
 	if a := wait(t, ch); a.res.Outcome != OutcomeApproved {
 		t.Errorf("answer = %s", a.res.Outcome)
 	}
@@ -243,7 +243,7 @@ func TestRetryDoesNotAskForAnEndedRequest(t *testing.T) {
 	for range 2 {
 		je.notifier.next(t)
 	}
-	je.svc.HandleEvent(event("HM_DENY_"+nonceOf(t, s), u1))
+	je.svc.Answered(event("HM_DENY_"+nonceOf(t, s), u1))
 	wait(t, ch)
 	je.svc.background.Wait()
 	je.notifier.setFail(s.service, false)

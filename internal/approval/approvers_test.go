@@ -413,7 +413,7 @@ func TestDefaultsAndUndeliverableWarnings(t *testing.T) {
 	e.notifier.next(t)
 	e.notifier.setFail("mobile_app_markus", true)
 	e.notifier.setFail("mobile_app_anna", true)
-	e.svc.HandleEvent(event("HM_APPROVE_"+nonce, "not a user id!"))
+	e.svc.Answered(event("HM_APPROVE_"+nonce, "not a user id!"))
 	if a := wait(t, ch); a.res.Outcome != OutcomeInvalidResponse || a.res.By != "unknown" {
 		t.Errorf("result = %+v", a.res)
 	}

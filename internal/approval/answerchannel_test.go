@@ -12,9 +12,9 @@ import (
 	"time"
 
 	"github.com/home-mandate/ha-home-mandate/internal/audit"
-	"github.com/home-mandate/ha-home-mandate/internal/hass"
 	"github.com/home-mandate/ha-home-mandate/internal/i18n"
 	"github.com/home-mandate/ha-home-mandate/internal/testwait"
+	"github.com/home-mandate/ha-home-mandate/platform"
 )
 
 // Tests of the answer channel when the world lies: several requests open at once, a nonce
@@ -83,21 +83,21 @@ func TestAnAnswerToOneOfTwoOpenRequestsLeavesTheOtherOpen(t *testing.T) {
 				answered, other, nAnswered, nOther = pB, pA, nB, nA
 			}
 
-			e.svc.HandleEvent(event("HM_APPROVE_"+nAnswered, u1))
+			e.svc.Answered(event("HM_APPROVE_"+nAnswered, u1))
 			if res := result(t, answered); res.Outcome != OutcomeApproved || res.By != u1 || res.ID != answered.ID {
 				t.Errorf("answered = %+v", res)
 			}
 			stillOpen(t, e.svc, other)
 
 			// The buttons of the ended request again, by both approvers: the other stays open.
-			e.svc.HandleEvent(event("HM_APPROVE_"+nAnswered, u2))
-			e.svc.HandleEvent(event("HM_DENY_"+nAnswered, u1))
+			e.svc.Answered(event("HM_APPROVE_"+nAnswered, u2))
+			e.svc.Answered(event("HM_DENY_"+nAnswered, u1))
 			stillOpen(t, e.svc, other)
 			if open := e.svc.Open(); len(open) != 1 || open[0].ID != other.ID {
 				t.Errorf("open = %+v", open)
 			}
 
-			e.svc.HandleEvent(event("HM_DENY_"+nOther, u2))
+			e.svc.Answered(event("HM_DENY_"+nOther, u2))
 			if res := result(t, other); res.Outcome != OutcomeRejected || res.By != u2 || res.ID != other.ID {
 				t.Errorf("other = %+v", res)
 			}
@@ -132,14 +132,14 @@ func TestAnApproverOfOneRequestCannotAnswerAnother(t *testing.T) {
 	stillOpen(t, e.svc, pA)
 	stillOpen(t, e.svc, pB)
 
-	e.svc.HandleEvent(event("HM_APPROVE_"+nB, u2))
+	e.svc.Answered(event("HM_APPROVE_"+nB, u2))
 	if res := result(t, pB); res.Outcome != OutcomeInvalidResponse || res.By != u2 {
 		t.Errorf("u2 on the phone on B = %+v", res)
 	}
 	warned := map[string]bool{}
 	for range 2 {
 		s := e.notifier.next(t)
-		if len(s.n.Actions) != 0 {
+		if len(s.n.Choices) != 0 {
 			t.Errorf("a warning with buttons: %+v", s)
 		}
 		warned[s.service] = true
@@ -149,7 +149,7 @@ func TestAnApproverOfOneRequestCannotAnswerAnother(t *testing.T) {
 	}
 	stillOpen(t, e.svc, pA)
 
-	e.svc.HandleEvent(event("HM_APPROVE_"+nA, u2))
+	e.svc.Answered(event("HM_APPROVE_"+nA, u2))
 	if res := result(t, pA); res.Outcome != OutcomeApproved || res.By != u2 {
 		t.Errorf("u2 on A = %+v", res)
 	}
@@ -176,8 +176,8 @@ func TestAnOldNonceAfterARestartIsDiscarded(t *testing.T) {
 		t.Fatalf("Recover = %+v, %v", got, err)
 	}
 
-	svc.HandleEvent(event("HM_APPROVE_"+nonce, u1))
-	svc.HandleEvent(event("HM_DENY_"+nonce, u2))
+	svc.Answered(event("HM_APPROVE_"+nonce, u1))
+	svc.Answered(event("HM_DENY_"+nonce, u2))
 	if out := logs.String(); strings.Count(out, discarded) != 2 || strings.Contains(out, nonce) {
 		t.Errorf("log:\n%s", out)
 	}
@@ -205,9 +205,9 @@ func TestAnOldNonceAfterARestartIsDiscarded(t *testing.T) {
 	if freshNonce == nonce {
 		t.Fatal("the new process reused the nonce")
 	}
-	svc.HandleEvent(event("HM_APPROVE_"+nonce, u1))
+	svc.Answered(event("HM_APPROVE_"+nonce, u1))
 	stillOpen(t, svc, fresh)
-	svc.HandleEvent(event("HM_APPROVE_"+freshNonce, u1))
+	svc.Answered(event("HM_APPROVE_"+freshNonce, u1))
 	if res := result(t, fresh); res.Outcome != OutcomeApproved || res.By != u1 || res.ID != fresh.ID {
 		t.Errorf("new request = %+v", res)
 	}
@@ -222,7 +222,7 @@ type silentNotifier struct {
 	calls int
 }
 
-func (s *silentNotifier) Notify(context.Context, string, hass.Notification) error {
+func (s *silentNotifier) Send(context.Context, platform.Channel, platform.Message) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.calls++
@@ -258,11 +258,11 @@ func TestANotifierThatDeliversNothingEndsByTimeout(t *testing.T) {
 // doubleNotifier delivers every notification twice, as a phone that shows it twice.
 type doubleNotifier struct{ *fakeNotifier }
 
-func (d doubleNotifier) Notify(ctx context.Context, service string, n hass.Notification) error {
-	if err := d.fakeNotifier.Notify(ctx, service, n); err != nil {
+func (d doubleNotifier) Send(ctx context.Context, ch platform.Channel, n platform.Message) error {
+	if err := d.fakeNotifier.Send(ctx, ch, n); err != nil {
 		return err
 	}
-	return d.fakeNotifier.Notify(ctx, service, n)
+	return d.fakeNotifier.Send(ctx, ch, n)
 }
 
 // A notification that arrived twice carries one nonce: the same button pressed on both
@@ -281,7 +281,7 @@ func TestTheSameButtonPressedTwiceCountsOnce(t *testing.T) {
 		for range 2 {
 			wg.Go(func() {
 				<-start
-				svc.HandleEvent(event("HM_APPROVE_"+nonce, u1))
+				svc.Answered(event("HM_APPROVE_"+nonce, u1))
 			})
 		}
 		close(start)
@@ -289,7 +289,7 @@ func TestTheSameButtonPressedTwiceCountsOnce(t *testing.T) {
 		if res := result(t, p); res.Outcome != OutcomeApproved || res.By != u1 {
 			t.Fatalf("result = %+v", res)
 		}
-		svc.HandleEvent(event("HM_DENY_"+nonce, u1))
+		svc.Answered(event("HM_DENY_"+nonce, u1))
 		select {
 		case res := <-p.Done:
 			t.Fatalf("a second result: %+v", res)

@@ -5,16 +5,17 @@ package hass
 import (
 	"context"
 	"fmt"
-	"net/url"
 	"regexp"
-	"strings"
 	"unicode/utf8"
+
+	"github.com/home-mandate/ha-home-mandate/platform"
 )
 
+// The limits of the Companion App are those of the notification contract.
 const (
-	maxNotifyText    = 1000
-	maxNotifyURL     = 512
-	maxNotifyActions = 3
+	maxNotifyText    = platform.MaxMessageText
+	maxNotifyURL     = platform.MaxLinkLength
+	maxNotifyActions = platform.MaxChoices
 )
 
 var (
@@ -135,16 +136,9 @@ func checkNotification(service string, n Notification) error {
 	return nil
 }
 
-// ValidTapTarget admits an https address without user information or a path of Home
-// Assistant's frontend, both without spaces, backslashes or control characters: a tap
-// must not open another app or a scheme the Companion App would hand to the system.
+// ValidTapTarget admits what a tap on a notification may open: an https address without
+// user information or a path of Home Assistant's frontend (platform.ValidLink): a tap must
+// not open another app or a scheme the Companion App would hand to the system.
 func ValidTapTarget(target string) bool {
-	if len(target) > maxNotifyURL || strings.IndexFunc(target, func(r rune) bool { return r <= ' ' || r == 0x7f || r == '\\' }) >= 0 {
-		return false
-	}
-	if strings.HasPrefix(target, "/") {
-		return !strings.HasPrefix(target, "//")
-	}
-	u, err := url.Parse(target)
-	return err == nil && u.Scheme == "https" && u.Host != "" && u.User == nil
+	return platform.ValidLink(target)
 }

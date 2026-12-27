@@ -2,7 +2,8 @@
 
 // Package platform is the contract between the gateway's core and the adapters that connect
 // it to a smart home platform such as Home Assistant. Its types arrive while the core is cut
-// loose from internal/hass (#238); so far it holds the directory, the states and commands.
+// loose from internal/hass (#238); so far it holds the directory, the states, commands and
+// notifications.
 //
 // The directory: an adapter reports every resource and area it knows as a Snapshot, then
 // what changed as an Update from one revision to the next, and its connection as a Status.
@@ -29,6 +30,17 @@
 // core calls an adapter, hands it a private copy, bounds the call by the deadline, counts
 // a panic or a missing answer as unknown (an answer right after the end only if it says
 // the command was not sent) and reads the answer with Interpret. Ranges stay the core's.
+//
+// Notifications: the core decides who is told what, in which language, and with which
+// choices and keys; it sends a Message to a person's Channel (an adapter, a kind and the
+// device's address) through a Notifier, and clears it by its key. A choice needs the person
+// to unlock the device where the platform can ask for it. A Board, if the adapter has one,
+// shows a hint without a person in the platform's own interface; without it the hint is in
+// the gateway's interface only. The adapter reports a choice made as an Answer and a
+// message removed unanswered as a Dismissal to the core's Inbox, which must not call back
+// into the adapter. Both are untrusted: the core takes an answer only from an adapter it
+// sent the message over, from a person it asked, with an exact choice it waits for.
+// CheckChannel and CheckMessage check the shape; ValidLink what a tap may open.
 //
 // The rules the package keeps:
 //   - Neutral types only: resources, their state, commands and answers in the vocabulary of
