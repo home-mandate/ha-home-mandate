@@ -140,3 +140,23 @@ func TestBoard(t *testing.T) {
 		t.Errorf("rung %+v, removed %v", b.Rung(), b.Removed())
 	}
 }
+
+// Hints rung and not removed are still shown: they are leftovers too; one removed and
+// rung again is shown again.
+func TestBoardLeftoversIncludeHintsStillShown(t *testing.T) {
+	b := &Board{Left: []string{"old"}}
+	ctx := context.Background()
+	hint := platform.Message{Body: "Look in the UI"}
+	for _, k := range []string{"shown", "gone", "back", "old"} {
+		if err := b.Ring(ctx, k, hint); err != nil {
+			t.Fatal(err)
+		}
+	}
+	_ = b.Clear(ctx, "gone")
+	_ = b.Clear(ctx, "back")
+	_ = b.Ring(ctx, "back", hint)
+	left, err := b.Leftovers(ctx)
+	if err != nil || !reflect.DeepEqual(left, []string{"back", "old", "shown"}) {
+		t.Errorf("leftovers = %v, %v", left, err)
+	}
+}

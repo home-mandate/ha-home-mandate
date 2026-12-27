@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"sync"
 	"testing"
@@ -165,7 +166,8 @@ type Ring struct {
 
 // Board shows hints for tests: it refuses a message with choices or one that does not
 // pass platform.CheckMessage, records what it showed and removed, and lists as leftovers
-// the keys in Left that it has not removed since. It is safe for concurrent use.
+// the keys still shown: those in Left and those rung, unless removed since. It is safe for
+// concurrent use.
 type Board struct {
 	// Left are the keys shown before the test, e.g. after a crash. Set it before the first
 	// call.
@@ -174,6 +176,18 @@ type Board struct {
 	mu      sync.Mutex
 	rung    []Ring
 	cleared []string
+	shown   map[string]bool // nil until the first call, then Left and what was rung
+}
+
+// showing returns the keys shown; b.mu is held.
+func (b *Board) showing() map[string]bool {
+	if b.shown == nil {
+		b.shown = map[string]bool{}
+		for _, k := range b.Left {
+			b.shown[k] = true
+		}
+	}
+	return b.shown
 }
 
 var _ platform.Board = (*Board)(nil)
@@ -189,6 +203,7 @@ func (b *Board) Ring(_ context.Context, key string, m platform.Message) error {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	b.rung = append(b.rung, Ring{key, m})
+	b.showing()[key] = true
 	return nil
 }
 
@@ -197,20 +212,15 @@ func (b *Board) Clear(_ context.Context, key string) error {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	b.cleared = append(b.cleared, key)
+	delete(b.showing(), key)
 	return nil
 }
 
-// Leftovers returns the keys of Left not removed since, sorted.
+// Leftovers returns the keys still shown, sorted.
 func (b *Board) Leftovers(context.Context) ([]string, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	var out []string
-	for _, k := range b.Left {
-		if !slices.Contains(b.cleared, k) {
-			out = append(out, k)
-		}
-	}
-	slices.Sort(out)
+	out := slices.Sorted(maps.Keys(b.showing()))
 	return out, nil
 }
 
