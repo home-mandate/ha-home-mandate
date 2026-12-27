@@ -168,15 +168,6 @@ func TestCIMDInputLimits(t *testing.T) {
 	}
 }
 
-func TestSignInWithUnreachableHomeAssistant(t *testing.T) {
-	f := newFakeHAAuth(t)
-	s := newSignIn(t, f, nil)
-	f.srv.Close()
-	if _, err := s.SignIn(context.Background(), "code"); !errors.Is(err, ErrSignInFailed) {
-		t.Errorf("SignIn = %v", err)
-	}
-}
-
 // Metadata fetches are bounded; more at the same time are refused, not queued.
 func TestCIMDFetchesAreBounded(t *testing.T) {
 	c, r := newCIMDServer(t)

@@ -1,19 +1,20 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-package hass
+package platform
 
 import "log/slog"
 
 const redacted = "[redacted]"
 
-// Secret holds the Home Assistant access token. It formats and logs as "[redacted]";
-// only the authentication message reads the actual value.
+// Secret holds a credential of the gateway, e.g. the access token of an adapter. It
+// formats, logs and encodes as "[redacted]"; only the code that hands it to the platform
+// reads the value, with string(s).
 type Secret string
 
 func (Secret) String() string { return redacted }
 
 // GoString keeps %#v from printing the value.
-func (Secret) GoString() string { return `hass.Secret("` + redacted + `")` }
+func (Secret) GoString() string { return `platform.Secret("` + redacted + `")` }
 
 // LogValue keeps slog from printing the value.
 func (Secret) LogValue() slog.Value { return slog.StringValue(redacted) }

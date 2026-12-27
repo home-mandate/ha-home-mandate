@@ -24,7 +24,7 @@ import (
 const uiSession = "8f2b1c0d9e7a4b3c8f2b1c0d9e7a4b3c" // a Home Assistant user ID
 
 func approval(code, id string) PairingApproval {
-	return PairingApproval{Code: code, PairingID: id, DisplayName: "Küche", Template: "voice-assistant", By: adminUser.ID}
+	return PairingApproval{Code: code, PairingID: id, DisplayName: "Küche", Template: "voice-assistant", By: adminUser.Subject}
 }
 
 func TestPairingInTheUI(t *testing.T) {
@@ -52,7 +52,7 @@ func TestPairingInTheUI(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got.DisplayName != "Küche" || got.OAuthClient != "n8n-kitchen" || got.CreatedBy != adminUser.ID {
+	if got.DisplayName != "Küche" || got.OAuthClient != "n8n-kitchen" || got.CreatedBy != adminUser.Subject {
 		t.Errorf("agent = %+v", got)
 	}
 	// Decided: the code tells "expired", the agent gets its tokens once.

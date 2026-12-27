@@ -82,7 +82,7 @@ var approversVersionPattern = regexp.MustCompile(`^[0-9a-f]{32}$`)
 func (s *Server) candidates(ctx context.Context) (wireCandidates, error) {
 	ctx, cancel := context.WithTimeout(ctx, candidatesTimeout)
 	defer cancel()
-	people, err := s.people(ctx)
+	people, household, err := s.household(ctx)
 	if err != nil {
 		return wireCandidates{}, err
 	}
@@ -93,7 +93,7 @@ func (s *Server) candidates(ctx context.Context) (wireCandidates, error) {
 	isPerson := func(user string) bool {
 		return slices.ContainsFunc(people, func(p wirePerson) bool { return p.UserID == user })
 	}
-	channels, err := s.cfg.Channels.Channels(ctx, isPerson)
+	channels, err := s.cfg.Channels.Channels(ctx, household)
 	if err != nil {
 		return wireCandidates{}, errors.Join(errHAUnavailable, err)
 	}
@@ -145,7 +145,7 @@ func (s *Server) approverList(ctx context.Context) (wireApproverList, error) {
 	}
 	out := wireApproverList{Approvers: make([]wireApprover, 0, len(list)), Candidates: cand, Version: version}
 	for _, ap := range list {
-		admin, err := s.users.IsAdmin(ctx, ap.UserID)
+		admin, err := s.people.IsAdmin(ctx, ap.UserID)
 		if err != nil {
 			return wireApproverList{}, err
 		}
@@ -154,7 +154,7 @@ func (s *Server) approverList(ctx context.Context) (wireApproverList, error) {
 			UICritical: ap.UICritical, Language: optional(ap.Language), Reach: wireReach{Normal: normal, Critical: critical}}
 		if i := slices.IndexFunc(cand.People, func(p wirePerson) bool { return p.UserID == ap.UserID }); i >= 0 {
 			w.Name = cand.People[i].Name
-		} else if n := s.users.name(ctx, ap.UserID); n != nil {
+		} else if n := s.userName(ctx, ap.UserID); n != nil {
 			w.Name = *n
 		}
 		for _, d := range ap.Devices {
@@ -175,7 +175,7 @@ func (s *Server) getApprovers(r *request) (any, error) {
 
 func approverID(r *request) (string, error) {
 	id := r.PathValue("id")
-	if !userIDPattern.MatchString(id) {
+	if !platform.ValidSubject(id) {
 		return "", fail(codeNotFound)
 	}
 	return id, nil
@@ -187,7 +187,7 @@ func approverID(r *request) (string, error) {
 // closed). Errors name only the field.
 func (s *Server) putApprover(r *request) (any, error) {
 	id := r.PathValue("id")
-	if !userIDPattern.MatchString(id) {
+	if !platform.ValidSubject(id) {
 		return nil, failField(codeInvalidInput, "/user_id")
 	}
 	var in struct {
@@ -215,7 +215,7 @@ func (s *Server) putApprover(r *request) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	admin, err := s.users.IsAdmin(r.Context(), id)
+	admin, err := s.people.IsAdmin(r.Context(), id)
 	if err != nil {
 		return nil, fail(codeUnavailable)
 	}

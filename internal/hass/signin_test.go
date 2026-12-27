@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-package oauth
+package hass
 
 import (
 	"context"
@@ -13,7 +13,7 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/home-mandate/ha-home-mandate/internal/hass"
+	"github.com/home-mandate/ha-home-mandate/platform"
 )
 
 // fakeHAAuth is Home Assistant's /auth/token and /auth/revoke.
@@ -77,13 +77,16 @@ func (f *fakeHAAuth) exchanges() int {
 	return f.exchange
 }
 
-type userLookup = func(context.Context, string, *x509.CertPool, hass.Secret) (hass.User, error)
+// testCallback is the core's callback the tests sign in with.
+const testCallback = "/oauth/ha/callback"
 
-func newSignIn(t *testing.T, f *fakeHAAuth, user userLookup) *HASignIn {
+type userLookup = func(context.Context, string, *x509.CertPool, platform.Secret) (User, error)
+
+func newSignIn(t *testing.T, f *fakeHAAuth, user userLookup) *SignIn {
 	t.Helper()
-	s, err := NewHASignIn(HASignInConfig{
+	s, err := NewSignIn(SignInConfig{
 		PublicURL: "https://hm.example.org", BrowserURL: "https://ha.example.org", HTTPURL: f.srv.URL,
-		WebSocketURL: "wss://ha.example.org/api/websocket", Roots: f.roots(),
+		WebSocketURL: "wss://ha.example.org/api/websocket", Roots: f.roots(), Callback: testCallback,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -92,36 +95,38 @@ func newSignIn(t *testing.T, f *fakeHAAuth, user userLookup) *HASignIn {
 	return s
 }
 
-func TestAuthorizeURL(t *testing.T) {
+func TestSignInURL(t *testing.T) {
 	f := newFakeHAAuth(t)
 	s := newSignIn(t, f, nil)
-	u, err := url.Parse(s.AuthorizeURL("st-123"))
+	u, err := url.Parse(s.SignInURL("st-123"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	q := u.Query()
 	if u.Scheme+"://"+u.Host+u.Path != "https://ha.example.org/auth/authorize" || q.Get("client_id") != "https://hm.example.org/" ||
-		q.Get("redirect_uri") != "https://hm.example.org"+CallbackPath || q.Get("state") != "st-123" || q.Get("response_type") != "code" {
+		q.Get("redirect_uri") != "https://hm.example.org"+testCallback || q.Get("state") != "st-123" || q.Get("response_type") != "code" {
 		t.Errorf("authorize URL = %s", u)
 	}
 }
 
 func TestSignIn(t *testing.T) {
 	f := newFakeHAAuth(t)
-	var gotToken hass.Secret
-	s := newSignIn(t, f, func(_ context.Context, ws string, _ *x509.CertPool, token hass.Secret) (hass.User, error) {
+	var gotToken platform.Secret
+	s := newSignIn(t, f, func(_ context.Context, ws string, _ *x509.CertPool, token platform.Secret) (User, error) {
 		gotToken = token
 		if ws != "wss://ha.example.org/api/websocket" {
 			t.Errorf("websocket URL %s", ws)
 		}
-		return hass.User{ID: "u-1", Name: "Markus", IsAdmin: true}, nil
+		return User{ID: "u-1", Name: "Markus", IsAdmin: true}, nil
 	})
-	u, err := s.SignIn(context.Background(), "ha-code")
+	u, err := s.Complete(context.Background(), "ha-code")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if u.ID != "u-1" || !u.IsAdmin || gotToken != "ha-access" {
-		t.Errorf("user %+v, token %q", u, string(gotToken))
+	// Who signed in, active since they could; administrator rights are not taken from
+	// auth/current_user's is_admin (the core asks Identity.Persons).
+	if u != (platform.Person{Subject: "u-1", Name: "Markus", Active: true}) || gotToken != "ha-access" {
+		t.Errorf("person %+v, token %q", u, string(gotToken))
 	}
 	form := f.forms[0]
 	if form.Get("grant_type") != "authorization_code" || form.Get("code") != "ha-code" || form.Get("client_id") != "https://hm.example.org/" {
@@ -134,11 +139,11 @@ func TestSignIn(t *testing.T) {
 }
 
 func TestSignInRejects(t *testing.T) {
-	lookupFails := func(context.Context, string, *x509.CertPool, hass.Secret) (hass.User, error) {
-		return hass.User{}, hass.ErrAuthInvalid
+	lookupFails := func(context.Context, string, *x509.CertPool, platform.Secret) (User, error) {
+		return User{}, ErrAuthInvalid
 	}
-	lookupOK := func(context.Context, string, *x509.CertPool, hass.Secret) (hass.User, error) {
-		return hass.User{ID: "u-1"}, nil
+	lookupOK := func(context.Context, string, *x509.CertPool, platform.Secret) (User, error) {
+		return User{ID: "u-1"}, nil
 	}
 	tests := map[string]struct {
 		status        int
@@ -163,7 +168,7 @@ func TestSignInRejects(t *testing.T) {
 				f.set(tc.status, tc.body)
 			}
 			s := newSignIn(t, f, tc.lookup)
-			if _, err := s.SignIn(context.Background(), tc.code); !errors.Is(err, ErrSignInFailed) {
+			if _, err := s.Complete(context.Background(), tc.code); !errors.Is(err, ErrSignInFailed) {
 				t.Errorf("SignIn = %v, want ErrSignInFailed", err)
 			}
 			if got := len(f.revokedTokens()) > 0; got != tc.wantRevoke {
@@ -178,43 +183,44 @@ func TestSignInRejects(t *testing.T) {
 
 func TestSignInErrorsDoNotLeakSecrets(t *testing.T) {
 	f := newFakeHAAuth(t)
-	s := newSignIn(t, f, func(context.Context, string, *x509.CertPool, hass.Secret) (hass.User, error) {
-		return hass.User{}, errors.New("boom")
+	s := newSignIn(t, f, func(context.Context, string, *x509.CertPool, platform.Secret) (User, error) {
+		return User{}, errors.New("boom")
 	})
-	_, err := s.SignIn(context.Background(), "ha-code")
+	_, err := s.Complete(context.Background(), "ha-code")
 	if err == nil || strings.Contains(err.Error(), "ha-access") || strings.Contains(err.Error(), "ha-refresh") || strings.Contains(err.Error(), "ha-code") {
 		t.Errorf("error = %v", err)
 	}
 }
 
-func TestNewHASignInValidates(t *testing.T) {
-	base := HASignInConfig{PublicURL: "https://hm.example.org", BrowserURL: "https://ha.example.org",
-		HTTPURL: "https://ha.example.org", WebSocketURL: "wss://ha.example.org/api/websocket"}
-	for name, edit := range map[string]func(*HASignInConfig){
-		"no public url":          func(c *HASignInConfig) { c.PublicURL = "" },
-		"no browser url":         func(c *HASignInConfig) { c.BrowserURL = "" },
-		"plaintext ha http":      func(c *HASignInConfig) { c.HTTPURL = "http://ha.example.org" },
-		"no websocket":           func(c *HASignInConfig) { c.WebSocketURL = "" },
-		"relative callback":      func(c *HASignInConfig) { c.Callback = "ui/signin/callback" },
-		"callback with query":    func(c *HASignInConfig) { c.Callback = "/ui/signin/callback?x=1" },
-		"callback with fragment": func(c *HASignInConfig) { c.Callback = "/ui/signin/callback#x" },
+func TestNewSignInValidates(t *testing.T) {
+	base := SignInConfig{PublicURL: "https://hm.example.org", BrowserURL: "https://ha.example.org",
+		HTTPURL: "https://ha.example.org", WebSocketURL: "wss://ha.example.org/api/websocket", Callback: testCallback}
+	for name, edit := range map[string]func(*SignInConfig){
+		"no public url":          func(c *SignInConfig) { c.PublicURL = "" },
+		"no browser url":         func(c *SignInConfig) { c.BrowserURL = "" },
+		"plaintext ha http":      func(c *SignInConfig) { c.HTTPURL = "http://ha.example.org" },
+		"no websocket":           func(c *SignInConfig) { c.WebSocketURL = "" },
+		"no callback":            func(c *SignInConfig) { c.Callback = "" },
+		"relative callback":      func(c *SignInConfig) { c.Callback = "ui/signin/callback" },
+		"callback with query":    func(c *SignInConfig) { c.Callback = "/ui/signin/callback?x=1" },
+		"callback with fragment": func(c *SignInConfig) { c.Callback = "/ui/signin/callback#x" },
 	} {
 		cfg := base
 		edit(&cfg)
-		if _, err := NewHASignIn(cfg); err == nil {
+		if _, err := NewSignIn(cfg); err == nil {
 			t.Errorf("%s: accepted", name)
 		}
 	}
-	if _, err := NewHASignIn(base); err != nil {
+	if _, err := NewSignIn(base); err != nil {
 		t.Errorf("valid config: %v", err)
 	}
 	own := base
 	own.Callback = "/ui/signin/callback"
-	s, err := NewHASignIn(own)
+	s, err := NewSignIn(own)
 	if err != nil {
 		t.Fatal(err)
 	}
-	u, _ := url.Parse(s.AuthorizeURL("st"))
+	u, _ := url.Parse(s.SignInURL("st"))
 	if got := u.Query().Get("redirect_uri"); got != "https://hm.example.org/ui/signin/callback" || u.Query().Get("client_id") != "https://hm.example.org/" {
 		t.Errorf("redirect_uri = %s, client_id = %s", got, u.Query().Get("client_id"))
 	}
@@ -224,15 +230,15 @@ func TestNewHASignInValidates(t *testing.T) {
 // printable characters, the tilde included, is exchanged, and an answer of exactly
 // maxHAAnswerBytes is read.
 func TestSignInAtTheLimits(t *testing.T) {
-	lookupOK := func(context.Context, string, *x509.CertPool, hass.Secret) (hass.User, error) {
-		return hass.User{ID: "u-1"}, nil
+	lookupOK := func(context.Context, string, *x509.CertPool, platform.Secret) (User, error) {
+		return User{ID: "u-1"}, nil
 	}
 	f := newFakeHAAuth(t)
 	head := `{"access_token":"ha-access","refresh_token":"ha-refresh","pad":"`
 	f.set(http.StatusOK, head+strings.Repeat("x", maxHAAnswerBytes-len(head)-2)+`"}`)
 	s := newSignIn(t, f, lookupOK)
 	code := "~" + strings.Repeat("c", maxHACodeLen-1)
-	if _, err := s.SignIn(context.Background(), code); err != nil {
+	if _, err := s.Complete(context.Background(), code); err != nil {
 		t.Errorf("code of %d characters, answer of %d bytes: %v", len(code), maxHAAnswerBytes, err)
 	}
 	if n := f.exchanges(); n != 1 {
@@ -257,15 +263,38 @@ func TestSignInSurvivesAFailedRevocation(t *testing.T) {
 	t.Cleanup(srv.Close)
 	roots := x509.NewCertPool()
 	roots.AddCert(srv.Certificate())
-	s, err := NewHASignIn(HASignInConfig{PublicURL: "https://hm.example.org", BrowserURL: "https://ha.example.org",
-		HTTPURL: srv.URL, WebSocketURL: "wss://ha.example.org/api/websocket", Roots: roots})
+	s, err := NewSignIn(SignInConfig{PublicURL: "https://hm.example.org", BrowserURL: "https://ha.example.org",
+		HTTPURL: srv.URL, WebSocketURL: "wss://ha.example.org/api/websocket", Roots: roots, Callback: testCallback})
 	if err != nil {
 		t.Fatal(err)
 	}
-	s.currentUser = func(context.Context, string, *x509.CertPool, hass.Secret) (hass.User, error) {
-		return hass.User{ID: "u-1"}, nil
+	s.currentUser = func(context.Context, string, *x509.CertPool, platform.Secret) (User, error) {
+		return User{ID: "u-1"}, nil
 	}
-	if u, err := s.SignIn(context.Background(), "ha-code"); err != nil || u.ID != "u-1" {
+	if u, err := s.Complete(context.Background(), "ha-code"); err != nil || u.Subject != "u-1" {
 		t.Errorf("SignIn = %+v, %v", u, err)
+	}
+}
+
+func TestSignInWithUnreachableHomeAssistant(t *testing.T) {
+	f := newFakeHAAuth(t)
+	s := newSignIn(t, f, nil)
+	f.srv.Close()
+	if _, err := s.Complete(context.Background(), "code"); !errors.Is(err, ErrSignInFailed) {
+		t.Errorf("Complete = %v", err)
+	}
+}
+
+// Home Assistant naming a user whose ID is not of the contract's form signs nobody in.
+func TestSignInRefusesAnInvalidPerson(t *testing.T) {
+	for _, u := range []User{{ID: "an na"}, {ID: strings.Repeat("u", platform.MaxSubjectLength+1)}, {ID: "u-1", Name: "\xff"}} {
+		f := newFakeHAAuth(t)
+		s := newSignIn(t, f, func(context.Context, string, *x509.CertPool, platform.Secret) (User, error) { return u, nil })
+		if p, err := s.Complete(context.Background(), "ha-code"); !errors.Is(err, ErrSignInFailed) || p != (platform.Person{}) {
+			t.Errorf("%+v: Complete = %+v, %v", u, p, err)
+		}
+		if got := f.revokedTokens(); len(got) != 1 {
+			t.Errorf("%+v: revoked = %v", u, got)
+		}
 	}
 }

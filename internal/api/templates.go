@@ -47,7 +47,7 @@ func (s *Server) templateInfo(r *request, t admission.Template, doc []byte) (wir
 	out := wireTemplateInfo{Name: t.Name, RuleCount: len(f.Rules), CreatedAt: formatTime(t.CreatedAt), CreatedBy: t.CreatedBy,
 		Builtin: t.Builtin, Hidden: t.Hidden, Title: title, Description: description, Digest: t.Digest}
 	if t.CreatedBy != "" {
-		out.CreatedByName = s.users.name(r.Context(), t.CreatedBy)
+		out.CreatedByName = s.userName(r.Context(), t.CreatedBy)
 	}
 	return out, nil
 }

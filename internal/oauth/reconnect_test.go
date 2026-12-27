@@ -188,7 +188,7 @@ func TestReconnectInTheUI(t *testing.T) {
 		c.Reconnect[0].MandateName != "Küche" || c.Reconnect[0].MandateID == "" || c.Reconnect[0].AdmittedAt.IsZero() {
 		t.Fatalf("reconnect = %+v", c.Reconnect)
 	}
-	r := PairingReconnect{Code: again.UserCode, PairingID: c.PairingID, ClientID: "hm-client:other-00000000", By: adminUser.ID}
+	r := PairingReconnect{Code: again.UserCode, PairingID: c.PairingID, ClientID: "hm-client:other-00000000", By: adminUser.Subject}
 	if _, err := h.server.Reconnect(ctx, uiSession, r); !errors.Is(err, ErrPairingAdmission) {
 		t.Errorf("reconnect of an agent not offered = %v", err)
 	}

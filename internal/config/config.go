@@ -25,6 +25,7 @@ import (
 
 	"github.com/home-mandate/ha-home-mandate/internal/dpop"
 	"github.com/home-mandate/ha-home-mandate/internal/hass"
+	"github.com/home-mandate/ha-home-mandate/platform"
 )
 
 // ErrInvalid means the configuration cannot be used.
@@ -65,7 +66,7 @@ type Config struct {
 	Mode    Mode
 	DataDir string
 	HAURL   string
-	HAToken hass.Secret
+	HAToken platform.Secret
 	// HAPlaintext are the hosts of Home Assistant reached without TLS: the Supervisor and
 	// Home Assistant on the hassio network in app mode, loopback only in container mode.
 	HAPlaintext hass.Plaintext
@@ -122,7 +123,7 @@ type Config struct {
 	// #66); on by default, it runs only for a public https name.
 	CTWatch bool
 	// CTKey is an API key of Cert Spotter (SSLMate); empty means queries without one.
-	CTKey hass.Secret
+	CTKey platform.Secret
 }
 
 // String omits nothing but the token, which Secret redacts.
@@ -168,7 +169,7 @@ func Load(e Env) (Config, error) {
 		if e.Getenv("HM_PROXY") != "" {
 			return Config{}, fmt.Errorf("%w: HM_PROXY is not available in app mode", ErrInvalid)
 		}
-		return loadApp(hass.Secret(token), e.ReadFile)
+		return loadApp(platform.Secret(token), e.ReadFile)
 	}
 	return loadContainer(e)
 }
@@ -186,7 +187,7 @@ type appOptionsFile struct {
 	CTSSLMateKey           string `json:"ct_sslmate_key"`
 }
 
-func loadApp(token hass.Secret, readFile func(string) ([]byte, error)) (Config, error) {
+func loadApp(token platform.Secret, readFile func(string) ([]byte, error)) (Config, error) {
 	data, err := readFile(appOptions)
 	if err != nil {
 		return Config{}, fmt.Errorf("%w: read %s: %w", ErrInvalid, appOptions, err)
@@ -382,7 +383,7 @@ func loadContainer(e Env) (Config, error) {
 
 // containerToken reads the access token from HM_HA_TOKEN_FILE (preferred) or HM_HA_TOKEN,
 // which it then takes out of the environment.
-func containerToken(e Env) (hass.Secret, error) {
+func containerToken(e Env) (platform.Secret, error) {
 	token, file := e.Getenv("HM_HA_TOKEN"), e.Getenv("HM_HA_TOKEN_FILE")
 	switch {
 	case token != "" && file != "":
@@ -400,7 +401,7 @@ func containerToken(e Env) (hass.Secret, error) {
 	if token == "" || len(token) > maxTokenBytes {
 		return "", fmt.Errorf("%w: HM_HA_TOKEN or HM_HA_TOKEN_FILE is required", ErrInvalid)
 	}
-	return hass.Secret(token), nil
+	return platform.Secret(token), nil
 }
 
 // secretFile reads a secret from a regular file that neither group nor others can read;
@@ -425,7 +426,7 @@ func secretFile(e Env, option, file string) (string, error) {
 
 // containerCTKey reads the Cert Spotter key from HM_CT_SSLMATE_KEY_FILE (preferred) or
 // HM_CT_SSLMATE_KEY, which it then takes out of the environment; neither means none.
-func containerCTKey(e Env) (hass.Secret, error) {
+func containerCTKey(e Env) (platform.Secret, error) {
 	key, file := e.Getenv("HM_CT_SSLMATE_KEY"), e.Getenv("HM_CT_SSLMATE_KEY_FILE")
 	switch {
 	case key != "" && file != "":
@@ -450,11 +451,11 @@ func containerCTKey(e Env) (hass.Secret, error) {
 // header can carry, without spaces.
 var ctKeyPattern = regexp.MustCompile(`^[A-Za-z0-9._~+/=-]{1,256}$`)
 
-func ctKey(option, s string) (hass.Secret, error) {
+func ctKey(option, s string) (platform.Secret, error) {
 	if s != "" && !ctKeyPattern.MatchString(s) {
 		return "", fmt.Errorf("%w: %s is not a valid API key", ErrInvalid, option)
 	}
-	return hass.Secret(s), nil
+	return platform.Secret(s), nil
 }
 
 // ctWatch reads on or off; empty means on.

@@ -114,7 +114,7 @@ func (s *Server) ctCert(ctx context.Context, c ctwatch.CertStatus, pending []ctw
 		w.Names = []string{}
 	}
 	if c.Ack != nil {
-		w.Ack = &wireCTAck{By: c.Ack.By, ByName: s.users.name(ctx, c.Ack.By), Via: string(c.Ack.Via), At: *formatTime(c.Ack.At)}
+		w.Ack = &wireCTAck{By: c.Ack.By, ByName: s.userName(ctx, c.Ack.By), Via: string(c.Ack.Via), At: *formatTime(c.Ack.At)}
 	}
 	for _, p := range pending {
 		if p.Digest == c.Digest {
@@ -123,7 +123,7 @@ func (s *Server) ctCert(ctx context.Context, c ctwatch.CertStatus, pending []ctw
 				answerers = []string{}
 			}
 			w.Pending = &wireCTPending{ID: p.ID, Expires: *formatTime(p.Expires), RequestedBy: p.RequestedBy,
-				RequestedByName: s.users.name(ctx, p.RequestedBy), Answerers: answerers}
+				RequestedByName: s.userName(ctx, p.RequestedBy), Answerers: answerers}
 		}
 	}
 	return w
@@ -166,7 +166,7 @@ func (s *Server) acknowledgeCertificate(r *request) (any, error) {
 		answerers = []string{}
 	}
 	return wireCTPending{ID: p.ID, Expires: *formatTime(p.Expires), RequestedBy: p.RequestedBy,
-		RequestedByName: s.users.name(r.Context(), p.RequestedBy), Answerers: answerers}, nil
+		RequestedByName: s.userName(r.Context(), p.RequestedBy), Answerers: answerers}, nil
 }
 
 // answerCertificate takes an approver's answer in the UI.
@@ -202,7 +202,7 @@ func (s *Server) answerCertificate(r *request) (any, error) {
 
 // UserName is the display name of a Home Assistant user, "" if unknown.
 func (s *Server) UserName(ctx context.Context, id string) string {
-	if name := s.users.name(ctx, id); name != nil {
+	if name := s.userName(ctx, id); name != nil {
 		return *name
 	}
 	return ""

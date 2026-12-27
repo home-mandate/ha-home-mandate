@@ -110,7 +110,7 @@ func permittedRedirect(location string) bool {
 		return true
 	case u.User != nil || u.Fragment != "":
 		return false
-	case u.Scheme == "https" && u.Host == "ha.test" && u.Path == "/auth/authorize":
+	case u.Scheme == "https" && u.Host == "platform.invalid" && u.Path == "/signin":
 		return true
 	case u.Scheme == "https" && u.Host == "app.example.org" && u.EscapedPath() == "/cb":
 		return true

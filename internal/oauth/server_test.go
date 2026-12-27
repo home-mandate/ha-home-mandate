@@ -31,10 +31,12 @@ import (
 	"github.com/home-mandate/ha-home-mandate/internal/agent"
 	"github.com/home-mandate/ha-home-mandate/internal/audit"
 	"github.com/home-mandate/ha-home-mandate/internal/dpop"
-	"github.com/home-mandate/ha-home-mandate/internal/hass"
 	"github.com/home-mandate/ha-home-mandate/internal/i18n"
 	"github.com/home-mandate/ha-home-mandate/internal/mandate"
+	"github.com/home-mandate/ha-home-mandate/internal/people"
 	"github.com/home-mandate/ha-home-mandate/internal/store"
+	"github.com/home-mandate/ha-home-mandate/platform"
+	"github.com/home-mandate/ha-home-mandate/platform/fake"
 )
 
 const (
@@ -45,20 +47,18 @@ const (
 	testHousehold = "household:hm-0123456789ab"
 )
 
-var adminUser = hass.User{ID: "u-admin", Name: "Markus", IsAdmin: true}
+var adminUser = platform.Person{Subject: "u-admin", Name: "Markus", Active: true}
 
-type fakeSignIn struct{ users map[string]hass.User }
+// signedInPeople are the people the platform's sign-in names by code. "claimed-code" is a
+// user whose sign-in claims administrator rights (as Home Assistant's current_user does
+// for a deactivated owner) that the platform's list of people does not give.
+var signedInPeople = map[string]platform.Person{"admin-code": adminUser, "plain-code": {Subject: "u-plain", Name: "Plain", Active: true},
+	"claimed-code": {Subject: "u-claimed", Name: "Claimed", Admin: true, Active: true}, "invalid-code": {Subject: "u invalid", Name: "Bad"}}
 
-func (fakeSignIn) AuthorizeURL(state string) string {
-	return "https://ha.test/auth/authorize?state=" + url.QueryEscape(state)
-}
-
-func (f fakeSignIn) SignIn(_ context.Context, code string) (hass.User, error) {
-	u, ok := f.users[code]
-	if !ok {
-		return hass.User{}, ErrSignInFailed
-	}
-	return u, nil
+// testPersons are the platform's people: the one administrator rule decides.
+func testPersons() []platform.Person {
+	return []platform.Person{{Subject: "u-admin", Name: "Markus", Admin: true, Active: true}, {Subject: "u-plain", Name: "Plain", Active: true},
+		{Subject: "u-claimed", Name: "Claimed", Active: true}}
 }
 
 type fakeClients map[string]Client
@@ -96,6 +96,8 @@ type harness struct {
 	agents *agent.Store
 	adm    *admission.Store
 	log    *audit.Log
+	// identity are the platform's people behind Config.Admins.
+	identity *fake.Identity
 }
 
 // voiceChoice is the consent page's value for the voice assistant template: its name and
@@ -132,9 +134,10 @@ func newHarness(t testing.TB) *harness {
 		}
 		voiceChoice = "voice-assistant@" + info.Digest
 	})
-	h := &harness{t: t, clock: clock, agents: agents, adm: adm, log: log}
+	identity := fake.NewIdentity(testPersons(), nil)
+	h := &harness{t: t, clock: clock, agents: agents, adm: adm, log: log, identity: identity}
 	h.server = New(Config{PublicURL: testPublicURL, Resource: testResource,
-		SignIn: fakeSignIn{users: map[string]hass.User{"admin-code": adminUser, "plain-code": {ID: "u-plain", Name: "Plain"}}},
+		SignIn: &fake.SignIn{People: signedInPeople}, Admins: people.New(people.Config{Identity: identity, Now: clock.Now}),
 		Clients: fakeClients{
 			testClient:    {ID: testClient, Name: "Claude <b>Code</b>", RedirectURIs: []string{testRedirect, "https://app.example.org/cb"}, Verified: true},
 			"n8n-kitchen": {ID: "n8n-kitchen", Name: "n8n-kitchen"},
@@ -230,7 +233,7 @@ func authorizeQuery(challenge string, edit func(url.Values)) string {
 // signIn follows the redirect to Home Assistant and comes back with haCode.
 func (b *browser) signIn(toHA response, haCode string) response {
 	b.h.t.Helper()
-	if toHA.status != http.StatusFound || !strings.HasPrefix(toHA.location, "https://ha.test/auth/authorize?") {
+	if toHA.status != http.StatusFound || !strings.HasPrefix(toHA.location, "https://platform.invalid/signin?") {
 		b.h.t.Fatalf("expected the redirect to Home Assistant, got %d %q\n%s", toHA.status, toHA.location, toHA.body)
 	}
 	u, _ := url.Parse(toHA.location)
@@ -613,6 +616,49 @@ func TestNonAdminCannotAdmit(t *testing.T) {
 	}
 	if n := countAgents(t, h); n != 0 {
 		t.Errorf("%d agents", n)
+	}
+}
+
+// One rule of administrator rights (S6-F2): what the platform's list of people says, never
+// what a sign-in claims; rights given there count at once after the cache's time.
+func TestOnlyTheListOfPeopleMakesAnAdministrator(t *testing.T) {
+	h := newHarness(t)
+	b := h.browser()
+	_, challenge := pkce()
+	res := b.signIn(b.get(authorizeQuery(challenge, nil)), "claimed-code")
+	if res.status != http.StatusForbidden || !strings.Contains(res.body, "administrators") {
+		t.Errorf("claimed administrator = %d\n%s", res.status, res.body)
+	}
+	if out := h.auditLog(); !strings.Contains(out, `"error":"not_admin"`) || !strings.Contains(out, `"id":"u-claimed"`) {
+		t.Errorf("audit log:\n%s", out)
+	}
+	h.identity.SetAdmin("u-claimed", true)
+	h.clock.Add(people.TTL)
+	b = h.browser()
+	if res := b.signIn(b.get(authorizeQuery(challenge, nil)), "claimed-code"); res.status != http.StatusSeeOther {
+		t.Errorf("administrator by the list = %d\n%s", res.status, res.body)
+	}
+}
+
+// Without an answer of the platform nobody signs in (fail closed); without Admins nobody
+// is an administrator; a person the contract refuses signs nobody in.
+func TestAdministratorCheckFailsClosed(t *testing.T) {
+	h := newHarness(t)
+	h.identity.Fail(errors.New("platform down"))
+	b := h.browser()
+	_, challenge := pkce()
+	if res := b.signIn(b.get(authorizeQuery(challenge, nil)), "admin-code"); res.status != http.StatusBadGateway {
+		t.Errorf("administrator check failing = %d\n%s", res.status, res.body)
+	}
+	h.identity.Fail(nil)
+	b = h.browser()
+	if res := b.signIn(b.get(authorizeQuery(challenge, nil)), "invalid-code"); res.status != http.StatusBadGateway {
+		t.Errorf("invalid person = %d\n%s", res.status, res.body)
+	}
+	h.server.cfg.Admins = nil
+	b = h.browser()
+	if res := b.signIn(b.get(authorizeQuery(challenge, nil)), "admin-code"); res.status != http.StatusForbidden {
+		t.Errorf("without Admins = %d\n%s", res.status, res.body)
 	}
 }
 
@@ -1043,7 +1089,7 @@ func TestReconnectIsLogged(t *testing.T) {
 	h.server.cfg.Logger = slog.New(slog.NewTextHandler(&log, nil))
 	again := h.device("n8n-kitchen")
 	c, _ = h.server.Check(ctx, uiSession, again.UserCode)
-	r := PairingReconnect{Code: again.UserCode, PairingID: c.PairingID, ClientID: admitted.ClientID, By: adminUser.ID}
+	r := PairingReconnect{Code: again.UserCode, PairingID: c.PairingID, ClientID: admitted.ClientID, By: adminUser.Subject}
 	if _, err := h.server.Reconnect(ctx, uiSession, r); err != nil {
 		t.Fatal(err)
 	}

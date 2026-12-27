@@ -63,14 +63,14 @@ func TestConsentShowsWhoMayApprove(t *testing.T) {
 	h := newHarness(t)
 	f := &fakePreview{previews: map[string]reach.ReachPreview{
 		"hm-voice-cautious": {People: []reach.PersonReach{
-			{UserID: adminUser.ID, Name: "Markus", Normal: reach.ReachNone, Critical: reach.ReachNone},
+			{UserID: adminUser.Subject, Name: "Markus", Normal: reach.ReachNone, Critical: reach.ReachNone},
 			{UserID: "u-anna", Name: `<b onclick="x()">Anna</b>`, Normal: reach.ReachPush, Critical: reach.ReachNone},
 			{UserID: "u-ui", Name: "Uwe", Normal: reach.ReachUI, Critical: reach.ReachUI},
 			{UserID: "u-gone", Normal: reach.ReachNone, Critical: reach.ReachNone},
 			{UserID: "u-hm", Name: "Home-Mandate", Normal: reach.ReachNone, Critical: reach.ReachNone, Service: true},
 		}, Normal: reach.CoverageNotNeeded, Critical: reach.CoverageNobody},
 		"hm-light-climate": {People: []reach.PersonReach{
-			{UserID: adminUser.ID, Name: "Markus", Normal: reach.ReachPush, Critical: reach.ReachPush},
+			{UserID: adminUser.Subject, Name: "Markus", Normal: reach.ReachPush, Critical: reach.ReachPush},
 		}, Normal: reach.CoverageNotNeeded, Critical: reach.CoverageReachable},
 	}}
 	h.server.SetApprovers(f)
@@ -100,7 +100,7 @@ func TestConsentShowsWhoMayApprove(t *testing.T) {
 		t.Errorf("light template:\n%s", light)
 	}
 	for _, by := range f.asked {
-		if by != (audit.Actor{Kind: audit.ActorUser, ID: adminUser.ID}) {
+		if by != (audit.Actor{Kind: audit.ActorUser, ID: adminUser.Subject}) {
 			t.Errorf("asked for %+v", by)
 		}
 	}
@@ -142,7 +142,7 @@ func TestConsentWarnsWhenNobodyAnswersOrdinaryRequests(t *testing.T) {
 func TestConsentShowsUnknownReach(t *testing.T) {
 	cases := map[string]*fakePreview{
 		"Home Assistant not asked": {previews: map[string]reach.ReachPreview{
-			"hm-voice-cautious": {People: []reach.PersonReach{{UserID: adminUser.ID, Normal: reach.ReachUnknown, Critical: reach.ReachUnknown}},
+			"hm-voice-cautious": {People: []reach.PersonReach{{UserID: adminUser.Subject, Normal: reach.ReachUnknown, Critical: reach.ReachUnknown}},
 				Normal: reach.CoverageNotNeeded, Critical: reach.CoverageUnknown},
 		}},
 		"preview failed": {err: errors.New("database down")},
@@ -205,7 +205,7 @@ func TestApproversShownMatchTheReach(t *testing.T) {
 		"ordinary unknown": {reach.CoverageUnknown, reach.CoverageNotNeeded, true},
 		"critical unknown": {reach.CoverageNotNeeded, reach.CoverageUnknown, true},
 	} {
-		got := approversShown(reach.ReachPreview{Normal: tc.normal, Critical: tc.critical}, adminUser.ID)
+		got := approversShown(reach.ReachPreview{Normal: tc.normal, Critical: tc.critical}, adminUser.Subject)
 		if got.Unknown != tc.unknown {
 			t.Errorf("%s: unknown = %v, want %v", name, got.Unknown, tc.unknown)
 		}

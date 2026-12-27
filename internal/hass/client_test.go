@@ -16,12 +16,14 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/home-mandate/ha-home-mandate/platform"
 )
 
 func testConfig(url string) Config {
 	return Config{
 		URL:          url,
-		Token:        Secret(fakeToken),
+		Token:        platform.Secret(fakeToken),
 		AuthTimeout:  2 * time.Second,
 		PingInterval: time.Hour,
 		ReconnectMin: 5 * time.Millisecond,
@@ -168,7 +170,7 @@ func TestMalformedResultIsAnError(t *testing.T) {
 func TestAuthInvalidIsPermanent(t *testing.T) {
 	f := newFakeHA(t)
 	cfg := testConfig(f.url())
-	cfg.Token = Secret("wrong-token-7a3e")
+	cfg.Token = platform.Secret("wrong-token-7a3e")
 	c, done := startClient(t, cfg)
 
 	select {

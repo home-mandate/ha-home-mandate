@@ -13,6 +13,7 @@ import (
 
 	"github.com/home-mandate/ha-home-mandate/internal/approval"
 	"github.com/home-mandate/ha-home-mandate/internal/audit"
+	"github.com/home-mandate/ha-home-mandate/internal/people"
 )
 
 // requestIDPattern is the form of an approval request ID in the UI (128 bits in hex).
@@ -95,7 +96,7 @@ func (s *Server) presentRequest(ctx context.Context, o approval.Open, user strin
 		out.Params = append(out.Params, wireParam{Name: p.Name, Value: p.Value})
 	}
 	for _, id := range o.Recipients {
-		if n := s.users.name(ctx, id); n != nil {
+		if n := s.userName(ctx, id); n != nil {
 			out.Recipients = append(out.Recipients, *n)
 		} else {
 			out.Recipients = append(out.Recipients, id)
@@ -255,7 +256,7 @@ func (s *Server) historyEntry(ctx context.Context, seq int64, recorded time.Time
 		if at := formatTime(src.Approval.At); at != nil {
 			out.AnsweredAt = *at
 		}
-		out.ByName = s.users.name(ctx, src.Approval.By)
+		out.ByName = s.userName(ctx, src.Approval.By)
 	case src.Result.DeniedBy == audit.DeniedByEmergencyStop:
 		out.Outcome, out.Cause = audit.OutcomeCancelled, audit.CauseEmergencyStop
 	default:
@@ -430,7 +431,7 @@ func (s *Server) announceOpened(o approval.Open) {
 	if !slices.ContainsFunc(s.cfg.Approvals.Open(), func(open approval.Open) bool { return open.ID == o.ID }) {
 		return
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), usersTimeout)
+	ctx, cancel := context.WithTimeout(context.Background(), people.Timeout)
 	defer cancel()
 	approvers, err := s.cfg.Approvers.List(ctx)
 	if err != nil {
@@ -453,7 +454,7 @@ func (s *Server) AuditCommitted(seq int64, e audit.Entry) {
 }
 
 func (s *Server) announceClosed(seq int64, at time.Time, e audit.Entry) {
-	ctx, cancel := context.WithTimeout(context.Background(), usersTimeout)
+	ctx, cancel := context.WithTimeout(context.Background(), people.Timeout)
 	defer cancel()
 	entry, err := s.historyOf(ctx, seq, at, e)
 	if err != nil {

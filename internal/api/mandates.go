@@ -192,7 +192,7 @@ func (s *Server) detail(ctx context.Context, id string) (wireMandateDetail, erro
 	out := wireMandateDetail{Summary: sum, Document: doc, Versions: make([]wireVersion, 0, len(versions)), Pending: pending}
 	for _, v := range slices.Backward(versions) {
 		w := wireVersion{Number: v.Number, Digest: v.Digest, CreatedAt: *formatTime(v.CreatedAt),
-			CreatedBy: v.CreatedBy, CreatedByName: s.users.name(ctx, v.CreatedBy), Origin: v.Origin.Kind}
+			CreatedBy: v.CreatedBy, CreatedByName: s.userName(ctx, v.CreatedBy), Origin: v.Origin.Kind}
 		if v.Origin.Kind == mandate.OriginTemplate {
 			w.Template, w.TemplateDigest = &v.Origin.Template, &v.Origin.TemplateDigest
 		}

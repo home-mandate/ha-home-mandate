@@ -9,8 +9,8 @@ import (
 	"time"
 
 	"github.com/home-mandate/ha-home-mandate/internal/agent"
-	"github.com/home-mandate/ha-home-mandate/internal/hass"
 	"github.com/home-mandate/ha-home-mandate/internal/i18n"
+	"github.com/home-mandate/ha-home-mandate/platform"
 )
 
 // Device Authorization Grant (RFC 8628): the pairing code.
@@ -243,7 +243,7 @@ func (s *Server) recordPairFailure() {
 
 // pairSession is a snapshot of a pairing session.
 type pairSession struct {
-	user     *hass.User
+	user     *platform.Person
 	csrf     string
 	failures int
 }
@@ -267,7 +267,7 @@ func (s *Server) pairPage(w http.ResponseWriter, r *http.Request) {
 	if !found || ps.user == nil {
 		nonce := newSecret()
 		s.setCookie(w, nonce)
-		http.Redirect(w, r, s.cfg.SignIn.AuthorizeURL(s.pairState(nonce, s.cfg.Now().Add(sessionTTL))), http.StatusFound)
+		http.Redirect(w, r, s.cfg.SignIn.SignInURL(s.pairState(nonce, s.cfg.Now().Add(sessionTTL))), http.StatusFound)
 		return
 	}
 	if ps.failures >= pairSessionMax || s.pairingLocked() {
@@ -303,7 +303,7 @@ func (s *Server) pair(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		s.sessions.with(id, func(sess *session) { sess.failures++ })
 		s.recordPairFailure()
-		s.rejectUser(r.Context(), ps.user.ID, "pairing_code_invalid")
+		s.rejectUser(r.Context(), ps.user.Subject, "pairing_code_invalid")
 		if ps.failures+1 >= pairSessionMax || s.pairingLocked() {
 			s.fail(w, r, http.StatusTooManyRequests, i18n.PagePairLocked)
 			return

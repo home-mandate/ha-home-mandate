@@ -30,6 +30,8 @@ import (
 	"time"
 
 	"github.com/coder/websocket"
+
+	"github.com/home-mandate/ha-home-mandate/platform"
 )
 
 var (
@@ -110,7 +112,7 @@ type Config struct {
 	// Plaintext are the hosts allowed for ws://; the zero value allows loopback only.
 	Plaintext Plaintext
 	// Token is the access token of Home-Mandate's own HA user (or SUPERVISOR_TOKEN).
-	Token Secret
+	Token platform.Secret
 	// RootCAs replaces the system roots for wss:// when set.
 	RootCAs *x509.CertPool
 	// ServerName, if set, is the name the certificate of wss:// is checked against.

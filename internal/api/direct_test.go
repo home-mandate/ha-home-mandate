@@ -16,7 +16,7 @@ import (
 
 	"github.com/coder/websocket"
 
-	"github.com/home-mandate/ha-home-mandate/internal/hass"
+	"github.com/home-mandate/ha-home-mandate/platform"
 )
 
 const publicURL = "https://hm.example.org:8765"
@@ -31,11 +31,11 @@ type fakeSignIn struct {
 	entered chan struct{}
 }
 
-func (f *fakeSignIn) AuthorizeURL(state string) string {
+func (f *fakeSignIn) SignInURL(state string) string {
 	return "https://ha.example.org/auth/authorize?state=" + url.QueryEscape(state)
 }
 
-func (f *fakeSignIn) SignIn(_ context.Context, code string) (hass.User, error) {
+func (f *fakeSignIn) Complete(_ context.Context, code string) (platform.Person, error) {
 	if f.hold != nil {
 		f.entered <- struct{}{}
 		<-f.hold
@@ -45,9 +45,9 @@ func (f *fakeSignIn) SignIn(_ context.Context, code string) (hass.User, error) {
 	f.used = append(f.used, code)
 	user, ok := f.codes[code]
 	if !ok {
-		return hass.User{}, errors.New("code refused")
+		return platform.Person{}, errors.New("code refused")
 	}
-	return hass.User{ID: user}, nil
+	return platform.Person{Subject: user, Active: true}, nil
 }
 
 type direct struct {

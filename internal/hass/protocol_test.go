@@ -11,6 +11,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/home-mandate/ha-home-mandate/platform"
 )
 
 // The allowlist is defined by docs/ARCHITECTURE.md section 11.2; changing it requires
@@ -117,7 +119,7 @@ func TestNewValidatesConfig(t *testing.T) {
 	tests := []struct {
 		name  string
 		url   string
-		tok   Secret
+		tok   platform.Secret
 		plain Plaintext
 		want  error
 	}{

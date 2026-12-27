@@ -26,20 +26,15 @@ import (
 	"github.com/home-mandate/ha-home-mandate/internal/approval"
 	"github.com/home-mandate/ha-home-mandate/internal/audit"
 	"github.com/home-mandate/ha-home-mandate/internal/catalog"
-	"github.com/home-mandate/ha-home-mandate/internal/hass"
 	"github.com/home-mandate/ha-home-mandate/internal/mandate"
 	"github.com/home-mandate/ha-home-mandate/internal/oauth"
+	"github.com/home-mandate/ha-home-mandate/internal/people"
 	"github.com/home-mandate/ha-home-mandate/internal/store"
 	"github.com/home-mandate/ha-home-mandate/platform"
 )
 
 // Interfaces to the rest of Home-Mandate, as far as the API uses them.
 type (
-	// HA is what the API asks Home Assistant.
-	HA interface {
-		ListUsers(ctx context.Context) ([]hass.AuthUser, error)
-		GetStates(ctx context.Context) ([]hass.State, error)
-	}
 	// Notifier sends messages to the devices of approvers (platform.Notifier).
 	Notifier interface {
 		Send(ctx context.Context, ch platform.Channel, m platform.Message) error
@@ -98,7 +93,12 @@ type Config struct {
 	}
 	// Pairing is nil when OAuth is off (no public URL): agents cannot be admitted then.
 	Pairing Pairing
-	HA      HA
+	// People are the platform's people: administrators, names and the household
+	// (internal/people over the adapter's platform.Identity); nil counts nobody.
+	People *people.Directory
+	// Frontend names the user of a request through the platform's own interface (Ingress,
+	// hass.Ingress); nil names nobody. Only requests from Proxy are asked.
+	Frontend platform.Frontend
 	// Channels are the devices the adapter can deliver to, the candidates for approvers'
 	// devices (hass.Phones); nil offers none.
 	Channels platform.ChannelDirectory
@@ -139,7 +139,7 @@ type Config struct {
 	Commit    string
 	// Direct switches direct mode on (ARCHITECTURE section 12): the UI under /ui/ of the
 	// MCP listener with Home-Mandate's own sign-in. Nil: only Ingress.
-	Direct SignIn
+	Direct platform.SignIn
 	// DirectUI serves the UI's files in direct mode (no framing).
 	DirectUI http.Handler
 	// PublicURL is the origin of direct mode, the only one its event stream accepts.
@@ -177,7 +177,7 @@ type TLSStatus struct {
 // Server is the API.
 type Server struct {
 	cfg     Config
-	users   *users
+	people  *people.Directory
 	csrfKey []byte
 	limits  *limits
 	hub     *hub
@@ -229,9 +229,12 @@ func New(cfg Config) *Server {
 	if cfg.TLS == nil {
 		cfg.TLS = func() TLSStatus { return TLSStatus{} }
 	}
+	if cfg.People == nil {
+		cfg.People = people.New(people.Config{Now: cfg.Now, Service: func() string { return cfg.Status().ServiceUser }})
+	}
 	key := make([]byte, 32)
 	_, _ = rand.Read(key) // crypto/rand.Read never fails (Go ≥ 1.24)
-	s := &Server{cfg: cfg, users: newUsers(cfg.HA, cfg.Now), csrfKey: key, limits: newLimits(cfg.Now), hub: newHub(),
+	s := &Server{cfg: cfg, people: cfg.People, csrfKey: key, limits: newLimits(cfg.Now), hub: newHub(),
 		chain: &chainStatus{}, answers: newWaiters(), ui: newUISessions(cfg.Now), signing: make(chan struct{}, signInAtOnce),
 		hooks: make(chan func(), hookQueue)}
 	s.mux = s.routes()

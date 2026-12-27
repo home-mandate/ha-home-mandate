@@ -2,8 +2,8 @@
 
 // Package platform is the contract between the gateway's core and the adapters that connect
 // it to a smart home platform such as Home Assistant. Its types arrive while the core is cut
-// loose from internal/hass (#238); so far it holds the directory, the states, commands and
-// notifications.
+// loose from internal/hass (#238); so far it holds the directory, the states, commands,
+// notifications and people.
 //
 // The directory: an adapter reports every resource and area it knows as a Snapshot, then
 // what changed as an Update from one revision to the next, and its connection as a Status.
@@ -41,6 +41,16 @@
 // into the adapter. Both are untrusted: the core takes an answer only from an adapter it
 // sent the message over, from a person it asked, with an exact choice it waits for.
 // CheckChannel and CheckMessage check the shape; ValidLink what a tap may open.
+//
+// People: an adapter's Identity reports the platform's accounts as Persons (whether each
+// may administer now, by the adapter's one rule) and the people of the household, who can
+// be approvers, as HouseholdPersons with opaque references to their devices; the core hands
+// the household it took back to the ChannelDirectory, which finds the owners of its
+// channels in it, so that one list of candidates asks the platform once. A SignIn, if the
+// platform has one, signs a human in and says who they are, never their rights; a
+// Frontend names the user of a request behind the platform's own interface. Subjects have
+// one form (ValidSubject); CheckPerson and CheckHouseholdPerson check the shape. Secret
+// keeps a credential out of logs and encodings.
 //
 // The rules the package keeps:
 //   - Neutral types only: resources, their state, commands and answers in the vocabulary of

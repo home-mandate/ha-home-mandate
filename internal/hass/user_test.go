@@ -8,6 +8,8 @@ import (
 	"slices"
 	"testing"
 	"time"
+
+	"github.com/home-mandate/ha-home-mandate/platform"
 )
 
 func TestCurrentUser(t *testing.T) {
@@ -33,7 +35,7 @@ func TestCurrentUser(t *testing.T) {
 func TestCurrentUserRejects(t *testing.T) {
 	tests := map[string]struct {
 		handler func(fakeMsg) (any, *CommandError)
-		token   Secret
+		token   platform.Secret
 		want    error
 	}{
 		"token rejected": {nil, "wrong", ErrAuthInvalid},

@@ -208,21 +208,21 @@ func (s *Server) presentEntry(ctx context.Context, e audit.Stored, versions *ver
 	}
 	if actor, ok := entry["actor"].(map[string]any); ok {
 		if id, _ := actor["id"].(string); id != "" {
-			if name := s.users.name(ctx, id); name != nil {
+			if name := s.userName(ctx, id); name != nil {
 				actor["name"] = *name
 			}
 		}
 	}
 	if appr, ok := entry["approval"].(map[string]any); ok {
 		if by, _ := appr["by"].(string); by != "" {
-			if name := s.users.name(ctx, by); name != nil {
+			if name := s.userName(ctx, by); name != nil {
 				appr["by_name"] = *name
 			}
 		}
 	}
 	if ap, ok := entry["approver"].(map[string]any); ok {
 		if id, _ := ap["id"].(string); id != "" {
-			if name := s.users.name(ctx, id); name != nil {
+			if name := s.userName(ctx, id); name != nil {
 				ap["name"] = *name
 			}
 		}

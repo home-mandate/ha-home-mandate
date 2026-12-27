@@ -72,8 +72,17 @@ func newPhoneHousehold() *phoneHousehold {
 	}
 }
 
-// people are the users that count as people for the core: not Home-Mandate's own.
-func people(user string) bool { return user != "hm" && user != "" }
+// people are the persons of h that count for the core, as the core hands them to
+// Channels: not Home-Mandate's own.
+func people(h *phoneHousehold) []platform.HouseholdPerson {
+	var out []platform.HouseholdPerson
+	for _, p := range householdOf(h.states) {
+		if p.Subject != "hm" {
+			out = append(out, p)
+		}
+	}
+	return out
+}
 
 func phoneOf(service string) platform.Channel {
 	return platform.Channel{Adapter: AdapterName, Kind: platform.ChannelPush, Address: service}
@@ -81,7 +90,7 @@ func phoneOf(service string) platform.Channel {
 
 func TestPhonesChannels(t *testing.T) {
 	h := newPhoneHousehold()
-	got, err := NewPhones(h).Channels(context.Background(), people)
+	got, err := NewPhones(h).Channels(context.Background(), people(h))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -100,28 +109,29 @@ func TestPhonesChannels(t *testing.T) {
 			t.Errorf("%+v: %v", c, err)
 		}
 	}
-	// Home Assistant is asked as before: states, notify services, entity and device registry.
-	if want := []string{"states", "services", "entities", "devices"}; !slices.Equal(h.calls, want) {
+	// Home Assistant is asked as before, but for the states, which the core's household
+	// came from (Identity.HouseholdPersons): notify services, entity and device registry.
+	if want := []string{"services", "entities", "devices"}; !slices.Equal(h.calls, want) {
 		t.Errorf("calls %q, want %q", h.calls, want)
 	}
 	// A later person tracking the same device owns it.
 	h.states[2].Attributes["device_trackers"] = []any{"device_tracker.mac"}
-	got, _ = NewPhones(h).Channels(context.Background(), people)
+	got, _ = NewPhones(h).Channels(context.Background(), people(h))
 	if got[2].Owner != "gast" {
 		t.Errorf("mac of the later person = %+v", got[2])
 	}
 	// Nobody counts: no owners.
-	got, _ = NewPhones(h).Channels(context.Background(), func(string) bool { return false })
+	got, _ = NewPhones(h).Channels(context.Background(), nil)
 	if slices.ContainsFunc(got, func(c platform.ChannelCandidate) bool { return c.Owner != "" }) {
 		t.Errorf("owners without people: %+v", got)
 	}
 }
 
 func TestPhonesChannelsFail(t *testing.T) {
-	for _, call := range []string{"states", "services", "entities", "devices"} {
+	for _, call := range []string{"services", "entities", "devices"} {
 		h := newPhoneHousehold()
 		h.err = map[string]error{call: ErrDisconnected}
-		if got, err := NewPhones(h).Channels(context.Background(), people); !errors.Is(err, ErrDisconnected) || got != nil {
+		if got, err := NewPhones(h).Channels(context.Background(), people(h)); !errors.Is(err, ErrDisconnected) || got != nil {
 			t.Errorf("%s fails: %+v, %v", call, got, err)
 		}
 	}

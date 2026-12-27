@@ -3,6 +3,7 @@
 package oauth
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -14,8 +15,8 @@ import (
 	"time"
 
 	"github.com/home-mandate/ha-home-mandate/internal/dpop"
-	"github.com/home-mandate/ha-home-mandate/internal/hass"
 	"github.com/home-mandate/ha-home-mandate/internal/i18n"
+	"github.com/home-mandate/ha-home-mandate/platform"
 )
 
 const (
@@ -104,7 +105,7 @@ func (s *Server) authorize(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.setCookie(w, id)
-	http.Redirect(w, r, s.cfg.SignIn.AuthorizeURL(sess.haState), http.StatusFound)
+	http.Redirect(w, r, s.cfg.SignIn.SignInURL(sess.haState), http.StatusFound)
 }
 
 // redirectError sends the browser back to the agent with an error (RFC 6749 section
@@ -143,15 +144,26 @@ func (s *Server) callback(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, r, http.StatusBadRequest, i18n.PageSessionExpired)
 		return
 	}
-	user, err := s.cfg.SignIn.SignIn(r.Context(), q["code"])
+	user, err := s.cfg.SignIn.Complete(r.Context(), q["code"])
+	if err == nil {
+		err = platform.CheckPerson(user)
+	}
 	if err != nil {
 		s.warn("sign-in through Home Assistant failed", "error", err)
 		s.endSession(w, id)
 		s.fail(w, r, http.StatusBadGateway, i18n.PageSignInFailed)
 		return
 	}
-	if !user.IsAdmin {
-		s.rejectUser(r.Context(), user.ID, "not_admin")
+	// The one rule of administrator rights (internal/people), not what the sign-in says.
+	admin, err := s.isAdmin(r.Context(), user.Subject)
+	if err != nil {
+		s.warn("administrator check failed, sign-in refused", "error", err)
+		s.endSession(w, id)
+		s.fail(w, r, http.StatusBadGateway, i18n.PageSignInFailed)
+		return
+	}
+	if !admin {
+		s.rejectUser(r.Context(), user.Subject, "not_admin")
 		s.endSession(w, id)
 		s.fail(w, r, http.StatusForbidden, i18n.PageNotAdmin)
 		return
@@ -175,6 +187,14 @@ func (s *Server) callback(w http.ResponseWriter, r *http.Request) {
 	http.Redirect(w, r, next, http.StatusSeeOther)
 }
 
+// isAdmin asks Config.Admins; without it nobody is an administrator.
+func (s *Server) isAdmin(ctx context.Context, subject string) (bool, error) {
+	if s.cfg.Admins == nil {
+		return false, nil
+	}
+	return s.cfg.Admins.IsAdmin(ctx, subject)
+}
+
 // signInState checks the state Home Assistant sent back against the browser's sign-in:
 // its session, whose state the first attempt uses up, or else a pairState (stored false).
 func (s *Server) signInState(id, state string) (purpose string, stored, valid bool) {
@@ -190,7 +210,7 @@ func (s *Server) signInState(id, state string) (purpose string, stored, valid bo
 
 // signedIn gives the administrator a session with a new cookie value: the stored session
 // rotated, or a new one after a pairing sign-in, which had none.
-func (s *Server) signedIn(r *http.Request, id string, stored bool, user hass.User) (string, error) {
+func (s *Server) signedIn(r *http.Request, id string, stored bool, user platform.Person) (string, error) {
 	var newID string
 	if stored {
 		var ok bool
@@ -214,7 +234,7 @@ func (s *Server) endSession(w http.ResponseWriter, id string) {
 
 // consentState is a snapshot of a signed-in session that is admitting an agent.
 type consentState struct {
-	user    hass.User
+	user    platform.Person
 	csrf    string
 	authz   *authzRequest
 	device  string
@@ -269,7 +289,7 @@ func (s *Server) renderConsent(w http.ResponseWriter, r *http.Request, st consen
 	if selected == "" {
 		selected = templates[0].Name // the most cautious comes first
 	}
-	templates = s.withApprovers(r.Context(), templates, st.user.ID)
+	templates = s.withApprovers(r.Context(), templates, st.user.Subject)
 	p := page{Lang: language(r), Title: i18n.PageConsentTitle, User: st.user.Name, CSRF: st.csrf, Claimed: st.client.Name,
 		ClientID: st.client.ID, Verified: st.client.Verified, Name: name, Selected: selected, Templates: templates, Error: errKey}
 	if !st.client.Verified {
@@ -350,14 +370,14 @@ func (s *Server) consent(w http.ResponseWriter, r *http.Request) {
 			s.renderConsent(w, r, st, name, tmpl, i18n.PageConsentInvalid)
 			return
 		}
-		s.carryOutConsent(w, r, st, id, form["csrf"], decision{name: name, template: tmpl, templateDigest: shown, by: st.user.ID})
+		s.carryOutConsent(w, r, st, id, form["csrf"], decision{name: name, template: tmpl, templateDigest: shown, by: st.user.Subject})
 	case "reconnect":
 		// Only an agent offered on the page right now: same client, no valid token.
 		if !s.offered(r.Context(), st.client, form["agent"]) {
 			s.renderConsent(w, r, st, st.client.Name, "", i18n.PageReconnectInvalid)
 			return
 		}
-		s.carryOutConsent(w, r, st, id, form["csrf"], decision{reconnect: form["agent"], by: st.user.ID})
+		s.carryOutConsent(w, r, st, id, form["csrf"], decision{reconnect: form["agent"], by: st.user.Subject})
 	default:
 		s.fail(w, r, http.StatusBadRequest, i18n.PageInvalidRequest)
 	}

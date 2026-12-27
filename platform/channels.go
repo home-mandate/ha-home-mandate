@@ -23,14 +23,15 @@ type ChannelCandidate struct {
 }
 
 // ChannelDirectory is how an adapter tells the core about the channels it can deliver to.
-// Channels lists the candidates, in the adapter's order; person tells which of the
-// platform's users count as people for the core, and an adapter names only such a user as
-// Owner. CheckChannel narrows platform.CheckChannel for the adapter: nil if it can deliver
-// to ch (its own adapter and kind, an address of its form). The core checks every
-// channel it stores with it. Both may be called from any goroutine; person must not call
-// back into the adapter.
+// Channels lists the candidates, in the adapter's order; household are the people the core
+// counts, as Identity.HouseholdPersons reported them and in that order, and an adapter
+// names only one of them as Owner: the last whose devices include the channel's device.
+// Channels needs no second read of the people, so that one list of candidates reads them
+// once. CheckChannel narrows platform.CheckChannel for the adapter: nil if it can deliver
+// to ch (its own adapter and kind, an address of its form). The core checks every channel
+// it stores with it. Both may be called from any goroutine.
 type ChannelDirectory interface {
-	Channels(ctx context.Context, person func(user string) bool) ([]ChannelCandidate, error)
+	Channels(ctx context.Context, household []HouseholdPerson) ([]ChannelCandidate, error)
 	CheckChannel(ch Channel) error
 }
 

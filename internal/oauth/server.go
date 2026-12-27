@@ -20,6 +20,7 @@ import (
 	"github.com/home-mandate/ha-home-mandate/internal/audit"
 	"github.com/home-mandate/ha-home-mandate/internal/dpop"
 	"github.com/home-mandate/ha-home-mandate/internal/i18n"
+	"github.com/home-mandate/ha-home-mandate/platform"
 )
 
 // Endpoints (relative to the public URL).
@@ -31,8 +32,10 @@ const (
 	DevicePath           = "/oauth/device_authorization"
 	ConsentPath          = "/oauth/consent"
 	PairPath             = "/pair"
-	staticPath           = "/oauth/static/"
-	stylePath            = staticPath + "style.css"
+	// CallbackPath is where the platform's sign-in sends the human back.
+	CallbackPath = "/oauth/ha/callback"
+	staticPath   = "/oauth/static/"
+	stylePath    = staticPath + "style.css"
 )
 
 const (
@@ -57,6 +60,11 @@ type (
 		Refresh(ctx context.Context, token, resource, oauthClient string, h agent.Holder) (agent.TokenPair, error)
 		Bind(ctx context.Context, p agent.TokenPair, h agent.Holder) (agent.TokenPair, error)
 	}
+	// Admins tells who is an administrator now (internal/people): the one rule of
+	// administrator rights, also for the sign-ins here.
+	Admins interface {
+		IsAdmin(ctx context.Context, subject string) (bool, error)
+	}
 	// Auditor writes audit entries.
 	Auditor interface {
 		Append(ctx context.Context, e audit.Entry) (int64, error)
@@ -68,8 +76,11 @@ type Config struct {
 	// PublicURL is the issuer, e.g. https://hm.example.org:8765.
 	PublicURL string
 	// Resource is the only resource tokens are issued for: the MCP endpoint.
-	Resource  string
-	SignIn    HomeAssistant
+	Resource string
+	// SignIn signs humans in with the platform (platform.SignIn, hass.SignIn with
+	// CallbackPath); only administrators by Admins may admit agents.
+	SignIn    platform.SignIn
+	Admins    Admins
 	Clients   ClientResolver
 	Admission Admitter
 	Tokens    Refresher
