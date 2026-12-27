@@ -13,6 +13,11 @@ const redacted = "[redacted]"
 // Secret holds a credential of the gateway, e.g. the access token of an adapter. It
 // formats, logs and encodes as "[redacted]"; only the code that hands it to the platform
 // reads the value, with string(s).
+//
+// Two limits of fmt remain: %p prints the value before Format is called (go vet refuses
+// %p on a string), and fmt calls no method of a value it reaches through an unexported
+// struct field, so a type holding a Secret there must not be printed or must format
+// itself (as hass.Client does).
 type Secret string
 
 func (Secret) String() string { return redacted }
