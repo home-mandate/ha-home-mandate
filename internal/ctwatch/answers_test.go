@@ -4,6 +4,8 @@ package ctwatch
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"strings"
 	"sync"
 	"testing"
@@ -20,7 +22,10 @@ type lastRequest struct {
 	m  platform.Message
 }
 
-func (l *lastRequest) Send(_ context.Context, _ platform.Channel, m platform.Message) error {
+func (l *lastRequest) Send(_ context.Context, ch platform.Channel, m platform.Message) error {
+	if err := errors.Join(platform.CheckChannel(ch), platform.CheckMessage(m)); err != nil {
+		return err // the real adapter refuses it too
+	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if len(m.Choices) > 0 {
@@ -43,6 +48,9 @@ func (l *lastRequest) get() platform.Message {
 // from the adapter it went out over; a dismissal ends nothing; nothing panics. In the
 // inputs, NONCE stands for the request's nonce, CTNONCE for the confirmation's, and TAG
 // for the request's key, so that the fuzzer reaches the paths behind them.
+//
+// Each fuzz worker keeps one harness and one approval service; an input meets the request
+// and the confirmation still open, and what an input ended is opened anew for the next.
 func FuzzAnswers(f *testing.F) {
 	for _, seed := range []struct{ adapter, user, choice, key string }{
 		{approval.PushAdapter, "anna", "HM_APPROVE_NONCE", ""},
@@ -63,39 +71,106 @@ func FuzzAnswers(f *testing.F) {
 	} {
 		f.Add(seed.adapter, seed.user, seed.choice, seed.key)
 	}
+	e := newAnswersEnv(f)
 	f.Fuzz(func(t *testing.T, adapter, user, choice, key string) {
-		h := newHarness(t)
-		_, _ = ackFor(t, h)
-		confirmation := h.ha.takePushes()[0].n
-		ctNonce := strings.TrimPrefix(confirmation.Choices[0].ID, actionYes)
+		e.open(t)
+		choice, key = e.fill(choice), e.fill(key)
+		before := e.counts(t)
 
-		push := &lastRequest{}
-		approvals := approval.New(approval.Config{Approvers: h.appr, Notifier: push, MaxTimeout: time.Hour, ResendDelay: time.Hour,
-			ServiceUser: func() string { return "hm-service" }})
+		e.approvals.Dismissed(platform.Dismissal{Adapter: adapter, User: user, Key: key})
+		e.h.w.Dismissed(platform.Dismissal{Adapter: adapter, User: user, Key: key})
+		answer := platform.Answer{Adapter: adapter, User: user, Choice: choice}
+		e.approvals.Answered(answer)
+		e.h.w.Answered(answer)
+
+		ours := adapter == approval.PushAdapter
+		checkRequest(t, e.approvals, e.request, choice, e.nonce, ours && (user == "anna" || user == "ben"))
+		e.acknowledged = checkConfirmation(t, e.h, choice, e.ctNonce, ours && user == "anna", before)
+	})
+}
+
+// answersEnv is what one fuzz worker of FuzzAnswers keeps between inputs.
+type answersEnv struct {
+	h         *harness
+	push      *lastRequest
+	approvals *approval.Service
+	certs     int // foreign certificates added so far
+
+	request      approval.Pending // the open approval request
+	nonce, tag   string
+	ctNonce      string // the open confirmation's
+	acknowledged bool   // the last input acknowledged the certificate
+}
+
+func newAnswersEnv(f *testing.F) *answersEnv {
+	e := &answersEnv{h: newHarness(f), push: &lastRequest{}}
+	// The resend after a dismissal waits a millisecond, so that no timer outlives an input.
+	e.approvals = approval.New(approval.Config{Approvers: e.h.appr, Notifier: e.push, MaxTimeout: time.Hour,
+		ResendDelay: time.Millisecond, ServiceUser: func() string { return "hm-service" }})
+	f.Cleanup(func() {
+		e.approvals.CancelAll()
+		if !e.approvals.Drain(testwait.Long) {
+			f.Error("approval requests still waiting at the end")
+		}
+	})
+	return e
+}
+
+// open opens an approval request and a confirmation if the last input ended them.
+func (e *answersEnv) open(t *testing.T) {
+	t.Helper()
+	e.h.logs.reset()
+	if e.request.ID == "" || !e.approvals.IsOpen(e.request.ID) {
 		req := approval.Request{ClientID: "hm-client:voice", Agent: "Voice", Device: "Front door", Action: "unlock",
 			Approvers: []string{"anna", "ben"}, Timeout: time.Hour}
-		p, err := approvals.Start(context.Background(), req)
+		p, err := e.approvals.Start(context.Background(), req)
 		if err != nil {
 			t.Fatal(err)
 		}
-		request := push.get()
-		nonce := strings.TrimPrefix(request.Choices[0].ID, "HM_APPROVE_")
-		fill := func(s string) string {
-			s = strings.ReplaceAll(s, "CTNONCE", ctNonce)
-			return strings.ReplaceAll(strings.ReplaceAll(s, "NONCE", nonce), "TAG", request.Key)
+		m := e.push.get()
+		e.request, e.nonce, e.tag = p, strings.TrimPrefix(m.Choices[0].ID, "HM_APPROVE_"), m.Key
+	}
+	st, err := e.h.w.Status(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(st.Pending) == 1 {
+		return
+	}
+	if e.certs == 0 || e.acknowledged { // an acknowledged certificate is asked for no more
+		e.certs++
+		e.h.spotter.add(foreign(fmt.Sprintf("fuzz-%d", e.certs), t0, t0.Add(90*24*time.Hour)))
+		e.h.round()
+	}
+	e.h.ha.takePushes()
+	if _, err := e.h.w.RequestAck(context.Background(), digestOf(fmt.Sprintf("tbs-fuzz-%d", e.certs)), "anna"); err != nil {
+		t.Fatal(err)
+	}
+	for _, s := range e.h.ha.takePushes() {
+		if len(s.n.Choices) > 0 {
+			e.ctNonce = strings.TrimPrefix(s.n.Choices[0].ID, actionYes)
 		}
-		choice, key = fill(choice), fill(key)
+	}
+	e.acknowledged = false
+}
 
-		approvals.Dismissed(platform.Dismissal{Adapter: adapter, User: user, Key: key})
-		h.w.Dismissed(platform.Dismissal{Adapter: adapter, User: user, Key: key})
-		answer := platform.Answer{Adapter: adapter, User: user, Choice: choice}
-		approvals.Answered(answer)
-		h.w.Answered(answer)
+func (e *answersEnv) fill(s string) string {
+	s = strings.ReplaceAll(s, "CTNONCE", e.ctNonce)
+	return strings.ReplaceAll(strings.ReplaceAll(s, "NONCE", e.nonce), "TAG", e.tag)
+}
 
-		ours := adapter == approval.PushAdapter
-		checkRequest(t, approvals, p, choice, nonce, ours && (user == "anna" || user == "ben"))
-		checkConfirmation(t, h, choice, ctNonce, ours && user == "anna")
-	})
+// confirmationCounts are the removals and acknowledgements before an input.
+type confirmationCounts struct{ cleared, acks int }
+
+func (e *answersEnv) counts(t *testing.T) confirmationCounts {
+	t.Helper()
+	acks, err := e.h.store.Acks(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.h.ha.mu.Lock()
+	defer e.h.ha.mu.Unlock()
+	return confirmationCounts{cleared: len(e.h.ha.cleared), acks: len(acks)}
 }
 
 // checkRequest checks what the answer choice did to the approval request p: may tells
@@ -131,8 +206,9 @@ func checkRequest(t *testing.T, approvals *approval.Service, p approval.Pending,
 }
 
 // checkConfirmation checks what the answer choice did to the confirmation: may tells
-// whether its user may confirm it.
-func checkConfirmation(t *testing.T, h *harness, choice, nonce string, may bool) {
+// whether its user may confirm it, before what was removed and acknowledged before. It
+// reports whether the certificate was acknowledged.
+func checkConfirmation(t *testing.T, h *harness, choice, nonce string, may bool, before confirmationCounts) bool {
 	t.Helper()
 	yes, no := choice == actionYes+nonce, choice == actionNo+nonce
 	st, err := h.w.Status(context.Background())
@@ -143,17 +219,33 @@ func checkConfirmation(t *testing.T, h *harness, choice, nonce string, may bool)
 		if yes || no {
 			t.Fatalf("the answer %q did not end the confirmation", choice)
 		}
-		return
+		return false
 	}
 	if !yes && !no {
 		t.Fatalf("the confirmation ended on %q", choice)
 	}
-	if may && yes {
-		waitFor(t, func() bool { acks, _ := h.store.Acks(context.Background()); return len(acks) == 1 })
-		return
+	// The settling runs in the background: wait until it decided (the log is of this input
+	// only) and removed the notifications.
+	waitFor(t, func() bool {
+		logs := h.logs.String()
+		return strings.Contains(logs, "certificate acknowledgement not confirmed") ||
+			strings.Contains(logs, "certificate acknowledged as the household's") ||
+			strings.Contains(logs, "certificate acknowledgement not stored")
+	})
+	h.ha.mu.Lock()
+	cleared := len(h.ha.cleared)
+	h.ha.mu.Unlock()
+	acks, err := h.store.Acks(context.Background())
+	if err != nil {
+		t.Fatal(err)
 	}
-	waitFor(t, func() bool { h.ha.mu.Lock(); defer h.ha.mu.Unlock(); return len(h.ha.cleared) == 1 })
-	if acks, _ := h.store.Acks(context.Background()); len(acks) != 0 {
+	switch {
+	case cleared == before.cleared:
+		t.Fatalf("the notifications of the confirmation stayed after %q", choice)
+	case may && yes && len(acks) != before.acks+1:
+		t.Fatalf("not acknowledged on %q", choice)
+	case !(may && yes) && len(acks) != before.acks:
 		t.Fatalf("acknowledged on %q", choice)
 	}
+	return may && yes
 }

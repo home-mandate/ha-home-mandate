@@ -183,7 +183,7 @@ func (k *fakeKey) Key(_ context.Context, recheck bool) (Digest, error) {
 }
 
 type harness struct {
-	t       *testing.T
+	t       testing.TB
 	w       *Watcher
 	store   *Store
 	clock   *clock
@@ -210,6 +210,13 @@ func (b *syncBuffer) Write(p []byte) (int, error) {
 	return b.buf.Write(p)
 }
 
+// reset drops what was written so far.
+func (b *syncBuffer) reset() {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.buf.Reset()
+}
+
 func (b *syncBuffer) String() string {
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -218,7 +225,7 @@ func (b *syncBuffer) String() string {
 
 // Approvers: anna (iPhone, critical; UI with critical), ben (Android not critical; UI
 // without critical), and Home-Mandate's own user.
-func newHarness(t *testing.T) *harness {
+func newHarness(t testing.TB) *harness {
 	t.Helper()
 	s, db := newStore(t)
 	h := &harness{t: t, store: s, audit: audit.New(db, "household:t"), clock: &clock{t: t0}, spotter: &fakeSource{name: SourceCertSpotter},
@@ -439,7 +446,7 @@ func TestBellAndNotificationFailuresAreRetried(t *testing.T) {
 }
 
 // ackFor asks for an acknowledgement of a fresh alarm and returns it and the alarm.
-func ackFor(t *testing.T, h *harness) (Pending, Parsed) {
+func ackFor(t testing.TB, h *harness) (Pending, Parsed) {
 	t.Helper()
 	p := foreign("a", t0, t0.Add(90*24*time.Hour))
 	h.spotter.add(p)
@@ -452,7 +459,7 @@ func ackFor(t *testing.T, h *harness) (Pending, Parsed) {
 	return pending, p
 }
 
-func action(t *testing.T, s sent, prefix string) string {
+func action(t testing.TB, s sent, prefix string) string {
 	t.Helper()
 	for _, c := range s.n.Choices {
 		if strings.HasPrefix(c.ID, prefix) {

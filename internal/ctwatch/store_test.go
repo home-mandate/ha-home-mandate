@@ -21,7 +21,7 @@ var t0 = time.Date(2026, 11, 13, 10, 0, 0, 0, time.UTC)
 
 // newStore opens a store in a directory of its own. Not t.TempDir: the names of a fuzz
 // target's seeds carry a "#", which the store refuses in a path.
-func newStore(t *testing.T) (*Store, *sql.DB) {
+func newStore(t testing.TB) (*Store, *sql.DB) {
 	t.Helper()
 	dir, err := os.MkdirTemp("", "ctwatch-")
 	if err != nil {
