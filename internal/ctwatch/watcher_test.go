@@ -83,6 +83,8 @@ type fakeHA struct {
 	// lostReply delivers a message and then reports an error, as when the reply of
 	// Home Assistant is lost.
 	lostReply bool
+	// alsoAdapter is another adapter whose push channels it takes too.
+	alsoAdapter string
 }
 
 // Send records m; it takes only push channels of the approvers' adapter.
@@ -95,7 +97,7 @@ func (f *fakeHA) Send(_ context.Context, ch platform.Channel, m platform.Message
 	if f.failAll {
 		return errors.New("offline")
 	}
-	if ch != phone(ch.Address) {
+	if ch != phone(ch.Address) && (f.alsoAdapter == "" || ch != platform.Channel{Adapter: f.alsoAdapter, Kind: platform.ChannelPush, Address: ch.Address}) {
 		return errors.New("not a push channel")
 	}
 	f.pushes = append(f.pushes, sent{ch.Address, m})
@@ -580,6 +582,36 @@ func TestAcknowledgementAnsweredOverAnotherAdapter(t *testing.T) {
 	h.w.Dismissed(platform.Dismissal{Adapter: approval.LegacyAdapter, User: "anna", Key: pushes[0].n.Key}) // ignored
 	if p := h.ha.takePushes(); len(p) != 0 {
 		t.Errorf("a dismissed confirmation was sent again: %+v", p)
+	}
+}
+
+// The adapters of a confirmation are those of the recipients' devices: when all of them
+// are on another adapter, a right answer over Home Assistant's ends it unconfirmed.
+func TestAcknowledgementOfDevicesOnAnotherAdapterAnsweredOverHomeAssistant(t *testing.T) {
+	h := newHarness(t)
+	h.ha.alsoAdapter = "other"
+	for i, a := range h.appr.list {
+		devices := make([]approval.Device, 0, len(a.Devices))
+		for _, d := range a.Devices {
+			devices = append(devices, approval.Device{Channel: platform.Channel{Adapter: "other", Kind: platform.ChannelPush, Address: d.Channel.Address}, Critical: d.Critical})
+		}
+		h.appr.list[i].Devices = devices
+	}
+	_, _ = ackFor(t, h)
+	pushes := h.ha.takePushes()
+	if len(pushes) == 0 {
+		t.Fatal("nothing delivered over the other adapter")
+	}
+	h.w.Answered(pressed("anna", action(t, pushes[0], actionYes))) // over Home Assistant's adapter
+	waitFor(t, func() bool { return strings.Contains(h.logs.String(), "not acknowledged") })
+	if acks, _ := h.store.Acks(context.Background()); len(acks) != 0 {
+		t.Fatal("acknowledged over an adapter the devices are not on")
+	}
+	if st, _ := h.w.Status(context.Background()); len(st.Pending) != 0 {
+		t.Fatalf("still pending: %+v", st.Pending)
+	}
+	if !strings.Contains(h.logs.String(), "adapter="+approval.LegacyAdapter+" reason=adapter_not_used") {
+		t.Errorf("not logged as an answer over another adapter:\n%s", h.logs.String())
 	}
 }
 
