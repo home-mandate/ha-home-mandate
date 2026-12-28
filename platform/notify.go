@@ -46,7 +46,7 @@ type Channel struct {
 	// e.g. the ID of Home Assistant's device registry. A platform may move an address to
 	// another device (a phone renamed, another registered with the same name): the
 	// adapter checks before every message that Address still reaches the bound device,
-	// and follows the device to its address now. The core keeps a binding with the
+	// and sends nothing otherwise (ChannelChanged, ChannelAmbiguous). The core keeps a binding with the
 	// channel and hands it back unchanged, opaque like Address; it takes a binding only
 	// from the adapter (ChannelCandidate, ChannelStatus). Empty: not bound yet. Printable
 	// ASCII without space, within MaxAddressLength.
@@ -88,10 +88,11 @@ type Message struct {
 // or refused it; Clear removes the message with key from the device behind ch, choices
 // included, and a message that is gone already is no error. Both refuse a channel or a
 // message that does not pass CheckChannel and CheckMessage, or that the adapter cannot
-// deliver (another adapter, an address it does not have); an adapter may only narrow.
-// Before each message the adapter makes sure that the channel reaches its device now
-// (ChannelDirectory.Resolve, state ChannelOK): else nothing is sent and the error wraps
-// ErrUnreachableChannel. They may be called from any goroutine.
+// deliver (another adapter, an address it does not have): an adapter's checks may refuse
+// more than the contract's, never less.
+// Before each message the adapter makes sure that the channel is bound and reaches its
+// device now (ChannelDirectory.Resolve, state ChannelOK): else nothing is sent and the
+// error wraps ErrUnreachableChannel. They may be called from any goroutine.
 type Notifier interface {
 	Send(ctx context.Context, ch Channel, m Message) error
 	Clear(ctx context.Context, ch Channel, key string) error

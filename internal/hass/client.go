@@ -130,6 +130,10 @@ type Config struct {
 	// OnDisconnect, if set, runs after a connection was lost, before reconnecting. It
 	// must return quickly.
 	OnDisconnect func()
+	// OnPhonesChanged, if set, is told when the phones may have changed: the device
+	// registry changed, or the subscriptions are back after connecting. It runs on the
+	// client's read loop and must not block.
+	OnPhonesChanged func()
 
 	ReadLimit    int64 // maximum size of one message in bytes
 	AuthTimeout  time.Duration
@@ -196,7 +200,8 @@ func New(cfg Config) (*Client, error) {
 		subByID:    map[int64]*Subscription{},
 		changed:    make(chan struct{}),
 	}
-	c.phones = newPhoneBook(c.ListDevices)
+	c.phones = newPhoneBook(readPhones(c))
+	c.phones.onChange = cfg.OnPhonesChanged
 	return c, nil
 }
 
@@ -391,6 +396,8 @@ func (c *Client) session(ctx context.Context) (connectedFor time.Duration, err e
 			}
 			return
 		}
+		// Changes of the registry before the subscription came back were not seen.
+		c.phones.invalidate()
 		if c.cfg.OnConnect != nil && sctx.Err() == nil {
 			c.cfg.OnConnect(sctx)
 		}

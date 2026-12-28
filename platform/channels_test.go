@@ -3,6 +3,7 @@
 package platform
 
 import (
+	"encoding/json"
 	"errors"
 	"strings"
 	"testing"
@@ -52,7 +53,8 @@ func TestCheckCandidate(t *testing.T) {
 
 // Every state is one of the list; a candidate counts as one to choose only when ok.
 func TestChannelStates(t *testing.T) {
-	for _, s := range []ChannelState{ChannelOK, ChannelMissing, ChannelAmbiguous, ChannelNoDevice, ChannelUnsupported, ChannelUnknown} {
+	for _, s := range []ChannelState{ChannelOK, ChannelMissing, ChannelAmbiguous, ChannelChanged, ChannelNoDevice, ChannelUnsupported,
+		ChannelNeedsChoice, ChannelUnknown} {
 		if !s.Valid() {
 			t.Errorf("%q not valid", s)
 		}
@@ -62,5 +64,18 @@ func TestChannelStates(t *testing.T) {
 	}
 	if !(ChannelCandidate{}).Choosable() || !(ChannelCandidate{State: ChannelOK}).Choosable() || (ChannelCandidate{State: ChannelAmbiguous}).Choosable() {
 		t.Error("Choosable")
+	}
+	for _, s := range []ChannelState{ChannelChanged, ChannelNeedsChoice, ChannelMissing, ChannelUnknown} {
+		if CheckCandidate(ChannelCandidate{Channel: Channel{Adapter: "hass", Kind: ChannelPush, Address: "a"}, Name: "a", State: s}) == nil {
+			t.Errorf("a candidate in state %q", s)
+		}
+	}
+	// The device that makes a channel ambiguous is named by its identity, never its name.
+	data, _ := json.Marshal(ChannelStatus{State: ChannelAmbiguous, BlockedBy: "dev-2"})
+	if !strings.Contains(string(data), `"blocked_by":"dev-2"`) {
+		t.Errorf("status %s", data)
+	}
+	if data, _ := json.Marshal(ChannelStatus{State: ChannelOK}); strings.Contains(string(data), "blocked_by") {
+		t.Errorf("status %s", data)
 	}
 }

@@ -4,6 +4,7 @@ package hass
 
 import (
 	"context"
+	"regexp"
 	"slices"
 	"sync"
 	"time"
@@ -28,24 +29,48 @@ const appDomain = "mobile_app"
 // after it reads the registry again.
 const phoneBookTTL = 30 * time.Second
 
+// phoneReadTimeout bounds one read of the registry and the services, which callers share.
+const phoneReadTimeout = 10 * time.Second
+
 // isPhone tells a device of the Companion App.
 func isPhone(d Device) bool {
 	return slices.ContainsFunc(d.Identifiers, func(id [2]string) bool { return id[0] == appDomain })
 }
 
-// phoneView is the phones of one read of the device registry.
+// phoneView is the phones of one read of the device registry and of the notify services.
 type phoneView struct {
 	// byID are the phones by registry ID; a phone with an ID given twice is in neither.
 	byID map[string]Device
-	// byService are the phones whose names derive a service, disabled ones too: Home
-	// Assistant may set one up again at any time.
+	// byService are the phones whose names derive a service Home Assistant offers,
+	// disabled ones too: Home Assistant may set one up again at any time.
 	byService map[string][]Device
-	// unsure are the phones whose names derive no service exactly (mayDerive).
-	unsure []Device
+	// derived is the service each phone's name derives, if any.
+	derived map[string]string
+	// unsure are the phones whose names derive no service exactly but tell enough to
+	// block some (mayBlock), with their skeletons; strays are phones whose derived
+	// service Home Assistant does not offer, by the letters and digits of that service:
+	// the derivation may be wrong for them, or they have no push.
+	unsure []unsurePhone
+	strays map[string][]Device
 }
 
-func newPhoneView(devices []Device) *phoneView {
-	v := &phoneView{byID: map[string]Device{}, byService: map[string][]Device{}}
+type unsurePhone struct {
+	d       Device
+	pattern *regexp.Regexp
+}
+
+// newPhoneView is the view of devices and Home Assistant's notify services.
+func newPhoneView(devices []Device, services []string) *phoneView {
+	return newPhoneViewWith(serviceOfName, devices, services)
+}
+
+// newPhoneViewWith is newPhoneView with derive in place of serviceOfName (tests).
+func newPhoneViewWith(derive func(string) (string, bool), devices []Device, services []string) *phoneView {
+	offered := map[string]bool{}
+	for _, s := range services {
+		offered[s] = true
+	}
+	v := &phoneView{byID: map[string]Device{}, byService: map[string][]Device{}, derived: map[string]string{}, strays: map[string][]Device{}}
 	twice := map[string]bool{}
 	for _, d := range devices {
 		if !isPhone(d) {
@@ -55,32 +80,57 @@ func newPhoneView(devices []Device) *phoneView {
 			twice[d.ID] = true
 		}
 		v.byID[d.ID] = d
-		if s, ok := serviceOfName(d.Name); ok {
+		s, ok := derive(d.Name)
+		switch {
+		case !ok:
+			if sk := slugSkeleton(d.Name); sk.distinct {
+				v.unsure = append(v.unsure, unsurePhone{d: d, pattern: sk.pattern})
+			}
+		case offered[s]:
+			v.derived[d.ID] = s
 			v.byService[s] = append(v.byService[s], d)
-		} else {
-			v.unsure = append(v.unsure, d)
+		default:
+			v.derived[d.ID] = s
+			v.strays[alnum(s)] = append(v.strays[alnum(s)], d)
 		}
 	}
 	for id := range twice {
 		delete(v.byID, id)
+		delete(v.derived, id)
 	}
 	return v
 }
 
-// behind returns the phones that derive service, and the number of phones that may have
-// it as far as their names tell (unsure).
-func (v *phoneView) behind(service string) (exact []Device, unsure int) {
-	for _, d := range v.unsure {
-		if mayDerive(d.Name, service) {
-			unsure++
+// behind returns the phones that have service, and the others that may have it as far
+// as Home-Mandate can tell (unsure names, strays with the same letters and digits).
+func (v *phoneView) behind(service string) (exact, maybe []Device) {
+	a := alnum(service)
+	for _, u := range v.unsure {
+		if u.pattern.MatchString(a) {
+			maybe = append(maybe, u.d)
 		}
 	}
-	return v.byService[service], unsure
+	return v.byService[service], append(maybe, v.strays[a]...)
+}
+
+// firstOther is the ID of a device of lists other than id, for ChannelStatus.BlockedBy.
+func firstOther(id string, lists ...[]Device) string {
+	for _, l := range lists {
+		for _, d := range l {
+			if d.ID != id {
+				return d.ID
+			}
+		}
+	}
+	return ""
 }
 
 // status is what is behind ch now (platform.ChannelDirectory.Resolve). A bound channel
-// follows its phone to the service its name derives now, if no other phone may have it.
-// An unbound one is bound to the one phone of its address, if there is exactly one.
+// is ok while its phone is there, switched on, has the stored service as Home Assistant
+// offers it, and no other phone may have it; its phone with another service now is
+// changed (nothing follows it: a phone whose service changes is not trusted until an
+// administrator chooses it again). An unbound one names the one phone of its address, if
+// there is exactly one; the core decides whether to bind it.
 func (v *phoneView) status(ch platform.Channel) platform.ChannelStatus {
 	st := platform.ChannelStatus{Channel: ch, State: platform.ChannelUnknown}
 	if CheckChannel(ch) != nil {
@@ -95,30 +145,34 @@ func (v *phoneView) status(ch platform.Channel) platform.ChannelStatus {
 		return st
 	}
 	st.Name = phoneName(d)
-	service, derived := serviceOfName(d.Name)
+	service, derived := v.derived[d.ID]
 	switch {
 	case d.DisabledBy != "":
 		st.State = platform.ChannelMissing
 	case !derived || !ValidNotifyService(service):
 		st.State = platform.ChannelUnsupported
+	case service != ch.Address:
+		st.State, st.Channel.Address = platform.ChannelChanged, service
+	case !slices.ContainsFunc(v.byService[service], func(x Device) bool { return x.ID == d.ID }):
+		st.State = platform.ChannelUnsupported // Home Assistant does not offer its service
 	default:
-		exact, unsure := v.behind(service)
-		if len(exact) != 1 || unsure > 0 {
-			st.State = platform.ChannelAmbiguous
+		exact, maybe := v.behind(service)
+		if len(exact) != 1 || len(maybe) > 0 {
+			st.State, st.BlockedBy = platform.ChannelAmbiguous, firstOther(d.ID, exact, maybe)
 			return st
 		}
-		st.State, st.Channel.Address = platform.ChannelOK, service
+		st.State = platform.ChannelOK
 	}
 	return st
 }
 
 func (v *phoneView) unboundStatus(ch platform.Channel) platform.ChannelStatus {
 	st := platform.ChannelStatus{Channel: ch}
-	exact, unsure := v.behind(ch.Address)
+	exact, maybe := v.behind(ch.Address)
 	switch {
-	case len(exact)+unsure > 1 || len(exact) == 1 && v.byID[exact[0].ID].ID == "":
-		st.State = platform.ChannelAmbiguous
-	case len(exact) == 0 && unsure == 0:
+	case len(exact)+len(maybe) > 1 || len(exact) == 1 && v.byID[exact[0].ID].ID == "":
+		st.State, st.BlockedBy = platform.ChannelAmbiguous, firstOther("", exact, maybe)
+	case len(exact) == 0 && len(maybe) == 0:
 		st.State = platform.ChannelNoDevice
 	case len(exact) == 0:
 		st.State = platform.ChannelUnsupported
@@ -139,28 +193,65 @@ func phoneName(d Device) string {
 	return d.Name
 }
 
-// phoneBook keeps the view of the last read of the registry (phoneBookTTL); a change of
-// the registry or of the connection drops it.
-type phoneBook struct {
-	list func(ctx context.Context) ([]Device, error)
-	now  func() time.Time
+// phoneRead reads the device registry and the notify services of the Companion App.
+type phoneRead func(ctx context.Context) ([]Device, []string, error)
 
-	mu   sync.Mutex
-	view *phoneView
-	at   time.Time
-	gen  uint64 // changes seen
+// readPhones is the phoneRead of src.
+func readPhones(src interface {
+	ListDevices(ctx context.Context) ([]Device, error)
+	NotifyServices(ctx context.Context) ([]string, error)
+}) phoneRead {
+	return func(ctx context.Context) ([]Device, []string, error) {
+		devices, err := src.ListDevices(ctx)
+		if err != nil {
+			return nil, nil, err
+		}
+		services, err := src.NotifyServices(ctx)
+		if err != nil {
+			return nil, nil, err
+		}
+		return devices, services, nil
+	}
 }
 
-func newPhoneBook(list func(ctx context.Context) ([]Device, error)) *phoneBook {
-	return &phoneBook{list: list, now: time.Now}
+// phoneBook keeps the view of the last read (phoneBookTTL); a change of the registry or
+// of the connection drops it. Callers that need a view at the same time share one read.
+type phoneBook struct {
+	read phoneRead
+	now  func() time.Time
+	// onChange, if set before use, is told of every change seen (invalidate); it must
+	// not block.
+	onChange func()
+
+	mu       sync.Mutex
+	view     *phoneView
+	services []string
+	at       time.Time
+	gen      uint64 // changes seen
+	inflight *phoneCall
+}
+
+// phoneCall is a read in flight that callers wait for.
+type phoneCall struct {
+	done chan struct{}
+	view *phoneView
+	err  error
+}
+
+func newPhoneBook(read phoneRead) *phoneBook {
+	return &phoneBook{read: read, now: time.Now}
 }
 
 // invalidate drops the view: the registry or the connection changed.
 func (b *phoneBook) invalidate() {
 	b.mu.Lock()
-	defer b.mu.Unlock()
 	b.gen++
 	b.view = nil
+	notify := b.onChange
+	b.mu.Unlock()
+	if notify != nil {
+		notify()
+	}
 }
 
 // generation counts the changes seen, for tests.
@@ -170,9 +261,17 @@ func (b *phoneBook) generation() uint64 {
 	return b.gen
 }
 
-// current returns the view, reading the registry if it has none fresh enough. A read
-// that fails is returned and keeps nothing (fail closed); a view read while a change
-// came in is used once, not kept.
+// offers tells whether the view in hand was read with exactly services.
+func (b *phoneBook) offers(services []string) bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.view != nil && slices.Equal(b.services, services)
+}
+
+// current returns the view, reading anew if it has none fresh enough; one read serves
+// every caller in the meantime. A read that fails is returned and keeps nothing (fail
+// closed); a change seen during a read makes it read once more, and a view read while
+// changes keep coming is used once, not kept.
 func (b *phoneBook) current(ctx context.Context) (*phoneView, error) {
 	b.mu.Lock()
 	if b.view != nil && b.now().Sub(b.at) < phoneBookTTL {
@@ -180,17 +279,45 @@ func (b *phoneBook) current(ctx context.Context) (*phoneView, error) {
 		b.mu.Unlock()
 		return v, nil
 	}
-	gen := b.gen
-	b.mu.Unlock()
-	devices, err := b.list(ctx)
-	if err != nil {
-		return nil, err
-	}
-	v := newPhoneView(devices)
-	b.mu.Lock()
-	if b.gen == gen {
-		b.view, b.at = v, b.now()
+	call := b.inflight
+	if call == nil {
+		call = &phoneCall{done: make(chan struct{})}
+		b.inflight = call
+		go b.load(context.WithoutCancel(ctx), call)
 	}
 	b.mu.Unlock()
-	return v, nil
+	select {
+	case <-call.done:
+		return call.view, call.err
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+}
+
+// load reads for call, once more if a change came in meanwhile.
+func (b *phoneBook) load(ctx context.Context, call *phoneCall) {
+	ctx, cancel := context.WithTimeout(ctx, phoneReadTimeout)
+	defer cancel()
+	for attempt := 0; ; attempt++ {
+		b.mu.Lock()
+		gen := b.gen
+		b.mu.Unlock()
+		devices, services, err := b.read(ctx)
+		b.mu.Lock()
+		if err != nil {
+			call.err = err
+		} else {
+			call.view = newPhoneView(devices, services)
+			if b.gen == gen {
+				b.view, b.services, b.at = call.view, slices.Clone(services), b.now()
+			} else if attempt == 0 {
+				b.mu.Unlock()
+				continue
+			}
+		}
+		b.inflight = nil
+		b.mu.Unlock()
+		close(call.done)
+		return
+	}
 }

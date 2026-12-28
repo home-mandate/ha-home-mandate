@@ -129,8 +129,9 @@ func TestPhonesChannels(t *testing.T) {
 		}
 	}
 	// Home Assistant is asked as before, but for the states, which the core's household
-	// came from (Identity.HouseholdPersons): notify services, entity and device registry.
-	if want := []string{"services", "entities", "devices"}; !slices.Equal(h.calls, want) {
+	// came from (Identity.HouseholdPersons): notify services, entity and device registry,
+	// whose view keeps the services it was read with.
+	if want := []string{"services", "entities", "devices", "services"}; !slices.Equal(h.calls, want) {
 		t.Errorf("calls %q, want %q", h.calls, want)
 	}
 	// A later person tracking the same device owns it.
@@ -244,6 +245,7 @@ func TestPhonesChannelsAmbiguous(t *testing.T) {
 // channel in state ok, at the address of its device now.
 func TestPhonesResolve(t *testing.T) {
 	h := newPhoneHousehold()
+	h.services = append(h.services, "mobile_app_twin", "mobile_app_off", "mobile_app_neues_handy")
 	h.devices = append(h.devices,
 		app(Device{ID: "dev-twin-1", Name: "Twin"}), app(Device{ID: "dev-twin-2", Name: "twin"}),
 		app(Device{ID: "dev-off", Name: "Off", DisabledBy: "user"}),
@@ -257,15 +259,15 @@ func TestPhonesResolve(t *testing.T) {
 	}{
 		{"bound", bound("mobile_app_pixel_9", "dev-pixel"), platform.ChannelStatus{Channel: bound("mobile_app_pixel_9", "dev-pixel"), State: platform.ChannelOK, Name: "Pixel 9"}},
 		{"renamed in the app", bound("mobile_app_altes_handy", "dev-renamed"),
-			platform.ChannelStatus{Channel: bound("mobile_app_neues_handy", "dev-renamed"), State: platform.ChannelOK, Name: "Annas Handy"}},
+			platform.ChannelStatus{Channel: bound("mobile_app_neues_handy", "dev-renamed"), State: platform.ChannelChanged, Name: "Annas Handy"}},
 		{"removed", bound("mobile_app_pixel_9", "dev-gone"), platform.ChannelStatus{Channel: bound("mobile_app_pixel_9", "dev-gone"), State: platform.ChannelMissing}},
 		{"no phone any more", bound("mobile_app_pixel_9", "dev-tv"), platform.ChannelStatus{Channel: bound("mobile_app_pixel_9", "dev-tv"), State: platform.ChannelMissing}},
 		{"disabled", bound("mobile_app_off", "dev-off"), platform.ChannelStatus{Channel: bound("mobile_app_off", "dev-off"), State: platform.ChannelMissing, Name: "Off"}},
-		{"a twin registered", bound("mobile_app_twin", "dev-twin-1"), platform.ChannelStatus{Channel: bound("mobile_app_twin", "dev-twin-1"), State: platform.ChannelAmbiguous, Name: "Twin"}},
+		{"a twin registered", bound("mobile_app_twin", "dev-twin-1"), platform.ChannelStatus{Channel: bound("mobile_app_twin", "dev-twin-1"), State: platform.ChannelAmbiguous, Name: "Twin", BlockedBy: "dev-twin-2"}},
 		{"a name not derived", bound("mobile_app_zhang_san", "dev-cjk"), platform.ChannelStatus{Channel: bound("mobile_app_zhang_san", "dev-cjk"), State: platform.ChannelUnsupported, Name: "Zhang \ufffd"}},
 		{"unbound, one phone", phoneOf("mobile_app_pixel_9"), platform.ChannelStatus{Channel: bound("mobile_app_pixel_9", "dev-pixel"), State: platform.ChannelOK, Name: "Pixel 9"}},
 		{"unbound, no phone", phoneOf("mobile_app_old_phone"), platform.ChannelStatus{Channel: phoneOf("mobile_app_old_phone"), State: platform.ChannelNoDevice}},
-		{"unbound, twins", phoneOf("mobile_app_twin"), platform.ChannelStatus{Channel: phoneOf("mobile_app_twin"), State: platform.ChannelAmbiguous}},
+		{"unbound, twins", phoneOf("mobile_app_twin"), platform.ChannelStatus{Channel: phoneOf("mobile_app_twin"), State: platform.ChannelAmbiguous, BlockedBy: "dev-twin-1"}},
 		{"unbound, maybe a name not derived", phoneOf("mobile_app_zhang_san"), platform.ChannelStatus{Channel: phoneOf("mobile_app_zhang_san"), State: platform.ChannelUnsupported}},
 		{"unbound, disabled", phoneOf("mobile_app_off"), platform.ChannelStatus{Channel: phoneOf("mobile_app_off"), State: platform.ChannelMissing, Name: "Off"}},
 		{"another adapter's", platform.Channel{Adapter: "other", Kind: platform.ChannelPush, Address: "x"},
@@ -303,7 +305,7 @@ func TestDeviceIdentifiers(t *testing.T) {
 func TestPhoneBook(t *testing.T) {
 	h := newPhoneHousehold()
 	now := time.Unix(1000, 0)
-	b := newPhoneBook(h.ListDevices)
+	b := newPhoneBook(readPhones(h))
 	b.now = func() time.Time { return now }
 	reads := func() int { return strings.Count(strings.Join(h.calls, " "), "devices") }
 	for range 2 {
@@ -332,9 +334,10 @@ func TestPhoneBook(t *testing.T) {
 }
 
 func FuzzPhoneView(f *testing.F) {
-	f.Add([]byte(`[{"id":"a","name":"Pixel 9","identifiers":[["mobile_app","x"]]},{"id":"b","name":"pixel-9","identifiers":[["mobile_app","y"]]}]`), "mobile_app_pixel_9", "a")
-	f.Add([]byte(`[{"id":"a","name":"Zhang \ufffd","identifiers":[["mobile_app","x"]]}]`), "mobile_app_zhang_san", "")
-	f.Fuzz(func(t *testing.T, registry []byte, service, binding string) {
+	f.Add([]byte(`[{"id":"a","name":"Pixel 9","identifiers":[["mobile_app","x"]]},{"id":"b","name":"pixel-9","identifiers":[["mobile_app","y"]]}]`), "mobile_app_pixel_9", "mobile_app_pixel_9", "a")
+	f.Add([]byte(`[{"id":"a","name":"Zhang \ufffd","identifiers":[["mobile_app","x"]]}]`), "mobile_app_zhang_san", "mobile_app_zhang_san", "")
+	f.Add([]byte(`[{"id":"a","name":"Pixel 1\u2019,0","identifiers":[["mobile_app","x"]]},{"id":"b","name":"Pixel 10","identifiers":[["mobile_app","y"]]}]`), "mobile_app_pixel_10", "mobile_app_pixel_10", "b")
+	f.Fuzz(func(t *testing.T, registry []byte, services, service, binding string) {
 		var devices []Device
 		if json.Unmarshal(registry, &devices) != nil {
 			return
@@ -343,18 +346,23 @@ func FuzzPhoneView(f *testing.F) {
 		if CheckChannel(ch) != nil {
 			return
 		}
-		v := newPhoneView(devices)
+		registered := strings.Split(services, ",")
+		v := newPhoneView(devices, registered)
 		st := v.status(ch)
-		if !st.State.Valid() || !platform.SameDevice(st.Channel, ch) && st.State != platform.ChannelOK {
+		if !st.State.Valid() || st.State == platform.ChannelNeedsChoice || st.State != platform.ChannelChanged && st.State != platform.ChannelOK && !platform.SameDevice(st.Channel, ch) {
 			t.Fatalf("status %+v of %+v", st, ch)
+		}
+		if st.State == platform.ChannelChanged && (binding == "" || st.Channel.Binding != binding) {
+			t.Fatalf("changed without its binding: %+v of %+v", st, ch)
 		}
 		if st.State != platform.ChannelOK {
 			return
 		}
-		// A channel in state ok reaches exactly one enabled phone, the one it is bound
-		// to, whose name derives the address, and no other phone may be behind it.
-		if err := CheckChannel(st.Channel); err != nil {
-			t.Fatalf("ok channel %+v: %v", st.Channel, err)
+		// A channel in state ok keeps its address, reaches exactly one enabled phone, the
+		// one it is bound to, whose name derives the address as registered, and no other
+		// phone may be behind it.
+		if err := CheckChannel(st.Channel); err != nil || st.Channel.Address != service {
+			t.Fatalf("ok channel %+v of %+v: %v", st.Channel, ch, err)
 		}
 		if binding != "" && st.Channel.Binding != binding {
 			t.Fatalf("binding moved: %+v of %+v", st, ch)
@@ -364,9 +372,10 @@ func FuzzPhoneView(f *testing.F) {
 			if !isPhone(d) {
 				continue
 			}
-			if s, ok := serviceOfName(d.Name); ok && s == st.Channel.Address || !ok && mayDerive(d.Name, st.Channel.Address) {
+			s, ok := serviceOfName(d.Name)
+			if ok && s == service || !ok && mayBlock(d.Name, service) || ok && !slices.Contains(registered, s) && alnum(s) == alnum(service) {
 				n++
-				if d.ID != st.Channel.Binding || d.DisabledBy != "" {
+				if d.ID != st.Channel.Binding || d.DisabledBy != "" || !slices.Contains(registered, s) {
 					t.Fatalf("%+v behind %+v", d, st)
 				}
 			}

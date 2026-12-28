@@ -46,11 +46,20 @@ const (
 	ChannelMissing ChannelState = "missing"
 	// ChannelAmbiguous: more than one device may be behind the address now.
 	ChannelAmbiguous ChannelState = "ambiguous"
+	// ChannelChanged: the bound device is there, but its address is another now (e.g. a
+	// phone renamed). A device whose address changes is not trusted until an
+	// administrator chooses it again: nothing is sent, and the core keeps the address
+	// stored. ChannelStatus.Channel has the address now.
+	ChannelChanged ChannelState = "changed"
 	// ChannelNoDevice: the channel is not bound, and no device has the address.
 	ChannelNoDevice ChannelState = "no_device"
 	// ChannelUnsupported: a device is there, but the adapter cannot tell its address
 	// exactly, e.g. from a name it cannot transliterate.
 	ChannelUnsupported ChannelState = "unsupported"
+	// ChannelNeedsChoice: the core's own state of a channel stored without binding whose
+	// first look found no single device: it is never bound on its own, an administrator
+	// chooses the device again. Adapters do not report it.
+	ChannelNeedsChoice ChannelState = "needs_choice"
 	// ChannelUnknown: the adapter could not ask the platform.
 	ChannelUnknown ChannelState = "unknown"
 )
@@ -58,22 +67,26 @@ const (
 // Valid tells whether s is one of the states.
 func (s ChannelState) Valid() bool {
 	switch s {
-	case ChannelOK, ChannelMissing, ChannelAmbiguous, ChannelNoDevice, ChannelUnsupported, ChannelUnknown:
+	case ChannelOK, ChannelMissing, ChannelAmbiguous, ChannelChanged, ChannelNoDevice, ChannelUnsupported, ChannelNeedsChoice, ChannelUnknown:
 		return true
 	}
 	return false
 }
 
 // ChannelStatus is a stored channel as the adapter finds it now. Channel is the channel as
-// the adapter delivers to it: the same adapter and kind; in state ChannelOK the address
-// of the bound device now (it follows a device renamed on the platform) and its binding,
-// also one the adapter took on now for a channel stored without (exactly one device has
-// the address). The core stores such a change. Name is the device's name as the platform
-// shows it, empty if unknown; untrusted text.
+// the adapter delivers to it: the same adapter and kind; in state ChannelOK the stored
+// address and the binding, also one the adapter took on now for a channel stored without
+// (exactly one device has the address), which the core stores at most on the channel's
+// first look (ChannelNeedsChoice); in state ChannelChanged the address the bound device
+// has now, which the core does not store. Name is the device's name as the platform shows
+// it, empty if unknown; untrusted text. BlockedBy is, in state ChannelAmbiguous, the
+// adapter's identity of a device that may have the address too (never its name), empty
+// if the adapter does not say.
 type ChannelStatus struct {
-	Channel Channel      `json:"channel"`
-	State   ChannelState `json:"state"`
-	Name    string       `json:"name"`
+	Channel   Channel      `json:"channel"`
+	State     ChannelState `json:"state"`
+	Name      string       `json:"name"`
+	BlockedBy string       `json:"blocked_by,omitempty"`
 }
 
 // ChannelDirectory is how an adapter tells the core about the channels it can deliver to.

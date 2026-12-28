@@ -23,7 +23,7 @@ func TestNotify(t *testing.T) {
 		{Action: "HM_APPROVE_00112233445566778899aabbccddeeff", Title: "Allow"},
 		{Action: "HM_DENY_00112233445566778899aabbccddeeff", Title: "Deny", Destructive: true},
 	}}
-	if err := c.Notify(context.Background(), "mobile_app_pixel_9", n); err != nil {
+	if err := c.sendNotification(context.Background(), "mobile_app_pixel_9", n); err != nil {
 		t.Fatal(err)
 	}
 	sent := <-got
@@ -51,7 +51,7 @@ func TestNotifyWithoutActions(t *testing.T) {
 	})
 	c, _ := startClient(t, testConfig(f.url()))
 	waitReady(t, c)
-	if err := c.Notify(context.Background(), "mobile_app_pixel_9", Notification{Title: "Warning", Message: "m"}); err != nil {
+	if err := c.sendNotification(context.Background(), "mobile_app_pixel_9", Notification{Title: "Warning", Message: "m"}); err != nil {
 		t.Fatal(err)
 	}
 	data, _ := (<-got)["service_data"].(map[string]any)
@@ -90,7 +90,7 @@ func TestNotifyRejects(t *testing.T) {
 		"backslash":          {"mobile_app_x", Notification{Title: "t", Message: "m", URL: "/\\evil.example/ui"}},
 		"long target":        {"mobile_app_x", Notification{Title: "t", Message: "m", URL: "/" + strings.Repeat("a", maxNotifyURL)}},
 	} {
-		if err := c.Notify(context.Background(), tc.service, tc.n); !errors.Is(err, ErrCommandNotAllowed) {
+		if err := c.sendNotification(context.Background(), tc.service, tc.n); !errors.Is(err, ErrCommandNotAllowed) {
 			t.Errorf("%s: %v", name, err)
 		}
 	}
@@ -110,14 +110,14 @@ func TestNotifyWithTagAndClear(t *testing.T) {
 	c, _ := startClient(t, testConfig(f.url()))
 	waitReady(t, c)
 	tag := "hm_request_00112233445566778899aabbccddeeff"
-	if err := c.Notify(context.Background(), "mobile_app_pixel_9", Notification{Title: "t", Message: "m", Tag: tag}); err != nil {
+	if err := c.sendNotification(context.Background(), "mobile_app_pixel_9", Notification{Title: "t", Message: "m", Tag: tag}); err != nil {
 		t.Fatal(err)
 	}
 	data, _ := (<-got)["service_data"].(map[string]any)
 	if inner, _ := data["data"].(map[string]any); inner["tag"] != tag || inner["actions"] != nil {
 		t.Errorf("service data = %v", data)
 	}
-	if err := c.ClearNotification(context.Background(), "mobile_app_pixel_9", tag); err != nil {
+	if err := c.removeNotification(context.Background(), "mobile_app_pixel_9", tag); err != nil {
 		t.Fatal(err)
 	}
 	sent := <-got
@@ -131,11 +131,11 @@ func TestNotifyWithTagAndClear(t *testing.T) {
 		"no tag":      {"mobile_app_pixel_9", ""},
 		"bad tag":     {"mobile_app_pixel_9", "a b"},
 	} {
-		if err := c.ClearNotification(context.Background(), tc.service, tc.tag); !errors.Is(err, ErrCommandNotAllowed) {
+		if err := c.removeNotification(context.Background(), tc.service, tc.tag); !errors.Is(err, ErrCommandNotAllowed) {
 			t.Errorf("%s: %v", name, err)
 		}
 	}
-	if err := c.Notify(context.Background(), "mobile_app_pixel_9", Notification{Title: "t", Message: "m", Tag: "x/y"}); !errors.Is(err, ErrCommandNotAllowed) {
+	if err := c.sendNotification(context.Background(), "mobile_app_pixel_9", Notification{Title: "t", Message: "m", Tag: "x/y"}); !errors.Is(err, ErrCommandNotAllowed) {
 		t.Errorf("bad tag in notification: %v", err)
 	}
 }
@@ -152,7 +152,7 @@ func TestNotifyTapTargetAndSticky(t *testing.T) {
 	c, _ := startClient(t, testConfig(f.url()))
 	waitReady(t, c)
 	for _, target := range []string{"https://hm.example.org/ui/#/audit/requests", "/app/local_home_mandate"} {
-		if err := c.Notify(context.Background(), "mobile_app_pixel_9", Notification{Title: "t", Message: "m", URL: target, Sticky: true}); err != nil {
+		if err := c.sendNotification(context.Background(), "mobile_app_pixel_9", Notification{Title: "t", Message: "m", URL: target, Sticky: true}); err != nil {
 			t.Fatal(err)
 		}
 		data, _ := (<-got)["service_data"].(map[string]any)

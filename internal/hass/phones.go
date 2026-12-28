@@ -33,7 +33,7 @@ func NewPhones(src PhoneSource) Phones {
 	if src == nil {
 		return Phones{}
 	}
-	return Phones{src: src, book: newPhoneBook(src.ListDevices)}
+	return Phones{src: src, book: newPhoneBook(readPhones(src))}
 }
 
 // Phones returns the phones of c, with the view of the device registry its messages use.
@@ -47,7 +47,9 @@ func (c *Client) Phones() Phones { return Phones{src: c, book: c.phones} }
 // requests are suggested only for iOS (decision S11). A service that several phones may
 // have is ambiguous, one that no phone has has no device, and one that only a phone whose
 // name cannot be derived may have is unsupported: those have the service as name and
-// nothing of any phone. The states are not read again: the household came from them.
+// nothing of any phone. The states are not read again: the household came from them; the
+// registry is read again when Home Assistant offers other services than the view in hand
+// was read with.
 func (p Phones) Channels(ctx context.Context, household []platform.HouseholdPerson) ([]platform.ChannelCandidate, error) {
 	services, err := p.src.NotifyServices(ctx)
 	if err != nil {
@@ -56,6 +58,9 @@ func (p Phones) Channels(ctx context.Context, household []platform.HouseholdPers
 	entities, err := p.src.ListEntities(ctx)
 	if err != nil {
 		return nil, err
+	}
+	if !p.book.offers(services) {
+		p.book.invalidate()
 	}
 	view, err := p.book.current(ctx)
 	if err != nil {
