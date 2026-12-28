@@ -39,9 +39,9 @@ import (
 // haImage is pinned by digest (docs/TESTING.md section 3: official image, fixed version).
 const haImage = "docker.io/homeassistant/home-assistant:2026.9.4@sha256:e47c978e1b801466e7f62f612fd552bc3a228e077b31a3f1c22c05cf63d754da"
 
-// haConfiguration stands in a notify service for the approvers' phone: Home-Mandate sends
-// only to notify services of the Companion App (notify.mobile_app_…), and the test
-// reads the calls as call_service events.
+// haConfiguration is the configuration of the test's Home Assistant. The approvers' phone
+// is a real registration of the Companion App (registerApproverPhone): Home-Mandate sends
+// only to phones of the mobile_app integration.
 const haConfiguration = `homeassistant:
   name: E2E
   time_zone: Europe/Berlin
@@ -51,6 +51,8 @@ http:
   ssl_certificate: /config/certs/cert.pem
   ssl_key: /config/certs/key.pem
 demo:
+# The Companion App's integration: the approvers' phones register with it.
+mobile_app:
 # A manual alarm with every arming mode and no code: the demo panel asks for one.
 alarm_control_panel:
   - platform: manual
@@ -66,14 +68,14 @@ template:
           - delay: 8
         turn_off:
           - delay: 8
-command_line:
-  - notify:
-      name: ` + approverDevice + `
-      command: "cat >> /config/notifications.log"
 `
 
-// approverDevice is the notify service of the approvers in the test.
-const approverDevice = "mobile_app_e2e_phone"
+// approverPhoneName is the name of the approvers' phone in the test, as its app
+// registers it; approverDevice is the notify service Home Assistant derives from it.
+const (
+	approverPhoneName = "E2E Phone"
+	approverDevice    = "mobile_app_e2e_phone"
+)
 
 // env is the running environment shared by all scenarios.
 var env struct {
@@ -98,6 +100,9 @@ var env struct {
 	network  string
 	cimdNet  string   // internal network of the client metadata server (tools/cimdserver)
 	cimd     string   // its container
+	push     string   // the push relay stand-in (tools/pushserver)
+	pushURL  string   // http://127.0.0.1:<port> of it, to read the pushes
+	phone    *phone   // the approvers' phone, registered as admin-approver's
 	data     string   // the gateway's data directory on this host
 	secrets  []string // must never appear in logs
 	teardown []func()
@@ -135,8 +140,8 @@ func setUp() error {
 	env.network = "hm-e2e-net-" + env.id
 	env.cimdNet, env.cimd = "hm-e2e-cimd-net-"+env.id, "hm-e2e-cimd-"+env.id
 
-	for _, step := range []func() error{prepareImage, makeCertificates, createNetwork, startHA, onboard, createUsers, confirmHTTPConfig,
-		startCIMD, startGateway, startIngress} {
+	for _, step := range []func() error{prepareImage, makeCertificates, createNetwork, startPushServer, startHA, onboard, createUsers, confirmHTTPConfig,
+		registerApproverPhone, startCIMD, startGateway, startIngress} {
 		if err := step(); err != nil {
 			return err
 		}
@@ -597,7 +602,7 @@ func eventually(t *testing.T, what string, limit time.Duration, cond func() bool
 }
 
 func dumpLogs() {
-	for _, c := range []string{env.hm, env.ha, env.ingress, env.cimd} {
+	for _, c := range []string{env.hm, env.ha, env.ingress, env.cimd, env.push} {
 		if c == "" {
 			continue
 		}

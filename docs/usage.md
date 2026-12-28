@@ -186,6 +186,25 @@ The Companion app on an approver's device must be signed in with **that approver
 Home Assistant account**: Home-Mandate checks who answered. An answer from anyone else is
 discarded, denies the request at once and warns the approvers.
 
+**Renaming a phone.** Home-Mandate knows each device by the phone itself, not only by its
+name. If you rename the device in the Companion app (its device name in the app's
+settings), Home Assistant gives it a new `notify.mobile_app_…` service; Home-Mandate
+follows the phone, sends to the new service and shows it in the settings. A name you give
+the device in Home Assistant (Settings, Devices) changes nothing.
+
+**Two phones with the same name.** If two devices register with the same name, for
+example a new phone that took over the old one's name while the old registration is still
+there, Home Assistant has one notify service for both and would send to whichever
+registered last. Home-Mandate then sends nothing to that service: the device shows as
+ambiguous, and as a choice it cannot be picked. Remove the old registration (Settings,
+Devices, the old phone, delete it) or give one phone another device name in the app.
+The same holds when a phone's name has characters Home-Mandate cannot turn into the
+service name the way Home Assistant does (for example emoji): give it a plainer name.
+
+**Removed phones.** A phone whose registration was removed from Home Assistant shows as
+missing and gets nothing, even if another phone later registers under its name; choose
+the new phone in the settings.
+
 ### Approval requests
 
 When a request needs an approval, Home-Mandate sends a notification to every device of
@@ -525,7 +544,7 @@ Where to run them:
 | `home-mandate emergency-stop on [--revoke-tokens]` | Triggers the emergency stop: all agents blocked; with `--revoke-tokens` all tokens revoked too. |
 | `home-mandate emergency-stop off` | Lifts it; agents whose tokens were revoked need new ones (reconnect them in the UI when they sign in). |
 | `home-mandate emergency-stop status` | Prints `emergency stop: on` or `off`. |
-| `home-mandate approver add USER_ID SERVICE[:no-critical][,SERVICE…] [de\|en]` | Adds or replaces an approver: their Home Assistant user ID, up to 5 Companion app notify services such as `mobile_app_pixel_9` (without `notify.`), `:no-critical` for devices that should not get critical requests, and optionally the language. Keeps the "answer in the UI" settings, which only the UI changes. |
+| `home-mandate approver add USER_ID SERVICE[:no-critical][,SERVICE…] [de\|en]` | Adds or replaces an approver: their Home Assistant user ID, up to 5 Companion app notify services such as `mobile_app_pixel_9` (without `notify.`), `:no-critical` for devices that should not get critical requests, and optionally the language. Keeps the "answer in the UI" settings, which only the UI changes. The command runs without Home Assistant, so it cannot check the phones: Home-Mandate looks the services up when it runs, uses each when exactly one phone has it, and otherwise shows the device as without a phone or ambiguous and sends nothing to it. |
 | `home-mandate approver list` | Lists approvers: user ID, devices, language, UI channel. |
 | `home-mandate approver remove USER_ID` | Removes an approver. |
 | `home-mandate mandate import FILE` (or `-` for standard input) | Stores a mandate (JSON, validated against the Home-Mandate specification); prints `id`, `client_id` and `digest`. A rule with `limits` of its own is refused for now: Home-Mandate does not enforce them yet. |

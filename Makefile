@@ -23,6 +23,8 @@ FUZZ_TARGETS := \
 	internal/hass:FuzzAnswerEvent \
 	internal/hass:FuzzIdentity \
 	internal/hass:FuzzIngressUser \
+	internal/hass:FuzzServiceOfName \
+	internal/hass:FuzzPhoneView \
 	platform:FuzzSnapshot \
 	platform:FuzzApply \
 	platform:FuzzStates \

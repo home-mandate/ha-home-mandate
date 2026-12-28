@@ -10,7 +10,7 @@ For people who work on Home-Mandate itself. Users start with the [README](../REA
 | `internal/…` | Packages of the gateway: `config`, `ha` (Home Assistant client), `catalog` (device directory), `mandate`, `pdp`, `mcp`, `oauth`, `admission`, `agent`, `approval`, `audit`, `store`, `api` (JSON API of the UI), `webui`, `tlscert`, `i18n`, `untrusted`; see [ARCHITECTURE.md](ARCHITECTURE.md), section 3 |
 | `web/` | The local UI: Svelte 5, Vite, Paraglide (translations in `web/messages`) |
 | `e2e/` | End-to-end tests against a real Home Assistant container and the release image |
-| `tools/` | Development tools: `conformance` (test interface of the specification), `covercheck`, `golicenses`, `webconformance`, `cimdserver` and `ingressproxy` (E2E helpers); never part of the binary |
+| `tools/` | Development tools: `conformance` (test interface of the specification), `covercheck`, `golicenses`, `webconformance`, `hassslug` (generates the slug table of Home Assistant's notify services), `cimdserver`, `ingressproxy` and `pushserver` (E2E helpers); never part of the binary |
 | `app/` | The Home Assistant app: `config.yaml`, translations, `DOCS.md`, `CHANGELOG.md`, AppArmor profile, icons |
 | `repository.yaml` | Makes this repository a Home Assistant app repository |
 | `docs/` | Architecture, tests, user documentation, `deploy/` examples |
