@@ -442,3 +442,112 @@ func TestFirstResolutionDoesNotBindAPhoneTwice(t *testing.T) {
 		t.Errorf("stored %s\nwant   %s", raw, want)
 	}
 }
+
+// A device waiting for a choice since an earlier run, and a bound one another device is
+// in the way of, are warned of once each, with the registry ID in the way; a state the
+// contract does not know is unknown.
+func TestListWarnsOfEachDeviceThatDoesNotReach(t *testing.T) {
+	a, _ := newApproversDB(t)
+	ctx := context.Background()
+	if err := a.Put(ctx, Approver{UserID: u1, Devices: []Device{{Channel: phone("mobile_app_wait"), NeedsChoice: true},
+		{Channel: boundPhone("mobile_app_twin", "dev-1")}, {Channel: boundPhone("mobile_app_odd", "dev-2")}}}, changer); err != nil {
+		t.Fatal(err)
+	}
+	r := &resolver{status: map[string]platform.ChannelStatus{
+		"mobile_app_wait": {Channel: phone("mobile_app_wait"), State: platform.ChannelOK},
+		"mobile_app_twin": {Channel: boundPhone("mobile_app_twin", "dev-1"), State: platform.ChannelAmbiguous, BlockedBy: "dev-3"},
+		"mobile_app_odd":  {Channel: boundPhone("mobile_app_odd", "dev-2"), State: "bogus"},
+	}}
+	var logs lockedLog
+	a.SetResolver(LegacyAdapter, r.resolve, slog.New(slog.NewTextHandler(&logs, nil)))
+	for range 2 {
+		list, err := a.List(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := shownOf(list); !slices.Equal(got, []shown{{boundPhone("mobile_app_odd", "dev-2"), platform.ChannelUnknown, "", ""},
+			{boundPhone("mobile_app_twin", "dev-1"), platform.ChannelAmbiguous, "", "dev-3"}, {phone("mobile_app_wait"), platform.ChannelNeedsChoice, "", ""}}) {
+			t.Errorf("listed %+v", got)
+		}
+	}
+	out := logs.String()
+	for _, line := range []string{
+		"level=WARN msg=\"approver's device waits for an administrator's choice\" approver=" + u1 + " adapter=hass address=mobile_app_wait\n",
+		"level=WARN msg=\"approver's device not reachable\" approver=" + u1 + " adapter=hass address=mobile_app_twin binding=dev-1 state=ambiguous blocked_by=dev-3\n",
+	} {
+		if strings.Count(out, line) != 1 {
+			t.Errorf("log lacks once %s:\n%s", line, out)
+		}
+	}
+	if strings.Count(out, "level=WARN") != 2 {
+		t.Errorf("log:\n%s", out)
+	}
+}
+
+// What a first resolution found is stored only if nobody changed the device meanwhile:
+// another list that stored first is no warning (debug), a database that refuses is; the
+// device is unknown until the next list either way.
+func TestFirstResolutionStoresOnlyAnUnchangedDevice(t *testing.T) {
+	a, db := newApproversDB(t)
+	ctx := context.Background()
+	if err := a.Put(ctx, Approver{UserID: u1, Devices: phones("mobile_app_one", "mobile_app_none")}, changer); err != nil {
+		t.Fatal(err)
+	}
+	var meanwhile string
+	r := &resolver{status: map[string]platform.ChannelStatus{
+		"mobile_app_one":  {Channel: boundPhone("mobile_app_one", "dev-1"), State: platform.ChannelOK},
+		"mobile_app_none": {Channel: phone("mobile_app_none"), State: platform.ChannelNoDevice},
+	}}
+	var logs lockedLog
+	a.SetResolver(LegacyAdapter, func(ctx context.Context, chs []platform.Channel) ([]platform.ChannelStatus, error) {
+		if meanwhile != "" {
+			if _, err := db.Exec(meanwhile); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return r.resolve(ctx, chs)
+	}, slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug})))
+	// Another list stored both first.
+	meanwhile = `UPDATE approver_devices SET binding = 'dev-9'`
+	list, err := a.List(ctx)
+	if err != nil || list[0].Devices[0].State != platform.ChannelUnknown || list[0].Devices[1].State != platform.ChannelUnknown {
+		t.Errorf("changed meanwhile: %+v, %v", list, err)
+	}
+	if out := logs.String(); strings.Count(out, "level=DEBUG") != 2 || strings.Contains(out, "level=WARN") || !strings.Contains(out, "changed meanwhile") {
+		t.Errorf("log:\n%s", out)
+	}
+	// The database refuses.
+	if _, err := db.Exec(`UPDATE approver_devices SET binding = NULL`); err != nil {
+		t.Fatal(err)
+	}
+	meanwhile = `CREATE TRIGGER IF NOT EXISTS refuse BEFORE UPDATE ON approver_devices BEGIN SELECT RAISE(ABORT, 'refused'); END`
+	list, err = a.List(ctx)
+	if err != nil || list[0].Devices[0].State != platform.ChannelUnknown || list[0].Devices[1].State != platform.ChannelUnknown {
+		t.Errorf("refused: %+v, %v", list, err)
+	}
+	if out := logs.String(); !strings.Contains(out, "level=WARN msg=\"approver's device not bound\"") ||
+		!strings.Contains(out, "level=WARN msg=\"approver's device not marked as waiting for a choice\"") {
+		t.Errorf("log:\n%s", out)
+	}
+	if raw := rawDevices(t, db); raw != u1+" mobile_app_none -; "+u1+" mobile_app_one -" {
+		t.Errorf("stored %s", raw)
+	}
+}
+
+// BindNotified leaves the journal's devices as they are when the approvers cannot be
+// read, and those of someone who is no approver (any more).
+func TestBindNotifiedWithoutApprovers(t *testing.T) {
+	a, db := newApproversDB(t)
+	ctx := context.Background()
+	if err := a.Put(ctx, Approver{UserID: u1, Devices: []Device{{Channel: boundPhone("mobile_app_one", "dev-1")}}}, changer); err != nil {
+		t.Fatal(err)
+	}
+	in := []Notified{{UserID: u2, Channel: phone("mobile_app_one")}, {UserID: u1, Channel: phone("mobile_app_one")}}
+	if got := a.BindNotified(ctx, in); !slices.Equal(got, []Notified{in[0], {UserID: u1, Channel: boundPhone("mobile_app_one", "dev-1")}}) {
+		t.Errorf("bound %+v", got)
+	}
+	_ = db.Close()
+	if got := a.BindNotified(ctx, in); !slices.Equal(got, in) {
+		t.Errorf("unreadable: %+v", got)
+	}
+}
