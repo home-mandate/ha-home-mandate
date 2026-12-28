@@ -708,9 +708,8 @@ of the approvers ignores it, so binding a device changes no version). Issue #297
   Home Assistant shows it: `ok` (sent to), `missing` (the bound phone is gone or
   disabled), `ambiguous` (another phone has or may have the service; `blocked_by` is the
   registry ID of one), `changed` (the bound phone has another service now, also one
-  Home-Mandate does not send to),
-  `no_device` (no phone has the service), `unsupported` (the phone's name derives no
-  service, or one Home Assistant does not offer), `needs_choice` (no binding, and its
+  Home-Mandate does not send to), `no_device` (no phone has the service), `unsupported`
+  (Home Assistant does not offer the phone's service), `needs_choice` (no binding, and its
   first resolution found no single phone), `unknown` (the adapter could not be asked, or
   Home Assistant is still starting).
   Only `ok` counts as reachable by push in the reach and the admission's preview;
