@@ -144,9 +144,11 @@ const (
 
 // ReachBy returns the channel ordinary and critical requests reach ap by, with the
 // administrator role now. A device counts as push unless its adapter found it not
-// reaching its device (a State other than ok; none: not asked, as on the command line);
-// without such a device, one the adapter could not check makes it ReachUnknown, never
-// reachable. Channels stays as stored: the adapter decides each time it sends.
+// reaching its device (a State other than ok; none: not asked, as on the command line).
+// Without such a device the UI counts, where it applies; only if nothing else reaches ap,
+// a device the adapter could not check makes it ReachUnknown, never reachable. What
+// critical requests reach, ordinary ones reach too. Channels stays as stored: the adapter
+// decides each time it sends.
 func (ap Approver) ReachBy(admin bool) (normal, critical string) {
 	by := func(critical bool) string {
 		unknown := false
@@ -162,10 +164,10 @@ func (ap Approver) ReachBy(admin bool) (normal, critical string) {
 			}
 		}
 		switch {
-		case unknown:
-			return ReachUnknown
 		case ap.Channels(critical, admin).UI:
 			return ReachUI
+		case unknown:
+			return ReachUnknown
 		}
 		return ReachNone
 	}
@@ -485,9 +487,15 @@ func (a *Approvers) resolve(ctx context.Context, l []Approver, resolvers map[str
 			continue
 		}
 		statuses, err := a.ask(ctx, r, devices)
+		gone := ctx.Err() != nil // the caller's own end says nothing about the adapter
+		if gone {
+			err = ctx.Err()
+		}
 		a.mu.Lock()
-		turned := err != nil && !a.failing[adapter]
-		a.failing[adapter] = err != nil
+		turned := err != nil && !gone && !a.failing[adapter]
+		if !gone {
+			a.failing[adapter] = err != nil
+		}
 		a.mu.Unlock()
 		if err != nil {
 			if turned {
@@ -621,10 +629,11 @@ func (a *Approvers) takeStored(ctx context.Context, user string, d *Device, now 
 }
 
 // storeFailed logs that what a list found for the device ch of user was not stored: a
-// warning, but only a debug line if another list stored it first (errChangedMeanwhile).
+// warning, but only a debug line if another list stored it first (errChangedMeanwhile) or
+// the caller of the list went away.
 func storeFailed(log *slog.Logger, msg, user string, ch platform.Channel, err error) {
 	level := slog.LevelWarn
-	if errors.Is(err, errChangedMeanwhile) {
+	if errors.Is(err, errChangedMeanwhile) || errors.Is(err, context.Canceled) {
 		level = slog.LevelDebug
 	}
 	log.Log(context.Background(), level, msg, "approver", user, "adapter", ch.Adapter, "address", ch.Address, "error", err)
@@ -685,8 +694,11 @@ func warnDevice(log *slog.Logger, user string, d *Device, now platform.Channel) 
 	ch := d.Channel
 	switch d.State {
 	case platform.ChannelChanged:
-		log.Warn("approver's device has another address now: nothing is sent to it until an administrator chooses it again",
-			"approver", user, "adapter", ch.Adapter, "binding", ch.Binding, "address", ch.Address, "new_address", now.Address)
+		args := []any{"approver", user, "adapter", ch.Adapter, "binding", ch.Binding, "address", ch.Address}
+		if now.Address != ch.Address { // else the adapter delivers to none it has now
+			args = append(args, "new_address", now.Address)
+		}
+		log.Warn("approver's device has another address now: nothing is sent to it until an administrator chooses it again", args...)
 	case platform.ChannelNeedsChoice:
 		log.Warn("approver's device waits for an administrator's choice", "approver", user, "adapter", ch.Adapter, "address", ch.Address)
 	default:

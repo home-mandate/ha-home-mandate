@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -284,6 +285,84 @@ func TestUnboundDeviceIsBoundOnlyAtItsFirstResolution(t *testing.T) {
 	}
 }
 
+// Every combination of two devices, the UI and the administrator role: critical requests
+// reach nobody whom ordinary ones do not reach, and are unknown only where ordinary ones
+// are not none; the settings word their sentences by that.
+func TestReachByOfCriticalNeverExceedsNormal(t *testing.T) {
+	states := []platform.ChannelState{platform.ChannelOK, platform.ChannelMissing, platform.ChannelUnknown}
+	seen := map[string]bool{}
+	for i := range 1 << 5 * len(states) * len(states) {
+		bit := func(n int) bool { return i>>n&1 == 1 }
+		s := i >> 5
+		ap := Approver{UserID: u1, UI: bit(0), UICritical: bit(0) && bit(1), Devices: []Device{
+			{Channel: phone("mobile_app_a"), Critical: bit(2), State: states[s%len(states)]},
+			{Channel: phone("mobile_app_b"), Critical: bit(3), State: states[s/len(states)]},
+		}}
+		normal, critical := ap.ReachBy(bit(4))
+		seen[normal+"/"+critical] = true
+	}
+	want := []string{"none/none", "push/none", "push/push", "push/ui", "push/unknown", "ui/none", "ui/ui", "ui/unknown", "unknown/none", "unknown/unknown"}
+	if got := slices.Sorted(maps.Keys(seen)); !slices.Equal(got, want) {
+		t.Errorf("combinations %q, want %q", got, want)
+	}
+}
+
+// A list whose caller goes away says nothing about the adapter: no warning then, and the
+// next real failure is warned of; a failure warned of before stays so.
+func TestListOfACallerGoneIsNoFailureOfTheAdapter(t *testing.T) {
+	a, db := newApproversDB(t)
+	if err := a.Put(context.Background(), Approver{UserID: u1, Devices: phones("mobile_app_a")}, changer); err != nil {
+		t.Fatal(err)
+	}
+	stored := rawDevices(t, db)
+	var logs lockedLog
+	var answer func() ([]platform.ChannelStatus, error)
+	a.SetResolver(LegacyAdapter, func(context.Context, []platform.Channel) ([]platform.ChannelStatus, error) { return answer() },
+		slog.New(slog.NewTextHandler(&logs, nil)))
+	warnings := func() int { return strings.Count(logs.String(), "level=WARN") }
+	failed := func() ([]platform.ChannelStatus, error) { return nil, errors.New("registry unreadable") }
+	gone := func(then func() ([]platform.ChannelStatus, error)) {
+		t.Helper()
+		ctx, cancel := context.WithCancel(context.Background())
+		answer = func() ([]platform.ChannelStatus, error) { cancel(); return then() }
+		list, err := a.List(ctx)
+		if err != nil || list[0].Devices[0].State != platform.ChannelUnknown || rawDevices(t, db) != stored {
+			t.Errorf("caller gone: %+v, %v, stored %s", list, err, rawDevices(t, db))
+		}
+	}
+	gone(func() ([]platform.ChannelStatus, error) { return nil, context.Canceled })
+	gone(func() ([]platform.ChannelStatus, error) {
+		return []platform.ChannelStatus{{Channel: boundPhone("mobile_app_a", "dev-1"), State: platform.ChannelOK}}, nil
+	})
+	if n := warnings(); n != 0 {
+		t.Fatalf("%d warnings though only the callers went:\n%s", n, logs.String())
+	}
+	answer = failed
+	if _, err := a.List(context.Background()); err != nil || warnings() != 1 {
+		t.Fatalf("a real failure: %v, %d warnings:\n%s", err, warnings(), logs.String())
+	}
+	gone(func() ([]platform.ChannelStatus, error) { return nil, context.Canceled })
+	answer = failed
+	if _, err := a.List(context.Background()); err != nil || warnings() != 1 {
+		t.Errorf("still failing: %v, %d warnings:\n%s", err, warnings(), logs.String())
+	}
+}
+
+// A device whose address the adapter does not deliver to is warned of without a new one.
+func TestChangedDeviceWithoutANewAddress(t *testing.T) {
+	var logs lockedLog
+	d := Device{Channel: boundPhone("mobile_app_a", "dev-1"), State: platform.ChannelChanged}
+	log := slog.New(slog.NewTextHandler(&logs, nil))
+	warnDevice(log, u1, &d, d.Channel)
+	if out := logs.String(); !strings.Contains(out, "address=mobile_app_a") || strings.Contains(out, "new_address") {
+		t.Errorf("log %s", out)
+	}
+	warnDevice(log, u1, &d, boundPhone("mobile_app_b", "dev-1"))
+	if out := logs.String(); !strings.Contains(out, "new_address=mobile_app_b") {
+		t.Errorf("log %s", out)
+	}
+}
+
 // An adapter that does not answer in time is no answer: the devices are unknown, warned
 // of once.
 func TestListDoesNotWaitForAnAdapterForEver(t *testing.T) {
@@ -379,8 +458,8 @@ func (b boundOnly) Send(ctx context.Context, ch platform.Channel, m platform.Mes
 }
 
 // A device the adapter found not reaching its device is no push: a person with nothing
-// else is reached in the UI or not at all, and one whose devices could not be checked is
-// unknown (never reachable). A device not checked (the command line) counts as before.
+// else is reached in the UI or not at all, and one whom nothing else reaches than devices
+// that could not be checked is unknown (never reachable). A device not checked (the command line) counts as before.
 // Channels stays as stored: the adapter decides when it sends.
 func TestReachCountsOnlyDevicesThatReach(t *testing.T) {
 	with := func(ui bool, states ...platform.ChannelState) Approver {
@@ -401,7 +480,10 @@ func TestReachCountsOnlyDevicesThatReach(t *testing.T) {
 		{with(false, platform.ChannelChanged, platform.ChannelNeedsChoice, platform.ChannelAmbiguous), ReachNone},
 		{with(true, platform.ChannelNeedsChoice), ReachUI},
 		{with(false, platform.ChannelUnknown), ReachUnknown},
-		{with(true, platform.ChannelUnknown, platform.ChannelMissing), ReachUnknown},
+		{with(false, platform.ChannelUnknown, platform.ChannelMissing), ReachUnknown},
+		{with(true, platform.ChannelUnknown), ReachUI},
+		{with(true, platform.ChannelUnknown, platform.ChannelMissing), ReachUI},
+		{with(true, platform.ChannelUnknown, platform.ChannelOK), ReachPush},
 		{with(false, platform.ChannelUnknown, platform.ChannelOK), ReachPush},
 	} {
 		normal, critical := c.ap.ReachBy(true)
