@@ -417,3 +417,28 @@ func TestReachCountsOnlyDevicesThatReach(t *testing.T) {
 		}
 	}
 }
+
+// A person's phone is bound once: a device whose first resolution finds the phone another
+// device of the person is bound to waits for a choice. Another person may have the same
+// phone.
+func TestFirstResolutionDoesNotBindAPhoneTwice(t *testing.T) {
+	a, db := newApproversDB(t)
+	ctx := context.Background()
+	if err := a.Put(ctx, Approver{UserID: u1, Devices: []Device{{Channel: boundPhone("mobile_app_alt", "dev-1")}, {Channel: phone("mobile_app_neu")}}}, changer); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.Put(ctx, Approver{UserID: u2, Devices: phones("mobile_app_neu")}, changer); err != nil {
+		t.Fatal(err)
+	}
+	r := &resolver{status: map[string]platform.ChannelStatus{
+		"mobile_app_alt": {Channel: boundPhone("mobile_app_neu", "dev-1"), State: platform.ChannelChanged},
+		"mobile_app_neu": {Channel: boundPhone("mobile_app_neu", "dev-1"), State: platform.ChannelOK},
+	}}
+	a.SetResolver(LegacyAdapter, r.resolve, nil)
+	if _, err := a.List(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if raw, want := rawDevices(t, db), u1+" mobile_app_alt dev-1; "+u1+" mobile_app_neu ?; "+u2+" mobile_app_neu dev-1"; raw != want {
+		t.Errorf("stored %s\nwant   %s", raw, want)
+	}
+}

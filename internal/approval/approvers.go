@@ -525,7 +525,7 @@ func (a *Approvers) firstResolution(ctx context.Context, user string, d *Device,
 			log.Warn("approver's device not bound: the adapter gave a binding it does not admit", "approver", user, "adapter", old.Adapter, "address", old.Address)
 			warned = true
 		} else if bound, err := a.bind(ctx, user, old, now.Binding); err != nil {
-			log.Warn("approver's device not bound", "approver", user, "adapter", old.Adapter, "address", old.Address, "error", err)
+			storeFailed(log, "approver's device not bound", user, old, err)
 			d.State = platform.ChannelUnknown
 			return true
 		} else if bound {
@@ -535,7 +535,7 @@ func (a *Approvers) firstResolution(ctx context.Context, user string, d *Device,
 		}
 	}
 	if err := a.needChoice(ctx, user, old); err != nil {
-		log.Warn("approver's device not marked as waiting for a choice", "approver", user, "adapter", old.Adapter, "address", old.Address, "error", err)
+		storeFailed(log, "approver's device not marked as waiting for a choice", user, old, err)
 		d.State = platform.ChannelUnknown
 		return true
 	}
@@ -550,9 +550,19 @@ func (a *Approvers) firstResolution(ctx context.Context, user string, d *Device,
 	return true
 }
 
-// bind stores binding for the device ch of user, which has none, unless another stored
-// device of the adapter has it already (bound reports false then: the device needs a
-// choice) or the device changed meanwhile.
+// storeFailed logs that what a list found for the device ch of user was not stored: a
+// warning, but only a debug line if another list stored it first (errChangedMeanwhile).
+func storeFailed(log *slog.Logger, msg, user string, ch platform.Channel, err error) {
+	level := slog.LevelWarn
+	if errors.Is(err, errChangedMeanwhile) {
+		level = slog.LevelDebug
+	}
+	log.Log(context.Background(), level, msg, "approver", user, "adapter", ch.Adapter, "address", ch.Address, "error", err)
+}
+
+// bind stores binding for the device ch of user, which has none, unless another device
+// of the person has it already (bound reports false then: the device needs a choice; one
+// phone is stored once per person) or the device changed meanwhile.
 func (a *Approvers) bind(ctx context.Context, user string, ch platform.Channel, binding string) (bound bool, err error) {
 	tx, err := a.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -560,7 +570,8 @@ func (a *Approvers) bind(ctx context.Context, user string, ch platform.Channel, 
 	}
 	defer func() { _ = tx.Rollback() }()
 	var taken int
-	if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM approver_devices WHERE adapter = ? AND binding = ?`, ch.Adapter, binding).Scan(&taken); err != nil {
+	if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM approver_devices WHERE user_id = ? AND adapter = ? AND binding = ?`,
+		user, ch.Adapter, binding).Scan(&taken); err != nil {
 		return false, err
 	}
 	if taken > 0 {
