@@ -337,6 +337,9 @@ func newGateway(ctx context.Context, s *state, logger *slog.Logger) (*gateway, e
 	// Until the API exists nobody is an administrator, the bell is off and nothing is
 	// announced; Home Assistant events may arrive before newGateway returns.
 	var uiAPI atomic.Pointer[api.Server]
+	// The approvers see Home Assistant's phones (#297): which device is behind a stored
+	// service, bound on the first look and followed when the app renames it.
+	s.approvers.SetResolver(hass.AdapterName, client.Phones().Resolve, logger)
 	// The platform's people (#238 step 6): who is an administrator, names, the household.
 	// One cache for the UI, the approvals, the monitoring and the authorization server.
 	g.people = people.New(people.Config{Identity: client.Identity(), Service: g.serviceUser, Logger: logger})

@@ -803,3 +803,70 @@ func TestPersonsMigration(t *testing.T) {
 		t.Errorf("foreign key check: %d", n)
 	}
 }
+
+// Migration 0028 gives each approver's device the adapter's binding of its device (#297):
+// a nullable column, empty for every device of a database of 0027 (the gateway binds them
+// on their first read). The devices stay as they were, an empty binding is refused, and
+// the cascade with the person stays.
+func TestApproverDeviceBindingMigration(t *testing.T) {
+	ctx := context.Background()
+	db := openRaw(t)
+	if err := migrate(ctx, db, upTo(t, 27)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`INSERT INTO persons (id, created_at) VALUES ('u1', 't'), ('u2', 't')`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`INSERT INTO approvers (user_id, language, ui, ui_critical, created_at) VALUES ('u1', 'de', 1, 1, 't'), ('u2', '', 0, 0, 't')`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`INSERT INTO approver_devices (user_id, adapter, kind, address, critical) VALUES
+		('u1', 'hass', 'push', 'mobile_app_iphone', 1), ('u1', 'hass', 'push', 'mobile_app_mac', 0), ('u2', 'other', 'push', 'anna@example', 1)`); err != nil {
+		t.Fatal(err)
+	}
+	snapshot := func() string {
+		t.Helper()
+		var s sql.NullString
+		if err := db.QueryRow(`SELECT group_concat(user_id || ' ' || adapter || '/' || kind || '/' || address || ' ' || critical, ';')
+			FROM (SELECT * FROM approver_devices ORDER BY user_id, address)`).Scan(&s); err != nil {
+			t.Fatal(err)
+		}
+		return s.String
+	}
+	before := snapshot()
+	if err := migrate(ctx, db, embeddedMigrations()); err != nil {
+		t.Fatal(err)
+	}
+	if after := snapshot(); after != before {
+		t.Errorf("devices after the migration\n%s\nwant\n%s", after, before)
+	}
+	var unbound int
+	if err := db.QueryRow(`SELECT count(*) FROM approver_devices WHERE binding IS NULL`).Scan(&unbound); err != nil || unbound != 3 {
+		t.Errorf("unbound devices %d, %v", unbound, err)
+	}
+	for _, tc := range []struct {
+		stmt string
+		ok   bool
+	}{
+		{`UPDATE approver_devices SET binding = '0f1e2d3c4b5a69788796a5b4c3d2e1f0' WHERE address = 'mobile_app_iphone'`, true},
+		{`UPDATE approver_devices SET binding = '' WHERE address = 'mobile_app_mac'`, false},
+		{`UPDATE approver_devices SET binding = x'07' WHERE address = 'mobile_app_mac'`, false}, // STRICT: text only
+		{`INSERT INTO approver_devices (user_id, adapter, kind, address, critical, binding) VALUES ('u2', 'hass', 'push', 'mobile_app_iphone', 1, 'dev-1')`, true},
+		{`INSERT INTO approver_devices (user_id, adapter, kind, address, critical, binding) VALUES ('u2', 'hass', 'push', 'mobile_app_iphone', 1, 'dev-2')`, false},
+	} {
+		if _, err := db.Exec(tc.stmt); (err == nil) != tc.ok {
+			t.Errorf("%s: err = %v, want ok %v", tc.stmt, err, tc.ok)
+		}
+	}
+	if _, err := db.Exec(`DELETE FROM persons WHERE id = 'u1'`); err != nil {
+		t.Fatal(err)
+	}
+	var left int
+	if err := db.QueryRow(`SELECT count(*) FROM approver_devices WHERE user_id = 'u1'`).Scan(&left); err != nil || left != 0 {
+		t.Errorf("devices of a removed person %d, %v", left, err)
+	}
+	var fk int
+	if err := db.QueryRow(`SELECT count(*) FROM pragma_foreign_key_check`).Scan(&fk); err != nil || fk != 0 {
+		t.Errorf("foreign key check: %d, %v", fk, err)
+	}
+}

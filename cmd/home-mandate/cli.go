@@ -316,6 +316,7 @@ func approverCommand(ctx context.Context, e env, args []string) int {
 			}
 			if i := slices.IndexFunc(list, func(a approval.Approver) bool { return a.UserID == ap.UserID }); i >= 0 {
 				ap.UI, ap.UICritical = list[i].UI, list[i].UICritical
+				ap.Devices = keepBindings(ap.Devices, list[i].Devices)
 			}
 			return s.approvers.Put(ctx, ap, localAdmin)
 		})
@@ -347,6 +348,19 @@ func phoneChannel(service string) platform.Channel {
 	return platform.Channel{Adapter: hass.AdapterName, Kind: platform.ChannelPush, Address: service}
 }
 
+// keepBindings gives the devices the binding to the device registry they have stored
+// (#297). The command line runs without Home Assistant: a new service is stored
+// unbound, and the gateway binds it when exactly one phone has it (F5).
+func keepBindings(devices, stored []approval.Device) []approval.Device {
+	out := slices.Clone(devices)
+	for i, d := range out {
+		if j := slices.IndexFunc(stored, func(s approval.Device) bool { return platform.SameDevice(s.Channel, d.Channel) }); j >= 0 {
+			out[i].Channel.Binding = stored[j].Channel.Binding
+		}
+	}
+	return out
+}
+
 // parseDevices reads SERVICE[:no-critical],… as phones of Home Assistant; anything else is
 // left for the validation to refuse.
 func parseDevices(arg string) []approval.Device {
@@ -365,7 +379,7 @@ func devicesText(devices []approval.Device) string {
 	out := make([]string, len(devices))
 	for i, d := range devices {
 		out[i] = "notify." + d.Channel.Address
-		if d.Channel != phoneChannel(d.Channel.Address) {
+		if !platform.SameDevice(d.Channel, phoneChannel(d.Channel.Address)) {
 			out[i] = d.Channel.Adapter + "/" + string(d.Channel.Kind) + "/" + d.Channel.Address
 		}
 		if !d.Critical {

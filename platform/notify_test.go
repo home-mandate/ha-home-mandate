@@ -39,6 +39,10 @@ func TestCheckChannel(t *testing.T) {
 		{"address of the longest length", func(c *Channel) { c.Address = strings.Repeat("m", MaxAddressLength) }, true},
 		{"address one too long", func(c *Channel) { c.Address = strings.Repeat("m", MaxAddressLength+1) }, false},
 		{"address with a newline", func(c *Channel) { c.Address = "mobile\napp" }, false},
+		{"bound", func(c *Channel) { c.Binding = "0f1e2d3c4b5a69788796a5b4c3d2e1f0" }, true},
+		{"binding of the longest length", func(c *Channel) { c.Binding = strings.Repeat("b", MaxAddressLength) }, true},
+		{"binding one too long", func(c *Channel) { c.Binding = strings.Repeat("b", MaxAddressLength+1) }, false},
+		{"binding with a space", func(c *Channel) { c.Binding = "dev 1" }, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			c := push()
@@ -139,7 +143,9 @@ func TestValidLink(t *testing.T) {
 
 // The message types are plain data: they come back from JSON the same.
 func TestNotificationTypesTravelThroughJSON(t *testing.T) {
-	for _, v := range []any{push(), message(), Answer{Adapter: "hass", User: "u1", Choice: "HM_APPROVE_00ff"},
+	bound := push()
+	bound.Binding = "0f1e2d3c4b5a69788796a5b4c3d2e1f0"
+	for _, v := range []any{push(), bound, ChannelStatus{Channel: bound, State: ChannelAmbiguous, Name: "Pixel"}, message(), Answer{Adapter: "hass", User: "u1", Choice: "HM_APPROVE_00ff"},
 		Dismissal{Adapter: "hass", User: "u1", Key: "hm_request_0123"}} {
 		data, err := json.Marshal(v)
 		if err != nil {
@@ -149,6 +155,33 @@ func TestNotificationTypesTravelThroughJSON(t *testing.T) {
 		if err := json.Unmarshal(data, out.Interface()); err != nil || !reflect.DeepEqual(out.Elem().Interface(), v) {
 			t.Errorf("%T through JSON = %+v, %v; want %+v", v, out.Elem().Interface(), err, v)
 		}
+	}
+}
+
+// An unbound channel has the JSON of before bindings; a bound one adds its binding.
+func TestChannelJSONNames(t *testing.T) {
+	data, _ := json.Marshal(push())
+	if want := `{"adapter":"hass","kind":"push","address":"mobile_app_pixel_9"}`; string(data) != want {
+		t.Errorf("channel as JSON %s, want %s", data, want)
+	}
+	bound := push()
+	bound.Binding = "dev1"
+	data, _ = json.Marshal(bound)
+	if want := `{"adapter":"hass","kind":"push","address":"mobile_app_pixel_9","binding":"dev1"}`; string(data) != want {
+		t.Errorf("bound channel as JSON %s, want %s", data, want)
+	}
+}
+
+// SameDevice compares channels without their bindings.
+func TestSameDevice(t *testing.T) {
+	a, b := push(), push()
+	b.Binding = "dev1"
+	if !SameDevice(a, b) {
+		t.Error("a channel and its bound form differ")
+	}
+	b.Address = "mobile_app_other"
+	if SameDevice(a, b) {
+		t.Error("channels of two addresses are the same")
 	}
 }
 

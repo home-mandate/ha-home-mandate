@@ -3,6 +3,7 @@
 package approval
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"crypto/subtle"
@@ -10,8 +11,10 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"log/slog"
 	"maps"
 	"slices"
+	"sync"
 	"time"
 
 	"github.com/home-mandate/ha-home-mandate/internal/audit"
@@ -65,6 +68,11 @@ type Approver struct {
 type Device struct {
 	Channel  platform.Channel
 	Critical bool
+	// State and Name are what the adapter found behind the channel when the approvers
+	// were listed (Approvers.SetResolver): empty when it was not asked, e.g. on the
+	// command line. They are not stored.
+	State platform.ChannelState
+	Name  string
 }
 
 // LegacyAdapter is the adapter of every device stored before channels had adapters
@@ -75,6 +83,9 @@ const LegacyAdapter = "hass"
 // ChannelCheck is an adapter's check of a channel it is to deliver to
 // (platform.ChannelDirectory.CheckChannel): nil if it can.
 type ChannelCheck func(platform.Channel) error
+
+// Resolver is an adapter's view of the channels stored (platform.ChannelDirectory.Resolve).
+type Resolver func(ctx context.Context, chs []platform.Channel) ([]platform.ChannelStatus, error)
 
 // Channels is how one approver is reached for one request.
 type Channels struct {
@@ -154,7 +165,7 @@ func (ap Approver) validate(checks map[string]ChannelCheck) error {
 		return fmt.Errorf("%w: more than %d devices", ErrInvalidApprover, maxDevices)
 	}
 	for i, d := range ap.Devices {
-		if slices.ContainsFunc(ap.Devices[:i], func(other Device) bool { return other.Channel == d.Channel }) {
+		if slices.ContainsFunc(ap.Devices[:i], func(other Device) bool { return platform.SameDevice(other.Channel, d.Channel) }) {
 			return fmt.Errorf("%w: device %q: %w", ErrInvalidApprover, d.Channel.Address, errDuplicateDevice)
 		}
 		if err := checkDevice(d.Channel, checks); err != nil {
@@ -206,6 +217,12 @@ type Approvers struct {
 	checks  map[string]ChannelCheck
 	persons *people.Store
 	now     func() time.Time
+
+	// resolvers are the adapters' views of the stored channels by adapter, set before
+	// the approvers are used concurrently (SetResolver).
+	mu        sync.Mutex
+	resolvers map[string]Resolver
+	log       *slog.Logger
 }
 
 // ErrNoPersons means approvers are stored or answered without the persons
@@ -278,8 +295,8 @@ func (a *Approvers) PutIf(ctx context.Context, ap Approver, version string, by a
 		return fmt.Errorf("approval: store devices: %w", err)
 	}
 	for _, d := range ap.Devices {
-		if _, err := tx.ExecContext(ctx, `INSERT INTO approver_devices (user_id, adapter, kind, address, critical) VALUES (?, ?, ?, ?, ?)`,
-			ap.UserID, d.Channel.Adapter, d.Channel.Kind, d.Channel.Address, d.Critical); err != nil {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO approver_devices (user_id, adapter, kind, address, critical, binding) VALUES (?, ?, ?, ?, ?, ?)`,
+			ap.UserID, d.Channel.Adapter, d.Channel.Kind, d.Channel.Address, d.Critical, nullable(d.Channel.Binding)); err != nil {
 			return fmt.Errorf("approval: store devices: %w", err)
 		}
 	}
@@ -320,9 +337,126 @@ type querier interface {
 }
 
 // List returns the approvers by user ID, each with their devices in the order of address,
-// adapter and kind.
+// adapter and kind. With resolvers (SetResolver) it asks each adapter what is behind the
+// devices now and stores what the adapter found: a device bound now (an address of exactly
+// one device, F5) and one that followed its device to a new address (renamed on the
+// platform, F3), each logged at info; every device of such an adapter carries its state
+// and name. An adapter that cannot tell leaves its devices as stored, in state unknown.
 func (a *Approvers) List(ctx context.Context) ([]Approver, error) {
-	return list(ctx, a.db)
+	l, err := list(ctx, a.db)
+	if err != nil {
+		return nil, err
+	}
+	a.mu.Lock()
+	resolvers, log := a.resolvers, a.log
+	a.mu.Unlock()
+	if len(resolvers) == 0 {
+		return l, nil
+	}
+	if a.resolve(ctx, l, resolvers, log) {
+		for i := range l {
+			slices.SortFunc(l[i].Devices, func(x, y Device) int {
+				return cmp.Or(cmp.Compare(x.Channel.Address, y.Channel.Address), cmp.Compare(x.Channel.Adapter, y.Channel.Adapter),
+					cmp.Compare(x.Channel.Kind, y.Channel.Kind))
+			})
+		}
+	}
+	return l, nil
+}
+
+// SetResolver lets List ask adapter about its stored channels with r, logging to logger
+// (nil: nowhere). To be called before the approvers are used.
+func (a *Approvers) SetResolver(adapter string, r Resolver, logger *slog.Logger) {
+	if logger == nil {
+		logger = slog.New(slog.DiscardHandler)
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	resolvers := maps.Clone(a.resolvers)
+	if resolvers == nil {
+		resolvers = map[string]Resolver{}
+	}
+	resolvers[adapter] = r
+	a.resolvers, a.log = resolvers, logger
+}
+
+// resolve fills the states of the devices of l and stores what the adapters found;
+// it reports whether an address changed.
+func (a *Approvers) resolve(ctx context.Context, l []Approver, resolvers map[string]Resolver, log *slog.Logger) (moved bool) {
+	for adapter, r := range resolvers {
+		var devices []*Device
+		var users []string
+		for i := range l {
+			for j := range l[i].Devices {
+				if d := &l[i].Devices[j]; d.Channel.Adapter == adapter {
+					devices, users = append(devices, d), append(users, l[i].UserID)
+				}
+			}
+		}
+		if len(devices) == 0 {
+			continue
+		}
+		chs := make([]platform.Channel, len(devices))
+		for i, d := range devices {
+			chs[i] = d.Channel
+		}
+		statuses, err := r(ctx, chs)
+		if err == nil && len(statuses) != len(chs) {
+			err = fmt.Errorf("%d statuses for %d channels", len(statuses), len(chs))
+		}
+		if err != nil {
+			log.Debug("approvers' devices not resolved", "adapter", adapter, "error", err)
+			for _, d := range devices {
+				d.State = platform.ChannelUnknown
+			}
+			continue
+		}
+		for i, d := range devices {
+			st := statuses[i]
+			d.State, d.Name = st.State, st.Name
+			if !st.State.Valid() {
+				d.State = platform.ChannelUnknown
+			}
+			if d.State == platform.ChannelOK && a.follow(ctx, users[i], d, st.Channel, log) && st.Channel.Address != chs[i].Address {
+				moved = true
+			}
+		}
+	}
+	return moved
+}
+
+// follow stores now, the channel the adapter found for d of user, if the adapter may make
+// that change: a binding for a device without one at the same address (F5), or the new
+// address of a bound device (F3). It reports whether d changed.
+func (a *Approvers) follow(ctx context.Context, user string, d *Device, now platform.Channel, log *slog.Logger) bool {
+	old := d.Channel
+	bind := old.Binding == "" && now.Binding != "" && now.Address == old.Address
+	move := old.Binding != "" && now.Binding == old.Binding && now.Address != old.Address
+	if !bind && !move || now.Adapter != old.Adapter || now.Kind != old.Kind || checkDevice(now, a.checks) != nil {
+		return false
+	}
+	res, err := a.db.ExecContext(ctx, `UPDATE approver_devices SET address = ?, binding = ?
+		WHERE user_id = ? AND adapter = ? AND kind = ? AND address = ? AND binding IS ?`,
+		now.Address, now.Binding, user, old.Adapter, old.Kind, old.Address, nullable(old.Binding))
+	if err != nil {
+		log.Warn("approver's device not updated", "approver", user, "adapter", old.Adapter, "address", old.Address, "error", err)
+		return false
+	}
+	if n, err := res.RowsAffected(); err != nil || n != 1 {
+		return false // changed meanwhile: the next list sees it
+	}
+	d.Channel = now
+	if move {
+		log.Info("approver's device renamed: following it", "approver", user, "adapter", old.Adapter, "old_address", old.Address, "new_address", now.Address)
+	} else {
+		log.Info("approver's device bound", "approver", user, "adapter", old.Adapter, "address", old.Address)
+	}
+	return true
+}
+
+// nullable is s, NULL if empty.
+func nullable(s string) sql.NullString {
+	return sql.NullString{String: s, Valid: s != ""}
 }
 
 // Version identifies the current approvers (decision: the first change wins): it changes
@@ -336,7 +470,7 @@ func (a *Approvers) Version(ctx context.Context) (string, error) {
 	return versionOf(l), nil
 }
 
-// versionOf hashes list. A push channel of the legacy adapter is written as its address
+// versionOf hashes list; bindings are no part of it. A push channel of the legacy adapter is written as its address
 // alone, as before channels had adapters, so that the version of approvers stored before
 // stays the same; any other channel with adapter, kind and address. The forms cannot be
 // mistaken for each other: after a quoted address comes the switch, never a quote.
@@ -371,7 +505,7 @@ func checkVersion(ctx context.Context, tx *sql.Tx, version string) error {
 }
 
 func list(ctx context.Context, q querier) ([]Approver, error) {
-	rows, err := q.QueryContext(ctx, `SELECT a.user_id, a.language, a.ui, a.ui_critical, a.created_at, d.adapter, d.kind, d.address, d.critical
+	rows, err := q.QueryContext(ctx, `SELECT a.user_id, a.language, a.ui, a.ui_critical, a.created_at, d.adapter, d.kind, d.address, d.critical, d.binding
 		FROM approvers a LEFT JOIN approver_devices d USING (user_id) ORDER BY a.user_id, d.address, d.adapter, d.kind`)
 	if err != nil {
 		return nil, fmt.Errorf("approval: list approvers: %w", err)
@@ -381,13 +515,13 @@ func list(ctx context.Context, q querier) ([]Approver, error) {
 	for rows.Next() {
 		var ap Approver
 		var created string
-		var adapter, kind, address sql.NullString
+		var adapter, kind, address, binding sql.NullString
 		var critical sql.NullBool
-		if err := rows.Scan(&ap.UserID, &ap.Language, &ap.UI, &ap.UICritical, &created, &adapter, &kind, &address, &critical); err != nil {
+		if err := rows.Scan(&ap.UserID, &ap.Language, &ap.UI, &ap.UICritical, &created, &adapter, &kind, &address, &critical, &binding); err != nil {
 			return nil, fmt.Errorf("approval: list approvers: %w", err)
 		}
-		device := Device{Channel: platform.Channel{Adapter: adapter.String, Kind: platform.ChannelKind(kind.String), Address: address.String},
-			Critical: critical.Bool}
+		device := Device{Channel: platform.Channel{Adapter: adapter.String, Kind: platform.ChannelKind(kind.String), Address: address.String,
+			Binding: binding.String}, Critical: critical.Bool}
 		if n := len(list); n > 0 && list[n-1].UserID == ap.UserID {
 			list[n-1].Devices = append(list[n-1].Devices, device)
 			continue

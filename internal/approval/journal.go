@@ -47,8 +47,9 @@ const (
 
 // Notified is one device a request was sent to, with the language of its approver, so
 // that the notification can be cleared or replaced after a restart. In the journal it is
-// {"user_id", "adapter", "kind", "address", "lang"}; rows written before channels had
-// adapters hold {"user_id", "service", "lang"} instead, read by decodeNotified.
+// {"user_id", "adapter", "kind", "address", "lang"}, with "binding" after the address for a
+// bound channel; rows written before channels had adapters hold {"user_id", "service",
+// "lang"} instead, read by decodeNotified.
 type Notified struct {
 	UserID string `json:"user_id"`
 	platform.Channel
@@ -61,6 +62,7 @@ type storedNotified struct {
 	Adapter string               `json:"adapter"`
 	Kind    platform.ChannelKind `json:"kind"`
 	Address string               `json:"address"`
+	Binding string               `json:"binding"`
 	Service string               `json:"service"` // the old form: a notify service of the legacy adapter
 	Lang    string               `json:"lang"`
 }
@@ -93,12 +95,12 @@ func decodeNotified(data []byte) ([]Notified, error) {
 
 // channel is the channel of d if d has one of the two forms.
 func (d storedNotified) channel() (platform.Channel, bool) {
-	noChannel := d.Adapter == "" && d.Kind == "" && d.Address == ""
+	noChannel := d.Adapter == "" && d.Kind == "" && d.Address == "" && d.Binding == ""
 	switch {
 	case d.Service != "" && noChannel:
 		return platform.Channel{Adapter: LegacyAdapter, Kind: platform.ChannelPush, Address: d.Service}, true
 	case d.Service == "" && d.Adapter != "" && d.Kind != "" && d.Address != "":
-		ch := platform.Channel{Adapter: d.Adapter, Kind: d.Kind, Address: d.Address}
+		ch := platform.Channel{Adapter: d.Adapter, Kind: d.Kind, Address: d.Address, Binding: d.Binding}
 		return ch, platform.CheckChannel(ch) == nil
 	}
 	return platform.Channel{}, false

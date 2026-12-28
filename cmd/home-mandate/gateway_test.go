@@ -117,7 +117,9 @@ func (f *fakeHomeAssistant) serve(w http.ResponseWriter, r *http.Request) {
 			f.calls = append(f.calls, msg["domain"].(string)+"."+msg["service"].(string))
 			f.mu.Unlock()
 			result = map[string]any{}
-		case "get_states", "config/entity_registry/list", "config/device_registry/list", "config/area_registry/list":
+		case "config/device_registry/list": // Markus' phone: the gateway checks it before every send (#297)
+			result = []map[string]any{{"id": "dev-markus", "name": "Markus", "identifiers": [][]string{{"mobile_app", "app-markus"}}}}
+		case "get_states", "config/entity_registry/list", "config/area_registry/list":
 			result = []any{}
 		}
 		write(map[string]any{"id": id, "type": "result", "success": true, "result": result})

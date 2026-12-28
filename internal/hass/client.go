@@ -160,6 +160,10 @@ type Client struct {
 	changed   chan struct{} // closed and replaced on every state change
 	permanent error
 	started   bool
+
+	// phones is the view of the device registry the phones are checked with before every
+	// message (phonebook.go); a registry event or a new connection drops it.
+	phones *phoneBook
 }
 
 // Format prints a Client as its type only, for every verb: its Config holds the token in
@@ -182,7 +186,7 @@ func New(cfg Config) (*Client, error) {
 	if log == nil {
 		log = slog.New(slog.DiscardHandler)
 	}
-	return &Client{
+	c := &Client{
 		cfg:        cfg,
 		log:        log,
 		httpClient: newHTTPClient(cfg.URL, cfg.RootCAs, cfg.Plaintext, cfg.ServerName),
@@ -191,7 +195,9 @@ func New(cfg Config) (*Client, error) {
 		subs:       map[*Subscription]struct{}{},
 		subByID:    map[int64]*Subscription{},
 		changed:    make(chan struct{}),
-	}, nil
+	}
+	c.phones = newPhoneBook(c.ListDevices)
+	return c, nil
 }
 
 func withDefaults(cfg Config) Config {
@@ -489,6 +495,9 @@ func (c *Client) dispatch(m message) {
 			return
 		}
 		var e Event
+		if sub.eventType == eventDeviceRegistryUpdated {
+			c.phones.invalidate() // also for a malformed one: something changed
+		}
 		if err := json.Unmarshal(m.Event, &e); err != nil || e.EventType != sub.eventType {
 			c.log.Warn("ignored malformed home assistant event", "event_type", sub.eventType)
 			return
@@ -525,6 +534,7 @@ func (c *Client) connected(conn *websocket.Conn) {
 	c.conn = conn
 	c.gen++
 	c.notifyLocked()
+	c.phones.invalidate() // events may have been missed
 }
 
 // disconnected fails all requests in flight; they are never sent again.
@@ -532,6 +542,7 @@ func (c *Client) disconnected() {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.conn = nil
+	c.phones.invalidate()
 	for _, ch := range c.pending {
 		close(ch)
 	}

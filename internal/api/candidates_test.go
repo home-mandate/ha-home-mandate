@@ -16,8 +16,9 @@ import (
 )
 
 // The candidates of the approvers' settings, byte for byte as before gateway step 5b moved
-// their discovery into the adapter: people, devices with names, owners and the suggestion
-// for critical requests, also when a person whose user is no candidate (Home-Mandate's own)
+// their discovery into the adapter, but for the fields state and ambiguous that step 6c-1
+// added at the end of each device (#297): people, devices with names, owners and the
+// suggestion for critical requests, also when a person whose user is no candidate (Home-Mandate's own)
 // tracks a device of someone else, when two people track one device (the later one counts),
 // and with trackers that are no device or no string.
 func TestApproverCandidatesUnchanged(t *testing.T) {
@@ -38,7 +39,7 @@ func TestApproverCandidatesUnchanged(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	const want = `{"people":[{"user_id":"0f1e2d3c4b5a69788796a5b4c3d2e1f0","name":"Gast","is_admin":false},{"user_id":"1a2b3c4d5e6f708192a3b4c5d6e7f809","name":"Anna","is_admin":true},{"user_id":"8f2b1c0d9e7a4b3c8f2b1c0d9e7a4b3c","name":"Markus M.","is_admin":true}],"devices":[{"service":"mobile_app_iphone_von_markus","name":"iPhone von Markus","suggest_critical":true,"owner_user_id":"8f2b1c0d9e7a4b3c8f2b1c0d9e7a4b3c"},{"service":"mobile_app_kuchen_ipad","name":"Küchen-iPad","suggest_critical":true,"owner_user_id":null},{"service":"mobile_app_macbook_pro","name":"Arbeits-Mac \u003cb\u003e","suggest_critical":false,"owner_user_id":"0f1e2d3c4b5a69788796a5b4c3d2e1f0"},{"service":"mobile_app_old_phone","name":"mobile_app_old_phone","suggest_critical":false,"owner_user_id":null},{"service":"mobile_app_pixel_9","name":"Pixel 9","suggest_critical":false,"owner_user_id":"1a2b3c4d5e6f708192a3b4c5d6e7f809"}]}`
+	const want = `{"people":[{"user_id":"0f1e2d3c4b5a69788796a5b4c3d2e1f0","name":"Gast","is_admin":false},{"user_id":"1a2b3c4d5e6f708192a3b4c5d6e7f809","name":"Anna","is_admin":true},{"user_id":"8f2b1c0d9e7a4b3c8f2b1c0d9e7a4b3c","name":"Markus M.","is_admin":true}],"devices":[{"service":"mobile_app_iphone_von_markus","name":"iPhone von Markus","suggest_critical":true,"owner_user_id":"8f2b1c0d9e7a4b3c8f2b1c0d9e7a4b3c","state":"ok","ambiguous":false},{"service":"mobile_app_kuchen_ipad","name":"Küchen-iPad","suggest_critical":true,"owner_user_id":null,"state":"ok","ambiguous":false},{"service":"mobile_app_macbook_pro","name":"Arbeits-Mac \u003cb\u003e","suggest_critical":false,"owner_user_id":"0f1e2d3c4b5a69788796a5b4c3d2e1f0","state":"ok","ambiguous":false},{"service":"mobile_app_old_phone","name":"mobile_app_old_phone","suggest_critical":false,"owner_user_id":null,"state":"no_device","ambiguous":false},{"service":"mobile_app_pixel_9","name":"Pixel 9","suggest_critical":false,"owner_user_id":"1a2b3c4d5e6f708192a3b4c5d6e7f809","state":"ok","ambiguous":false}]}`
 	if string(got) != want {
 		t.Errorf("candidates\n%s\nwant\n%s", got, want)
 	}
@@ -76,6 +77,14 @@ func (h *hostileChannels) Channels(_ context.Context, household []platform.House
 	}, h.err
 }
 
+func (*hostileChannels) Resolve(_ context.Context, chs []platform.Channel) ([]platform.ChannelStatus, error) {
+	out := make([]platform.ChannelStatus, len(chs))
+	for i, ch := range chs {
+		out[i] = platform.ChannelStatus{Channel: ch, State: platform.ChannelOK}
+	}
+	return out, nil
+}
+
 func (*hostileChannels) CheckChannel(ch platform.Channel) error {
 	if ch.Adapter != "other" && ch.Adapter != "third" || ch.Address == "refused" {
 		return fmt.Errorf("%w: refused by its adapter", platform.ErrInvalidChannel)
@@ -97,16 +106,16 @@ func TestApproverCandidatesFromTheDirectory(t *testing.T) {
 	var list wireApproverList
 	h.ok(http.MethodGet, "/api/approvers", nil, &list)
 	got, _ := json.Marshal(list.Candidates.Devices)
-	if want := `[{"service":"anna@example","name":"Anna's watch","suggest_critical":false,"owner_user_id":"` + annaID + `"},` +
-		`{"service":"no-name","name":"no-name","suggest_critical":false,"owner_user_id":null},` +
-		`{"service":"ownerless","name":"Someone's","suggest_critical":false,"owner_user_id":null},` +
-		`{"service":"refused","name":"Refused","suggest_critical":false,"owner_user_id":null},` +
-		`{"service":"long-name","name":"long-name","suggest_critical":false,"owner_user_id":"` + annaID + `"},` +
-		`{"service":"bad-owner","name":"Bad owner","suggest_critical":false,"owner_user_id":null},` +
-		`{"service":"twin","name":"Twin of other","suggest_critical":false,"owner_user_id":null},` +
-		`{"service":"twin","name":"Twin of third","suggest_critical":false,"owner_user_id":null},` +
-		`{"service":"double","name":"Double","suggest_critical":false,"owner_user_id":null},` +
-		`{"service":"double","name":"Double","suggest_critical":false,"owner_user_id":null}]`; string(got) != want {
+	if want := `[{"service":"anna@example","name":"Anna's watch","suggest_critical":false,"owner_user_id":"` + annaID + `","state":"ok","ambiguous":false},` +
+		`{"service":"no-name","name":"no-name","suggest_critical":false,"owner_user_id":null,"state":"ok","ambiguous":false},` +
+		`{"service":"ownerless","name":"Someone's","suggest_critical":false,"owner_user_id":null,"state":"ok","ambiguous":false},` +
+		`{"service":"refused","name":"Refused","suggest_critical":false,"owner_user_id":null,"state":"ok","ambiguous":false},` +
+		`{"service":"long-name","name":"long-name","suggest_critical":false,"owner_user_id":"` + annaID + `","state":"ok","ambiguous":false},` +
+		`{"service":"bad-owner","name":"Bad owner","suggest_critical":false,"owner_user_id":null,"state":"ok","ambiguous":false},` +
+		`{"service":"twin","name":"Twin of other","suggest_critical":false,"owner_user_id":null,"state":"ok","ambiguous":false},` +
+		`{"service":"twin","name":"Twin of third","suggest_critical":false,"owner_user_id":null,"state":"ok","ambiguous":false},` +
+		`{"service":"double","name":"Double","suggest_critical":false,"owner_user_id":null,"state":"ok","ambiguous":false},` +
+		`{"service":"double","name":"Double","suggest_critical":false,"owner_user_id":null,"state":"ok","ambiguous":false}]`; string(got) != want {
 		t.Errorf("devices %s, want %s", got, want)
 	}
 	if want := []string{adminID}; !slices.Equal(dir.persons, want) {

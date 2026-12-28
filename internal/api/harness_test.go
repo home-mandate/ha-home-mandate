@@ -67,6 +67,40 @@ func phone(service string) platform.Channel {
 	return platform.Channel{Adapter: hass.AdapterName, Kind: platform.ChannelPush, Address: service}
 }
 
+// boundPhone is the phone of service bound to the device registry's id.
+func boundPhone(service, id string) platform.Channel {
+	ch := phone(service)
+	ch.Binding = id
+	return ch
+}
+
+// appDevice makes d a device of the Companion App, as its registration does.
+func appDevice(d hass.Device) hass.Device {
+	d.Identifiers = hass.Identifiers{{"mobile_app", "app-" + d.ID}}
+	return d
+}
+
+// addPhone registers another Companion App device in the fake Home Assistant.
+func (f *fakeHA) addPhone(id, name string) {
+	f.devices = append(f.devices, appDevice(hass.Device{ID: id, Name: name}))
+}
+
+// freshPhones gives the server and the approvers a fresh view of the registry, as after
+// its device_registry_updated event.
+func (h *harness) freshPhones() {
+	h.channels = hass.NewPhones(h.ha)
+	h.srv.cfg.Channels = h.channels
+	h.approvers.SetResolver(hass.AdapterName, h.channels.Resolve, nil)
+}
+
+// failResolve makes the approvers' view of the phones fail, as when the registry
+// cannot be read: nothing they show is stored.
+func (h *harness) failResolve() {
+	h.approvers.SetResolver(hass.AdapterName, func(context.Context, []platform.Channel) ([]platform.ChannelStatus, error) {
+		return nil, errHA
+	}, nil)
+}
+
 // The timings of the people's cache (internal/people), as the tests here wait for them.
 const (
 	usersTTL   = people.TTL
@@ -130,7 +164,7 @@ func (f *fakeHA) Send(_ context.Context, ch platform.Channel, n platform.Message
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	service := ch.Address
-	if ch != phone(service) {
+	if !platform.SameDevice(ch, phone(service)) {
 		return errors.New("not a push channel")
 	}
 	if err := f.notifyErr[service]; err != nil {
@@ -181,10 +215,10 @@ func fakeHousehold() *fakeHA {
 			{EntityID: "device_tracker.pixel", DeviceID: "dev-pixel"},
 		},
 		devices: []hass.Device{
-			{ID: "dev-iphone", Name: "iPhone von Markus", Manufacturer: "Apple", Model: "iPhone16,1"},
-			{ID: "dev-mac", Name: "MacBook Pro", NameByUser: "Arbeits-Mac <b>", Manufacturer: "Apple", Model: "MacBookPro18,1"},
-			{ID: "dev-pixel", Name: "Pixel 9", Manufacturer: "Google", Model: "Pixel 9"},
-			{ID: "dev-ipad", Name: "Küchen-iPad", Manufacturer: "Apple", Model: "iPad13,1"},
+			appDevice(hass.Device{ID: "dev-iphone", Name: "iPhone von Markus", Manufacturer: "Apple", Model: "iPhone16,1"}),
+			appDevice(hass.Device{ID: "dev-mac", Name: "MacBook Pro", NameByUser: "Arbeits-Mac <b>", Manufacturer: "Apple", Model: "MacBookPro18,1"}),
+			appDevice(hass.Device{ID: "dev-pixel", Name: "Pixel 9", Manufacturer: "Google", Model: "Pixel 9"}),
+			appDevice(hass.Device{ID: "dev-ipad", Name: "Küchen-iPad", Manufacturer: "Apple", Model: "iPad13,1"}),
 		},
 		services: []string{"mobile_app_iphone_von_markus", "mobile_app_kuchen_ipad", "mobile_app_macbook_pro", "mobile_app_old_phone", "mobile_app_pixel_9"},
 	}
@@ -374,6 +408,9 @@ func newHarness(t testing.TB) *harness {
 
 // build (re)creates the server, e.g. after a change of the pairing service.
 func (h *harness) build() {
+	if h.channels != nil { // as the gateway does: the approvers see the phones now
+		h.approvers.SetResolver(hass.AdapterName, h.channels.Resolve, slog.New(slog.NewTextHandler(h.logs, nil)))
+	}
 	var srv *Server
 	h.approvals = approval.New(approval.Config{Approvers: h.approvers, Notifier: h.notifier, MaxTimeout: time.Minute,
 		ServiceUser: func() string { return serviceID },

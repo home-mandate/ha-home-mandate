@@ -662,3 +662,39 @@ func TestApproverAddRefusesTheCommandLine(t *testing.T) {
 		t.Errorf("approvers = %v, %v", list, err)
 	}
 }
+
+// The command line runs without Home Assistant (#297): it cannot tell whether a service
+// is a phone, so a service of no phone or of two phones is stored unbound, and the
+// gateway binds it on its first look at the device registry (F5) or shows the device as
+// no_device or ambiguous. A phone already bound keeps its binding when it is added again,
+// and a bound phone is listed like any other.
+func TestApproverAddKeepsTheBinding(t *testing.T) {
+	c := newCLI(t)
+	ctx := context.Background()
+	e, _, _ := c.env("")
+	s, err := openState(ctx, e)
+	if err != nil {
+		t.Fatal(err)
+	}
+	bound := phoneChannel("mobile_app_pixel_9")
+	bound.Binding = "dev-pixel"
+	if err := s.approvers.Put(ctx, approval.Approver{UserID: "1a2b3c", Devices: []approval.Device{{Channel: bound, Critical: true}}}, localAdmin); err != nil {
+		t.Fatal(err)
+	}
+	_ = s.store.Close()
+	if out := c.mustRun("", "approver", "list"); out != "1a2b3c\tnotify.mobile_app_pixel_9\thousehold\t-\n" {
+		t.Errorf("approver list = %q", out)
+	}
+	c.mustRun("", "approver", "add", "1a2b3c", "mobile_app_pixel_9,mobile_app_nobodys_phone:no-critical")
+	if s, err = openState(ctx, e); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = s.store.Close() }()
+	list, err := s.approvers.List(ctx)
+	if err != nil || len(list) != 1 {
+		t.Fatalf("approvers = %v, %v", list, err)
+	}
+	if got := list[0].Devices; len(got) != 2 || got[0].Channel != phoneChannel("mobile_app_nobodys_phone") || got[1].Channel != bound || !got[1].Critical {
+		t.Errorf("devices = %+v", got)
+	}
+}

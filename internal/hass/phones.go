@@ -5,10 +5,10 @@ package hass
 import (
 	"context"
 	"fmt"
+	"regexp"
 	"strings"
 
 	"github.com/home-mandate/ha-home-mandate/platform"
-	"github.com/home-mandate/ha-home-mandate/platform/textfold"
 )
 
 // PhoneSource is what Phones reads of Home Assistant; *Client has it.
@@ -19,24 +19,35 @@ type PhoneSource interface {
 }
 
 // Phones are the devices with Home Assistant's Companion App as push channels of this
-// adapter (platform.ChannelDirectory): phones, tablets, the app on a Mac.
-type Phones struct{ src PhoneSource }
+// adapter (platform.ChannelDirectory): phones, tablets, the app on a Mac (phonebook.go).
+type Phones struct {
+	src  PhoneSource
+	book *phoneBook
+}
 
 var _ platform.ChannelDirectory = Phones{}
 
-// NewPhones returns the phones src reports.
-func NewPhones(src PhoneSource) Phones { return Phones{src: src} }
+// NewPhones returns the phones src reports, its device registry read as phoneBook keeps
+// it.
+func NewPhones(src PhoneSource) Phones {
+	if src == nil {
+		return Phones{}
+	}
+	return Phones{src: src, book: newPhoneBook(src.ListDevices)}
+}
 
-// Phones returns the phones of c.
-func (c *Client) Phones() Phones { return Phones{src: c} }
+// Phones returns the phones of c, with the view of the device registry its messages use.
+func (c *Client) Phones() Phones { return Phones{src: c, book: c.phones} }
 
 // Channels lists every notify service of the Companion App (get_services) as a push
-// channel, in the order of the services. A device's notify service is mobile_app_<slug of
-// its registered name>; its name is the one the user gave it, else the registered one,
-// and the service itself for a service without a device. Its owner is the last person of
-// household whose devices (their device trackers, Identity.HouseholdPersons) include an
-// entity of the device; critical requests are suggested only for iOS (decision S11). The
-// states are not read again: the household came from them.
+// channel, in the order of the services. A service of exactly one phone (phonebook.go) is
+// bound to it and named as Home Assistant shows the phone: the name the user gave it,
+// else the registered one. Its owner is the last person of household whose devices (their
+// device trackers, Identity.HouseholdPersons) include an entity of the phone; critical
+// requests are suggested only for iOS (decision S11). A service that several phones may
+// have is ambiguous, one that no phone has has no device, and one that only a phone whose
+// name cannot be derived may have is unsupported: those have the service as name and
+// nothing of any phone. The states are not read again: the household came from them.
 func (p Phones) Channels(ctx context.Context, household []platform.HouseholdPerson) ([]platform.ChannelCandidate, error) {
 	services, err := p.src.NotifyServices(ctx)
 	if err != nil {
@@ -46,29 +57,40 @@ func (p Phones) Channels(ctx context.Context, household []platform.HouseholdPers
 	if err != nil {
 		return nil, err
 	}
-	devices, err := p.src.ListDevices(ctx)
+	view, err := p.book.current(ctx)
 	if err != nil {
 		return nil, err
 	}
 	owner := owners(household, entities)
-	byService := map[string]Device{}
-	for _, d := range devices {
-		if d.Name != "" {
-			byService[notifyAppPrefix+slugify(d.Name)] = d
-		}
-	}
 	out := []platform.ChannelCandidate{}
 	for _, service := range services {
-		c := platform.ChannelCandidate{Channel: pushChannel(service), Name: service}
-		if d, ok := byService[service]; ok {
-			c.Name = d.Name
-			if d.NameByUser != "" {
-				c.Name = d.NameByUser
+		st := view.unboundStatus(pushChannel(service))
+		c := platform.ChannelCandidate{Channel: st.Channel, Name: service, State: st.State}
+		switch st.State {
+		case platform.ChannelOK:
+			d := view.byID[st.Channel.Binding]
+			c.Name, c.SuggestCritical, c.Owner = phoneName(d), isIOS(d), owner[d.ID]
+			if c.Name == "" {
+				c.Name = service
 			}
-			c.SuggestCritical = isIOS(d)
-			c.Owner = owner[d.ID]
+		case platform.ChannelMissing: // switched off: as if it had none
+			c.State = platform.ChannelNoDevice
 		}
 		out = append(out, c)
+	}
+	return out, nil
+}
+
+// Resolve tells for each channel what is behind it now (phoneView.status): one of another
+// adapter is unknown. It fails if the device registry cannot be read.
+func (p Phones) Resolve(ctx context.Context, chs []platform.Channel) ([]platform.ChannelStatus, error) {
+	view, err := p.book.current(ctx)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]platform.ChannelStatus, len(chs))
+	for i, ch := range chs {
+		out[i] = view.status(ch)
 	}
 	return out, nil
 }
@@ -98,7 +120,8 @@ func (Phones) CheckChannel(ch platform.Channel) error {
 }
 
 // CheckChannel is Phones.CheckChannel: platform.CheckChannel, this adapter and kind push,
-// and an address ValidNotifyService admits. Errors wrap platform.ErrInvalidChannel.
+// an address ValidNotifyService admits, and a binding of the form of a registry ID or
+// none. Errors wrap platform.ErrInvalidChannel.
 func CheckChannel(ch platform.Channel) error {
 	if err := platform.CheckChannel(ch); err != nil {
 		return err
@@ -110,9 +133,15 @@ func CheckChannel(ch platform.Channel) error {
 		return fmt.Errorf("%w: kind", platform.ErrInvalidChannel)
 	case !ValidNotifyService(ch.Address):
 		return fmt.Errorf("%w: address: a notify service of the Companion App (mobile_app_…)", platform.ErrInvalidChannel)
+	case ch.Binding != "" && !deviceIDPattern.MatchString(ch.Binding):
+		return fmt.Errorf("%w: binding: an ID of the device registry", platform.ErrInvalidChannel)
 	}
 	return nil
 }
+
+// deviceIDPattern admits the IDs of Home Assistant's device registry (32 hex digits so
+// far) and other opaque IDs of that form; a binding is only ever compared with them.
+var deviceIDPattern = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
 
 // pushChannel is the channel of the notify service of a device.
 func pushChannel(service string) platform.Channel {
@@ -123,23 +152,4 @@ func pushChannel(service string) platform.Channel {
 // button counts. The Mac app, Android and anything unknown do not.
 func isIOS(d Device) bool {
 	return d.Manufacturer == "Apple" && (strings.HasPrefix(d.Model, "iPhone") || strings.HasPrefix(d.Model, "iPad"))
-}
-
-// slugify is Home Assistant's slugify with "_" for the notify service of a Companion
-// App: letters without accents in lower case, everything else joined into "_".
-func slugify(name string) string {
-	var b strings.Builder
-	sep := false
-	for _, r := range textfold.Fold(name) {
-		if r >= 'a' && r <= 'z' || r >= '0' && r <= '9' {
-			if sep && b.Len() > 0 {
-				b.WriteByte('_')
-			}
-			sep = false
-			b.WriteRune(r)
-			continue
-		}
-		sep = true
-	}
-	return b.String()
 }

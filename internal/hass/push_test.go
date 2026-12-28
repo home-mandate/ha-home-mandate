@@ -9,14 +9,46 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/home-mandate/ha-home-mandate/platform"
 )
 
 func phone() platform.Channel {
 	return platform.Channel{Adapter: AdapterName, Kind: platform.ChannelPush, Address: "mobile_app_pixel_9"}
+}
+
+// registry is the device registry of a fake Home Assistant, which a test may change; the
+// phone of phone() is in it.
+type registry struct {
+	mu      sync.Mutex
+	devices []Device
+	fail    bool
+	reads   int
+}
+
+func withRegistry(f *fakeHA, devices ...Device) *registry {
+	r := &registry{devices: append([]Device{app(Device{ID: "dev-pixel", Name: "Pixel 9"})}, devices...)}
+	f.handle("config/device_registry/list", func(fakeMsg) (any, *CommandError) {
+		r.mu.Lock()
+		defer r.mu.Unlock()
+		r.reads++
+		if r.fail {
+			return nil, &CommandError{Code: "unknown_error", Message: "registry"}
+		}
+		return slices.Clone(r.devices), nil
+	})
+	return r
+}
+
+func (r *registry) change(fn func(r *registry)) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	fn(r)
 }
 
 // A message goes to Home Assistant as the notification it was before the contract: every
@@ -29,6 +61,7 @@ func TestPushSendsTheMessageAsNotification(t *testing.T) {
 		got <- m
 		return map[string]any{}, nil
 	})
+	withRegistry(f)
 	c, _ := startClient(t, testConfig(f.url()))
 	waitReady(t, c)
 	tag := "hm_request_00112233445566778899aabbccddeeff"
@@ -60,6 +93,7 @@ func TestPushSendsTheMessageAsNotification(t *testing.T) {
 
 func TestPushRefuses(t *testing.T) {
 	f := newFakeHA(t)
+	withRegistry(f)
 	c, _ := startClient(t, testConfig(f.url()))
 	waitReady(t, c)
 	ok := platform.Message{Title: "t", Body: "m"}
@@ -97,6 +131,117 @@ func TestPushRefuses(t *testing.T) {
 	if n := f.count("call_service"); n != 0 {
 		t.Errorf("%d calls reached Home Assistant", n)
 	}
+}
+
+// Before every message and every clearing the adapter derives the phone's notify service
+// from the device registry: it follows a phone renamed in the app, and sends nothing to a
+// phone that is gone, a service another phone may have now, or when the registry cannot be
+// read. A change of the registry is read at once (device_registry_updated).
+func TestPushChecksThePhoneBeforeEverySend(t *testing.T) {
+	f := newFakeHA(t)
+	calls := make(chan fakeMsg, 16)
+	f.handle("call_service", func(m fakeMsg) (any, *CommandError) {
+		calls <- m
+		return map[string]any{}, nil
+	})
+	reg := withRegistry(f, app(Device{ID: "dev-mac", Name: "Mac"}))
+	c, _ := startClient(t, testConfig(f.url()))
+	if _, err := c.SubscribeEvents(context.Background(), "device_registry_updated", Required, func(Event) {}); err != nil {
+		t.Fatal(err)
+	}
+	waitReady(t, c)
+	m := platform.Message{Title: "t", Body: "m", Key: "hm_request_1"}
+	pixel := phone()
+	pixel.Binding = "dev-pixel"
+	service := func() string {
+		t.Helper()
+		select {
+		case got := <-calls:
+			return got["service"].(string)
+		case <-time.After(5 * time.Second):
+			t.Fatal("nothing sent")
+			return ""
+		}
+	}
+	nothing := func(what string) {
+		t.Helper()
+		for _, send := range []func() error{
+			func() error { return c.Push().Send(context.Background(), pixel, m) },
+			func() error { return c.Push().Clear(context.Background(), pixel, "hm_request_1") },
+		} {
+			if err := send(); !errors.Is(err, platform.ErrUnreachableChannel) {
+				t.Errorf("%s: %v", what, err)
+			}
+		}
+		select {
+		case got := <-calls:
+			t.Errorf("%s: sent %v", what, got)
+		default:
+		}
+	}
+	changed := func(fn func(r *registry)) {
+		t.Helper()
+		reg.change(fn)
+		before := c.phones.generation()
+		f.pushEvent("device_registry_updated", map[string]any{"data": map[string]any{"action": "update", "device_id": "dev-pixel"}})
+		eventually(t, "registry change seen", func() bool { return c.phones.generation() != before })
+	}
+
+	for _, ch := range []platform.Channel{pixel, phone()} { // bound, and unbound with one phone
+		if err := c.Push().Send(context.Background(), ch, m); err != nil {
+			t.Fatal(err)
+		}
+		if got := service(); got != "mobile_app_pixel_9" {
+			t.Errorf("sent to %s", got)
+		}
+	}
+	// Renamed in the app: the next message goes to the new service, clearing too.
+	changed(func(r *registry) { r.devices[0].Name = "Annas Pixel" })
+	if err := c.Push().Send(context.Background(), pixel, m); err != nil {
+		t.Fatal(err)
+	}
+	if got := service(); got != "mobile_app_annas_pixel" {
+		t.Errorf("renamed: sent to %s", got)
+	}
+	if err := c.Push().Clear(context.Background(), pixel, "hm_request_1"); err != nil || service() != "mobile_app_annas_pixel" {
+		t.Errorf("renamed: clear %v", err)
+	}
+	// The old service is someone else's now: unbound it is not sent to by guess.
+	changed(func(r *registry) { r.devices = append(r.devices, app(Device{ID: "dev-new", Name: "Pixel 9"})) })
+	old := phone()
+	if err := c.Push().Send(context.Background(), old, m); err != nil || service() != "mobile_app_pixel_9" {
+		t.Errorf("the new phone of the old name: %v", err) // exactly one phone has it: F5 binds it
+	}
+	// A twin of the bound phone, a name that cannot be derived, gone, switched off.
+	changed(func(r *registry) { r.devices = append(r.devices, app(Device{ID: "dev-twin", Name: "Annas-Pixel"})) })
+	nothing("twin")
+	changed(func(r *registry) { r.devices = r.devices[:2]; r.devices[0].Name = "\ufffd Pixel" })
+	nothing("name not derived")
+	changed(func(r *registry) { r.devices = r.devices[1:] })
+	nothing("removed")
+	changed(func(r *registry) {
+		r.devices = append(r.devices, app(Device{ID: "dev-pixel", Name: "Pixel 9", DisabledBy: "user"}))
+	})
+	nothing("disabled")
+	// The registry cannot be read: nothing goes out.
+	changed(func(r *registry) { r.devices[len(r.devices)-1].DisabledBy = ""; r.fail = true })
+	nothing("registry unreadable")
+	changed(func(r *registry) { r.fail = false })
+	if err := c.Push().Send(context.Background(), pixel, m); err != nil || service() != "mobile_app_pixel_9" {
+		t.Errorf("back: %v", err)
+	}
+	// Without a change the view is kept: one read for many messages.
+	reads := 0
+	reg.change(func(r *registry) { reads = r.reads })
+	for range 3 {
+		_ = c.Push().Send(context.Background(), pixel, m)
+		service()
+	}
+	reg.change(func(r *registry) {
+		if r.reads != reads {
+			t.Errorf("%d registry reads for three messages", r.reads-reads)
+		}
+	})
 }
 
 // TESTING section 5 and S5-F7: the core's approval request in both languages
