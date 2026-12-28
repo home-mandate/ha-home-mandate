@@ -214,7 +214,7 @@ func TestListResolvesTheDevices(t *testing.T) {
 	r.mu.Lock()
 	r.err = errors.New("registry unreadable")
 	r.mu.Unlock()
-	for range 2 {
+	for range 3 {
 		list, err = a.List(ctx)
 		if err != nil || list[0].Devices[1].State != platform.ChannelUnknown || list[0].Devices[1].Channel != boundPhone("mobile_app_mac", "dev-2") {
 			t.Errorf("adapter fails: %+v, %v", list, err)
