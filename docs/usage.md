@@ -191,9 +191,11 @@ name. If you rename the device in the Companion app (its device name in the app'
 settings), Home Assistant gives it a new `notify.mobile_app_…` service. Home-Mandate does
 not follow it on its own: a phone whose service changes is not trusted until an
 administrator chooses it again. The device shows as changed, with its new name, it gets
-nothing, and the gateway logs a warning. Open the person in the settings and choose the
-phone under its new name; from then on it gets the requests again. A name you give the
-device in Home Assistant (Settings, Devices) changes nothing.
+nothing, and the gateway logs a warning. Open the person in the settings, remove the
+device, then add the phone under its new name (one phone is stored only once per person,
+so the old entry goes first; see "Choosing a phone again" below). From then on it gets the
+requests again. A name you give the device in Home Assistant (Settings, Devices) changes
+nothing.
 
 **Two phones with the same name.** If two devices register with the same name, for
 example a new phone that took over the old one's name while the old registration is still
@@ -201,29 +203,34 @@ there, Home Assistant has one notify service for both and would send to whicheve
 registered last. Home-Mandate then sends nothing to that service: the device shows as
 ambiguous, and as a choice it cannot be picked. Remove the old registration (Settings,
 Devices, the old phone, delete it) or give one phone another device name in the app.
-The same holds when a phone's name has characters Home-Mandate cannot turn into the
-service name the way Home Assistant does: give it a plainer name. Emoji are fine: they
-drop out of the service name, as in Home Assistant.
+Emoji in a name are fine: they drop out of the service name, as in Home Assistant.
 
 **Replacing a phone.** A phone whose registration was removed from Home Assistant shows as
 missing and gets nothing, even if another phone later registers under its name. To use the
-new phone, open the person in the settings and choose it (also when it has the same name
-as the old one): it replaces the missing device. On the command line, `approver add` with
-the service does the same (see below).
+new phone, also when it has the same name as the old one, choose it again as described
+below. Saving the person for another reason, for example another language, never changes
+the phone. On the command line, `approver add` with the service starts the device afresh
+(see below).
 
 **Devices that wait for a choice.** A device without a known phone (one stored by
 Home-Mandate 0.1, or added with `approver add`) is matched once: the first time
 Home-Mandate looks it up after it was stored (for 0.1 devices the first start after the
 update), it uses the device if exactly one phone has its service. If no phone or several
 have it then, the device shows as needing a choice and gets nothing, even if a matching
-phone appears later; choose the phone in the settings.
+phone appears later; choose the phone in the settings as described below. While Home
+Assistant is still starting nothing is decided: Home-Mandate looks again by itself.
+
+**Choosing a phone again.** Open the person in the settings, remove the device, and once
+that is saved add it again. The phone that has the service at that moment is stored. A person needs at least one way to get requests: if this
+is their only device and they do not get requests in the web interface, remove the person
+and add them again with the phone.
 
 The states a device can show in the settings (and in the API): ok (gets the requests),
 missing (the phone is gone or switched off), ambiguous (another phone has or may have the
 service), changed (the phone has another name now), no device (no phone has the service),
-unsupported (the phone's name gives no service Home-Mandate can be sure of), needs choice
-(see above), unknown (Home Assistant could not be asked). Only ok gets requests. The test
-notification tells for each device whether it went out.
+unsupported (Home Assistant offers no notify service for the phone's name), needs choice
+(see above), unknown (Home Assistant could not be asked or is still starting). Only ok
+gets requests. The test notification tells for each device whether it went out.
 
 ### Approval requests
 

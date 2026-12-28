@@ -652,17 +652,15 @@ of the approvers ignores it, so binding a device changes no version). Issue #297
   of the name the app registered (`name`, not the name a user gives the device in Home
   Assistant, `name_by_user`, which changes no service). `internal/hass/slug.go` does what
   Home Assistant 2026.9's `slugify` does: python-slugify's steps (apostrophes to
-  separators, NFKD, the transliteration table of text-unidecode, HTML entities decoded
-  as python-slugify decodes them, named, decimal and hex, generated quotes removed before
-  a comma between digits goes), generated from Home Assistant's image by `tools/hassslug`
-  and checked against a corpus of 1500 names Home Assistant derived. Characters the
-  table maps to nothing (emoji and other characters outside the Basic Multilingual Plane
-  without a decomposition) drop out, as in Home Assistant. A name with a character the
-  table does not know is not guessed: such a phone derives no service; it blocks the
-  services its known letters and digits might derive, and a name without letters or
-  digits of its own blocks nobody (the phone itself is `unsupported`). A phone whose
-  derived service Home Assistant does not offer (`get_services`) is not trusted either:
-  it blocks the services with the same letters and digits.
+  separators, NFKD with its order of combining marks, the transliteration table of
+  text-unidecode, HTML entities decoded as python-slugify decodes them, named, decimal
+  and hex, generated quotes removed before a comma between digits goes), with tables
+  generated from Home Assistant's image by `tools/hassslug` and checked against a corpus
+  of 3000 names Home Assistant derived. Every name is derived, in time linear in its
+  length; characters without a text (emoji and other characters outside the Basic
+  Multilingual Plane without a decomposition) drop out, as in Home Assistant. A phone
+  whose derived service Home Assistant does not offer (`get_services`) is not trusted
+  (`unsupported`), and it blocks the services with the same letters and digits.
 - **Bound at the first resolution only (F5):** a stored device without a binding (stored
   by 0.1.x, or by `approver add`, which runs without Home Assistant) is bound at its first
   resolution after it was stored (for devices of 0.1.x the first start after the update)
@@ -670,7 +668,17 @@ of the approvers ignores it, so binding a device changes no version). Issue #297
   binding. If no phone or more than one may have it then, the device waits for an
   administrator's choice for good (`needs_choice`, stored in migration 0028): it is never
   bound by itself later, a warning names the state and the registry ID of a phone in the
-  way. A resolution the adapter could not answer (in five seconds) does not count.
+  way. A resolution the adapter could not answer (in five seconds) does not count. Of
+  two lists that resolve a device at the same time one stores its result, and the other
+  takes what is stored.
+- **While Home Assistant starts** its registry is complete, but the notify services of the
+  phones may not be offered yet. Every read therefore asks for the state first
+  (`get_config`; a read of which any part fails is none). Until Home Assistant has started
+  an unbound device is `unknown`, which is no resolution: nothing is stored or marked. A
+  bound phone whose service is not offered yet is `unknown` too, without a warning per
+  phone; one whose service is offered and unambiguous is sent to. While it starts the
+  gateway looks again every 5 seconds by itself, and 30 seconds after a read that failed
+  on a connection.
 - **A changed phone is not followed (F3):** the registry ID alone does not prove whose
   phone it is. When a bound phone derives another service now (renamed in the app, or
   otherwise changed), its device is `changed`, with the new name; nothing is sent to it,
@@ -682,32 +690,46 @@ of the approvers ignores it, so binding a device changes no version). Issue #297
   the phone again before every message and every clearing (requests, sending again, the
   journal's notices after a restart, the certificate alarm and its confirmation, test
   notifications, checkpoints) against a view of the registry and the notify services that
-  is at most 30 seconds old, shared by callers at the same time, read again when a change
-  came in during the read, dropped at every `device_registry_updated` event and every
-  reconnection (again once the subscriptions are back). Nothing is sent, and a warning
+  is at most 30 seconds old (5 seconds if Home Assistant was starting or a phone's service
+  was not offered: a service registered later fires no event of the registry), shared by
+  callers at the same time, dropped at every `device_registry_updated` event and every
+  reconnection (again once the subscriptions are back). No caller gets a view older than a
+  change: if one came in during the read, it reads again, with growing pauses, and fails
+  after 10 seconds. Nothing is sent, and a warning
   "nothing sent to the phone" with the service, the reason, the binding and the registry
   ID of a phone in the way (`blocked_by`, never a name) is logged, unless the state is
   `ok`. The journal's rows of 0.1.x have no bindings: their notices after the update take
-  the binding the approver's device has after its first resolution. A clearing refused
-  because the device is not reachable is tried as often as any other, then given up with
-  one log line.
+  the binding the approver's device has after its first resolution; if the approvers
+  cannot be read, that is logged. A clearing refused because the device is not reachable
+  is tried as often as any other, then given up with one log line; a refusal because the
+  phone could not be checked (`platform.ErrUncheckedChannel`: state `unknown`, or the
+  registry not read) uses up no try.
 - **States in the API:** every stored device carries its state and the phone's name as
   Home Assistant shows it: `ok` (sent to), `missing` (the bound phone is gone or
   disabled), `ambiguous` (another phone has or may have the service; `blocked_by` is the
   registry ID of one), `changed` (the bound phone has another service now),
   `no_device` (no phone has the service), `unsupported` (the phone's name derives no
   service, or one Home Assistant does not offer), `needs_choice` (no binding, and its
-  first resolution found no single phone), `unknown` (the adapter could not be asked).
+  first resolution found no single phone), `unknown` (the adapter could not be asked, or
+  Home Assistant is still starting).
   Only `ok` counts as reachable by push in the reach and the admission's preview;
   `unknown` makes the reach unknown, never reachable. A service several phones may have
   is offered once as a candidate, marked `ambiguous`, without owner or suggestion, and
-  cannot be chosen; a person who has such a device keeps it when they save. A candidate
-  saved is stored with its binding (one phone once per person). It replaces a stored
-  device of its service bound to another phone if that device is `missing`, `changed` or
-  `needs_choice` (a replacement phone of the same name); otherwise, e.g. while it is
-  `unknown`, the editor's view is stale: a conflict. The test notification tells each
-  device's state and whether it went out, and if none did, why (`not_reachable`,
-  `delivery_failed`).
+  cannot be chosen. The test notification tells each device's state and whether it went
+  out, and if none did, why (`not_reachable`, `delivery_failed`).
+- **Only a choice changes a phone:** a candidate that can be chosen carries its `binding`
+  (opaque). In a change (`PUT api/approvers/{id}`) a device takes `service`, `critical`
+  and optionally `binding`, nothing else. Without `binding` a device the person has stays
+  exactly as it is stored, binding and mark included, whatever has its service now and
+  also if nothing has; only `critical` changes. A device the person does not have yet is
+  added as its candidate, with the candidate's phone. With `binding` the administrator
+  chooses the phone: it must be the one the candidate has now, else a conflict. It
+  replaces another phone stored for the service only if that device is `missing`,
+  `changed` or `needs_choice` (a replacement phone of the same name); otherwise, e.g.
+  while it is `unknown`, the editor's view is stale: a conflict. A replaced phone is
+  logged at info with the old and the new binding, never with a name. One phone is stored
+  once per person. Removing a device, saving and adding it again chooses its phone as
+  well.
 - **Looked at after changes:** after a change of the registry and after each connection
   the gateway lists the approvers (at most once every two seconds), so that devices are
   bound and turns for the worse are warned of before the next request. Each device that
