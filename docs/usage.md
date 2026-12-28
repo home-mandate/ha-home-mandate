@@ -194,8 +194,9 @@ administrator chooses it again. The device shows as changed, with its new name, 
 nothing, and the gateway logs a warning. Open the person in the settings, remove the
 device, then add the phone under its new name (one phone is stored only once per person,
 so the old entry goes first; see "Choosing a phone again" below). From then on it gets the
-requests again. A name you give the device in Home Assistant (Settings, Devices) changes
-nothing.
+requests again. If you give the phone its old name back in the app instead, it gets the
+requests again without a new choice. A name you give the device in Home Assistant
+(Settings, Devices) changes nothing.
 
 **Two phones with the same name.** If two devices register with the same name, for
 example a new phone that took over the old one's name while the old registration is still
@@ -204,6 +205,9 @@ registered last. Home-Mandate then sends nothing to that service: the device sho
 ambiguous, and as a choice it cannot be picked. Remove the old registration (Settings,
 Devices, the old phone, delete it) or give one phone another device name in the app.
 Emoji in a name are fine: they drop out of the service name, as in Home Assistant.
+A phone without a notify service of its own (for example registered without push) also
+makes a phone ambiguous whose name has the same letters and digits, such as "Pixel9" and
+"Pixel 9".
 
 **Replacing a phone.** A phone whose registration was removed from Home Assistant shows as
 missing and gets nothing, even if another phone later registers under its name. To use the

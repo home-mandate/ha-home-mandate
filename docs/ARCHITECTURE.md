@@ -685,7 +685,8 @@ of the approvers ignores it, so binding a device changes no version). Issue #297
   neither to the stored nor to the new service, the stored device stays as it is, and the
   gateway warns once with the approver, the binding and the old and the new service. A
   phone whose service changes is not trusted until an administrator chooses it again:
-  saving the candidate stores the new service with its binding.
+  saving the candidate stores the new service with its binding. The state is found anew
+  each time: a phone that has its stored service again (renamed back) is `ok` again.
 - **Checked before every send (F4):** `hass.Push` sends only to a bound channel and checks
   the phone again before every message and every clearing (requests, sending again, the
   journal's notices after a restart, the certificate alarm and its confirmation, test
