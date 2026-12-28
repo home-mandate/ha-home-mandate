@@ -7,6 +7,8 @@ import (
 	"errors"
 	"slices"
 	"testing"
+
+	"github.com/home-mandate/ha-home-mandate/platform"
 )
 
 const (
@@ -119,5 +121,41 @@ func TestReachOfReportsDatabaseErrors(t *testing.T) {
 	_ = closeDB()
 	if _, err := a.ReachOf(context.Background(), Expected{People: []string{u1}}, "", admins()); err == nil {
 		t.Error("no error")
+	}
+}
+
+// The admission's preview counts what the adapter found: a person whose only phone is
+// gone is reached by nobody, one whose phones could not be checked is unknown.
+func TestReachOfCountsTheResolvedDevices(t *testing.T) {
+	a, _ := newApprovers(t)
+	ctx := context.Background()
+	for _, ap := range []Approver{
+		{UserID: u1, Devices: []Device{{Channel: boundPhone("mobile_app_iphone", "dev-1"), Critical: true}}},
+		{UserID: u2, Devices: []Device{{Channel: boundPhone("mobile_app_pixel", "dev-2"), Critical: true}}},
+	} {
+		if err := a.Put(ctx, ap, changer); err != nil {
+			t.Fatal(err)
+		}
+	}
+	r := &resolver{status: map[string]platform.ChannelStatus{
+		"mobile_app_iphone": {Channel: boundPhone("mobile_app_iphone", "dev-1"), State: platform.ChannelMissing},
+		"mobile_app_pixel":  {Channel: boundPhone("mobile_app_pixel", "dev-2"), State: platform.ChannelOK},
+	}}
+	a.SetResolver(LegacyAdapter, r.resolve, nil)
+	e := Expected{People: []string{u1, u2}, Normal: [][]string{{u1}}, Critical: [][]string{{u1, u2}}}
+	got, err := a.ReachOf(ctx, e, ownUser, admins())
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []PersonReach{{UserID: u1, Normal: ReachNone, Critical: ReachNone}, {UserID: u2, Normal: ReachPush, Critical: ReachPush}}
+	if !slices.Equal(got.People, want) || got.Normal != CoverageNobody || got.Critical != CoverageReachable {
+		t.Errorf("preview %+v", got)
+	}
+	r.mu.Lock()
+	r.err = errors.New("registry unreadable")
+	r.mu.Unlock()
+	got, err = a.ReachOf(ctx, e, ownUser, admins())
+	if err != nil || got.People[0].Normal != ReachUnknown || got.Normal != CoverageUnknown || got.Critical != CoverageUnknown {
+		t.Errorf("adapter fails: %+v, %v", got, err)
 	}
 }

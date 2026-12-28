@@ -476,7 +476,7 @@ func TestAnnounceReplacesTheNotificationsOnce(t *testing.T) {
 		t.Fatal(err)
 	}
 	je.notifier.setFail("mobile_app_anna", true)
-	if n, err := je.journal.Announce(ctx, je.notifier); err != nil || n != 2 {
+	if n, err := je.journal.Announce(ctx, je.notifier, nil); err != nil || n != 2 {
 		t.Fatalf("Announce = %d, %v", n, err)
 	}
 	if !strings.Contains(je.logs.String(), "notice after a restart not delivered") {
@@ -491,7 +491,7 @@ func TestAnnounceReplacesTheNotificationsOnce(t *testing.T) {
 	if sent[1].n.Key != tagPrefix+idExecuting || sent[1].n.Title != "Bitte prüfen: Front door" || len(sent[1].n.Choices) != 0 {
 		t.Errorf("unknown notice = %+v", sent[1])
 	}
-	if n, err := je.journal.Announce(ctx, je.notifier); err != nil || n != 0 {
+	if n, err := je.journal.Announce(ctx, je.notifier, nil); err != nil || n != 0 {
 		t.Errorf("second Announce = %d, %v", n, err)
 	}
 }
@@ -506,14 +506,14 @@ func TestAnnounceKeepsANoticeThatReachedNobody(t *testing.T) {
 	}
 	je.notifier.setFail("mobile_app_markus", true)
 	je.notifier.setFail("mobile_app_anna", true)
-	if _, err := je.journal.Announce(ctx, je.notifier); err != nil {
+	if _, err := je.journal.Announce(ctx, je.notifier, nil); err != nil {
 		t.Fatal(err)
 	}
 	if rows := je.rows(t); rows[0].Notice != noticeInterrupted {
 		t.Errorf("notice = %q", rows[0].Notice)
 	}
 	je.notifier.setFail("mobile_app_anna", false)
-	if _, err := je.journal.Announce(ctx, je.notifier); err != nil {
+	if _, err := je.journal.Announce(ctx, je.notifier, nil); err != nil {
 		t.Fatal(err)
 	}
 	if rows := je.rows(t); rows[0].Notice != "" {
@@ -608,7 +608,7 @@ func TestJournalReportsDatabaseErrors(t *testing.T) {
 	if _, err := je.journal.Recover(ctx, je.log); !errors.Is(err, ErrJournal) {
 		t.Errorf("Recover: %v", err)
 	}
-	if _, err := je.journal.Announce(ctx, je.notifier); !errors.Is(err, ErrJournal) {
+	if _, err := je.journal.Announce(ctx, je.notifier, nil); !errors.Is(err, ErrJournal) {
 		t.Errorf("Announce: %v", err)
 	}
 	if _, err := je.journal.Expire(ctx); !errors.Is(err, ErrJournal) {

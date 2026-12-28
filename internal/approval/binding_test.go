@@ -7,12 +7,14 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"log/slog"
 	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/home-mandate/ha-home-mandate/internal/audit"
 	"github.com/home-mandate/ha-home-mandate/internal/store"
@@ -53,6 +55,10 @@ func TestApproversStoreBindings(t *testing.T) {
 	if err := a.Put(ctx, Approver{UserID: u1, Devices: twice}, changer); !errors.Is(err, ErrInvalidApprover) {
 		t.Errorf("one address with two bindings: %v", err)
 	}
+	onePhone := []Device{{Channel: boundPhone("mobile_app_markus", "dev-1")}, {Channel: boundPhone("mobile_app_markus_neu", "dev-1")}}
+	if err := a.Put(ctx, Approver{UserID: u1, Devices: onePhone}, changer); !errors.Is(err, ErrInvalidApprover) {
+		t.Errorf("one binding at two addresses: %v", err)
+	}
 }
 
 // resolver is an adapter's Resolve for tests: the status of each channel by its address,
@@ -83,10 +89,11 @@ func (r *resolver) resolve(_ context.Context, chs []platform.Channel) ([]platfor
 }
 
 // rawDevices are the stored devices of everyone, with their bindings, as the table has
-// them: user, address, binding (- for none).
+// them: user, address, binding (- for none yet, ? for none that waits for an
+// administrator's choice).
 func rawDevices(t *testing.T, db *sql.DB) string {
 	t.Helper()
-	rows, err := db.Query(`SELECT user_id, address, coalesce(binding, '-') FROM approver_devices ORDER BY user_id, address`)
+	rows, err := db.Query(`SELECT user_id, address, coalesce(binding, iif(needs_choice, '?', '-')) FROM approver_devices ORDER BY user_id, address`)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -102,10 +109,30 @@ func rawDevices(t *testing.T, db *sql.DB) string {
 	return strings.Join(out, "; ")
 }
 
-// List asks the adapters what is behind the stored devices: a device bound now (F5) and
-// one that followed its phone to a new address (F3) are stored so, with a log line; each
-// device carries its state and name. An adapter that cannot tell leaves the devices as
-// they are, state unknown; a change the adapter must not make is not stored.
+// shown is what List tells of a device.
+type shown struct {
+	channel   platform.Channel
+	state     platform.ChannelState
+	name      string
+	blockedBy string
+}
+
+func shownOf(list []Approver) []shown {
+	var got []shown
+	for _, ap := range list {
+		for _, d := range ap.Devices {
+			got = append(got, shown{d.Channel, d.State, d.Name, d.BlockedBy})
+		}
+	}
+	return got
+}
+
+// List asks the adapters what is behind the stored devices. A device without a binding is
+// bound at its first resolution if exactly one device has its address (F5), else it waits
+// for an administrator's choice; a bound device whose device has another address now is
+// changed, and nothing of it is stored (F3). Each device carries its state and name; a
+// device that turns bad is a warning with the binding and the addresses, never a name.
+// An adapter that cannot tell leaves the devices as they are, state unknown.
 func TestListResolvesTheDevices(t *testing.T) {
 	a, db := newApproversDB(t)
 	ctx := context.Background()
@@ -114,107 +141,189 @@ func TestListResolvesTheDevices(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := a.Put(ctx, Approver{UserID: u2, Devices: []Device{{Channel: phone("mobile_app_anna")}, {Channel: phone("mobile_app_odd")},
-		{Channel: phone("mobile_app_neu")}, {Channel: boundPhone("mobile_app_gone", "dev-9")}}}, changer); err != nil {
+		{Channel: phone("mobile_app_bad")}, {Channel: phone("mobile_app_neu")}, {Channel: boundPhone("mobile_app_gone", "dev-9")}}}, changer); err != nil {
 		t.Fatal(err)
 	}
 	before, _ := a.Version(ctx)
 	r := &resolver{status: map[string]platform.ChannelStatus{
-		"mobile_app_alt":  {Channel: boundPhone("mobile_app_neu", "dev-1"), State: platform.ChannelOK, Name: "Neues Handy"},
+		"mobile_app_alt":  {Channel: boundPhone("mobile_app_neu", "dev-1"), State: platform.ChannelChanged, Name: "Neues Handy"},
 		"mobile_app_mac":  {Channel: boundPhone("mobile_app_mac", "dev-2"), State: platform.ChannelOK, Name: "Mac"},
-		"mobile_app_twin": {Channel: phone("mobile_app_twin"), State: platform.ChannelAmbiguous},
+		"mobile_app_twin": {Channel: phone("mobile_app_twin"), State: platform.ChannelAmbiguous, BlockedBy: "dev-8"},
 		"mobile_app_anna": {Channel: boundPhone("mobile_app_anna", "dev-3"), State: platform.ChannelOK, Name: "Annas Pixel"},
 		// An adapter must keep its own adapter and kind and give a valid channel.
 		"mobile_app_odd": {Channel: platform.Channel{Adapter: "other", Kind: platform.ChannelPush, Address: "mobile_app_odd", Binding: "x"}, State: platform.ChannelOK},
-		// u2 has the address u1's phone moved to: it is bound to its own device.
+		"mobile_app_bad": {Channel: boundPhone("mobile_app_bad", "dev 5"), State: platform.ChannelOK, Name: "Bad"},
+		// u2 has the address u1's phone has now: it is bound to its own device.
 		"mobile_app_neu":  {Channel: boundPhone("mobile_app_neu", "dev-4"), State: platform.ChannelOK, Name: "Bens Handy"},
 		"mobile_app_gone": {Channel: boundPhone("mobile_app_gone", "dev-9"), State: platform.ChannelMissing},
 	}}
-	var logs bytes.Buffer
+	var logs lockedLog
 	a.SetResolver(LegacyAdapter, r.resolve, slog.New(slog.NewTextHandler(&logs, nil)))
 	list, err := a.List(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
-	type shown struct {
-		channel platform.Channel
-		state   platform.ChannelState
-		name    string
-	}
-	var got []shown
-	for _, ap := range list {
-		for _, d := range ap.Devices {
-			got = append(got, shown{d.Channel, d.State, d.Name})
-		}
-	}
 	want := []shown{
-		{boundPhone("mobile_app_mac", "dev-2"), platform.ChannelOK, "Mac"},
-		{boundPhone("mobile_app_neu", "dev-1"), platform.ChannelOK, "Neues Handy"},
-		{phone("mobile_app_twin"), platform.ChannelAmbiguous, ""},
-		{boundPhone("mobile_app_anna", "dev-3"), platform.ChannelOK, "Annas Pixel"},
-		{boundPhone("mobile_app_gone", "dev-9"), platform.ChannelMissing, ""},
-		{boundPhone("mobile_app_neu", "dev-4"), platform.ChannelOK, "Bens Handy"},
-		{phone("mobile_app_odd"), platform.ChannelOK, ""},
+		{boundPhone("mobile_app_alt", "dev-1"), platform.ChannelChanged, "Neues Handy", ""},
+		{boundPhone("mobile_app_mac", "dev-2"), platform.ChannelOK, "Mac", ""},
+		{phone("mobile_app_twin"), platform.ChannelNeedsChoice, "", "dev-8"},
+		{boundPhone("mobile_app_anna", "dev-3"), platform.ChannelOK, "Annas Pixel", ""},
+		{phone("mobile_app_bad"), platform.ChannelNeedsChoice, "Bad", ""},
+		{boundPhone("mobile_app_gone", "dev-9"), platform.ChannelMissing, "", ""},
+		{boundPhone("mobile_app_neu", "dev-4"), platform.ChannelOK, "Bens Handy", ""},
+		{phone("mobile_app_odd"), platform.ChannelNeedsChoice, "", ""},
 	}
-	if !slices.Equal(got, want) {
+	if got := shownOf(list); !slices.Equal(got, want) {
 		t.Errorf("listed\n%+v\nwant\n%+v", got, want)
 	}
-	if raw, want := rawDevices(t, db), u1+" mobile_app_mac dev-2; "+u1+" mobile_app_neu dev-1; "+u1+" mobile_app_twin -; "+
-		u2+" mobile_app_anna dev-3; "+u2+" mobile_app_gone dev-9; "+u2+" mobile_app_neu dev-4; "+u2+" mobile_app_odd -"; raw != want {
-		t.Errorf("stored %s\nwant   %s", raw, want)
+	stored := u1 + " mobile_app_alt dev-1; " + u1 + " mobile_app_mac dev-2; " + u1 + " mobile_app_twin ?; " +
+		u2 + " mobile_app_anna dev-3; " + u2 + " mobile_app_bad ?; " + u2 + " mobile_app_gone dev-9; " + u2 + " mobile_app_neu dev-4; " + u2 + " mobile_app_odd ?"
+	if raw := rawDevices(t, db); raw != stored {
+		t.Errorf("stored %s\nwant   %s", raw, stored)
 	}
-	if after, _ := a.Version(ctx); after == before {
-		t.Error("the version did not change with a new address")
+	if after, _ := a.Version(ctx); after != before {
+		t.Error("the version changed without a change of the approvers")
 	}
-	for _, line := range []string{"msg=\"approver's device bound\" approver=" + u1 + " adapter=hass address=mobile_app_mac",
-		"msg=\"approver's device renamed: following it\" approver=" + u1 + " adapter=hass old_address=mobile_app_alt new_address=mobile_app_neu"} {
-		if !strings.Contains(logs.String(), line) {
-			t.Errorf("log lacks %s:\n%s", line, logs.String())
+	out := logs.String()
+	for _, line := range []string{
+		"level=INFO msg=\"approver's device bound\" approver=" + u1 + " adapter=hass address=mobile_app_mac binding=dev-2",
+		"level=WARN msg=\"approver's device has another address now: nothing is sent to it until an administrator chooses it again\" approver=" + u1 +
+			" adapter=hass binding=dev-1 address=mobile_app_alt new_address=mobile_app_neu",
+		"level=WARN msg=\"approver's device not bound: an administrator must choose it\" approver=" + u1 + " adapter=hass address=mobile_app_twin state=ambiguous blocked_by=dev-8",
+		"level=WARN msg=\"approver's device not bound: the adapter gave a binding it does not admit\" approver=" + u2 + " adapter=hass address=mobile_app_bad",
+		"level=WARN msg=\"approver's device not reachable\" approver=" + u2 + " adapter=hass address=mobile_app_gone binding=dev-9 state=missing",
+	} {
+		if !strings.Contains(out, line) {
+			t.Errorf("log lacks %s:\n%s", line, out)
 		}
 	}
-	if strings.Contains(logs.String(), "dev-") {
-		t.Errorf("a binding in the log:\n%s", logs.String())
+	for _, name := range []string{"Neues Handy", "Mac\"", "Annas", "Bad\""} {
+		if strings.Contains(out, name) {
+			t.Errorf("a name in the log: %s\n%s", name, out)
+		}
 	}
-	// Once stored, nothing changes any more.
-	stored := rawDevices(t, db)
+	// Once stored, nothing changes any more, and nothing is warned of again.
+	warnings := strings.Count(out, "level=WARN")
 	if _, err := a.List(ctx); err != nil || rawDevices(t, db) != stored {
 		t.Errorf("second list changed %s, %v", rawDevices(t, db), err)
 	}
-	// The adapter cannot tell: the devices stay, state unknown.
+	if n := strings.Count(logs.String(), "level=WARN"); n != warnings {
+		t.Errorf("%d warnings after the second list, %d before:\n%s", n, warnings, logs.String())
+	}
+	// The adapter cannot tell: the devices stay, state unknown, one warning however often.
 	r.mu.Lock()
 	r.err = errors.New("registry unreadable")
 	r.mu.Unlock()
-	list, err = a.List(ctx)
-	if err != nil || list[0].Devices[0].State != platform.ChannelUnknown || list[0].Devices[0].Channel != boundPhone("mobile_app_mac", "dev-2") {
-		t.Errorf("adapter fails: %+v, %v", list, err)
+	for range 2 {
+		list, err = a.List(ctx)
+		if err != nil || list[0].Devices[1].State != platform.ChannelUnknown || list[0].Devices[1].Channel != boundPhone("mobile_app_mac", "dev-2") {
+			t.Errorf("adapter fails: %+v, %v", list, err)
+		}
 	}
 	if rawDevices(t, db) != stored {
 		t.Error("stored while the adapter failed")
 	}
+	if n := strings.Count(logs.String(), "approvers' devices not resolved"); n != 1 {
+		t.Errorf("%d warnings of the failing adapter:\n%s", n, logs.String())
+	}
 }
 
-// A device whose new address the person already has keeps its row; the adapter follows
-// the phone when it sends anyway.
-func TestListKeepsADeviceWhoseNewAddressIsTaken(t *testing.T) {
+// A device without a binding gets one only at its first resolution: one without a device
+// then, or with several, waits for an administrator's choice for good, even once exactly
+// one device has its address; nothing is sent to it.
+func TestUnboundDeviceIsBoundOnlyAtItsFirstResolution(t *testing.T) {
 	a, db := newApproversDB(t)
 	ctx := context.Background()
-	if err := a.Put(ctx, Approver{UserID: u1, Devices: []Device{{Channel: boundPhone("mobile_app_alt", "dev-1")}, {Channel: phone("mobile_app_neu")}}}, changer); err != nil {
+	if err := a.Put(ctx, Approver{UserID: u1, Devices: phones("mobile_app_later")}, changer); err != nil {
 		t.Fatal(err)
 	}
 	r := &resolver{status: map[string]platform.ChannelStatus{
-		"mobile_app_alt": {Channel: boundPhone("mobile_app_neu", "dev-1"), State: platform.ChannelOK},
-		"mobile_app_neu": {Channel: phone("mobile_app_neu"), State: platform.ChannelAmbiguous},
+		"mobile_app_later": {Channel: phone("mobile_app_later"), State: platform.ChannelNoDevice},
 	}}
-	var logs bytes.Buffer
-	a.SetResolver(LegacyAdapter, r.resolve, slog.New(slog.NewTextHandler(&logs, nil)))
-	if _, err := a.List(ctx); err != nil {
+	a.SetResolver(LegacyAdapter, r.resolve, nil)
+	// An adapter that cannot tell is no resolution.
+	r.mu.Lock()
+	r.err = errors.New("registry unreadable")
+	r.mu.Unlock()
+	if _, err := a.List(ctx); err != nil || rawDevices(t, db) != u1+" mobile_app_later -" {
+		t.Fatalf("stored %s, %v", rawDevices(t, db), err)
+	}
+	r.mu.Lock()
+	r.err = nil
+	r.mu.Unlock()
+	if _, err := a.List(ctx); err != nil || rawDevices(t, db) != u1+" mobile_app_later ?" {
+		t.Fatalf("no device: stored %s, %v", rawDevices(t, db), err)
+	}
+	// The phone appears.
+	r.mu.Lock()
+	r.status["mobile_app_later"] = platform.ChannelStatus{Channel: boundPhone("mobile_app_later", "dev-7"), State: platform.ChannelOK, Name: "Später"}
+	r.mu.Unlock()
+	list, err := a.List(ctx)
+	if err != nil || rawDevices(t, db) != u1+" mobile_app_later ?" {
+		t.Fatalf("phone later: stored %s, %v", rawDevices(t, db), err)
+	}
+	if got := shownOf(list); !slices.Equal(got, []shown{{phone("mobile_app_later"), platform.ChannelNeedsChoice, "Später", ""}}) {
+		t.Errorf("listed %+v", got)
+	}
+	// Nothing is sent to it: the adapter sends only to a bound device, and a request
+	// finds nobody to reach.
+	n := newFakeNotifier()
+	svc := New(Config{Approvers: a, Notifier: boundOnly{n}, MaxTimeout: time.Minute})
+	if _, err := svc.Ask(ctx, request()); !errors.Is(err, ErrNoApprover) {
+		t.Errorf("Ask = %v", err)
+	}
+	if n.count() != 0 {
+		t.Errorf("%d sent", n.count())
+	}
+	// The administrator chooses it: stored with its binding, ok from then on.
+	if err := a.Put(ctx, Approver{UserID: u1, Devices: []Device{{Channel: boundPhone("mobile_app_later", "dev-7"), Critical: true}}}, changer); err != nil {
 		t.Fatal(err)
 	}
-	if raw := rawDevices(t, db); raw != u1+" mobile_app_alt dev-1; "+u1+" mobile_app_neu -" {
-		t.Errorf("stored %s", raw)
+	if list, err := a.List(ctx); err != nil || rawDevices(t, db) != u1+" mobile_app_later dev-7" || list[0].Devices[0].State != platform.ChannelOK {
+		t.Errorf("chosen: stored %s, %+v, %v", rawDevices(t, db), list, err)
 	}
-	if !strings.Contains(logs.String(), "level=WARN") {
-		t.Errorf("no warning:\n%s", logs.String())
+}
+
+// An adapter that does not answer in time is no answer: the devices are unknown, warned
+// of once.
+func TestListDoesNotWaitForAnAdapterForEver(t *testing.T) {
+	a, _ := newApproversDB(t)
+	a.resolveTimeout = 20 * time.Millisecond
+	ctx := context.Background()
+	if err := a.Put(ctx, Approver{UserID: u1, Devices: phones("mobile_app_a")}, changer); err != nil {
+		t.Fatal(err)
 	}
+	var logs lockedLog
+	a.SetResolver(LegacyAdapter, func(ctx context.Context, _ []platform.Channel) ([]platform.ChannelStatus, error) {
+		<-ctx.Done()
+		return nil, ctx.Err()
+	}, slog.New(slog.NewTextHandler(&logs, nil)))
+	start := time.Now()
+	list, err := a.List(ctx)
+	if err != nil || list[0].Devices[0].State != platform.ChannelUnknown || time.Since(start) > 5*time.Second {
+		t.Errorf("list %+v, %v after %v", list, err, time.Since(start))
+	}
+	if !strings.Contains(logs.String(), "level=WARN msg=\"approvers' devices not resolved:") {
+		t.Errorf("log:\n%s", logs.String())
+	}
+}
+
+// lockedLog is a log buffer for a logger used by several goroutines.
+type lockedLog struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (l *lockedLog) Write(p []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.buf.Write(p)
+}
+
+func (l *lockedLog) String() string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.buf.String()
 }
 
 // An adapter that answers with another number of statuses is not believed.
@@ -256,4 +365,55 @@ func newApproversDB(t *testing.T) (*Approvers, *sql.DB) {
 	}
 	t.Cleanup(func() { _ = st.Close() })
 	return NewApprovers(st.DB(), audit.New(st.DB(), "household:hm-0123456789ab"), testChecks, testPersons(t, st.DB())), st.DB()
+}
+
+// boundOnly is a notifier that, like the adapters, sends only to a bound channel.
+type boundOnly struct{ n *fakeNotifier }
+
+func (b boundOnly) Send(ctx context.Context, ch platform.Channel, m platform.Message) error {
+	if ch.Binding == "" {
+		return fmt.Errorf("%w: unbound", platform.ErrUnreachableChannel)
+	}
+	ch.Binding = ""
+	return b.n.Send(ctx, ch, m)
+}
+
+// A device the adapter found not reaching its device is no push: a person with nothing
+// else is reached in the UI or not at all, and one whose devices could not be checked is
+// unknown (never reachable). A device not checked (the command line) counts as before.
+// Channels stays as stored: the adapter decides when it sends.
+func TestReachCountsOnlyDevicesThatReach(t *testing.T) {
+	with := func(ui bool, states ...platform.ChannelState) Approver {
+		ap := Approver{UserID: u1, UI: ui, UICritical: ui}
+		for i, st := range states {
+			ap.Devices = append(ap.Devices, Device{Channel: phone(fmt.Sprintf("mobile_app_%d", i)), Critical: true, State: st})
+		}
+		return ap
+	}
+	for _, c := range []struct {
+		ap   Approver
+		want string
+	}{
+		{with(false, ""), ReachPush},
+		{with(false, platform.ChannelOK), ReachPush},
+		{with(false, platform.ChannelMissing, platform.ChannelOK), ReachPush},
+		{with(false, platform.ChannelMissing), ReachNone},
+		{with(false, platform.ChannelChanged, platform.ChannelNeedsChoice, platform.ChannelAmbiguous), ReachNone},
+		{with(true, platform.ChannelNeedsChoice), ReachUI},
+		{with(false, platform.ChannelUnknown), ReachUnknown},
+		{with(true, platform.ChannelUnknown, platform.ChannelMissing), ReachUnknown},
+		{with(false, platform.ChannelUnknown, platform.ChannelOK), ReachPush},
+	} {
+		normal, critical := c.ap.ReachBy(true)
+		if normal != c.want || critical != c.want {
+			t.Errorf("%+v: %s/%s, want %s", c.ap.Devices, normal, critical, c.want)
+		}
+		r := c.ap.Reach(true)
+		if want := c.want == ReachPush || c.want == ReachUI; r.Normal != want || r.Critical != want {
+			t.Errorf("%+v: Reach %+v", c.ap.Devices, r)
+		}
+		if got := c.ap.Channels(false, true); len(got.Devices) != len(c.ap.Devices) {
+			t.Errorf("%+v: channels %+v", c.ap.Devices, got)
+		}
+	}
 }

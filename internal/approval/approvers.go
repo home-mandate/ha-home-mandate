@@ -68,11 +68,16 @@ type Approver struct {
 type Device struct {
 	Channel  platform.Channel
 	Critical bool
-	// State and Name are what the adapter found behind the channel when the approvers
-	// were listed (Approvers.SetResolver): empty when it was not asked, e.g. on the
-	// command line. They are not stored.
-	State platform.ChannelState
-	Name  string
+	// NeedsChoice marks a device without a binding whose first resolution found no single
+	// device of its address: it is never bound by itself, only by an administrator's
+	// choice (a binding stored with it). Stored; no part of the version.
+	NeedsChoice bool
+	// State, Name and BlockedBy are what the adapter found behind the channel when the
+	// approvers were listed (Approvers.SetResolver; platform.ChannelStatus): empty when
+	// it was not asked, e.g. on the command line. They are not stored.
+	State     platform.ChannelState
+	Name      string
+	BlockedBy string
 }
 
 // LegacyAdapter is the adapter of every device stored before channels had adapters
@@ -117,9 +122,12 @@ type Reach struct {
 	Critical bool
 }
 
-// Reach is shown in the settings, so that nobody believes a person is asked who is not.
+// Reach is shown in the settings, so that nobody believes a person is asked who is not:
+// ReachBy, reachable by push or in the UI.
 func (ap Approver) Reach(admin bool) Reach {
-	return Reach{Normal: ap.Channels(false, admin).Reachable(), Critical: ap.Channels(true, admin).Reachable()}
+	normal, critical := ap.ReachBy(admin)
+	reachable := func(by string) bool { return by == ReachPush || by == ReachUI }
+	return Reach{Normal: reachable(normal), Critical: reachable(critical)}
 }
 
 // How a kind of request reaches a person (decision S9): by push to a device, only in the
@@ -131,18 +139,33 @@ const (
 )
 
 // ReachBy returns the channel ordinary and critical requests reach ap by, with the
-// administrator role now.
+// administrator role now. A device counts as push unless its adapter found it not
+// reaching its device (a State other than ok; none: not asked, as on the command line);
+// without such a device, one the adapter could not check makes it ReachUnknown, never
+// reachable. Channels stays as stored: the adapter decides each time it sends.
 func (ap Approver) ReachBy(admin bool) (normal, critical string) {
-	by := func(c Channels) string {
+	by := func(critical bool) string {
+		unknown := false
+		for _, d := range ap.Devices {
+			if critical && !d.Critical {
+				continue
+			}
+			switch d.State {
+			case "", platform.ChannelOK:
+				return ReachPush
+			case platform.ChannelUnknown:
+				unknown = true
+			}
+		}
 		switch {
-		case len(c.Devices) > 0:
-			return ReachPush
-		case c.UI:
+		case unknown:
+			return ReachUnknown
+		case ap.Channels(critical, admin).UI:
 			return ReachUI
 		}
 		return ReachNone
 	}
-	return by(ap.Channels(false, admin)), by(ap.Channels(true, admin))
+	return by(false), by(true)
 }
 
 // CheckUI refuses the UI channel for someone who is no administrator. The API calls it
@@ -165,7 +188,10 @@ func (ap Approver) validate(checks map[string]ChannelCheck) error {
 		return fmt.Errorf("%w: more than %d devices", ErrInvalidApprover, maxDevices)
 	}
 	for i, d := range ap.Devices {
-		if slices.ContainsFunc(ap.Devices[:i], func(other Device) bool { return platform.SameDevice(other.Channel, d.Channel) }) {
+		if slices.ContainsFunc(ap.Devices[:i], func(other Device) bool {
+			return platform.SameDevice(other.Channel, d.Channel) || d.Channel.Binding != "" && other.Channel.Adapter == d.Channel.Adapter &&
+				other.Channel.Binding == d.Channel.Binding
+		}) {
 			return fmt.Errorf("%w: device %q: %w", ErrInvalidApprover, d.Channel.Address, errDuplicateDevice)
 		}
 		if err := checkDevice(d.Channel, checks); err != nil {
@@ -186,7 +212,8 @@ func (ap Approver) validate(checks map[string]ChannelCheck) error {
 	return nil
 }
 
-// errDuplicateDevice means a person has the same channel twice.
+// errDuplicateDevice means a person has the same channel twice, or one device (binding)
+// at two addresses.
 var errDuplicateDevice = errors.New("each device once")
 
 // checkDevice applies the contract's and the adapter's check to ch; the error says why
@@ -218,12 +245,31 @@ type Approvers struct {
 	persons *people.Store
 	now     func() time.Time
 
-	// resolvers are the adapters' views of the stored channels by adapter, set before
-	// the approvers are used concurrently (SetResolver).
+	// resolveTimeout bounds each adapter's answer in List.
+	resolveTimeout time.Duration
+
+	// mu guards the adapters' views of the stored channels by adapter (SetResolver),
+	// the logger, and what List last saw: the state of each device (seen) and the
+	// adapters that could not tell (failing), so that each turn for the worse is warned
+	// of once.
 	mu        sync.Mutex
 	resolvers map[string]Resolver
 	log       *slog.Logger
+	seen      map[deviceKey]platform.ChannelState
+	failing   map[string]bool
 }
+
+// deviceKey names a stored device.
+type deviceKey struct {
+	user, adapter, kind, address string
+}
+
+func keyOf(user string, ch platform.Channel) deviceKey {
+	return deviceKey{user, ch.Adapter, string(ch.Kind), ch.Address}
+}
+
+// resolveTimeout is how long List waits for an adapter's view of the devices.
+const resolveTimeout = 5 * time.Second
 
 // ErrNoPersons means approvers are stored or answered without the persons
 // (NewApprovers): nobody is added, and no answer counts.
@@ -234,7 +280,8 @@ var ErrNoPersons = errors.New("approval: no persons")
 // its adapter admits its channel. persons are the gateway's persons in db; without them
 // nobody can be added, and no answer counts.
 func NewApprovers(db *sql.DB, rec Recorder, checks map[string]ChannelCheck, persons *people.Store) *Approvers {
-	return &Approvers{db: db, rec: rec, checks: maps.Clone(checks), persons: persons, now: time.Now}
+	return &Approvers{db: db, rec: rec, checks: maps.Clone(checks), persons: persons, now: time.Now, resolveTimeout: resolveTimeout,
+		seen: map[deviceKey]platform.ChannelState{}, failing: map[string]bool{}}
 }
 
 // Logins returns the logins of the sign-in source of the approvers ids (people.Store
@@ -295,8 +342,9 @@ func (a *Approvers) PutIf(ctx context.Context, ap Approver, version string, by a
 		return fmt.Errorf("approval: store devices: %w", err)
 	}
 	for _, d := range ap.Devices {
-		if _, err := tx.ExecContext(ctx, `INSERT INTO approver_devices (user_id, adapter, kind, address, critical, binding) VALUES (?, ?, ?, ?, ?, ?)`,
-			ap.UserID, d.Channel.Adapter, d.Channel.Kind, d.Channel.Address, d.Critical, nullable(d.Channel.Binding)); err != nil {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO approver_devices (user_id, adapter, kind, address, critical, binding, needs_choice) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+			ap.UserID, d.Channel.Adapter, d.Channel.Kind, d.Channel.Address, d.Critical, nullable(d.Channel.Binding),
+			d.NeedsChoice && d.Channel.Binding == ""); err != nil {
 			return fmt.Errorf("approval: store devices: %w", err)
 		}
 	}
@@ -338,10 +386,12 @@ type querier interface {
 
 // List returns the approvers by user ID, each with their devices in the order of address,
 // adapter and kind. With resolvers (SetResolver) it asks each adapter what is behind the
-// devices now and stores what the adapter found: a device bound now (an address of exactly
-// one device, F5) and one that followed its device to a new address (renamed on the
-// platform, F3), each logged at info; every device of such an adapter carries its state
-// and name. An adapter that cannot tell leaves its devices as stored, in state unknown.
+// devices now (resolve): every device of such an adapter carries its state, name and
+// blocked_by, and a device without a binding gets one at its first resolution if exactly
+// one device has its address (F5), else it waits for an administrator's choice for good.
+// Nothing else is stored: a bound device whose device has another address now is changed,
+// and nothing is sent to it until an administrator chooses it again (F3). An adapter that
+// cannot tell in time leaves its devices as stored, in state unknown.
 func (a *Approvers) List(ctx context.Context) ([]Approver, error) {
 	l, err := list(ctx, a.db)
 	if err != nil {
@@ -350,22 +400,14 @@ func (a *Approvers) List(ctx context.Context) ([]Approver, error) {
 	a.mu.Lock()
 	resolvers, log := a.resolvers, a.log
 	a.mu.Unlock()
-	if len(resolvers) == 0 {
-		return l, nil
-	}
-	if a.resolve(ctx, l, resolvers, log) {
-		for i := range l {
-			slices.SortFunc(l[i].Devices, func(x, y Device) int {
-				return cmp.Or(cmp.Compare(x.Channel.Address, y.Channel.Address), cmp.Compare(x.Channel.Adapter, y.Channel.Adapter),
-					cmp.Compare(x.Channel.Kind, y.Channel.Kind))
-			})
-		}
+	if len(resolvers) > 0 {
+		a.resolve(ctx, l, resolvers, log)
 	}
 	return l, nil
 }
 
 // SetResolver lets List ask adapter about its stored channels with r, logging to logger
-// (nil: nowhere). To be called before the approvers are used.
+// (nil: nowhere).
 func (a *Approvers) SetResolver(adapter string, r Resolver, logger *slog.Logger) {
 	if logger == nil {
 		logger = slog.New(slog.DiscardHandler)
@@ -380,9 +422,10 @@ func (a *Approvers) SetResolver(adapter string, r Resolver, logger *slog.Logger)
 	a.resolvers, a.log = resolvers, logger
 }
 
-// resolve fills the states of the devices of l and stores what the adapters found;
-// it reports whether an address changed.
-func (a *Approvers) resolve(ctx context.Context, l []Approver, resolvers map[string]Resolver, log *slog.Logger) (moved bool) {
+// resolve fills the states of the devices of l, binds the devices at their first
+// resolution and warns of each device that turned bad since the last list.
+func (a *Approvers) resolve(ctx context.Context, l []Approver, resolvers map[string]Resolver, log *slog.Logger) {
+	seen := map[deviceKey]platform.ChannelState{}
 	for adapter, r := range resolvers {
 		var devices []*Device
 		var users []string
@@ -396,62 +439,209 @@ func (a *Approvers) resolve(ctx context.Context, l []Approver, resolvers map[str
 		if len(devices) == 0 {
 			continue
 		}
-		chs := make([]platform.Channel, len(devices))
-		for i, d := range devices {
-			chs[i] = d.Channel
-		}
-		statuses, err := r(ctx, chs)
-		if err == nil && len(statuses) != len(chs) {
-			err = fmt.Errorf("%d statuses for %d channels", len(statuses), len(chs))
-		}
+		statuses, err := a.ask(ctx, r, devices)
+		a.mu.Lock()
+		turned := err != nil && !a.failing[adapter]
+		a.failing[adapter] = err != nil
+		a.mu.Unlock()
 		if err != nil {
-			log.Debug("approvers' devices not resolved", "adapter", adapter, "error", err)
-			for _, d := range devices {
+			if turned {
+				log.Warn("approvers' devices not resolved: they count as unknown until the adapter answers", "adapter", adapter, "error", err)
+			}
+			for i, d := range devices {
 				d.State = platform.ChannelUnknown
+				seen[keyOf(users[i], d.Channel)] = a.lastSeen(keyOf(users[i], d.Channel))
 			}
 			continue
 		}
 		for i, d := range devices {
-			st := statuses[i]
-			d.State, d.Name = st.State, st.Name
-			if !st.State.Valid() {
-				d.State = platform.ChannelUnknown
+			key := keyOf(users[i], d.Channel)
+			warned := a.apply(ctx, users[i], d, statuses[i], log)
+			if !warned && d.State != platform.ChannelOK && d.State != platform.ChannelUnknown && d.State != a.lastSeen(key) {
+				warnDevice(log, users[i], d, statuses[i].Channel)
 			}
-			if d.State == platform.ChannelOK && a.follow(ctx, users[i], d, st.Channel, log) && st.Channel.Address != chs[i].Address {
-				moved = true
+			seen[key] = d.State
+			if d.State == platform.ChannelUnknown {
+				seen[key] = a.lastSeen(key)
 			}
 		}
 	}
-	return moved
+	a.mu.Lock()
+	a.seen = seen
+	a.mu.Unlock()
 }
 
-// follow stores now, the channel the adapter found for d of user, if the adapter may make
-// that change: a binding for a device without one at the same address (F5), or the new
-// address of a bound device (F3). It reports whether d changed.
-func (a *Approvers) follow(ctx context.Context, user string, d *Device, now platform.Channel, log *slog.Logger) bool {
-	old := d.Channel
-	bind := old.Binding == "" && now.Binding != "" && now.Address == old.Address
-	move := old.Binding != "" && now.Binding == old.Binding && now.Address != old.Address
-	if !bind && !move || now.Adapter != old.Adapter || now.Kind != old.Kind || checkDevice(now, a.checks) != nil {
-		return false
+// ask is r's answer for devices, within resolveTimeout; an answer of another count is an
+// error.
+func (a *Approvers) ask(ctx context.Context, r Resolver, devices []*Device) ([]platform.ChannelStatus, error) {
+	chs := make([]platform.Channel, len(devices))
+	for i, d := range devices {
+		chs[i] = d.Channel
 	}
-	res, err := a.db.ExecContext(ctx, `UPDATE approver_devices SET address = ?, binding = ?
-		WHERE user_id = ? AND adapter = ? AND kind = ? AND address = ? AND binding IS ?`,
-		now.Address, now.Binding, user, old.Adapter, old.Kind, old.Address, nullable(old.Binding))
-	if err != nil {
-		log.Warn("approver's device not updated", "approver", user, "adapter", old.Adapter, "address", old.Address, "error", err)
+	ctx, cancel := context.WithTimeout(ctx, a.resolveTimeout)
+	defer cancel()
+	statuses, err := r(ctx, chs)
+	if err == nil && len(statuses) != len(chs) {
+		err = fmt.Errorf("%d statuses for %d channels", len(statuses), len(chs))
+	}
+	return statuses, err
+}
+
+// lastSeen is the state the last list saw for key ("" if none).
+func (a *Approvers) lastSeen(key deviceKey) platform.ChannelState {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.seen[key]
+}
+
+// apply takes the adapter's status st of d of user: its state, name and blocked_by, and at
+// a device's first resolution its binding or the need of a choice. It reports whether it
+// warned already.
+func (a *Approvers) apply(ctx context.Context, user string, d *Device, st platform.ChannelStatus, log *slog.Logger) (warned bool) {
+	d.State, d.Name, d.BlockedBy = st.State, st.Name, st.BlockedBy
+	if !st.State.Valid() {
+		d.State = platform.ChannelUnknown
+	}
+	switch {
+	case d.Channel.Binding != "":
 		return false
+	case d.NeedsChoice:
+		d.State = platform.ChannelNeedsChoice
+		return false
+	case d.State == platform.ChannelUnknown:
+		return false // no resolution
+	}
+	return a.firstResolution(ctx, user, d, st, log)
+}
+
+// firstResolution binds d of user, which has no binding yet and needs no choice, to the
+// device the adapter found if it found exactly one; otherwise d waits for an
+// administrator's choice from now on. Both are stored only if nobody changed d meanwhile.
+func (a *Approvers) firstResolution(ctx context.Context, user string, d *Device, st platform.ChannelStatus, log *slog.Logger) (warned bool) {
+	old, now := d.Channel, st.Channel
+	if d.State == platform.ChannelOK {
+		sameChannel := now.Adapter == old.Adapter && now.Kind == old.Kind && now.Address == old.Address && now.Binding != ""
+		if !sameChannel || checkDevice(now, a.checks) != nil {
+			log.Warn("approver's device not bound: the adapter gave a binding it does not admit", "approver", user, "adapter", old.Adapter, "address", old.Address)
+			warned = true
+		} else if bound, err := a.bind(ctx, user, old, now.Binding); err != nil {
+			log.Warn("approver's device not bound", "approver", user, "adapter", old.Adapter, "address", old.Address, "error", err)
+			d.State = platform.ChannelUnknown
+			return true
+		} else if bound {
+			d.Channel = now
+			log.Info("approver's device bound", "approver", user, "adapter", old.Adapter, "address", old.Address, "binding", now.Binding)
+			return false
+		}
+	}
+	if err := a.needChoice(ctx, user, old); err != nil {
+		log.Warn("approver's device not marked as waiting for a choice", "approver", user, "adapter", old.Adapter, "address", old.Address, "error", err)
+		d.State = platform.ChannelUnknown
+		return true
+	}
+	if !warned {
+		args := []any{"approver", user, "adapter", old.Adapter, "address", old.Address, "state", string(d.State)}
+		if d.BlockedBy != "" {
+			args = append(args, "blocked_by", d.BlockedBy)
+		}
+		log.Warn("approver's device not bound: an administrator must choose it", args...)
+	}
+	d.NeedsChoice, d.State = true, platform.ChannelNeedsChoice
+	return true
+}
+
+// bind stores binding for the device ch of user, which has none, unless another stored
+// device of the adapter has it already (bound reports false then: the device needs a
+// choice) or the device changed meanwhile.
+func (a *Approvers) bind(ctx context.Context, user string, ch platform.Channel, binding string) (bound bool, err error) {
+	tx, err := a.db.BeginTx(ctx, nil)
+	if err != nil {
+		return false, err
+	}
+	defer func() { _ = tx.Rollback() }()
+	var taken int
+	if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM approver_devices WHERE adapter = ? AND binding = ?`, ch.Adapter, binding).Scan(&taken); err != nil {
+		return false, err
+	}
+	if taken > 0 {
+		return false, nil
+	}
+	res, err := tx.ExecContext(ctx, `UPDATE approver_devices SET binding = ?
+		WHERE user_id = ? AND adapter = ? AND kind = ? AND address = ? AND binding IS NULL AND needs_choice = 0`,
+		binding, user, ch.Adapter, ch.Kind, ch.Address)
+	if err != nil {
+		return false, err
 	}
 	if n, err := res.RowsAffected(); err != nil || n != 1 {
-		return false // changed meanwhile: the next list sees it
+		return false, cmp.Or(err, errChangedMeanwhile)
 	}
-	d.Channel = now
-	if move {
-		log.Info("approver's device renamed: following it", "approver", user, "adapter", old.Adapter, "old_address", old.Address, "new_address", now.Address)
-	} else {
-		log.Info("approver's device bound", "approver", user, "adapter", old.Adapter, "address", old.Address)
+	return true, tx.Commit()
+}
+
+// errChangedMeanwhile means a stored device changed while List looked at it: the next
+// list sees it.
+var errChangedMeanwhile = errors.New("changed meanwhile")
+
+// needChoice marks the device ch of user, which has no binding, as waiting for an
+// administrator's choice.
+func (a *Approvers) needChoice(ctx context.Context, user string, ch platform.Channel) error {
+	res, err := a.db.ExecContext(ctx, `UPDATE approver_devices SET needs_choice = 1
+		WHERE user_id = ? AND adapter = ? AND kind = ? AND address = ? AND binding IS NULL AND needs_choice = 0`,
+		user, ch.Adapter, ch.Kind, ch.Address)
+	if err != nil {
+		return err
 	}
-	return true
+	if n, err := res.RowsAffected(); err != nil || n != 1 {
+		return cmp.Or(err, errChangedMeanwhile)
+	}
+	return nil
+}
+
+// warnDevice warns that d of user does not reach its device now, now being the channel
+// the adapter found: by its binding and addresses and the ID of a device in the way,
+// never by a name.
+func warnDevice(log *slog.Logger, user string, d *Device, now platform.Channel) {
+	ch := d.Channel
+	switch d.State {
+	case platform.ChannelChanged:
+		log.Warn("approver's device has another address now: nothing is sent to it until an administrator chooses it again",
+			"approver", user, "adapter", ch.Adapter, "binding", ch.Binding, "address", ch.Address, "new_address", now.Address)
+	case platform.ChannelNeedsChoice:
+		log.Warn("approver's device waits for an administrator's choice", "approver", user, "adapter", ch.Adapter, "address", ch.Address)
+	default:
+		args := []any{"approver", user, "adapter", ch.Adapter, "address", ch.Address, "binding", ch.Binding, "state", string(d.State)}
+		if d.BlockedBy != "" {
+			args = append(args, "blocked_by", d.BlockedBy)
+		}
+		log.Warn("approver's device not reachable", args...)
+	}
+}
+
+// BindNotified gives each device of notified without a binding the binding its
+// approver's stored device has now, after the adapters were asked (List): the journal's
+// rows of 0.1.x have none, and the adapters send only to bound devices. A device its
+// approver no longer has, or has without a binding, stays as it is.
+func (a *Approvers) BindNotified(ctx context.Context, notified []Notified) []Notified {
+	l, err := a.List(ctx)
+	if err != nil {
+		return notified
+	}
+	out := slices.Clone(notified)
+	for i, n := range out {
+		if n.Channel.Binding != "" {
+			continue
+		}
+		j := slices.IndexFunc(l, func(ap Approver) bool { return ap.UserID == n.UserID })
+		if j < 0 {
+			continue
+		}
+		for _, d := range l[j].Devices {
+			if platform.SameDevice(d.Channel, n.Channel) && d.Channel.Binding != "" {
+				out[i].Channel.Binding = d.Channel.Binding
+			}
+		}
+	}
+	return out
 }
 
 // nullable is s, NULL if empty.
@@ -505,7 +695,7 @@ func checkVersion(ctx context.Context, tx *sql.Tx, version string) error {
 }
 
 func list(ctx context.Context, q querier) ([]Approver, error) {
-	rows, err := q.QueryContext(ctx, `SELECT a.user_id, a.language, a.ui, a.ui_critical, a.created_at, d.adapter, d.kind, d.address, d.critical, d.binding
+	rows, err := q.QueryContext(ctx, `SELECT a.user_id, a.language, a.ui, a.ui_critical, a.created_at, d.adapter, d.kind, d.address, d.critical, d.binding, d.needs_choice
 		FROM approvers a LEFT JOIN approver_devices d USING (user_id) ORDER BY a.user_id, d.address, d.adapter, d.kind`)
 	if err != nil {
 		return nil, fmt.Errorf("approval: list approvers: %w", err)
@@ -516,12 +706,12 @@ func list(ctx context.Context, q querier) ([]Approver, error) {
 		var ap Approver
 		var created string
 		var adapter, kind, address, binding sql.NullString
-		var critical sql.NullBool
-		if err := rows.Scan(&ap.UserID, &ap.Language, &ap.UI, &ap.UICritical, &created, &adapter, &kind, &address, &critical, &binding); err != nil {
+		var critical, needsChoice sql.NullBool
+		if err := rows.Scan(&ap.UserID, &ap.Language, &ap.UI, &ap.UICritical, &created, &adapter, &kind, &address, &critical, &binding, &needsChoice); err != nil {
 			return nil, fmt.Errorf("approval: list approvers: %w", err)
 		}
 		device := Device{Channel: platform.Channel{Adapter: adapter.String, Kind: platform.ChannelKind(kind.String), Address: address.String,
-			Binding: binding.String}, Critical: critical.Bool}
+			Binding: binding.String}, Critical: critical.Bool, NeedsChoice: needsChoice.Bool}
 		if n := len(list); n > 0 && list[n-1].UserID == ap.UserID {
 			list[n-1].Devices = append(list[n-1].Devices, device)
 			continue

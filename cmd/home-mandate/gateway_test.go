@@ -119,6 +119,8 @@ func (f *fakeHomeAssistant) serve(w http.ResponseWriter, r *http.Request) {
 			result = map[string]any{}
 		case "config/device_registry/list": // Markus' phone: the gateway checks it before every send (#297)
 			result = []map[string]any{{"id": "dev-markus", "name": "Markus", "identifiers": [][]string{{"mobile_app", "app-markus"}}}}
+		case "get_services": // and the notify service Home Assistant offers for it
+			result = map[string]any{"notify": map[string]any{"mobile_app_markus": map[string]any{}}}
 		case "get_states", "config/entity_registry/list", "config/area_registry/list":
 			result = []any{}
 		}

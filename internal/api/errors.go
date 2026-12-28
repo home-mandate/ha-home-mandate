@@ -59,11 +59,13 @@ var statusOf = map[string]int{
 }
 
 // apiError is an answer with an error code; field is a JSON pointer into the request
-// body, retryAfter seconds until a lock or limit ends.
+// body, retryAfter seconds until a lock or limit ends, reason a word on why, where the
+// answer documents one.
 type apiError struct {
 	code       string
 	field      string
 	retryAfter int
+	reason     string
 }
 
 func (e *apiError) Error() string { return "api: " + e.code + " " + e.field }
@@ -76,10 +78,13 @@ func failRetry(code string, seconds int) error {
 	return &apiError{code: code, retryAfter: max(seconds, 1)}
 }
 
+func failReason(code, reason string) error { return &apiError{code: code, reason: reason} }
+
 type errorBody struct {
 	Code       string `json:"code"`
 	Field      string `json:"field,omitempty"`
 	RetryAfter int    `json:"retry_after,omitempty"`
+	Reason     string `json:"reason,omitempty"`
 }
 
 // writeError answers err: an apiError as it is, anything else as internal without
@@ -92,7 +97,7 @@ func writeError(w http.ResponseWriter, err error) {
 	if e.retryAfter > 0 {
 		w.Header().Set("Retry-After", strconv.Itoa(e.retryAfter))
 	}
-	writeJSON(w, statusOf[e.code], errorBody{Code: e.code, Field: e.field, RetryAfter: e.retryAfter})
+	writeJSON(w, statusOf[e.code], errorBody{Code: e.code, Field: e.field, RetryAfter: e.retryAfter, Reason: e.reason})
 }
 
 // writeJSON writes v with the headers of every API answer.

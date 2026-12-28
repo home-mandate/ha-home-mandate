@@ -4,6 +4,7 @@ package approval
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	"github.com/home-mandate/ha-home-mandate/internal/i18n"
@@ -14,10 +15,12 @@ import (
 // go, and their notifications stay on the device with buttons that do nothing.
 const maxMissedRemovals = 256
 
-// removal is a notification to remove from a device.
+// removal is a notification to remove from a device; tries counts the refusals because
+// the channel did not reach its device (platform.ErrUnreachableChannel).
 type removal struct {
 	channel platform.Channel
 	tag     string
+	tries   int
 }
 
 // Home Assistant takes connections before its integrations are up: for a while after a
@@ -123,12 +126,26 @@ func withNote(m platform.Message, note string) platform.Message {
 	return m
 }
 
-// remove removes a notification; if that fails it waits for the next connection.
+// remove removes a notification; if that fails it waits for the next connection. One
+// the adapter refuses because the channel does not reach its device is tried
+// reconnectAttempts times in all and then given up, with one log line: that device may
+// never be reachable again.
 func (s *Service) remove(ctx context.Context, r removal) {
-	if err := s.cfg.Clearer.Clear(ctx, r.channel, r.tag); err != nil {
+	err := s.cfg.Clearer.Clear(ctx, r.channel, r.tag)
+	switch {
+	case err == nil:
+		return
+	case errors.Is(err, platform.ErrUnreachableChannel):
+		r.tries++
+		if r.tries >= reconnectAttempts {
+			s.cfg.Logger.Warn("notification of an ended approval request not removed: the device is not reachable, given up",
+				"notify_service", r.channel.Address, "error", err)
+			return
+		}
+	default:
 		s.cfg.Logger.Warn("notification of an ended approval request not removed", "notify_service", r.channel.Address, "error", err)
-		s.missedRemoval(r)
 	}
+	s.missedRemoval(r)
 }
 
 // missedRemoval keeps a removal for the next connection.

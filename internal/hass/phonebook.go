@@ -170,7 +170,7 @@ func (v *phoneView) unboundStatus(ch platform.Channel) platform.ChannelStatus {
 	st := platform.ChannelStatus{Channel: ch}
 	exact, maybe := v.behind(ch.Address)
 	switch {
-	case len(exact)+len(maybe) > 1 || len(exact) == 1 && v.byID[exact[0].ID].ID == "":
+	case len(exact)+len(maybe) > 1:
 		st.State, st.BlockedBy = platform.ChannelAmbiguous, firstOther("", exact, maybe)
 	case len(exact) == 0 && len(maybe) == 0:
 		st.State = platform.ChannelNoDevice
@@ -261,11 +261,11 @@ func (b *phoneBook) generation() uint64 {
 	return b.gen
 }
 
-// offers tells whether the view in hand was read with exactly services.
-func (b *phoneBook) offers(services []string) bool {
+// outdated tells whether there is a view in hand read with other services than services.
+func (b *phoneBook) outdated(services []string) bool {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	return b.view != nil && slices.Equal(b.services, services)
+	return b.view != nil && !slices.Equal(b.services, services)
 }
 
 // current returns the view, reading anew if it has none fresh enough; one read serves

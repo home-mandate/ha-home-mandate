@@ -296,7 +296,10 @@ func onOff(on bool) string {
 
 // approverCommand manages who receives approval requests on which devices. The UI
 // channel is set in the UI only, where administrator rights are checked; adding
-// devices here keeps it.
+// devices here keeps it. The command line runs without Home Assistant: the devices given
+// replace the person's devices without a binding, also one bound before (e.g. for a
+// replacement phone of the same name); the gateway binds each at its first resolution
+// if exactly one phone has its service.
 func approverCommand(ctx context.Context, e env, args []string) int {
 	switch {
 	case (len(args) == 3 || len(args) == 4) && args[0] == "add":
@@ -316,7 +319,6 @@ func approverCommand(ctx context.Context, e env, args []string) int {
 			}
 			if i := slices.IndexFunc(list, func(a approval.Approver) bool { return a.UserID == ap.UserID }); i >= 0 {
 				ap.UI, ap.UICritical = list[i].UI, list[i].UICritical
-				ap.Devices = keepBindings(ap.Devices, list[i].Devices)
 			}
 			return s.approvers.Put(ctx, ap, localAdmin)
 		})
@@ -346,19 +348,6 @@ var approverChecks = map[string]approval.ChannelCheck{hass.AdapterName: hass.Che
 // App.
 func phoneChannel(service string) platform.Channel {
 	return platform.Channel{Adapter: hass.AdapterName, Kind: platform.ChannelPush, Address: service}
-}
-
-// keepBindings gives the devices the binding to the device registry they have stored
-// (#297). The command line runs without Home Assistant: a new service is stored
-// unbound, and the gateway binds it when exactly one phone has it (F5).
-func keepBindings(devices, stored []approval.Device) []approval.Device {
-	out := slices.Clone(devices)
-	for i, d := range out {
-		if j := slices.IndexFunc(stored, func(s approval.Device) bool { return platform.SameDevice(s.Channel, d.Channel) }); j >= 0 {
-			out[i].Channel.Binding = stored[j].Channel.Binding
-		}
-	}
-	return out
 }
 
 // parseDevices reads SERVICE[:no-critical],… as phones of Home Assistant; anything else is

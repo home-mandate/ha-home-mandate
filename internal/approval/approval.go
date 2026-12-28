@@ -489,7 +489,7 @@ func (s *Service) clearPush(p *pending) {
 		ctx, cancel := context.WithTimeout(context.Background(), warnTimeout)
 		defer cancel()
 		for _, device := range delivered {
-			s.remove(ctx, removal{device.Channel, p.tag})
+			s.remove(ctx, removal{channel: device.Channel, tag: p.tag})
 		}
 	})
 }

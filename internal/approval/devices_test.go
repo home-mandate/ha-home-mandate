@@ -240,24 +240,37 @@ func TestNotifiedRoundTrip(t *testing.T) {
 }
 
 // After an update from 0.1.6 the rows of the old form are ended by Recover and announced
-// to the phones they name, in their languages.
+// to the phones they name, in their languages. Those rows have no bindings: each device
+// takes the binding its approver's stored device has now (bound at its first resolution),
+// as the adapters send only to bound devices; one whose approver's device waits for a
+// choice is not told.
 func TestOldJournalRowsAreRecoveredAndAnnounced(t *testing.T) {
 	je := newJournalEnv(t)
 	ctx := context.Background()
+	r := &resolver{status: map[string]platform.ChannelStatus{
+		"mobile_app_markus": {Channel: boundPhone("mobile_app_markus", "dev-1"), State: platform.ChannelOK},
+		"mobile_app_anna":   {Channel: boundPhone("mobile_app_anna", "dev-2"), State: platform.ChannelOK},
+		"mobile_app_tablet": {Channel: phone("mobile_app_tablet"), State: platform.ChannelAmbiguous},
+	}}
+	je.approvers.SetResolver(LegacyAdapter, r.resolve, nil)
 	je.open(t, idOpen)
 	je.open(t, idExecuting)
 	if err := je.journal.Executing(ctx, idExecuting, audit.Approval{Outcome: OutcomeApproved, By: u1, Via: ViaPush, At: je.now}); err != nil {
 		t.Fatal(err)
 	}
-	old, _ := json.Marshal([]map[string]string{{"user_id": u1, "service": "mobile_app_markus", "lang": "de"}, {"user_id": u2, "service": "mobile_app_anna", "lang": "en"}})
+	old, _ := json.Marshal([]map[string]string{{"user_id": u1, "service": "mobile_app_markus", "lang": "de"}, {"user_id": u2, "service": "mobile_app_anna", "lang": "en"},
+		{"user_id": u1, "service": "mobile_app_tablet", "lang": "de"}, {"user_id": u2, "service": "mobile_app_markus", "lang": "en"}})
 	if _, err := je.db.Exec(`UPDATE approval_journal SET notified = ?`, string(old)); err != nil {
 		t.Fatal(err)
 	}
 	if r, err := je.journal.Recover(ctx, je.log); err != nil || r.Interrupted != 1 || r.Unknown != 1 {
 		t.Fatalf("Recover = %+v, %v", r, err)
 	}
-	if n, err := je.journal.Announce(ctx, je.notifier); err != nil || n != 2 {
+	if n, err := je.journal.Announce(ctx, boundOnly{je.notifier}, je.approvers); err != nil || n != 2 {
 		t.Fatalf("Announce = %d, %v", n, err)
+	}
+	if c := je.notifier.count(); c != 4 {
+		t.Errorf("%d notices sent, want 4", c)
 	}
 	got := map[string]string{}
 	for range 4 {
@@ -298,7 +311,7 @@ func TestUnreadableJournalDevices(t *testing.T) {
 	if _, err := je.journal.Recover(ctx, je.log); err != nil {
 		t.Fatal(err)
 	}
-	if n, err := je.journal.Announce(ctx, je.notifier); err != nil || n != 2 {
+	if n, err := je.journal.Announce(ctx, je.notifier, nil); err != nil || n != 2 {
 		t.Fatalf("Announce = %d, %v", n, err)
 	}
 	if s := je.notifier.next(t); s.service != "mobile_app_anna" || s.n.Key != tagPrefix+idExecuting {

@@ -841,7 +841,7 @@ func TestApproverDeviceBindingMigration(t *testing.T) {
 		t.Errorf("devices after the migration\n%s\nwant\n%s", after, before)
 	}
 	var unbound int
-	if err := db.QueryRow(`SELECT count(*) FROM approver_devices WHERE binding IS NULL`).Scan(&unbound); err != nil || unbound != 3 {
+	if err := db.QueryRow(`SELECT count(*) FROM approver_devices WHERE binding IS NULL AND needs_choice = 0`).Scan(&unbound); err != nil || unbound != 3 {
 		t.Errorf("unbound devices %d, %v", unbound, err)
 	}
 	for _, tc := range []struct {
@@ -853,6 +853,12 @@ func TestApproverDeviceBindingMigration(t *testing.T) {
 		{`UPDATE approver_devices SET binding = x'07' WHERE address = 'mobile_app_mac'`, false}, // STRICT: text only
 		{`INSERT INTO approver_devices (user_id, adapter, kind, address, critical, binding) VALUES ('u2', 'hass', 'push', 'mobile_app_iphone', 1, 'dev-1')`, true},
 		{`INSERT INTO approver_devices (user_id, adapter, kind, address, critical, binding) VALUES ('u2', 'hass', 'push', 'mobile_app_iphone', 1, 'dev-2')`, false},
+		// A device without a binding may wait for an administrator's choice; a bound one not.
+		{`UPDATE approver_devices SET needs_choice = 1 WHERE address = 'mobile_app_mac'`, true},
+		{`UPDATE approver_devices SET needs_choice = 1 WHERE address = 'mobile_app_iphone'`, false},
+		{`UPDATE approver_devices SET needs_choice = 2 WHERE address = 'mobile_app_mac'`, false},
+		{`UPDATE approver_devices SET binding = 'dev-3' WHERE address = 'mobile_app_mac'`, false},
+		{`UPDATE approver_devices SET binding = 'dev-3', needs_choice = 0 WHERE address = 'mobile_app_mac'`, true},
 	} {
 		if _, err := db.Exec(tc.stmt); (err == nil) != tc.ok {
 			t.Errorf("%s: err = %v, want ok %v", tc.stmt, err, tc.ok)

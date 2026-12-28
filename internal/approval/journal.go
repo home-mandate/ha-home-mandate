@@ -559,8 +559,9 @@ const (
 // went to, by one without buttons and with the same tag: the request ended and nothing
 // was executed, or for an execution under way that its outcome is unknown and the device
 // should be checked. A notice that reached at least one device is not sent again; failed
-// deliveries are logged.
-func (j *Journal) Announce(ctx context.Context, n Notifier) (int, error) {
+// deliveries are logged. With approvers, a device of a row without a binding (0.1.x)
+// takes the one its approver's device has now (Approvers.BindNotified).
+func (j *Journal) Announce(ctx context.Context, n Notifier, approvers *Approvers) (int, error) {
 	rs, err := j.db.QueryContext(ctx, `SELECT id, tag, notified, decision, notice FROM approval_journal WHERE notice <> '' ORDER BY created_at, id`)
 	if err != nil {
 		return 0, fmt.Errorf("%w: %w", ErrJournal, err)
@@ -584,6 +585,9 @@ func (j *Journal) Announce(ctx context.Context, n Notifier) (int, error) {
 		devices, err := decodeNotified([]byte(o.notified))
 		if err != nil {
 			j.logger.Error("notice after a restart: journal devices unreadable, those that can be read are told", "id", o.id, "error", err)
+		}
+		if approvers != nil {
+			devices = approvers.BindNotified(ctx, devices)
 		}
 		var d decision
 		if err := json.Unmarshal([]byte(o.decision), &d); err != nil {

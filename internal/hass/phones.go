@@ -59,7 +59,7 @@ func (p Phones) Channels(ctx context.Context, household []platform.HouseholdPers
 	if err != nil {
 		return nil, err
 	}
-	if !p.book.offers(services) {
+	if p.book.outdated(services) {
 		p.book.invalidate()
 	}
 	view, err := p.book.current(ctx)

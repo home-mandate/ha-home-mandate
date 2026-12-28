@@ -4,6 +4,7 @@ package approval
 
 import (
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -11,6 +12,7 @@ import (
 
 	"github.com/home-mandate/ha-home-mandate/internal/i18n"
 	"github.com/home-mandate/ha-home-mandate/internal/testwait"
+	"github.com/home-mandate/ha-home-mandate/platform"
 )
 
 // An answer tapped while Home Assistant was away is lost. After the reconnect the request
@@ -128,7 +130,7 @@ func TestRemovalMissedDuringTheGapFollowsWithTheReconnect(t *testing.T) {
 func TestMissedRemovalsAreBounded(t *testing.T) {
 	je := newJournalEnv(t)
 	for range maxMissedRemovals + 10 {
-		je.svc.missedRemoval(removal{phone("mobile_app_markus"), "hm_request_x"})
+		je.svc.missedRemoval(removal{channel: phone("mobile_app_markus"), tag: "hm_request_x"})
 	}
 	je.svc.mu.Lock()
 	defer je.svc.mu.Unlock()
@@ -277,5 +279,36 @@ func waitUntil(t *testing.T, ok func() bool, what string) {
 			t.Fatalf("timed out: %s", what)
 		}
 		time.Sleep(time.Millisecond)
+	}
+}
+
+// A removal the adapter refuses because the channel does not reach its device (the phone
+// is gone or another one has its service) is tried as long as any other, then given up
+// with one log line rather than kept for every later connection.
+func TestRemovalForAnUnreachableDeviceIsGivenUpWithOneLine(t *testing.T) {
+	je := newJournalEnv(t)
+	je.svc.cfg.ReconnectRetry = time.Millisecond
+	je.clearer.err = fmt.Errorf("%w: missing", platform.ErrUnreachableChannel)
+	ch := je.ask(journaled())
+	s := je.notifier.next(t)
+	je.svc.Answered(event("HM_DENY_"+nonceOf(t, s), u1))
+	wait(t, ch)
+	je.svc.background.Wait()
+	je.svc.Reconnected()
+	devices := 3 // the request went to three devices
+	waitUntil(t, func() bool { return strings.Count(je.logs.String(), "given up") == devices }, "the removals are given up")
+	time.Sleep(20 * time.Millisecond) // no retry left to run
+	if n := len(je.clearer.list()); n != devices*reconnectAttempts {
+		t.Errorf("%d tries, want %d", n, devices*reconnectAttempts)
+	}
+	logs := je.logs.String()
+	if n := strings.Count(logs, "not removed"); n != devices {
+		t.Errorf("%d log lines for %d devices:\n%s", n, devices, logs)
+	}
+	before := len(je.clearer.list())
+	je.svc.Reconnected()
+	je.svc.background.Wait()
+	if n := len(je.clearer.list()); n != before {
+		t.Errorf("tried again after giving up: %d", n-before)
 	}
 }

@@ -85,6 +85,14 @@ func (f *fakeHA) addPhone(id, name string) {
 	f.devices = append(f.devices, appDevice(hass.Device{ID: id, Name: name}))
 }
 
+// replacePhone removes the phone old and registers a new one, id, under its name.
+func (f *fakeHA) replacePhone(old, id string) {
+	i := slices.IndexFunc(f.devices, func(d hass.Device) bool { return d.ID == old })
+	d := f.devices[i]
+	f.devices = slices.Delete(f.devices, i, i+1)
+	f.devices = append(f.devices, appDevice(hass.Device{ID: id, Name: d.Name, Manufacturer: d.Manufacturer, Model: d.Model}))
+}
+
 // freshPhones gives the server and the approvers a fresh view of the registry, as after
 // its device_registry_updated event.
 func (h *harness) freshPhones() {
@@ -463,6 +471,12 @@ func (r result) errCode() string {
 	var e errorBody
 	_ = json.Unmarshal(r.body, &e)
 	return e.Code
+}
+
+func (r result) reason() string {
+	var e errorBody
+	_ = json.Unmarshal(r.body, &e)
+	return e.Reason
 }
 
 func (r result) field() string {
