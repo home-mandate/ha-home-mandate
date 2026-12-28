@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"unicode/utf8"
 )
@@ -47,11 +48,36 @@ func TestServiceOfNameAsHomeAssistant(t *testing.T) {
 		{"Tom & Jerry", "mobile_app_tom_jerry", true},
 		{"", "mobile_app", true},
 		{"🙂", "mobile_app", true},
-		// HTML entities are decoded by python-slugify: fail closed.
-		{"Tom &amp; Jerry", "mobile_app_tom_jerry", false},
-		{"&#65;bc", "mobile_app_abc", false},
-		{"caf&eacute;s", "mobile_app_cafe_s", false},
-		{"Jürgen&apos;s", "mobile_app_jurgen_apos_s", false},
+		// Generated quotes go before the comma between digits is looked at.
+		{"Pixel 1\u2019,0", "mobile_app_pixel_10", true},
+		{"Pixel 1,\u20180", "mobile_app_pixel_10", true},
+		{"Pixel 1\u2019\u2019,0", "mobile_app_pixel_10", true},
+		{"1\u2018,\u20192", "mobile_app_12", true},
+		// HTML entities, decoded as python-slugify does: named, then decimal, then hex.
+		{"Tom &amp; Jerry", "mobile_app_tom_jerry", true},
+		{"&#65;bc", "mobile_app_abc", true},
+		{"caf&eacute;s", "mobile_app_cafe_s", true},
+		{"Jürgen&apos;s", "mobile_app_jurgen_apos_s", true}, // &apos; is no entity of HTML 4
+		{"&amp;#65;x", "mobile_app_ax", true},
+		{"&#38;#x41;y", "mobile_app_ay", true},
+		{"&#x26;amp;", "mobile_app_amp", true},
+		{"&#99999999;x &#65;", "mobile_app_99999999_x_65", true}, // one too large: none decoded
+		{"&#304;x", "mobile_app_i_x", true},
+		{"&Eacute;cole", "mobile_app_e_cole", true},
+		{"&#xFF21;b", "mobile_app_ab", true},
+		{"1&#39;,0", "mobile_app_10", true},
+		{"&notin;x", "mobile_app_x", true},
+		{"&#0;z", "mobile_app_z", true},
+		{"&#x10FFFF;q", "mobile_app_q", true},
+		{"&#xD800;w", "mobile_app_w", true},
+		{"a&#44;5 1&#44;5", "mobile_app_a_5_15", true},
+		{"&sup2;&frac12;", "mobile_app_21_2", true},
+		{"&#8490;", "mobile_app_k", true},
+		{"&#X41;", "mobile_app_x41", true},
+		{"&#0000065;", "mobile_app_a", true},
+		{"&#" + strings.Repeat("0", 4301) + "65;r &#66;", "mobile_app_" + strings.Repeat("0", 4301) + "65_r_66", true}, // too many digits: none decoded
+		{"&Sigma;&#931;a", "mobile_app_a", true},
+		{"&lt;b&gt;", "mobile_app_b", true},
 		// Other scripts, as text-unidecode has them.
 		{"张三的iPhone", "mobile_app_zhang_san_de_iphone", true},
 		{"Ελένη", "mobile_app_elene", true},
@@ -118,12 +144,36 @@ func TestMayDerive(t *testing.T) {
 		{"Pixel \ufffd", "mobile_app_pixel_zhang", true},
 		{"Pixel \ufffd", "mobile_app_9_pixel", false},
 		{"A&\ufffd;", "mobile_app_anything_at_all", true},
-		{"Tom &amp; Jerry", "mobile_app_anything_at_all", true},
+		{"Tom &amp; Jerry", "mobile_app_tom_jerry", true}, // derived now
+		{"Tom &amp; Jerry", "mobile_app_anything_at_all", false},
 		{"Pixel 9", "mobile_app_pixel_9", true}, // a derived name: only its service
 		{"Pixel 9", "mobile_app_pixel", false},
 	} {
 		if got := mayDerive(tc.name, tc.service); got != tc.may {
 			t.Errorf("mayDerive(%q, %q) = %v, want %v", tc.name, tc.service, got, tc.may)
+		}
+	}
+}
+
+// A phone whose name derives no service blocks only the services its name tells enough
+// of: never every service, and not those of a name without letters or digits of its own.
+func TestMayBlock(t *testing.T) {
+	for _, tc := range []struct {
+		name, service string
+		blocks        bool
+	}{
+		{"\ufffd Pixel", "mobile_app_zhang_san_pixel", true},
+		{"\ufffd Pixel", "mobile_app_pixel", true},
+		{"\ufffd Pixel", "mobile_app_pixel_9", false},
+		{"\ufffd", "mobile_app_pixel_9", false},       // nothing of its own
+		{"\ufffd \ufffd", "mobile_app_iphone", false}, // nothing of its own
+		{"- \ufffd -", "mobile_app_iphone", false},
+		{"A&\ufffd;", "mobile_app_anything_at_all", false}, // could be any entity: blocks none
+		{"A&\ufffd;", "mobile_app_a", false},
+		{"Pixel 9", "mobile_app_pixel_9", false}, // derived: it has its service, it blocks none
+	} {
+		if got := mayBlock(tc.name, tc.service); got != tc.blocks {
+			t.Errorf("mayBlock(%q, %q) = %v, want %v", tc.name, tc.service, got, tc.blocks)
 		}
 	}
 }
@@ -194,4 +244,19 @@ func FuzzServiceOfName(f *testing.F) {
 			t.Fatalf("mayDerive(%q, %q) = false", name, service)
 		}
 	})
+}
+
+// The fold holds the 252 entity names of HTML 4 and the texts of code points entities may
+// bring; a broken one is refused.
+func TestSlugFold(t *testing.T) {
+	f := slugFolds()
+	if len(f.entities) != 252 || f.entities["amp"] != '&' || f.texts[0x212A] != "k" || f.texts[0x130] != "i-" {
+		t.Fatalf("fold: %d entities, amp %q, K %q", len(f.entities), f.entities["amp"], f.texts[0x212A])
+	}
+	for _, broken := range [][]byte{nil, gz(t, "X a 1\n"), gz(t, "E amp\n"), gz(t, "E amp ZZ\n"), gz(t, "E amp 110000\n"),
+		gz(t, "E amp 26\nF 41 a\n"), gz(t, "E amp 26\nF 80 A\n"), gz(t, "F 80 a\n")} {
+		if _, err := readSlugFold(broken); err == nil {
+			t.Errorf("readSlugFold(%q) = nil", broken)
+		}
+	}
 }

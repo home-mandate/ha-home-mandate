@@ -3,7 +3,8 @@
 // Command golicenses appends the licenses of the Go code in the binary to the UI's
 // licenses.txt (decision B10, AGPL section 13 offer in the UI's "About"): the Go
 // standard library and every module that cmd/home-mandate links, found with go list,
-// with the texts of their LICENSE, LICENCE, COPYING and NOTICE files. A module without
+// with the texts of their LICENSE, LICENCE, COPYING and NOTICE files, then the notices
+// of data from others the binary embeds (dataNotices). A module without
 // a license text stops the build: its notice must ship. The only exception is a module
 // named with -pending and its SPDX license, for a module that declares its license but
 // does not ship the file yet (the specification until its release); the flag goes once it does.
@@ -56,13 +57,17 @@ func main() {
 	declared := pending{}
 	flag.Var(declared, "pending", "module=SPDX of a module that ships no license file yet (repeatable)")
 	flag.Parse()
-	if err := run(*file, declared, goList, goRoot); err != nil {
+	if err := run(*file, declared, goList, goRoot, dataNotices); err != nil {
 		fmt.Fprintln(os.Stderr, "golicenses:", err)
 		os.Exit(1)
 	}
 }
 
-func run(file string, declared pending, list func() (string, error), root func() (string, error)) error {
+// dataNotices are the notices of data from others the binary embeds, relative to the
+// module root (where the build runs this command): they join the licenses too.
+var dataNotices = []string{"internal/hass/NOTICE.text-unidecode"}
+
+func run(file string, declared pending, list func() (string, error), root func() (string, error), notices []string) error {
 	out, err := list()
 	if err != nil {
 		return err
@@ -78,6 +83,13 @@ func run(file string, declared pending, list func() (string, error), root func()
 	text, err := licenses(modules, goroot, declared)
 	if err != nil {
 		return err
+	}
+	for _, n := range notices {
+		data, err := os.ReadFile(n)
+		if err != nil {
+			return fmt.Errorf("data notice: %w", err)
+		}
+		text += "\n" + rule + "\n\n" + strings.TrimSpace(string(data)) + "\n"
 	}
 	f, err := os.OpenFile(file, os.O_APPEND|os.O_WRONLY, 0)
 	if err != nil {

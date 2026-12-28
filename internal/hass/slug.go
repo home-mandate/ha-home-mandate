@@ -10,9 +10,11 @@ import (
 	"fmt"
 	"io"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
+	"unicode"
 )
 
 // Home Assistant names the notify service of a device of the Companion App
@@ -23,24 +25,28 @@ import (
 //  1. every run of ' becomes a separator;
 //  2. NFKD and the transliteration of text-unidecode, per code point from slugtable.gz
 //     (tools/hassslug generates it from Home Assistant's image; the texts are
-//     text-unidecode's, GPL-2.0-or-later); ASCII stays, a code point beyond the Basic
-//     Multilingual Plane without a decomposition has no text;
-//  3. python-slugify decodes HTML entities (&amp;, &#65;, &#x41;) here;
-//  4. lower case, ' removed (only generated ones are left), a comma between two digits
-//     removed;
-//  5. every run of characters other than a-z, 0-9 and - becomes one separator, none at
+//     text-unidecode's, GPL-2.0-or-later, see NOTICE.text-unidecode); ASCII stays, a code
+//     point beyond the Basic Multilingual Plane has the text of its decomposition, none
+//     without one (emoji drop out);
+//  3. HTML entities are decoded: named ones of HTML 4, then decimal, then hexadecimal,
+//     each pass on the text the one before left (a decimal or hexadecimal pass with one
+//     entity Python cannot decode decodes none);
+//  4. NFKD and lower(), per code point from slugfold.gz for those an entity brought;
+//  5. ' removed, then a comma between two digits removed;
+//  6. every run of characters other than a-z, 0-9 and - becomes one separator, none at
 //     either end, and the separator is _.
 //
 // Where it cannot repeat a step exactly it derives nothing (fail closed): a code point the
 // table marks unknown (U+FFFD, which stands for invalid UTF-8 and lone surrogates, and the
 // few whose text Go could not repeat: combining marks with a text, which NFKD may move,
-// and texts that are no printable ASCII) and anything that could be an HTML entity of
-// step 3 (an & followed by letters, digits or # up to a ;). Such a device then reaches no
-// approver; mayDerive tells which services it could still be behind, so that it makes
-// them ambiguous.
+// and texts that are no printable ASCII). Such a device then reaches no approver;
+// mayBlock tells which services it could be behind, so that it makes them ambiguous.
 
 //go:embed slugtable.gz
 var slugTableGz []byte
+
+//go:embed slugfold.gz
+var slugFoldGz []byte
 
 // slugRange are the texts of the code points from lo, slugUnknown for an unknown one.
 type slugRange struct {
@@ -87,13 +93,61 @@ func readSlugTable(gz []byte) ([]slugRange, error) {
 	return out, nil
 }
 
-var (
-	// slugEntity is wider than python-slugify's three entity patterns: whatever it finds
-	// derives nothing.
-	slugEntity = regexp.MustCompile(`&#?[0-9A-Za-z]+;`)
-	// serviceSlugPattern is the form of a service with a name.
-	serviceSlugPattern = regexp.MustCompile(`^mobile_app(_[a-z0-9]+)+$`)
-)
+// serviceSlugPattern is the form of a service with a name.
+var serviceSlugPattern = regexp.MustCompile(`^mobile_app(_[a-z0-9]+)+$`)
+
+// slugFold is what python-slugify makes of the code points HTML entities bring.
+type slugFold struct {
+	entities map[string]rune // the names of HTML 4 it decodes
+	texts    map[rune]string // a code point's text after NFKD and lower(), if not "-"
+}
+
+// slugFolds is slugfold.gz, read once.
+var slugFolds = sync.OnceValue(func() slugFold {
+	f, err := readSlugFold(slugFoldGz)
+	if err != nil {
+		panic("hass: the embedded slug fold is broken: " + err.Error())
+	}
+	return f
+})
+
+// readSlugFold reads the lines of tools/hassslug: "E <name> <hex>" and "F <hex> <text>".
+func readSlugFold(gz []byte) (slugFold, error) {
+	r, err := gzip.NewReader(bytes.NewReader(gz))
+	if err != nil {
+		return slugFold{}, err
+	}
+	data, err := io.ReadAll(r)
+	if err != nil {
+		return slugFold{}, err
+	}
+	f := slugFold{entities: map[string]rune{}, texts: map[rune]string{}}
+	for _, line := range strings.Split(strings.TrimSuffix(string(data), "\n"), "\n") {
+		kind, rest, _ := strings.Cut(line, " ")
+		a, b, ok := strings.Cut(rest, " ")
+		var cp rune
+		switch {
+		case !ok || a == "" || b == "":
+			return slugFold{}, errors.New("bad line")
+		case kind == "E":
+			if _, err := fmt.Sscanf(b, "%X", &cp); err != nil || cp > 0x10FFFF {
+				return slugFold{}, errors.New("bad entity")
+			}
+			f.entities[a] = cp
+		case kind == "F":
+			if _, err := fmt.Sscanf(a, "%X", &cp); err != nil || cp < 0x80 || cp > 0x10FFFF || strings.Trim(b, "abcdefghijklmnopqrstuvwxyz0123456789,'-") != "" {
+				return slugFold{}, errors.New("bad text")
+			}
+			f.texts[cp] = b
+		default:
+			return slugFold{}, errors.New("bad line")
+		}
+	}
+	if len(f.entities) == 0 {
+		return slugFold{}, errors.New("no entities")
+	}
+	return f, nil
+}
 
 // slugPiece is the text of a code point after step 2; unknown if it has none.
 type slugPiece struct {
@@ -143,22 +197,105 @@ func serviceOfName(name string) (string, bool) {
 		}
 		b.WriteString(p.text)
 	}
-	text := b.String()
-	if slugEntity.MatchString(text) {
-		return "", false
-	}
-	return slugFinish(strings.ToLower(text)), true
+	return slugFinish(foldText(decodeEntities([]rune(b.String())))), true
 }
 
-// slugFinish applies steps 4 and 5 to text, lower-case ASCII.
+// decodeEntities is step 3: the named entities, then the decimal ones, then the
+// hexadecimal ones, each pass over what the one before left.
+func decodeEntities(text []rune) []rune {
+	f := slugFolds()
+	text = replaceEntities(text, func(body string) (rune, bool, bool) {
+		cp, ok := f.entities[body]
+		return cp, ok, true
+	})
+	text = replaceEntities(text, func(body string) (rune, bool, bool) {
+		digits, ok := strings.CutPrefix(body, "#")
+		if !ok || digits == "" || strings.Trim(digits, "0123456789") != "" {
+			return 0, false, true
+		}
+		// Python's int() refuses more than 4300 digits, chr() a code point beyond
+		// U+10FFFF: either aborts the whole pass.
+		if len(digits) > 4300 {
+			return 0, false, false
+		}
+		return codePoint(strings.TrimLeft(digits, "0"), 10, 7)
+	})
+	return replaceEntities(text, func(body string) (rune, bool, bool) {
+		digits, ok := strings.CutPrefix(body, "#x")
+		if !ok || digits == "" || strings.Trim(digits, "0123456789abcdefABCDEF") != "" {
+			return 0, false, true
+		}
+		return codePoint(strings.TrimLeft(digits, "0"), 16, 6)
+	})
+}
+
+// codePoint is the code point of digits without leading zeros, as Python's chr(int())
+// takes it: false and false if it is beyond U+10FFFF.
+func codePoint(digits string, base, maxLen int) (rune, bool, bool) {
+	if len(digits) > maxLen {
+		return 0, false, false
+	}
+	var cp int64
+	for _, c := range digits {
+		d := int64(strings.IndexRune("0123456789abcdef", unicode.ToLower(c)))
+		cp = cp*int64(base) + d
+	}
+	if cp > 0x10FFFF {
+		return 0, false, false
+	}
+	return rune(cp), true, true
+}
+
+// replaceEntities replaces every &<body>; from left to right, without overlaps, whose
+// body decode takes. If decode reports that the pass fails (Python raised), the text
+// stays as it was.
+func replaceEntities(text []rune, decode func(body string) (cp rune, ok, pass bool)) []rune {
+	out := make([]rune, 0, len(text))
+	for i := 0; i < len(text); i++ {
+		if text[i] == '&' {
+			if end := slices.Index(text[i+1:], ';'); end > 0 {
+				cp, ok, pass := decode(string(text[i+1 : i+1+end]))
+				if !pass {
+					return text
+				}
+				if ok {
+					out = append(out, cp)
+					i += end + 1
+					continue
+				}
+			}
+		}
+		out = append(out, text[i])
+	}
+	return out
+}
+
+// foldText is step 4: ASCII in lower case, every other code point its text after NFKD
+// and lower(), a separator if it has none of its own.
+func foldText(text []rune) string {
+	texts := slugFolds().texts
+	var b strings.Builder
+	for _, r := range text {
+		switch {
+		case r < 0x80:
+			b.WriteByte(byte(unicode.ToLower(r)))
+		case texts[r] != "":
+			b.WriteString(texts[r])
+		default:
+			b.WriteByte('-')
+		}
+	}
+	return b.String()
+}
+
+// slugFinish applies steps 5 and 6 to text, lower-case ASCII.
 func slugFinish(text string) string {
+	text = strings.ReplaceAll(text, "'", "")
 	var b strings.Builder
 	sep := false
 	for i := range len(text) {
 		c := text[i]
 		switch {
-		case c == '\'':
-			continue
 		case c == ',' && i > 0 && i+1 < len(text) && isDigit(text[i-1]) && isDigit(text[i+1]):
 			continue
 		case c >= 'a' && c <= 'z' || isDigit(c):
@@ -179,22 +316,41 @@ func isDigit(c byte) bool { return c >= '0' && c <= '9' }
 // mayDerive tells whether Home Assistant could give a device named name the notify service
 // service. For a name serviceOfName derives, only its service; otherwise every service
 // whose letters and digits fit those of the name's known code points, with any letters and
-// digits for each unknown one (the generator makes sure that none of them has an &) (whatever a separator does, letters and digits stay in
-// order). A name with an & beside unknown code points could form an entity of any text:
-// every service.
+// digits for each unknown one (the generator makes sure that none of them has an &):
+// whatever a separator does, letters and digits stay in order. A name with an & beside
+// unknown code points could form an entity of any text: every service.
 func mayDerive(name, service string) bool {
 	if s, ok := serviceOfName(name); ok {
 		return s == service
 	}
-	return slugSkeleton(name).MatchString(alnum(service))
+	return slugSkeleton(name).pattern.MatchString(alnum(service))
 }
 
-// slugSkeleton is the pattern of the letters and digits of any service of name, a name
-// serviceOfName does not derive.
-func slugSkeleton(name string) *regexp.Regexp {
+// mayBlock tells whether a phone named name, whose service cannot be derived, is to make
+// service ambiguous: only if its name tells letters or digits of its own (beyond the
+// prefix) and no entity can make up any text. Such a name has no phone's trust either way:
+// it reaches nobody itself.
+func mayBlock(name, service string) bool {
+	if _, ok := serviceOfName(name); ok {
+		return false
+	}
+	sk := slugSkeleton(name)
+	return sk.distinct && sk.pattern.MatchString(alnum(service))
+}
+
+// skeleton is the pattern of the letters and digits of any service of a name that
+// serviceOfName does not derive; distinct if it tells some of its own.
+type skeleton struct {
+	pattern  *regexp.Regexp
+	distinct bool
+}
+
+// slugSkeleton is the skeleton of name.
+func slugSkeleton(name string) skeleton {
 	var b strings.Builder
 	b.WriteString("^")
 	wild := false
+	known := ""
 	for _, p := range slugPieces(name) {
 		switch {
 		case p.unknown:
@@ -203,16 +359,17 @@ func slugSkeleton(name string) *regexp.Regexp {
 			}
 			wild = true
 		case strings.Contains(p.text, "&"):
-			return matchAll
+			return skeleton{pattern: matchAll}
 		default:
 			if a := alnum(strings.ToLower(p.text)); a != "" {
 				b.WriteString(a) // letters and digits need no quoting
+				known += a
 				wild = false
 			}
 		}
 	}
 	b.WriteString("$")
-	return regexp.MustCompile(b.String())
+	return skeleton{pattern: regexp.MustCompile(b.String()), distinct: len(known) > len(alnum(notifyAppPrefix))}
 }
 
 // matchAll matches every skeleton.
