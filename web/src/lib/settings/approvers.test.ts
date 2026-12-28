@@ -9,6 +9,7 @@ import {
   isLastReachable,
   newApprover,
   ownDevices,
+  reachable,
   suggestedCritical,
   summary,
   updateOf,
@@ -112,6 +113,24 @@ describe('summary', () => {
     expect(summary([approver('a', R('push', 'ui'))])).toBe('critical_ui_only');
     expect(summary([approver('a', R('push', 'none')), approver('b', R('ui', 'ui'))])).toBe('critical_ui_only');
     expect(summary([approver('a', R('push', 'none')), approver('b', R('push', 'push'))])).toBe('ok');
+  });
+
+  it('counts a person whose devices could not be checked as not reached', () => {
+    expect((['push', 'ui', 'none', 'unknown'] as const).filter(reachable)).toEqual(['push', 'ui']);
+    expect(summary([approver('a', R('unknown', 'unknown'))])).toBe('none');
+    expect(summary([approver('a', R('unknown', 'none')), approver('b', R('ui', 'none'))])).toBe('ui_only');
+    expect(summary([approver('a', R('push', 'unknown'))])).toBe('no_critical');
+    expect(summary([approver('a', R('push', 'unknown')), approver('b', R('ui', 'ui'))])).toBe('critical_ui_only');
+    expect(summary([approver('a', R('unknown', 'unknown')), approver('b', R('push', 'push'))])).toBe('ok');
+    const list = [approver('a', R('push', 'push')), approver('b', R('unknown', 'unknown'))];
+    expect(isLastReachable(list, 'a')).toBe(true);
+    expect(isLastReachable(list, 'b')).toBe(false);
+    expect(isLastCritical(list, 'a')).toBe(true);
+    expect(isLastCritical(list, 'b')).toBe(false);
+    // Of two who are not reached now, neither is "the only one".
+    const none = [approver('a', R('unknown', 'unknown')), approver('b', R('unknown', 'none'))];
+    expect(isLastReachable(none, 'a')).toBe(false);
+    expect(isLastCritical(none, 'a')).toBe(false);
   });
 
   it('knows when a removal would leave nobody, or nobody for critical requests', () => {

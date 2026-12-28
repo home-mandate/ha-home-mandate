@@ -300,6 +300,33 @@ describe('Settings: approvers', () => {
     expect(screen.getByText(/Requests reach nobody by push/)).toBeTruthy();
   });
 
+  // Every combination the gateway gives (TestReachByOfCriticalNeverExceedsNormal); unknown: a
+  // device could not be checked, so nothing is sent to it now.
+  it.each([
+    ['push', 'push', 'Gets normal and critical requests', 'Normal and critical requests reach someone.'],
+    ['push', 'ui', 'Gets requests on a device, critical ones only while Home-Mandate is open', /^Critical requests reach nobody by push/],
+    ['push', 'none', 'Gets normal requests only', 'Critical requests reach nobody and are declined.'],
+    ['push', 'unknown', 'Gets normal requests only', 'Critical requests reach nobody and are declined.'],
+    ['ui', 'ui', 'Gets requests only while Home-Mandate is open', /^Requests reach nobody by push/],
+    ['ui', 'none', 'Gets normal requests only, and only while Home-Mandate is open', /^Requests reach nobody by push/],
+    ['ui', 'unknown', 'Gets normal requests only, and only while Home-Mandate is open', /^Requests reach nobody by push/],
+    ['none', 'none', 'Gets no requests', 'At least one person must receive approvals.'],
+    ['unknown', 'none', 'Gets no requests', 'At least one person must receive approvals.'],
+    ['unknown', 'unknown', 'Gets no requests', 'At least one person must receive approvals.'],
+  ] as const)('says how requests reach a person: normal %s, critical %s', async (normal, critical, pill, overall) => {
+    await start({
+      prepare: (api) => {
+        const approvers = api.approvers.bind(api);
+        api.approvers = async () => {
+          const list = await approvers();
+          return { ...list, approvers: list.approvers.filter((a) => a.user_id === 'u-admin').map((a) => ({ ...a, reach: { normal, critical } })) };
+        };
+      },
+    });
+    expect(within(await card('Markus')).getByText(pill)).toBeTruthy();
+    expect(screen.getByText(overall)).toBeTruthy();
+  });
+
   it('keeps the focus in the card after removing a device (review a11y L5)', async () => {
     await start();
     const markus = await card('Markus');

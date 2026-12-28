@@ -5,7 +5,7 @@
 // server checks every save and computes each person's reach; nothing here decides who
 // gets a request.
 
-import type { Approver, ApproverCandidates, ApproverDeviceUpdate, ApproverUpdate, ReachChannel } from '../api/types.ts';
+import type { Approver, ApproverCandidates, ApproverDeviceUpdate, ApproverReach, ApproverUpdate, ReachChannel } from '../api/types.ts';
 
 /** At most this many devices per person (internal/approval). */
 export const MAX_DEVICES = 5;
@@ -71,6 +71,11 @@ export function withUi(u: ApproverUpdate, ui: boolean): ApproverUpdate {
   return { ...u, ui, ui_critical: ui && u.ui_critical };
 }
 
+/** reachable tells whether requests reach a person now: not while it is unknown, when nothing is sent. */
+export function reachable(reach: ApproverReach): reach is 'push' | 'ui' {
+  return reach === 'push' || reach === 'ui';
+}
+
 /** summary says how normal and critical requests reach anyone, from the server's reach (decision S9). */
 export function summary(approvers: readonly Approver[]): Summary {
   const best = (kind: 'normal' | 'critical'): ReachChannel =>
@@ -83,15 +88,19 @@ export function summary(approvers: readonly Approver[]): Summary {
   return critical === 'ui' ? 'critical_ui_only' : 'ok';
 }
 
-/** isLastReachable tells whether removing userId would leave nobody who gets requests. */
+/** isLastReachable tells whether userId is the only one requests reach. */
 export function isLastReachable(approvers: readonly Approver[], userId: string): boolean {
-  return !approvers.some((a) => a.user_id !== userId && a.reach.normal !== 'none');
+  return isLast(approvers, userId, 'normal');
 }
 
 /** isLastCritical tells whether userId is the only one critical requests reach. */
 export function isLastCritical(approvers: readonly Approver[], userId: string): boolean {
-  const me = approvers.find((a) => a.user_id === userId);
-  return me !== undefined && me.reach.critical !== 'none' && !approvers.some((a) => a.user_id !== userId && a.reach.critical !== 'none');
+  return isLast(approvers, userId, 'critical');
+}
+
+function isLast(approvers: readonly Approver[], userId: string, kind: 'normal' | 'critical'): boolean {
+  const reached = approvers.filter((a) => reachable(a.reach[kind]));
+  return reached.length > 0 && reached.every((a) => a.user_id === userId);
 }
 
 /** canGetCritical tells whether a saved form still has a channel for critical requests. */

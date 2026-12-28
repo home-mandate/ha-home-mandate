@@ -1198,9 +1198,11 @@ export interface Approver {
   /**
    * How requests reach the person, computed by the server from the channels and the admin
    * role now (decision S9); the UI does not recompute it. push: a device gets it; ui: only
-   * in Home-Mandate, seen only while it is open; none: not at all.
+   * in Home-Mandate, seen only while it is open; none: not at all; unknown: nothing else
+   * reaches them, and a device could not be checked now, so nothing is sent to it. What
+   * critical requests reach, normal ones reach too.
    */
-  reach: { normal: ReachChannel; critical: ReachChannel };
+  reach: { normal: ApproverReach; critical: ApproverReach };
 }
 
 export type ReachChannel = 'push' | 'ui' | 'none';

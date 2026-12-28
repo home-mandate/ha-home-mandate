@@ -19,6 +19,7 @@
     MAX_DEVICES,
     canGetCritical,
     freeDevices,
+    reachable,
     suggestedCritical,
     updateOf,
     withDevice,
@@ -42,7 +43,7 @@
     candidates: ApproverCandidates;
     /** Names of the people, for the owner of someone else's device. */
     people: ReadonlyMap<string, string>;
-    /** Removing this person leaves nobody who gets requests. */
+    /** This person is the only one requests reach. */
     last: boolean;
     /** This person is the only one critical requests reach. */
     lastCritical: boolean;
@@ -77,9 +78,10 @@
   const free = $derived(freeDevices(update, candidates));
   const full = $derived(update.devices.length >= MAX_DEVICES);
   const uiInactive = $derived(update.ui && !isAdmin);
+  // Not known counts as not reached: nothing is sent to a device that cannot be checked.
   const reach = $derived.by(() => {
     const { normal, critical } = approver.reach;
-    if (normal === 'none') return { tone: 'danger' as const, text: m.set_reach_none() };
+    if (!reachable(normal)) return { tone: 'danger' as const, text: m.set_reach_none() };
     if (normal === 'ui') return { tone: 'warning' as const, text: critical === 'ui' ? m.set_reach_ui() : m.set_reach_ui_normal() };
     if (critical === 'push') return { tone: 'positive' as const, text: m.set_reach_all() };
     return { tone: 'warning' as const, text: critical === 'ui' ? m.set_reach_push_critical_ui() : m.set_reach_normal() };
