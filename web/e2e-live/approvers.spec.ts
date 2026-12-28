@@ -31,7 +31,7 @@ test('changes the language and critical requests of an approver', async ({ page 
   expect(res.status()).toBe(200);
   await page.goto(`${env('HM_LIVE_URL')}${env('HM_LIVE_PATH')}#/settings/approvers`);
   const person = page.getByRole('article', { name: env('HM_LIVE_PERSON') });
-  const critical = person.getByRole('switch', { name: t.critical });
+  const critical = person.getByRole('switch', { name: t.critical, exact: true });
   await expect(critical).toHaveAttribute('aria-checked', 'true');
 
   await saved(page, () => person.getByLabel(t.language).selectOption(lang));
