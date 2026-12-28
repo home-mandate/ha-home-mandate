@@ -485,8 +485,8 @@ func TestListWarnsOfEachDeviceThatDoesNotReach(t *testing.T) {
 }
 
 // What a first resolution found is stored only if nobody changed the device meanwhile:
-// another list that stored first is no warning (debug), a database that refuses is; the
-// device is unknown until the next list either way.
+// another list that stored first is no warning (debug), and the device has what that one
+// stored; a database that refuses is, and the device is unknown until the next list.
 func TestFirstResolutionStoresOnlyAnUnchangedDevice(t *testing.T) {
 	a, db := newApproversDB(t)
 	ctx := context.Background()
@@ -512,6 +512,11 @@ func TestFirstResolutionStoresOnlyAnUnchangedDevice(t *testing.T) {
 	list, err := a.List(ctx)
 	if err != nil || list[0].Devices[0].State != platform.ChannelUnknown || list[0].Devices[1].State != platform.ChannelUnknown {
 		t.Errorf("changed meanwhile: %+v, %v", list, err)
+	}
+	for i, d := range list[0].Devices { // bound to a phone nobody asked about here
+		if d.Channel.Binding != "dev-9" || d.NeedsChoice {
+			t.Errorf("device %d: %+v", i, d)
+		}
 	}
 	if out := logs.String(); strings.Count(out, "level=DEBUG") != 2 || strings.Contains(out, "level=WARN") || !strings.Contains(out, "changed meanwhile") {
 		t.Errorf("log:\n%s", out)
@@ -543,11 +548,107 @@ func TestBindNotifiedWithoutApprovers(t *testing.T) {
 		t.Fatal(err)
 	}
 	in := []Notified{{UserID: u2, Channel: phone("mobile_app_one")}, {UserID: u1, Channel: phone("mobile_app_one")}}
-	if got := a.BindNotified(ctx, in); !slices.Equal(got, []Notified{in[0], {UserID: u1, Channel: boundPhone("mobile_app_one", "dev-1")}}) {
-		t.Errorf("bound %+v", got)
+	if got, err := a.BindNotified(ctx, in); err != nil || !slices.Equal(got, []Notified{in[0], {UserID: u1, Channel: boundPhone("mobile_app_one", "dev-1")}}) {
+		t.Errorf("bound %+v, %v", got, err)
 	}
 	_ = db.Close()
-	if got := a.BindNotified(ctx, in); !slices.Equal(got, in) {
-		t.Errorf("unreadable: %+v", got)
+	if got, err := a.BindNotified(ctx, in); err == nil || !slices.Equal(got, in) {
+		t.Errorf("unreadable: %+v, %v", got, err)
+	}
+}
+
+// Two lists at the same time during the first resolution: whichever stores second has
+// what the first stored, the binding (its device is ok, not left without a phone) or the
+// need of a choice.
+func TestListsAtTheSameTimeEndWithWhatIsStored(t *testing.T) {
+	for name, tc := range map[string]struct {
+		found     platform.ChannelStatus
+		meanwhile string
+		want      Device
+	}{
+		"the same phone": {platform.ChannelStatus{Channel: boundPhone("mobile_app_one", "dev-1"), State: platform.ChannelOK, Name: "One"},
+			`UPDATE approver_devices SET binding = 'dev-1'`, Device{Channel: boundPhone("mobile_app_one", "dev-1"), State: platform.ChannelOK, Name: "One"}},
+		"a choice needed, a phone here": {platform.ChannelStatus{Channel: boundPhone("mobile_app_one", "dev-1"), State: platform.ChannelOK},
+			`UPDATE approver_devices SET needs_choice = 1`, Device{Channel: phone("mobile_app_one"), State: platform.ChannelNeedsChoice, NeedsChoice: true}},
+		"a phone, none here": {platform.ChannelStatus{Channel: phone("mobile_app_one"), State: platform.ChannelNoDevice},
+			`UPDATE approver_devices SET binding = 'dev-1'`, Device{Channel: boundPhone("mobile_app_one", "dev-1"), State: platform.ChannelUnknown}},
+		"removed": {platform.ChannelStatus{Channel: boundPhone("mobile_app_one", "dev-1"), State: platform.ChannelOK},
+			`DELETE FROM approver_devices`, Device{Channel: phone("mobile_app_one"), State: platform.ChannelUnknown}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			a, db := newApproversDB(t)
+			if err := a.Put(t.Context(), Approver{UserID: u1, Devices: phones("mobile_app_one")}, changer); err != nil {
+				t.Fatal(err)
+			}
+			tc.want.Critical = phones("mobile_app_one")[0].Critical
+			var logs lockedLog
+			a.SetResolver(LegacyAdapter, func(context.Context, []platform.Channel) ([]platform.ChannelStatus, error) {
+				_, err := db.Exec(tc.meanwhile)
+				return []platform.ChannelStatus{tc.found}, err
+			}, slog.New(slog.NewTextHandler(&logs, nil)))
+			list, err := a.List(t.Context())
+			if err != nil || len(list) != 1 || list[0].Devices[0] != tc.want {
+				t.Errorf("list %+v, %v; want %+v", list, err, tc.want)
+			}
+			if out := logs.String(); out != "" {
+				t.Errorf("log:\n%s", out)
+			}
+		})
+	}
+	// For real: all of them see the binding.
+	a, _ := newApproversDB(t)
+	if err := a.Put(t.Context(), Approver{UserID: u1, Devices: phones("mobile_app_one")}, changer); err != nil {
+		t.Fatal(err)
+	}
+	const lists = 8
+	var asked sync.WaitGroup
+	asked.Add(lists)
+	a.SetResolver(LegacyAdapter, func(context.Context, []platform.Channel) ([]platform.ChannelStatus, error) {
+		asked.Done()
+		asked.Wait() // everyone read the device without a binding
+		return []platform.ChannelStatus{{Channel: boundPhone("mobile_app_one", "dev-1"), State: platform.ChannelOK}}, nil
+	}, nil)
+	var wg sync.WaitGroup
+	for range lists {
+		wg.Go(func() {
+			l, err := a.List(t.Context())
+			if err != nil || l[0].Devices[0].Channel.Binding != "dev-1" || l[0].Devices[0].State != platform.ChannelOK {
+				t.Errorf("%+v, %v", l, err)
+			}
+		})
+	}
+	wg.Wait()
+}
+
+// A device Kept by a change stays as it is stored when the change is, though it was bound
+// or marked after the change was read (which changes no version); only Critical changes.
+// One stored no longer means the approvers changed.
+func TestPutKeepsADeviceAsStored(t *testing.T) {
+	a, db := newApproversDB(t)
+	ctx := t.Context()
+	if err := a.Put(ctx, Approver{UserID: u1, Devices: phones("mobile_app_one", "mobile_app_two")}, changer); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`UPDATE approver_devices SET binding = 'dev-1' WHERE address = 'mobile_app_one'; UPDATE approver_devices SET needs_choice = 1 WHERE address = 'mobile_app_two'`); err != nil {
+		t.Fatal(err)
+	}
+	keep := []Device{{Channel: phone("mobile_app_one"), Kept: true}, {Channel: phone("mobile_app_two"), Critical: true, Kept: true}}
+	if err := a.Put(ctx, Approver{UserID: u1, Devices: keep}, changer); err != nil {
+		t.Fatal(err)
+	}
+	list, err := a.List(ctx)
+	if want := []Device{{Channel: boundPhone("mobile_app_one", "dev-1")}, {Channel: phone("mobile_app_two"), Critical: true, NeedsChoice: true}}; err != nil || !slices.Equal(list[0].Devices, want) {
+		t.Errorf("kept %+v, %v", list[0].Devices, err)
+	}
+	if keep[0].Channel.Binding != "" {
+		t.Error("the caller's devices changed")
+	}
+	// The kept device's phone chosen for another one too: once per person.
+	twice := []Device{keep[0], {Channel: boundPhone("mobile_app_three", "dev-1")}}
+	if err := a.Put(ctx, Approver{UserID: u1, Devices: twice}, changer); !errors.Is(err, ErrInvalidApprover) {
+		t.Errorf("one phone twice: %v", err)
+	}
+	if err := a.Put(ctx, Approver{UserID: u1, Devices: []Device{{Channel: phone("mobile_app_gone"), Kept: true}}}, changer); !errors.Is(err, ErrApproversChanged) {
+		t.Errorf("stored no longer: %v", err)
 	}
 }

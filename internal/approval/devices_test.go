@@ -293,6 +293,32 @@ func TestOldJournalRowsAreRecoveredAndAnnounced(t *testing.T) {
 	}
 }
 
+// If the approvers cannot be read, a notice for a device of the old form reaches nobody:
+// the log says why, and the notice is owed still.
+func TestNoticeWithoutApproversIsLogged(t *testing.T) {
+	je := newJournalEnv(t)
+	ctx := context.Background()
+	je.open(t, idOpen)
+	old, _ := json.Marshal([]map[string]string{{"user_id": u1, "service": "mobile_app_markus", "lang": "de"}})
+	if _, err := je.db.Exec(`UPDATE approval_journal SET notified = ?`, string(old)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := je.journal.Recover(ctx, je.log); err != nil {
+		t.Fatal(err)
+	}
+	unreadable, db := newApproversDB(t)
+	_ = db.Close()
+	if _, err := je.journal.Announce(ctx, boundOnly{je.notifier}, unreadable); err != nil {
+		t.Fatal(err)
+	}
+	if out := je.logs.String(); !strings.Contains(out, "approvers not read") || !strings.Contains(out, "database is closed") {
+		t.Errorf("log:\n%s", out)
+	}
+	if rows := je.rows(t); len(rows) != 1 || rows[0].Notice == "" || je.notifier.count() != 0 {
+		t.Errorf("rows %+v, %d sent", rows, je.notifier.count())
+	}
+}
+
 // A row whose devices cannot be read is logged and its notice not sent again, as before;
 // a device of no known form is left out and the others are still told.
 func TestUnreadableJournalDevices(t *testing.T) {

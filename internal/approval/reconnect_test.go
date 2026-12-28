@@ -317,3 +317,28 @@ func TestRemovalForAnUnreachableDeviceIsGivenUpWithOneLine(t *testing.T) {
 		t.Errorf("tried again after giving up: %d", n-before)
 	}
 }
+
+// A clearing the adapter refuses because it could not check the phone (no connection, the
+// registry not read, Home Assistant starting) uses up none of its tries: once the phone
+// can be checked again the notification is removed.
+func TestUncheckedRemovalKeepsItsTries(t *testing.T) {
+	je := newJournalEnv(t)
+	je.svc.cfg.ReconnectRetry = time.Hour // only the calls below try
+	r := removal{channel: phone("mobile_app_one"), tag: "hm_request_1"}
+	je.clearer.err = fmt.Errorf("%w: no connection", platform.ErrUncheckedChannel)
+	je.svc.missedRemoval(r)
+	for range reconnectAttempts + 2 {
+		if !je.svc.catchUp() {
+			t.Fatal("given up though never checked")
+		}
+	}
+	if je.svc.missed[0].tries != 0 || strings.Contains(je.logs.String(), "given up") {
+		t.Errorf("%d tries used:\n%s", je.svc.missed[0].tries, je.logs.String())
+	}
+	je.clearer.err = fmt.Errorf("%w: missing", platform.ErrUnreachableChannel)
+	for i := range reconnectAttempts {
+		if left := je.svc.catchUp(); left != (i < reconnectAttempts-1) {
+			t.Errorf("checked try %d: left %v", i+1, left)
+		}
+	}
+}

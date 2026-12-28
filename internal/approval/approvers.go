@@ -78,6 +78,10 @@ type Device struct {
 	State     platform.ChannelState
 	Name      string
 	BlockedBy string
+	// Kept, set by a caller of PutIf, leaves the device as the person has it stored: its
+	// Channel names it, its binding and NeedsChoice are taken from the store within the
+	// change. Only Critical changes.
+	Kept bool
 }
 
 // LegacyAdapter is the adapter of every device stored before channels had adapters
@@ -325,6 +329,9 @@ func (a *Approvers) PutIf(ctx context.Context, ap Approver, version string, by a
 	if err := checkVersion(ctx, tx, version); err != nil {
 		return err
 	}
+	if ap, err = a.withKept(ctx, tx, ap); err != nil {
+		return err
+	}
 	remember, err := a.ensurePerson(ctx, tx, ap.UserID)
 	if err != nil {
 		return err
@@ -358,6 +365,44 @@ func (a *Approvers) PutIf(ctx context.Context, ap Approver, version string, by a
 	}
 	remember()
 	return nil
+}
+
+// withKept is ap with its Kept devices as they are stored now: one bound or marked since
+// ap was read stays so, though that changes no version. If one is stored no longer, the
+// approvers changed.
+func (a *Approvers) withKept(ctx context.Context, tx *sql.Tx, ap Approver) (Approver, error) {
+	if !slices.ContainsFunc(ap.Devices, func(d Device) bool { return d.Kept }) {
+		return ap, nil
+	}
+	ap.Devices = slices.Clone(ap.Devices)
+	for i, d := range ap.Devices {
+		if !d.Kept {
+			continue
+		}
+		binding, needsChoice, err := storedBinding(ctx, tx, ap.UserID, d.Channel)
+		switch {
+		case errors.Is(err, sql.ErrNoRows):
+			return ap, ErrApproversChanged
+		case err != nil:
+			return ap, fmt.Errorf("approval: store devices: %w", err)
+		}
+		ap.Devices[i].Channel.Binding, ap.Devices[i].NeedsChoice = binding, needsChoice
+	}
+	return ap, ap.validate(a.checks) // one phone once, with the bindings as they are
+}
+
+// rowQuerier is a database or a transaction.
+type rowQuerier interface {
+	QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row
+}
+
+// storedBinding is the binding ("" for none) and the mark of the stored device ch of
+// user; sql.ErrNoRows if there is none.
+func storedBinding(ctx context.Context, q rowQuerier, user string, ch platform.Channel) (binding string, needsChoice bool, err error) {
+	var b sql.NullString
+	err = q.QueryRowContext(ctx, `SELECT binding, needs_choice FROM approver_devices WHERE user_id = ? AND adapter = ? AND kind = ? AND address = ?`,
+		user, ch.Adapter, ch.Kind, ch.Address).Scan(&b, &needsChoice)
+	return b.String, needsChoice, err
 }
 
 // ensurePerson makes sure the approver userID is a person within tx, the transaction of
@@ -526,7 +571,7 @@ func (a *Approvers) firstResolution(ctx context.Context, user string, d *Device,
 			warned = true
 		} else if bound, err := a.bind(ctx, user, old, now.Binding); err != nil {
 			storeFailed(log, "approver's device not bound", user, old, err)
-			d.State = platform.ChannelUnknown
+			a.takeStored(ctx, user, d, now, err, log)
 			return true
 		} else if bound {
 			d.Channel = now
@@ -536,7 +581,7 @@ func (a *Approvers) firstResolution(ctx context.Context, user string, d *Device,
 	}
 	if err := a.needChoice(ctx, user, old); err != nil {
 		storeFailed(log, "approver's device not marked as waiting for a choice", user, old, err)
-		d.State = platform.ChannelUnknown
+		a.takeStored(ctx, user, d, now, err, log)
 		return true
 	}
 	if !warned {
@@ -548,6 +593,31 @@ func (a *Approvers) firstResolution(ctx context.Context, user string, d *Device,
 	}
 	d.NeedsChoice, d.State = true, platform.ChannelNeedsChoice
 	return true
+}
+
+// takeStored gives d of user, whose first resolution was not stored because of err, what
+// another list stored meanwhile (errChangedMeanwhile): its binding, ok if it is the one
+// the adapter found here too (now), or the need of a choice. Otherwise d is unknown.
+func (a *Approvers) takeStored(ctx context.Context, user string, d *Device, now platform.Channel, err error, log *slog.Logger) {
+	found := d.State
+	d.State = platform.ChannelUnknown
+	if !errors.Is(err, errChangedMeanwhile) {
+		return
+	}
+	binding, needsChoice, err := storedBinding(ctx, a.db, user, d.Channel)
+	if err != nil {
+		if !errors.Is(err, sql.ErrNoRows) {
+			storeFailed(log, "approver's device not read again", user, d.Channel, err)
+		}
+		return
+	}
+	d.Channel.Binding, d.NeedsChoice = binding, needsChoice
+	switch {
+	case needsChoice:
+		d.State = platform.ChannelNeedsChoice
+	case binding != "" && binding == now.Binding:
+		d.State = found
+	}
 }
 
 // storeFailed logs that what a list found for the device ch of user was not stored: a
@@ -570,8 +640,8 @@ func (a *Approvers) bind(ctx context.Context, user string, ch platform.Channel, 
 	}
 	defer func() { _ = tx.Rollback() }()
 	var taken int
-	if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM approver_devices WHERE user_id = ? AND adapter = ? AND binding = ?`,
-		user, ch.Adapter, binding).Scan(&taken); err != nil {
+	if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM approver_devices WHERE user_id = ? AND adapter = ? AND binding = ?
+		AND NOT (kind = ? AND address = ?)`, user, ch.Adapter, binding, ch.Kind, ch.Address).Scan(&taken); err != nil {
 		return false, err
 	}
 	if taken > 0 {
@@ -631,11 +701,12 @@ func warnDevice(log *slog.Logger, user string, d *Device, now platform.Channel) 
 // BindNotified gives each device of notified without a binding the binding its
 // approver's stored device has now, after the adapters were asked (List): the journal's
 // rows of 0.1.x have none, and the adapters send only to bound devices. A device its
-// approver no longer has, or has without a binding, stays as it is.
-func (a *Approvers) BindNotified(ctx context.Context, notified []Notified) []Notified {
+// approver no longer has, or has without a binding, stays as it is, and so do all with an
+// error, if the approvers cannot be read.
+func (a *Approvers) BindNotified(ctx context.Context, notified []Notified) ([]Notified, error) {
 	l, err := a.List(ctx)
 	if err != nil {
-		return notified
+		return notified, err
 	}
 	out := slices.Clone(notified)
 	for i, n := range out {
@@ -652,7 +723,7 @@ func (a *Approvers) BindNotified(ctx context.Context, notified []Notified) []Not
 			}
 		}
 	}
-	return out
+	return out, nil
 }
 
 // nullable is s, NULL if empty.

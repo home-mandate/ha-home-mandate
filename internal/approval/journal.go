@@ -587,7 +587,9 @@ func (j *Journal) Announce(ctx context.Context, n Notifier, approvers *Approvers
 			j.logger.Error("notice after a restart: journal devices unreadable, those that can be read are told", "id", o.id, "error", err)
 		}
 		if approvers != nil {
-			devices = approvers.BindNotified(ctx, devices)
+			if devices, err = approvers.BindNotified(ctx, devices); err != nil {
+				j.logger.Warn("notice after a restart: approvers not read, devices without a phone get none", "id", o.id, "error", err)
+			}
 		}
 		var d decision
 		if err := json.Unmarshal([]byte(o.decision), &d); err != nil {

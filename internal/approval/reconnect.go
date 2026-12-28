@@ -16,7 +16,7 @@ import (
 const maxMissedRemovals = 256
 
 // removal is a notification to remove from a device; tries counts the refusals because
-// the channel did not reach its device (platform.ErrUnreachableChannel).
+// the channel did not reach its device (platform.ErrUnreachableChannel, checked).
 type removal struct {
 	channel platform.Channel
 	tag     string
@@ -129,12 +129,15 @@ func withNote(m platform.Message, note string) platform.Message {
 // remove removes a notification; if that fails it waits for the next connection. One
 // the adapter refuses because the channel does not reach its device is tried
 // reconnectAttempts times in all and then given up, with one log line: that device may
-// never be reachable again.
+// never be reachable again. A refusal because the channel could not be checked
+// (platform.ErrUncheckedChannel, e.g. without a connection) is no such try.
 func (s *Service) remove(ctx context.Context, r removal) {
 	err := s.cfg.Clearer.Clear(ctx, r.channel, r.tag)
 	switch {
 	case err == nil:
 		return
+	case errors.Is(err, platform.ErrUncheckedChannel):
+		// The adapter logged why; tried again.
 	case errors.Is(err, platform.ErrUnreachableChannel):
 		r.tries++
 		if r.tries >= reconnectAttempts {
