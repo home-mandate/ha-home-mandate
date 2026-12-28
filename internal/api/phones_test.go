@@ -7,12 +7,10 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
-	"slices"
 	"strings"
 	"testing"
 
 	"github.com/home-mandate/ha-home-mandate/internal/approval"
-	"github.com/home-mandate/ha-home-mandate/internal/hass"
 	"github.com/home-mandate/ha-home-mandate/platform"
 )
 
@@ -207,7 +205,7 @@ func TestPutApproverBindsTheCandidate(t *testing.T) {
 	}
 	// The same for a phone renamed to a name whose service Home-Mandate does not send to.
 	h.ha.set(func(f *fakeHA) {
-		f.devices[slices.IndexFunc(f.devices, func(d hass.Device) bool { return d.ID == "dev-iphone-2" })].Name = strings.Repeat("a", 60)
+		f.renamePhone("dev-iphone-2", strings.Repeat("a", 60))
 		f.addPhone("dev-iphone-3", "iPhone von Markus")
 	})
 	h.freshPhones()

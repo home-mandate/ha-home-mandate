@@ -93,6 +93,11 @@ func (f *fakeHA) replacePhone(old, id string) {
 	f.devices = append(f.devices, appDevice(hass.Device{ID: id, Name: d.Name, Manufacturer: d.Manufacturer, Model: d.Model}))
 }
 
+// renamePhone gives the phone id another name in the app.
+func (f *fakeHA) renamePhone(id, name string) {
+	f.devices[slices.IndexFunc(f.devices, func(d hass.Device) bool { return d.ID == id })].Name = name
+}
+
 // freshPhones gives the server and the approvers a fresh view of the registry, as after
 // its device_registry_updated event.
 func (h *harness) freshPhones() {
