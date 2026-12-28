@@ -401,7 +401,48 @@ func TestPhoneRenamedInTheAppGetsNothingUntilChosenAgain(t *testing.T) {
 		t.Errorf("stored devices after the rename:\n%s", list)
 	}
 
-	// The administrator chooses the phone again under its new service.
+	// The administrator chooses the phone again under its new service, in the settings,
+	// which offer persons only: admin-other is one for the rest of this test.
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	c, err := dialHA(ctx, env.haToken)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.conn.CloseNow()
+	person, err := c.command(ctx, map[string]any{"type": "person/create", "name": "Other Admin", "user_id": env.users[adminOther].id})
+	if err != nil {
+		t.Fatalf("person: %v", err)
+	}
+	personID, _ := person.(map[string]any)["id"].(string)
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		c, err := dialHA(ctx, env.haToken)
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		defer c.conn.CloseNow()
+		if _, err := c.command(ctx, map[string]any{"type": "person/delete", "person_id": personID}); err != nil {
+			t.Errorf("removing the person: %v", err)
+		}
+	})
+	eventually(t, "admin-other a person in the settings", time.Minute, func() bool {
+		var people struct {
+			Candidates struct {
+				People []struct {
+					UserID string `json:"user_id"`
+				} `json:"people"`
+			} `json:"candidates"`
+		}
+		ui.ok(http.MethodGet, "api/approvers", nil, &people)
+		return slices.ContainsFunc(people.Candidates.People, func(p struct {
+			UserID string `json:"user_id"`
+		}) bool {
+			return p.UserID == env.users[adminOther].id
+		})
+	})
 	var list struct {
 		Version string `json:"version"`
 	}
@@ -415,9 +456,9 @@ func TestPhoneRenamedInTheAppGetsNothingUntilChosenAgain(t *testing.T) {
 	}
 
 	// A name given in Home Assistant: the service stays.
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	ctx, cancel = context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	c, err := dialHA(ctx, env.haToken)
+	c, err = dialHA(ctx, env.haToken)
 	if err != nil {
 		t.Fatal(err)
 	}
