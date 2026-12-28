@@ -200,6 +200,9 @@ func TestPutApproverBindsTheCandidate(t *testing.T) {
 	if ch := channelOf(adminID, "mobile_app_iphone_von_markus"); ch != boundPhone("mobile_app_iphone_von_markus", "dev-iphone-2") {
 		t.Errorf("replaced %+v", ch)
 	}
+	if out := h.logs.String(); !strings.Contains(out, "old_binding=dev-iphone new_binding=dev-iphone-2") {
+		t.Errorf("an only device replaced, not logged:\n%s", out)
+	}
 	// A device that waits for a choice is bound once chosen.
 	h.putApprover(approval.Approver{UserID: guestID, Devices: []approval.Device{{Channel: phone("mobile_app_kuchen_ipad"), NeedsChoice: true}}})
 	if got, _ := storedDevices(t, h, guestID); got != `[{"service":"mobile_app_kuchen_ipad","critical":false,"state":"needs_choice","name":"Küchen-iPad"}]` {

@@ -158,6 +158,19 @@ func TestApproverCandidatesFromTheDirectory(t *testing.T) {
 	}
 }
 
+// An address offered first for one channel and later for another names neither.
+func TestDeviceOfAnAddressOfTwoChannels(t *testing.T) {
+	twin := func(adapter string) wireCandidateDevice {
+		return wireCandidateDevice{Service: "twin", State: "ok", channel: platform.Channel{Adapter: adapter, Kind: platform.ChannelPush, Address: "twin"}}
+	}
+	if d, err := deviceOf(wireApproverDevice{Service: "twin"}, []wireCandidateDevice{twin("other"), twin("third")}, nil); err == nil {
+		t.Errorf("deviceOf = %+v", d)
+	}
+	if d, err := deviceOf(wireApproverDevice{Service: "twin"}, []wireCandidateDevice{twin("other"), twin("other")}, nil); err != nil || d.Channel.Adapter != "other" {
+		t.Errorf("one channel twice: %+v, %v", d, err)
+	}
+}
+
 // One list of candidates reads the household once (gateway step 6a): the people and the
 // owners of the devices come from one get_states.
 func TestCandidatesReadTheStatesOnce(t *testing.T) {
