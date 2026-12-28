@@ -23,13 +23,16 @@ const (
 	candidatesTimeout    = 10 * time.Second
 )
 
-// wireApproverDevice is a device as a change names it.
+// wireApproverDevice is a device as a change names it. Binding is the administrator's
+// choice of the phone, the binding of its candidate (wireCandidateDevice); without it a
+// device the person has stays as it is stored, and a new one is its candidate's phone.
 type wireApproverDevice struct {
-	Service  string `json:"service"`
-	Critical bool   `json:"critical"`
+	Service  string  `json:"service"`
+	Critical bool    `json:"critical"`
+	Binding  *string `json:"binding"`
 }
 
-// wireStoredDevice is a stored device as the list shows it: the fields of a change, then
+// wireStoredDevice is a stored device as the list shows it: service and critical, then
 // what the adapter found behind it now (#297): state (platform.ChannelState: ok,
 // missing, ambiguous, changed, no_device, unsupported, needs_choice, unknown), the
 // device's name as the platform shows it (null if not known), and for ambiguous the
@@ -66,7 +69,9 @@ type wirePerson struct {
 // wireCandidateDevice is a candidate channel; service is the channel's address. state is
 // ok for one that can be chosen, else ambiguous, no_device or unsupported
 // (platform.ChannelCandidate.State); ambiguous says the one case the editor must not
-// offer for choosing because another phone may have the service (#297, F6).
+// offer for choosing because another phone may have the service (#297, F6). binding is
+// the adapter's identity of the phone, opaque, only for one that can be chosen: a change
+// that names it chooses this phone.
 type wireCandidateDevice struct {
 	Service         string  `json:"service"`
 	Name            string  `json:"name"`
@@ -74,6 +79,7 @@ type wireCandidateDevice struct {
 	OwnerUserID     *string `json:"owner_user_id"`
 	State           string  `json:"state"`
 	Ambiguous       bool    `json:"ambiguous"`
+	Binding         string  `json:"binding,omitempty"`
 	channel         platform.Channel
 }
 
@@ -131,7 +137,7 @@ func (s *Server) candidates(ctx context.Context) (wireCandidates, error) {
 			state = platform.ChannelOK
 		}
 		d := wireCandidateDevice{Service: c.Channel.Address, Name: c.Name, SuggestCritical: c.SuggestCritical, State: string(state),
-			Ambiguous: state == platform.ChannelAmbiguous, channel: c.Channel}
+			Ambiguous: state == platform.ChannelAmbiguous, Binding: c.Channel.Binding, channel: c.Channel}
 		if isPerson(c.Owner) {
 			d.OwnerUserID = optional(c.Owner)
 		}
@@ -291,6 +297,7 @@ func (s *Server) putApprover(r *request) (any, error) {
 		}
 		return nil, err
 	}
+	s.logReplaced(id, stored, ap.Devices)
 	s.publish(event{Type: "approvers.changed"})
 	s.publishSystem(r.Context())
 	out, err := s.approverList(r.Context())
@@ -300,12 +307,23 @@ func (s *Server) putApprover(r *request) (any, error) {
 	return out, nil
 }
 
+// logReplaced logs each device of the approver id whose phone a change replaced, by the
+// phones' bindings, never by a name.
+func (s *Server) logReplaced(id string, before, after []approval.Device) {
+	for _, d := range after {
+		i := slices.IndexFunc(before, func(b approval.Device) bool { return platform.SameDevice(b.Channel, d.Channel) })
+		if i >= 0 && !d.Kept && before[i].Channel.Binding != "" && before[i].Channel.Binding != d.Channel.Binding {
+			s.cfg.Logger.Info("approver's device is another phone now, chosen by an administrator", "approver", id, "address", d.Channel.Address,
+				"old_binding", before[i].Channel.Binding, "new_binding", d.Channel.Binding)
+		}
+	}
+}
+
 // approverOf applies the rules of saving (decision F2) that need no Home Assistant:
-// known devices, each named by an address that only one candidate has (the wire carries
-// no adapter or kind until step 6), at most five, a channel, ui_critical only with ui, a
-// UI language. A device is the candidate's channel with its binding; one that cannot be
-// chosen (#297, F6) only if the person has it already (stored), which keeps it as stored
-// (deviceOf). One phone (binding) is stored once per person (Approvers.PutIf).
+// known devices, each named by an address that only one device has (the wire carries no
+// adapter or kind until step 6), at most five, a channel, ui_critical only with ui, a UI
+// language. deviceOf says which phone a device is. One phone (binding) is stored once per
+// person (Approvers.PutIf).
 func approverOf(id string, devices []wireApproverDevice, ui, uiCritical bool, lang *string, known []wireCandidateDevice,
 	stored []approval.Device) (approval.Approver, error) {
 	ap := approval.Approver{UserID: id, UI: ui, UICritical: uiCritical}
@@ -316,14 +334,7 @@ func approverOf(id string, devices []wireApproverDevice, ui, uiCritical bool, la
 		ap.Language = *lang
 	}
 	for _, d := range devices {
-		i := slices.IndexFunc(known, func(c wireCandidateDevice) bool { return c.Service == d.Service })
-		// The same address offered as two different channels is ambiguous on the wire.
-		if i < 0 || slices.ContainsFunc(known[i+1:], func(c wireCandidateDevice) bool {
-			return c.Service == d.Service && c.channel != known[i].channel
-		}) {
-			return approval.Approver{}, failField(codeInvalidInput, "/devices")
-		}
-		device, err := deviceOf(known[i], stored)
+		device, err := deviceOf(d, known, stored)
 		if err != nil {
 			return approval.Approver{}, err
 		}
@@ -339,20 +350,51 @@ func approverOf(id string, devices []wireApproverDevice, ui, uiCritical bool, la
 	return ap, nil
 }
 
-// deviceOf is the device to store for candidate c of a person with the devices stored.
-// A candidate that can be chosen gives its channel with its binding. If the stored device
-// of its address is bound to another phone, the candidate replaces it only if that
-// device is missing, changed or waits for a choice (a replacement phone, or one renamed
-// back); otherwise, e.g. while it cannot be checked, the editor's view is stale: a
-// conflict.
-func deviceOf(c wireCandidateDevice, stored []approval.Device) (approval.Device, error) {
-	i := slices.IndexFunc(stored, func(d approval.Device) bool { return platform.SameDevice(d.Channel, c.channel) })
+// deviceOf is the device to store for d, a device of a change, of a person with the
+// devices stored. With a binding it is the phone the administrator chose (chosenDevice).
+// Without one, a device the person has stays as it is stored, whatever is behind its
+// service now, so that no other change of the person chooses a phone or fails for one;
+// a device they do not have yet is its candidate, which must be one that can be chosen.
+func deviceOf(d wireApproverDevice, known []wireCandidateDevice, stored []approval.Device) (approval.Device, error) {
+	invalid := failField(codeInvalidInput, "/devices")
+	if d.Binding == nil {
+		has := func(s approval.Device) bool { return s.Channel.Address == d.Service }
+		if i := slices.IndexFunc(stored, has); i >= 0 {
+			if slices.ContainsFunc(stored[i+1:], has) {
+				return approval.Device{}, invalid // the same address in two adapters
+			}
+			return approval.Device{Channel: stored[i].Channel, NeedsChoice: stored[i].NeedsChoice, Kept: true}, nil
+		}
+	}
+	i := slices.IndexFunc(known, func(c wireCandidateDevice) bool { return c.Service == d.Service })
+	// The same address offered as two different channels is ambiguous on the wire.
+	if i >= 0 && slices.ContainsFunc(known[i+1:], func(c wireCandidateDevice) bool { return c.Service == d.Service && c.channel != known[i].channel }) {
+		return approval.Device{}, invalid
+	}
 	switch {
-	case !c.choosable() && i < 0:
-		return approval.Device{}, failField(codeInvalidInput, "/devices")
-	case !c.choosable():
-		return approval.Device{Channel: stored[i].Channel, NeedsChoice: stored[i].NeedsChoice}, nil
-	case i >= 0 && stored[i].Channel.Binding != "" && stored[i].Channel.Binding != c.channel.Binding && !replaceable(stored[i].State):
+	case d.Binding != nil:
+		if i < 0 {
+			return approval.Device{}, fail(codeConflict)
+		}
+		return chosenDevice(*d.Binding, known[i], stored)
+	case i < 0, !known[i].choosable():
+		return approval.Device{}, invalid
+	}
+	return approval.Device{Channel: known[i].channel}, nil
+}
+
+// chosenDevice is the phone with binding, chosen for the service of candidate c. It must
+// be the phone that has the service now, and it replaces another one stored for the
+// service only if that one is missing, changed or waits for a choice (a replacement
+// phone, or one renamed back). Otherwise, e.g. while the stored one cannot be checked, the
+// editor's view is stale: a conflict.
+func chosenDevice(binding string, c wireCandidateDevice, stored []approval.Device) (approval.Device, error) {
+	if !c.choosable() || binding == "" || binding != c.channel.Binding {
+		return approval.Device{}, fail(codeConflict)
+	}
+	if slices.ContainsFunc(stored, func(d approval.Device) bool {
+		return platform.SameDevice(d.Channel, c.channel) && d.Channel.Binding != "" && d.Channel.Binding != binding && !replaceable(d.State)
+	}) {
 		return approval.Device{}, fail(codeConflict)
 	}
 	return approval.Device{Channel: c.channel}, nil
