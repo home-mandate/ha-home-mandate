@@ -707,13 +707,17 @@ of the approvers ignores it, so binding a device changes no version). Issue #297
 - **States in the API:** every stored device carries its state and the phone's name as
   Home Assistant shows it: `ok` (sent to), `missing` (the bound phone is gone or
   disabled), `ambiguous` (another phone has or may have the service; `blocked_by` is the
-  registry ID of one), `changed` (the bound phone has another service now),
+  registry ID of one), `changed` (the bound phone has another service now, also one
+  Home-Mandate does not send to),
   `no_device` (no phone has the service), `unsupported` (the phone's name derives no
   service, or one Home Assistant does not offer), `needs_choice` (no binding, and its
   first resolution found no single phone), `unknown` (the adapter could not be asked, or
   Home Assistant is still starting).
   Only `ok` counts as reachable by push in the reach and the admission's preview;
-  `unknown` makes the reach unknown, never reachable. A service several phones may have
+  a device that is `unknown` makes the reach unknown, never reachable, if nothing else
+  (another device, the UI) reaches the person; the settings show that as not reached,
+  since nothing is sent to it. A list whose caller went away says nothing about the
+  adapter: no warning, nothing stored. A service several phones may have
   is offered once as a candidate, marked `ambiguous`, without owner or suggestion, and
   cannot be chosen. The test notification tells each device's state and whether it went
   out, and if none did, why (`not_reachable`, `delivery_failed`).
