@@ -124,7 +124,7 @@ func (p *phone) rename(t *testing.T, name string) {
 		"app_version": "2026.9.0", "device_name": name, "manufacturer": "E2E", "model": "Test Phone", "os_version": "16"}})
 	resp, err := httpClient().Post(env.haURL+"/api/webhook/"+p.webhookID, "application/json", bytes.NewReader(body))
 	if err != nil {
-		t.Fatal(err)
+		t.Fatal(strings.ReplaceAll(err.Error(), p.webhookID, "[webhook]")) // the URL holds the secret
 	}
 	resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
@@ -366,18 +366,19 @@ func lockDoor(t *testing.T) {
 	eventually(t, "door locked", 15*time.Second, func() bool { return haState(t, phoneDoor) == "locked" })
 }
 
-// A phone renamed in the app keeps getting the requests (F3): the next one goes to the
-// notify service of its new name, the same phone receives it, and the approver's stored
-// device is the new service. A name the user gives the device in Home Assistant changes
-// no service (name_by_user), and the phone still receives.
-func TestPhoneRenamedInTheAppKeepsReceiving(t *testing.T) {
+// A phone renamed in the app gets nothing (F3): its stored device shows changed with the
+// new name, no request goes to the old or the new service, and the gateway warns. Once an
+// administrator chooses the phone again under its new service, the same phone receives
+// the requests. A name the user gives the device in Home Assistant changes no service
+// (name_by_user), and the phone still receives.
+func TestPhoneRenamedInTheAppGetsNothingUntilChosenAgain(t *testing.T) {
 	p := testPhone(t, "E2E Rename Phone")
 	if err := waitNotifyService("mobile_app_e2e_rename_phone", true); err != nil {
 		t.Fatal(err)
 	}
 	phoneApprover(t, "mobile_app_e2e_rename_phone")
 	notes := watchNotifications(t)
-	askAndDeny(t, "Phone rename", notes, "mobile_app_e2e_rename_phone")
+	askAndDeny(t, "Phone rename", notes, "mobile_app_e2e_rename_phone") // binds the phone (F5)
 	if got := pushesTo(t, p.pushToken); len(got) == 0 || got[0].Title != "Approval needed: Phone rename" || len(got[0].Actions) != 2 {
 		t.Fatalf("pushes before the rename: %+v", got)
 	}
@@ -386,16 +387,31 @@ func TestPhoneRenamedInTheAppKeepsReceiving(t *testing.T) {
 	if err := waitNotifyService("mobile_app_e2e_renamed_phone", true); err != nil {
 		t.Fatal(err)
 	}
-	pushed := len(pushesTo(t, p.pushToken))
-	askAndDeny(t, "Phone renamed", notes, "mobile_app_e2e_renamed_phone")
-	if got := pushesTo(t, p.pushToken); len(got) <= pushed || !slices.ContainsFunc(got[pushed:], func(m push) bool { return strings.HasPrefix(m.Title, "Approval needed") }) {
-		t.Errorf("the renamed phone got no request: %+v", got[pushed:])
+	ui := uiLogin(t, adminApprover)
+	eventually(t, "the renamed phone changed in the UI", time.Minute, func() bool {
+		devices, _ := phonesInTheUI(t, ui, adminOther)
+		return len(devices) == 1 && devices[0].Service == "mobile_app_e2e_rename_phone" && devices[0].State == "changed" &&
+			devices[0].Name != nil && *devices[0].Name == "E2E Renamed Phone"
+	})
+	askUnreachable(t, "Phone renamed", notes, "mobile_app_e2e_rename_phone", "changed", p)
+	if !hasLine(logsOf(env.hm), "another address now", "mobile_app_e2e_rename_phone", "mobile_app_e2e_renamed_phone") {
+		t.Error("no warning of the rename in the gateway's log")
 	}
-	if list := cli(t, "", "approver", "list"); !strings.Contains(list, env.users[adminOther].id+"\tnotify.mobile_app_e2e_renamed_phone\t") {
+	if list := cli(t, "", "approver", "list"); !strings.Contains(list, env.users[adminOther].id+"\tnotify.mobile_app_e2e_rename_phone\t") {
 		t.Errorf("stored devices after the rename:\n%s", list)
 	}
-	if !hasLine(logsOf(env.hm), "following it", "mobile_app_e2e_rename_phone", "mobile_app_e2e_renamed_phone") {
-		t.Error("the rename is not in the gateway's log")
+
+	// The administrator chooses the phone again under its new service.
+	var list struct {
+		Version string `json:"version"`
+	}
+	ui.ok(http.MethodGet, "api/approvers", nil, &list)
+	ui.ok(http.MethodPut, "api/approvers/"+env.users[adminOther].id, map[string]any{"devices": []any{map[string]any{"service": "mobile_app_e2e_renamed_phone", "critical": true}},
+		"ui": false, "ui_critical": false, "language": nil, "base_version": list.Version}, nil)
+	pushed := len(pushesTo(t, p.pushToken))
+	askAndDeny(t, "Phone chosen again", notes, "mobile_app_e2e_renamed_phone")
+	if got := pushesTo(t, p.pushToken); len(got) <= pushed || !slices.ContainsFunc(got[pushed:], func(m push) bool { return strings.HasPrefix(m.Title, "Approval needed") }) {
+		t.Errorf("the phone chosen again got no request: %+v", got[pushed:])
 	}
 
 	// A name given in Home Assistant: the service stays.
@@ -414,7 +430,7 @@ func TestPhoneRenamedInTheAppKeepsReceiving(t *testing.T) {
 	if got := pushesTo(t, p.pushToken); len(got) <= pushed {
 		t.Error("the phone with a name given in Home Assistant got no request")
 	}
-	devices, _ := phonesInTheUI(t, uiLogin(t, adminApprover), adminOther)
+	devices, _ := phonesInTheUI(t, ui, adminOther)
 	if len(devices) != 1 || devices[0].Service != "mobile_app_e2e_renamed_phone" || devices[0].State != "ok" || devices[0].Name == nil || *devices[0].Name != "Küchentelefon" {
 		t.Errorf("stored devices in the UI: %+v", devices)
 	}
