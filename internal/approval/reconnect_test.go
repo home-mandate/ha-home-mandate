@@ -290,12 +290,17 @@ func TestRemovalForAnUnreachableDeviceIsGivenUpWithOneLine(t *testing.T) {
 	je.svc.cfg.ReconnectRetry = time.Millisecond
 	je.clearer.err = fmt.Errorf("%w: missing", platform.ErrUnreachableChannel)
 	ch := je.ask(journaled())
+	devices := 3 // the request goes to three devices
 	s := je.notifier.next(t)
+	for range devices - 1 {
+		je.notifier.next(t)
+	}
+	je.delivered(t, devices)
 	je.svc.Answered(event("HM_DENY_"+nonceOf(t, s), u1))
 	wait(t, ch)
+	waitUntil(t, func() bool { return len(je.clearer.list()) == devices }, "the first removals fail")
 	je.svc.background.Wait()
 	je.svc.Reconnected()
-	devices := 3 // the request went to three devices
 	waitUntil(t, func() bool { return strings.Count(je.logs.String(), "given up") == devices }, "the removals are given up")
 	time.Sleep(20 * time.Millisecond) // no retry left to run
 	if n := len(je.clearer.list()); n != devices*reconnectAttempts {
