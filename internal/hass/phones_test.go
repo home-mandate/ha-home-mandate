@@ -22,6 +22,7 @@ type phoneHousehold struct {
 	services []string
 	entities []EntityEntry
 	devices  []Device
+	state    string // of get_config; "" counts as started
 	err      map[string]error
 	calls    []string
 }
@@ -33,6 +34,10 @@ func (h *phoneHousehold) call(name string) error {
 
 func (h *phoneHousehold) GetStates(context.Context) ([]State, error) {
 	return h.states, h.call("states")
+}
+
+func (h *phoneHousehold) GetConfig(context.Context) (HAConfig, error) {
+	return HAConfig{State: h.state}, h.call("config")
 }
 
 func (h *phoneHousehold) NotifyServices(context.Context) ([]string, error) {
@@ -131,7 +136,7 @@ func TestPhonesChannels(t *testing.T) {
 	// Home Assistant is asked as before, but for the states, which the core's household
 	// came from (Identity.HouseholdPersons): notify services, entity and device registry,
 	// whose view keeps the services it was read with.
-	if want := []string{"services", "entities", "devices", "services"}; !slices.Equal(h.calls, want) {
+	if want := []string{"services", "entities", "config", "devices", "services"}; !slices.Equal(h.calls, want) {
 		t.Errorf("calls %q, want %q", h.calls, want)
 	}
 	// A later person tracking the same device owns it.
@@ -148,7 +153,7 @@ func TestPhonesChannels(t *testing.T) {
 }
 
 func TestPhonesChannelsFail(t *testing.T) {
-	for _, call := range []string{"services", "entities", "devices"} {
+	for _, call := range []string{"services", "entities", "config", "devices"} {
 		h := newPhoneHousehold()
 		h.err = map[string]error{call: ErrDisconnected}
 		if got, err := NewPhones(h).Channels(context.Background(), people(h)); !errors.Is(err, ErrDisconnected) || got != nil {
@@ -204,15 +209,15 @@ func TestIsIOS(t *testing.T) {
 }
 
 // Candidates are the notify services of the Companion App and the phones behind them: a
-// service that several phones derive, or one whose name cannot be derived exactly, is
-// ambiguous, without a binding, an owner, a suggestion or a name of one of them; one that
-// no phone derives has no device.
+// service that several phones derive is ambiguous, without a binding, an owner, a
+// suggestion or a name of one of them; one that only a phone of the same letters and
+// digits may have is unsupported; one that no phone derives has no device.
 func TestPhonesChannelsAmbiguous(t *testing.T) {
 	h := newPhoneHousehold()
-	h.services = append(h.services, "mobile_app_zhang_san", "mobile_app_zweit")
+	h.services = append(h.services, "mobile_app_zhangsan", "mobile_app_zweit")
 	h.devices = append(h.devices,
 		app(Device{ID: "dev-pixel-2", Name: "Pixel-9", Manufacturer: "Apple", Model: "iPhone16,1"}), // the same service as dev-pixel
-		app(Device{ID: "dev-cjk", Name: "Zhang \ufffd"}),
+		app(Device{ID: "dev-cjk", Name: "Zhang-San\ufffd"}),
 		app(Device{ID: "dev-zweit", Name: "Zweit", DisabledBy: "user"}),
 	)
 	got, err := NewPhones(h).Channels(context.Background(), people(h))
@@ -227,15 +232,15 @@ func TestPhonesChannelsAmbiguous(t *testing.T) {
 		}
 	}
 	for service, want := range map[string]platform.ChannelCandidate{
-		"mobile_app_pixel_9":   {Channel: phoneOf("mobile_app_pixel_9"), Name: "mobile_app_pixel_9", State: platform.ChannelAmbiguous},
-		"mobile_app_zhang_san": {Channel: phoneOf("mobile_app_zhang_san"), Name: "mobile_app_zhang_san", State: platform.ChannelUnsupported},
-		"mobile_app_zweit":     {Channel: phoneOf("mobile_app_zweit"), Name: "mobile_app_zweit", State: platform.ChannelNoDevice},
+		"mobile_app_pixel_9":  {Channel: phoneOf("mobile_app_pixel_9"), Name: "mobile_app_pixel_9", State: platform.ChannelAmbiguous},
+		"mobile_app_zhangsan": {Channel: phoneOf("mobile_app_zhangsan"), Name: "mobile_app_zhangsan", State: platform.ChannelUnsupported},
+		"mobile_app_zweit":    {Channel: phoneOf("mobile_app_zweit"), Name: "mobile_app_zweit", State: platform.ChannelNoDevice},
 	} {
 		if byService[service] != want {
 			t.Errorf("%s = %+v, want %+v", service, byService[service], want)
 		}
 	}
-	// The name that cannot be derived makes every service it could be ambiguous, not more.
+	// The phone whose service is not offered is in the way of no other.
 	if c := byService["mobile_app_iphone_von_markus"]; c.State != platform.ChannelOK {
 		t.Errorf("iPhone = %+v", c)
 	}
@@ -249,7 +254,7 @@ func TestPhonesResolve(t *testing.T) {
 	h.devices = append(h.devices,
 		app(Device{ID: "dev-twin-1", Name: "Twin"}), app(Device{ID: "dev-twin-2", Name: "twin"}),
 		app(Device{ID: "dev-off", Name: "Off", DisabledBy: "user"}),
-		app(Device{ID: "dev-cjk", Name: "Zhang \ufffd"}),
+		app(Device{ID: "dev-cjk", Name: "Zhang-San\ufffd"}),
 		app(Device{ID: "dev-renamed", Name: "Neues Handy", NameByUser: "Annas Handy"}),
 	)
 	for _, tc := range []struct {
@@ -264,11 +269,11 @@ func TestPhonesResolve(t *testing.T) {
 		{"no phone any more", bound("mobile_app_pixel_9", "dev-tv"), platform.ChannelStatus{Channel: bound("mobile_app_pixel_9", "dev-tv"), State: platform.ChannelMissing}},
 		{"disabled", bound("mobile_app_off", "dev-off"), platform.ChannelStatus{Channel: bound("mobile_app_off", "dev-off"), State: platform.ChannelMissing, Name: "Off"}},
 		{"a twin registered", bound("mobile_app_twin", "dev-twin-1"), platform.ChannelStatus{Channel: bound("mobile_app_twin", "dev-twin-1"), State: platform.ChannelAmbiguous, Name: "Twin", BlockedBy: "dev-twin-2"}},
-		{"a name not derived", bound("mobile_app_zhang_san", "dev-cjk"), platform.ChannelStatus{Channel: bound("mobile_app_zhang_san", "dev-cjk"), State: platform.ChannelUnsupported, Name: "Zhang \ufffd"}},
+		{"a service not offered", bound("mobile_app_zhang_san", "dev-cjk"), platform.ChannelStatus{Channel: bound("mobile_app_zhang_san", "dev-cjk"), State: platform.ChannelUnsupported, Name: "Zhang-San\ufffd"}},
 		{"unbound, one phone", phoneOf("mobile_app_pixel_9"), platform.ChannelStatus{Channel: bound("mobile_app_pixel_9", "dev-pixel"), State: platform.ChannelOK, Name: "Pixel 9"}},
 		{"unbound, no phone", phoneOf("mobile_app_old_phone"), platform.ChannelStatus{Channel: phoneOf("mobile_app_old_phone"), State: platform.ChannelNoDevice}},
 		{"unbound, twins", phoneOf("mobile_app_twin"), platform.ChannelStatus{Channel: phoneOf("mobile_app_twin"), State: platform.ChannelAmbiguous, BlockedBy: "dev-twin-1"}},
-		{"unbound, maybe a name not derived", phoneOf("mobile_app_zhang_san"), platform.ChannelStatus{Channel: phoneOf("mobile_app_zhang_san"), State: platform.ChannelUnsupported}},
+		{"unbound, maybe a service not offered", phoneOf("mobile_app_zhangsan"), platform.ChannelStatus{Channel: phoneOf("mobile_app_zhangsan"), State: platform.ChannelUnsupported}},
 		{"unbound, disabled", phoneOf("mobile_app_off"), platform.ChannelStatus{Channel: phoneOf("mobile_app_off"), State: platform.ChannelMissing, Name: "Off"}},
 		{"another adapter's", platform.Channel{Adapter: "other", Kind: platform.ChannelPush, Address: "x"},
 			platform.ChannelStatus{Channel: platform.Channel{Adapter: "other", Kind: platform.ChannelPush, Address: "x"}, State: platform.ChannelUnknown}},
@@ -347,7 +352,7 @@ func FuzzPhoneView(f *testing.F) {
 			return
 		}
 		registered := strings.Split(services, ",")
-		v := newPhoneView(devices, registered)
+		v := newPhoneView(phoneReading{devices: devices, services: registered})
 		st := v.status(ch)
 		if !st.State.Valid() || st.State == platform.ChannelNeedsChoice || st.State != platform.ChannelChanged && st.State != platform.ChannelOK && !platform.SameDevice(st.Channel, ch) {
 			t.Fatalf("status %+v of %+v", st, ch)
@@ -355,6 +360,7 @@ func FuzzPhoneView(f *testing.F) {
 		if st.State == platform.ChannelChanged && (binding == "" || st.Channel.Binding != binding) {
 			t.Fatalf("changed without its binding: %+v of %+v", st, ch)
 		}
+		checkTight(t, v, devices, registered, ch, st)
 		if st.State != platform.ChannelOK {
 			return
 		}
@@ -372,8 +378,8 @@ func FuzzPhoneView(f *testing.F) {
 			if !isPhone(d) {
 				continue
 			}
-			s, ok := serviceOfName(d.Name)
-			if ok && s == service || !ok && mayBlock(d.Name, service) || ok && !slices.Contains(registered, s) && alnum(s) == alnum(service) {
+			s := serviceOfName(d.Name)
+			if s == service || !slices.Contains(registered, s) && alnum(s) == alnum(service) {
 				n++
 				if d.ID != st.Channel.Binding || d.DisabledBy != "" || !slices.Contains(registered, s) {
 					t.Fatalf("%+v behind %+v", d, st)
@@ -384,4 +390,34 @@ func FuzzPhoneView(f *testing.F) {
 			t.Fatalf("%d phones behind %+v", n, st)
 		}
 	})
+}
+
+// checkTight: a bound phone that is there once, switched on and has its service offered
+// is ok unless another phone derives the service, or the same letters and digits without
+// having its own offered; while Home Assistant starts it is never told to be unsupported.
+func checkTight(t *testing.T, v *phoneView, devices []Device, registered []string, ch platform.Channel, st platform.ChannelStatus) {
+	t.Helper()
+	mine, others := 0, 0
+	for _, d := range devices {
+		s := serviceOfName(d.Name)
+		switch {
+		case !isPhone(d):
+		case d.ID == ch.Binding:
+			mine++
+			if s != ch.Address || d.DisabledBy != "" || !slices.Contains(registered, s) {
+				return
+			}
+		case s == ch.Address, !slices.Contains(registered, s) && alnum(s) == alnum(ch.Address):
+			others++
+		}
+	}
+	if ch.Binding != "" && mine == 1 && others == 0 && st.State != platform.ChannelOK {
+		t.Fatalf("%+v of %+v though no other phone may have its service", st, ch)
+	}
+	starting := *v
+	starting.starting = true
+	now := starting.status(ch)
+	if now.State == platform.ChannelOK && st.State != platform.ChannelOK || ch.Binding == "" && now.State != platform.ChannelUnknown {
+		t.Fatalf("starting %+v, started %+v", now, st)
+	}
 }

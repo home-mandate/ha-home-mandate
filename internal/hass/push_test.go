@@ -3,6 +3,7 @@
 package hass
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -30,6 +31,9 @@ type registry struct {
 	services []string // notify services besides those of the phones
 	fail     bool
 	reads    int
+	late     bool   // the phones' notify services are not registered yet
+	state    string // of get_config; "" for RUNNING
+	noConfig bool   // get_config fails
 }
 
 func withRegistry(f *fakeHA, devices ...Device) *registry {
@@ -43,13 +47,21 @@ func withRegistry(f *fakeHA, devices ...Device) *registry {
 		}
 		return slices.Clone(r.devices), nil
 	})
+	f.handle("get_config", func(fakeMsg) (any, *CommandError) {
+		r.mu.Lock()
+		defer r.mu.Unlock()
+		if r.noConfig {
+			return nil, &CommandError{Code: "unknown_error", Message: "config"}
+		}
+		return map[string]any{"state": cmp.Or(r.state, "RUNNING")}, nil
+	})
 	// Home Assistant offers the notify service of every phone with push, as it derives it.
 	f.handle("get_services", func(fakeMsg) (any, *CommandError) {
 		r.mu.Lock()
 		defer r.mu.Unlock()
 		notify := map[string]any{}
 		for _, d := range r.devices {
-			if s, ok := serviceOfName(d.Name); ok && isPhone(d) {
+			if s := serviceOfName(d.Name); isPhone(d) && !r.late {
 				notify[s] = map[string]any{}
 			}
 		}
@@ -220,11 +232,11 @@ func TestPushChecksThePhoneBeforeEverySend(t *testing.T) {
 	if err := c.Push().Send(context.Background(), pixel, m); err != nil || service() != "mobile_app_pixel_9" {
 		t.Errorf("named back: %v", err)
 	}
-	// A twin, a name that cannot be derived, gone, switched off.
+	// A twin, another service, gone, switched off.
 	changed(func(r *registry) { r.devices = append(r.devices, app(Device{ID: "dev-twin", Name: "Pixel-9"})) })
 	nothing("twin")
-	changed(func(r *registry) { r.devices = r.devices[:2]; r.devices[0].Name = "\ufffd Pixel" })
-	nothing("name not derived")
+	changed(func(r *registry) { r.devices = r.devices[:2]; r.devices[0].Name = "\u5f20 Pixel" })
+	nothing("another character before the name")
 	changed(func(r *registry) { r.devices = r.devices[1:] })
 	nothing("removed")
 	changed(func(r *registry) {

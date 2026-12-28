@@ -42,6 +42,10 @@ type fakeHomeAssistant struct {
 	failConfig, failUser int
 	// starting is how many answers to get_config say Home Assistant is still starting.
 	starting int
+	// lateServices counts the answers to get_services without the phone's service, given
+	// until Home Assistant said it has started.
+	lateServices int
+	started      bool
 	// asked are the commands received in order, get_config with the state it answered.
 	asked []string
 }
@@ -98,6 +102,9 @@ func (f *fakeHomeAssistant) serve(w http.ResponseWriter, r *http.Request) {
 			if f.fails(&f.starting) {
 				state = "STARTING"
 			}
+			f.mu.Lock()
+			f.started = f.started || state == "RUNNING"
+			f.mu.Unlock()
 			f.ask("get_config:" + state)
 			result = map[string]any{"state": state, "version": "2026.9.4", "time_zone": "Europe/Berlin", "language": "de", "country": "DE",
 				"unit_system": map[string]string{"temperature": "°C", "length": "km"}}
@@ -120,7 +127,14 @@ func (f *fakeHomeAssistant) serve(w http.ResponseWriter, r *http.Request) {
 		case "config/device_registry/list": // Markus' phone: the gateway checks it before every send (#297)
 			result = []map[string]any{{"id": "dev-markus", "name": "Markus", "identifiers": [][]string{{"mobile_app", "app-markus"}}}}
 		case "get_services": // and the notify service Home Assistant offers for it
-			result = map[string]any{"notify": map[string]any{"mobile_app_markus": map[string]any{}}}
+			notify := map[string]any{"mobile_app_markus": map[string]any{}}
+			f.mu.Lock()
+			if !f.started {
+				f.lateServices++
+				notify = map[string]any{}
+			}
+			f.mu.Unlock()
+			result = map[string]any{"notify": notify}
 		case "get_states", "config/entity_registry/list", "config/area_registry/list":
 			result = []any{}
 		}

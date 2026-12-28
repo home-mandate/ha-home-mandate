@@ -13,6 +13,7 @@ import (
 
 // PhoneSource is what Phones reads of Home Assistant; *Client has it.
 type PhoneSource interface {
+	GetConfig(ctx context.Context) (HAConfig, error)
 	NotifyServices(ctx context.Context) ([]string, error)
 	ListEntities(ctx context.Context) ([]EntityEntry, error)
 	ListDevices(ctx context.Context) ([]Device, error)
@@ -45,9 +46,9 @@ func (c *Client) Phones() Phones { return Phones{src: c, book: c.phones} }
 // else the registered one. Its owner is the last person of household whose devices (their
 // device trackers, Identity.HouseholdPersons) include an entity of the phone; critical
 // requests are suggested only for iOS (decision S11). A service that several phones may
-// have is ambiguous, one that no phone has has no device, and one that only a phone whose
-// name cannot be derived may have is unsupported: those have the service as name and
-// nothing of any phone. The states are not read again: the household came from them; the
+// have is ambiguous, one that no phone has has no device, and one that only a phone of
+// another service with the same letters and digits may have is unsupported: those have the
+// service as name and nothing of any phone. The states are not read again: the household came from them; the
 // registry is read again when Home Assistant offers other services than the view in hand
 // was read with.
 func (p Phones) Channels(ctx context.Context, household []platform.HouseholdPerson) ([]platform.ChannelCandidate, error) {
@@ -69,7 +70,7 @@ func (p Phones) Channels(ctx context.Context, household []platform.HouseholdPers
 	owner := owners(household, entities)
 	out := []platform.ChannelCandidate{}
 	for _, service := range services {
-		st := view.unboundStatus(pushChannel(service))
+		st := view.candidateStatus(pushChannel(service))
 		c := platform.ChannelCandidate{Channel: st.Channel, Name: service, State: st.State}
 		switch st.State {
 		case platform.ChannelOK:

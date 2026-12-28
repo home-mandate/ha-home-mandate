@@ -57,7 +57,8 @@ func (p Push) Clear(ctx context.Context, ch platform.Channel, key string) error 
 }
 
 // service is the address of ch if it is bound and reaches exactly its phone now; else an
-// error wrapping platform.ErrUnreachableChannel. Each refusal is logged with its reason,
+// error wrapping platform.ErrUnreachableChannel, platform.ErrUncheckedChannel if Home
+// Assistant could not tell. Each refusal is logged with its reason,
 // the binding and the registry ID of a phone in the way, never with a name.
 func (p Push) service(ctx context.Context, ch platform.Channel) (string, error) {
 	if ch.Binding == "" {
@@ -67,13 +68,17 @@ func (p Push) service(ctx context.Context, ch platform.Channel) (string, error) 
 	view, err := p.c.phones.current(ctx)
 	if err != nil {
 		p.c.log.Warn("nothing sent to the phone: the device registry cannot be read", "notify_service", ch.Address, "error", err)
-		return "", fmt.Errorf("%w: the device registry cannot be read: %w", platform.ErrUnreachableChannel, err)
+		return "", fmt.Errorf("%w: the device registry cannot be read: %w", platform.ErrUncheckedChannel, err)
 	}
 	st := view.status(ch)
 	if st.State != platform.ChannelOK {
 		p.c.log.Warn("nothing sent to the phone: it is not certain to reach it", "notify_service", ch.Address,
 			"reason", string(st.State), "binding", ch.Binding, "blocked_by", st.BlockedBy)
-		return "", fmt.Errorf("%w: %s", platform.ErrUnreachableChannel, st.State)
+		refusal := platform.ErrUnreachableChannel
+		if st.State == platform.ChannelUnknown {
+			refusal = platform.ErrUncheckedChannel
+		}
+		return "", fmt.Errorf("%w: %s", refusal, st.State)
 	}
 	return ch.Address, nil
 }

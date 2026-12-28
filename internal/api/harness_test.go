@@ -98,7 +98,7 @@ func (f *fakeHA) replacePhone(old, id string) {
 func (h *harness) freshPhones() {
 	h.channels = hass.NewPhones(h.ha)
 	h.srv.cfg.Channels = h.channels
-	h.approvers.SetResolver(hass.AdapterName, h.channels.Resolve, nil)
+	h.approvers.SetResolver(hass.AdapterName, h.channels.Resolve, slog.New(slog.NewTextHandler(h.logs, nil)))
 }
 
 // failResolve makes the approvers' view of the phones fail, as when the registry
@@ -124,7 +124,8 @@ type fakeHA struct {
 	entities  []hass.EntityEntry
 	devices   []hass.Device
 	services  []string
-	err       error // for everything but the users
+	state     string // of get_config; "" counts as started
+	err       error  // for everything but the users
 	notified  []string
 	notifyErr map[string]error
 	userCalls int
@@ -156,6 +157,12 @@ func (f *fakeHA) ListDevices(context.Context) ([]hass.Device, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return f.devices, f.err
+}
+
+func (f *fakeHA) GetConfig(context.Context) (hass.HAConfig, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return hass.HAConfig{State: f.state}, f.err
 }
 
 func (f *fakeHA) NotifyServices(context.Context) ([]string, error) {

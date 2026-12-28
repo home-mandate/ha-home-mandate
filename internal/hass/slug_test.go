@@ -6,100 +6,111 @@ import (
 	"bytes"
 	"compress/gzip"
 	"encoding/json"
+	"math/big"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
+	"time"
 	"unicode/utf8"
+
+	"github.com/home-mandate/ha-home-mandate/platform"
 )
 
 // Home Assistant 2026.9.4 names the notify service of a device of the Companion App
 // slugify("mobile_app_" + name). The services below are what it derives, taken from its
-// image (tools/hassslug); a name Home-Mandate cannot derive exactly gives none, and then
-// its possible services must include Home Assistant's.
+// image (tools/hassslug).
 func TestServiceOfNameAsHomeAssistant(t *testing.T) {
 	for _, tc := range []struct {
 		name, service string
-		known         bool
 	}{
-		{"Pixel 9", "mobile_app_pixel_9", true},
-		{"iPhone von Markus", "mobile_app_iphone_von_markus", true},
-		{"Küchen-iPad", "mobile_app_kuchen_ipad", true},
-		{"Markus’s iPhone", "mobile_app_markuss_iphone", true},  // a generated apostrophe goes
-		{"Markus's iPhone", "mobile_app_markus_s_iphone", true}, // a typed one separates
-		{"Ærø ß Œuvre", "mobile_app_aero_ss_oeuvre", true},
-		{"İstanbul", "mobile_app_istanbul", true},
-		{"Zoë", "mobile_app_zoe", true},
-		{"Zoe\u0308", "mobile_app_zoe", true}, // decomposed
-		{"Łódź Đorđe Þór", "mobile_app_lodz_dorde_thor", true},
-		{"ﬁne", "mobile_app_fine", true},
-		{"Ｆｕｌｌ", "mobile_app_full", true},
-		{"Ⅻ", "mobile_app_xii", true},
-		{"1,5 Pixel", "mobile_app_15_pixel", true},
-		{"a,b 1,,5", "mobile_app_a_b_1_5", true},
-		{"Pixel 📱", "mobile_app_pixel", true},
-		{"❤️ Phone", "mobile_app_phone", true},
-		{"🇩🇪 Handy", "mobile_app_handy", true},
-		{"𝐁𝐨𝐥𝐝", "mobile_app_bold", true},
-		{"x__y--z", "mobile_app_x_y_z", true},
-		{"  --Tab\tNew\nLine--  ", "mobile_app_tab_new_line", true},
-		{"UPPER", "mobile_app_upper", true},
-		{"„Gänsefüßchen“", "mobile_app_gansefusschen", true},
-		{"Tom & Jerry", "mobile_app_tom_jerry", true},
-		{"", "mobile_app", true},
-		{"🙂", "mobile_app", true},
+		{"Pixel 9", "mobile_app_pixel_9"},
+		{"iPhone von Markus", "mobile_app_iphone_von_markus"},
+		{"Küchen-iPad", "mobile_app_kuchen_ipad"},
+		{"Markus’s iPhone", "mobile_app_markuss_iphone"},  // a generated apostrophe goes
+		{"Markus's iPhone", "mobile_app_markus_s_iphone"}, // a typed one separates
+		{"Ærø ß Œuvre", "mobile_app_aero_ss_oeuvre"},
+		{"İstanbul", "mobile_app_istanbul"},
+		{"Zoë", "mobile_app_zoe"},
+		{"Zoe\u0308", "mobile_app_zoe"}, // decomposed
+		{"Łódź Đorđe Þór", "mobile_app_lodz_dorde_thor"},
+		{"ﬁne", "mobile_app_fine"},
+		{"Ｆｕｌｌ", "mobile_app_full"},
+		{"Ⅻ", "mobile_app_xii"},
+		{"1,5 Pixel", "mobile_app_15_pixel"},
+		{"a,b 1,,5", "mobile_app_a_b_1_5"},
+		{"Pixel 📱", "mobile_app_pixel"},
+		{"❤️ Phone", "mobile_app_phone"},
+		{"🇩🇪 Handy", "mobile_app_handy"},
+		{"𝐁𝐨𝐥𝐝", "mobile_app_bold"},
+		{"x__y--z", "mobile_app_x_y_z"},
+		{"  --Tab\tNew\nLine--  ", "mobile_app_tab_new_line"},
+		{"UPPER", "mobile_app_upper"},
+		{"„Gänsefüßchen“", "mobile_app_gansefusschen"},
+		{"Tom & Jerry", "mobile_app_tom_jerry"},
+		{"", "mobile_app"},
+		{"🙂", "mobile_app"},
 		// Generated quotes go before the comma between digits is looked at.
-		{"Pixel 1\u2019,0", "mobile_app_pixel_10", true},
-		{"Pixel 1,\u20180", "mobile_app_pixel_10", true},
-		{"Pixel 1\u2019\u2019,0", "mobile_app_pixel_10", true},
-		{"1\u2018,\u20192", "mobile_app_12", true},
+		{"Pixel 1\u2019,0", "mobile_app_pixel_10"},
+		{"Pixel 1,\u20180", "mobile_app_pixel_10"},
+		{"Pixel 1\u2019\u2019,0", "mobile_app_pixel_10"},
+		{"1\u2018,\u20192", "mobile_app_12"},
 		// HTML entities, decoded as python-slugify does: named, then decimal, then hex.
-		{"Tom &amp; Jerry", "mobile_app_tom_jerry", true},
-		{"&#65;bc", "mobile_app_abc", true},
-		{"caf&eacute;s", "mobile_app_cafe_s", true},
-		{"Jürgen&apos;s", "mobile_app_jurgen_apos_s", true}, // &apos; is no entity of HTML 4
-		{"&amp;#65;x", "mobile_app_ax", true},
-		{"&#38;#x41;y", "mobile_app_ay", true},
-		{"&#x26;amp;", "mobile_app_amp", true},
-		{"&#99999999;x &#65;", "mobile_app_99999999_x_65", true}, // one too large: none decoded
-		{"&#304;x", "mobile_app_i_x", true},
-		{"&Eacute;cole", "mobile_app_e_cole", true},
-		{"&#xFF21;b", "mobile_app_ab", true},
-		{"1&#39;,0", "mobile_app_10", true},
-		{"&notin;x", "mobile_app_x", true},
-		{"&#0;z", "mobile_app_z", true},
-		{"&#x10FFFF;q", "mobile_app_q", true},
-		{"&#xD800;w", "mobile_app_w", true},
-		{"a&#44;5 1&#44;5", "mobile_app_a_5_15", true},
-		{"&sup2;&frac12;", "mobile_app_21_2", true},
-		{"&#8490;", "mobile_app_k", true},
-		{"&#X41;", "mobile_app_x41", true},
-		{"&#0000065;", "mobile_app_a", true},
-		{"&#" + strings.Repeat("0", 4301) + "65;r &#66;", "mobile_app_" + strings.Repeat("0", 4301) + "65_r_66", true}, // too many digits: none decoded
-		{"&Sigma;&#931;a", "mobile_app_a", true},
-		{"&lt;b&gt;", "mobile_app_b", true},
+		{"Tom &amp; Jerry", "mobile_app_tom_jerry"},
+		{"&#65;bc", "mobile_app_abc"},
+		{"caf&eacute;s", "mobile_app_cafe_s"},
+		{"Jürgen&apos;s", "mobile_app_jurgen_apos_s"}, // &apos; is no entity of HTML 4
+		{"&amp;#65;x", "mobile_app_ax"},
+		{"&#38;#x41;y", "mobile_app_ay"},
+		{"&#x26;amp;", "mobile_app_amp"},
+		{"&#99999999;x &#65;", "mobile_app_99999999_x_65"}, // one too large: none decoded
+		{"&#304;x", "mobile_app_i_x"},
+		{"&Eacute;cole", "mobile_app_e_cole"},
+		{"&#xFF21;b", "mobile_app_ab"},
+		{"1&#39;,0", "mobile_app_10"},
+		{"&notin;x", "mobile_app_x"},
+		{"&#0;z", "mobile_app_z"},
+		{"&#x10FFFF;q", "mobile_app_q"},
+		{"&#xD800;w", "mobile_app_w"},
+		{"a&#44;5 1&#44;5", "mobile_app_a_5_15"},
+		{"&sup2;&frac12;", "mobile_app_21_2"},
+		{"&#8490;", "mobile_app_k"},
+		{"&#X41;", "mobile_app_x41"},
+		{"&#0000065;", "mobile_app_a"},
+		{"&#" + strings.Repeat("0", 4301) + "65;r &#66;", "mobile_app_" + strings.Repeat("0", 4301) + "65_r_66"}, // too many digits: none decoded
+		{"&Sigma;&#931;a", "mobile_app_a"},
+		{"&lt;b&gt;", "mobile_app_b"},
 		// Other scripts, as text-unidecode has them.
-		{"张三的iPhone", "mobile_app_zhang_san_de_iphone", true},
-		{"Ελένη", "mobile_app_elene", true},
-		{"Михаил", "mobile_app_mikhail", true},
-		{"한국", "mobile_app_hangug", true},
-		// What Go cannot tell apart: fail closed.
-		{"\ufffd", "mobile_app", false},
+		{"张三的iPhone", "mobile_app_zhang_san_de_iphone"},
+		{"Ελένη", "mobile_app_elene"},
+		{"Михаил", "mobile_app_mikhail"},
+		{"한국", "mobile_app_hangug"},
+		// Combining marks with a text of their own, sorted by NFKD.
+		{"\u036d\u0365\u036b", "mobile_app_tim"},
+		{"\u05b8\u05b4\u05b1", "mobile_app_eia"},
+		{"\u05b8\u200d\u05b4", "mobile_app_ai"},     // a character that ends the run
+		{"\u05b8\u0301\u05b4", "mobile_app_ia"},     // one that does not
+		{"\u05b8\U0001e8d0\u05b4", "mobile_app_ia"}, // nor does a mark beyond the BMP
+		{"\u05b8\U0001f4f1\u05b4", "mobile_app_ai"}, // an emoji does
+		// Characters that separate or drop out.
+		{"\ufffd", "mobile_app"},
+		{"a\ufffdb", "mobile_app_ab"},
+		{"\ufffde\ufffd", "mobile_app_e"},
+		{"a\u2028b\u2029c", "mobile_app_a_b_c"},
+		{"Pixel 9 &\u2028", "mobile_app_pixel_9"},
+		{"&\ufffdamp;x", "mobile_app_x"},
+		{"a\x00b\x01c\x7f", "mobile_app_a_b_c"},
 	} {
-		got, ok := serviceOfName(tc.name)
-		if ok != tc.known || ok && got != tc.service {
-			t.Errorf("serviceOfName(%q) = %q, %v; want %q, %v", tc.name, got, ok, tc.service, tc.known)
-		}
-		if !ok && !mayDerive(tc.name, tc.service) {
-			t.Errorf("mayDerive(%q, %q) = false: Home Assistant derives it", tc.name, tc.service)
+		if got := serviceOfName(tc.name); got != tc.service {
+			t.Errorf("serviceOfName(%q) = %q; want %q", tc.name, got, tc.service)
 		}
 	}
 }
 
 // The corpus holds names drawn at random from every kind of character the derivation
-// treats, with Home Assistant's services (tools/hassslug). Every name Home-Mandate derives
-// gives Home Assistant's service; for every other one, Home Assistant's is among the
-// possible ones. Most names must be derived.
+// treats, the second half from combining marks, ampersands and separators next to each
+// other, with Home Assistant's services (tools/hassslug): Home-Mandate derives the same.
 func TestServiceOfNameCorpus(t *testing.T) {
 	data, err := os.ReadFile(filepath.Join("testdata", "slugify_corpus.json"))
 	if err != nil {
@@ -109,100 +120,74 @@ func TestServiceOfNameCorpus(t *testing.T) {
 	if err := json.Unmarshal(data, &corpus); err != nil {
 		t.Fatal(err)
 	}
-	known := 0
 	for _, c := range corpus {
 		name, want := c[0], c[1]
 		if !utf8.ValidString(name) {
 			t.Fatalf("corpus name %q is no UTF-8", name)
 		}
-		got, ok := serviceOfName(name)
-		switch {
-		case ok && got != want:
+		if got := serviceOfName(name); got != want {
 			t.Errorf("serviceOfName(%q) = %q, Home Assistant derives %q", name, got, want)
-		case ok:
-			known++
-		case !mayDerive(name, want):
-			t.Errorf("mayDerive(%q, %q) = false: Home Assistant derives it", name, want)
 		}
 	}
-	if len(corpus) < 1000 || known < len(corpus)/2 {
-		t.Errorf("%d of %d names derived", known, len(corpus))
+	if len(corpus) != 3000 {
+		t.Errorf("%d names", len(corpus))
 	}
 }
 
-// A name that derives no service may still be behind a service: only one that it cannot
-// be is ruled out, and one with an ampersand rules out none.
-func TestMayDerive(t *testing.T) {
-	for _, tc := range []struct {
-		name, service string
-		may           bool
-	}{
-		{"\ufffd Pixel", "mobile_app_zhang_san_pixel", true},
-		{"\ufffd Pixel", "mobile_app_pixel", true}, // it may have no text
-		{"\ufffd Pixel", "mobile_app_pixel_9", false},
-		{"\ufffd Pixel", "mobile_app_iphone", false},
-		{"Pixel \ufffd", "mobile_app_pixel_zhang", true},
-		{"Pixel \ufffd", "mobile_app_9_pixel", false},
-		{"A&\ufffd;", "mobile_app_anything_at_all", true},
-		{"Tom &amp; Jerry", "mobile_app_tom_jerry", true}, // derived now
-		{"Tom &amp; Jerry", "mobile_app_anything_at_all", false},
-		{"Pixel 9", "mobile_app_pixel_9", true}, // a derived name: only its service
-		{"Pixel 9", "mobile_app_pixel", false},
+// A long name takes time linear in its length, whatever it is made of: Home Assistant
+// does not bound a name. The budget is generous; a quadratic step takes minutes.
+func TestServiceOfALongName(t *testing.T) {
+	const size = 400_000
+	for name, s := range map[string]string{
+		"ampersands, one semicolon": strings.Repeat("&", size) + ";",
+		"open decimals":             strings.Repeat("&#1", size/3) + ";",
+		"one long decimal":          "&#" + strings.Repeat("1", size) + ";",
+		"one long name":             "&" + strings.Repeat("a", size) + ";",
+		"open hexadecimals":         strings.Repeat("&#xa", size/4) + ";",
+		"marks":                     strings.Repeat("\u05b8\u05b1\u0363", size/6),
+		"separators":                strings.Repeat("a\ufffd,1", size/6),
+		"entities":                  strings.Repeat("&#38;#65;", size/9),
 	} {
-		if got := mayDerive(tc.name, tc.service); got != tc.may {
-			t.Errorf("mayDerive(%q, %q) = %v, want %v", tc.name, tc.service, got, tc.may)
+		start := time.Now()
+		v := newPhoneView(phoneReading{devices: []Device{app(Device{ID: "a", Name: s}), app(Device{ID: "b", Name: "Pixel 9"})},
+			services: []string{"mobile_app_pixel_9"}})
+		if st := v.status(bound("mobile_app_pixel_9", "b")); st.State != platform.ChannelOK {
+			t.Errorf("%s: %+v", name, st)
+		}
+		if d := time.Since(start); d > 5*time.Second {
+			t.Errorf("%s: %s", name, d)
 		}
 	}
 }
 
-// A phone whose name derives no service blocks only the services its name tells enough
-// of: never every service, and not those of a name without letters or digits of its own.
-func TestMayBlock(t *testing.T) {
-	for _, tc := range []struct {
-		name, service string
-		blocks        bool
-	}{
-		{"\ufffd Pixel", "mobile_app_zhang_san_pixel", true},
-		{"\ufffd Pixel", "mobile_app_pixel", true},
-		{"\ufffd Pixel", "mobile_app_pixel_9", false},
-		{"\ufffd", "mobile_app_pixel_9", false},       // nothing of its own
-		{"\ufffd \ufffd", "mobile_app_iphone", false}, // nothing of its own
-		{"- \ufffd -", "mobile_app_iphone", false},
-		{"A&\ufffd;", "mobile_app_anything_at_all", false}, // could be any entity: blocks none
-		{"A&\ufffd;", "mobile_app_a", false},
-		{"Pixel 9", "mobile_app_pixel_9", false}, // derived: it has its service, it blocks none
-	} {
-		if got := mayBlock(tc.name, tc.service); got != tc.blocks {
-			t.Errorf("mayBlock(%q, %q) = %v, want %v", tc.name, tc.service, got, tc.blocks)
-		}
-	}
-}
-
-// The table holds the whole BMP from U+0080, sorted, and every text is printable ASCII
-// or the mark of an unknown code point; a broken table is refused.
+// The table holds the whole BMP from U+0080, sorted, and every text is ASCII a name may
+// have, in parts for combining marks; a broken table is refused.
 func TestSlugTable(t *testing.T) {
 	ranges := slugRanges()
 	if ranges[0].lo != 0x80 || len(ranges[0].parts) != 0x10000-0x80 {
 		t.Fatalf("first range %U with %d", ranges[0].lo, len(ranges[0].parts))
 	}
-	unknown := 0
+	inParts := 0
 	for _, r := range ranges {
 		for j, p := range r.parts {
-			if p == slugUnknown {
-				unknown++
+			if strings.HasPrefix(p, slugPart) {
+				inParts++
+				if parts, err := partsOf(p); err != nil || p != slugPart && len(parts) == 0 {
+					t.Errorf("%U: parts %q: %v", r.lo+rune(j), p, err)
+				}
 				continue
 			}
 			for k := range len(p) {
-				if p[k] < 0x20 || p[k] > 0x7E {
+				if (p[k] < 0x20 || p[k] > 0x7E) && p[k] != '\n' {
 					t.Errorf("%U: text %q", r.lo+rune(j), p)
 				}
 			}
 		}
 	}
-	if unknown > 3000 { // the surrogates, U+FFFD and a few hundred more
-		t.Errorf("%d unknown code points", unknown)
+	if inParts < 1000 || inParts > 1200 {
+		t.Errorf("%d code points in parts", inParts)
 	}
-	for _, broken := range [][]byte{nil, []byte("no gzip"), gz(t, "80 5\nab"), gz(t, "zz 1\na"), gz(t, "80 1\na90 1\nb85 1\nc"), gz(t, "80 -1\n")} {
+	for _, broken := range [][]byte{nil, []byte("no gzip"), gz(t, "80 5\nab"), gz(t, "zz 1\na"), gz(t, "80 1\na90 1\nb85 1\nc"), gz(t, "80 -1\n"), gz(t, "80 3\n\x01ab"), gz(t, "80 6\n\x01256:a")} {
 		if _, err := readSlugTable(broken); err == nil {
 			t.Errorf("readSlugTable(%q) = nil", broken)
 		}
@@ -224,26 +209,108 @@ func gz(t *testing.T, s string) []byte {
 }
 
 func FuzzServiceOfName(f *testing.F) {
-	for _, s := range []string{"Pixel 9", "Markus’s iPhone", "张三", "&amp;", "a,5", "\xff", "e\u0301"} {
+	for _, s := range []string{"Pixel 9", "Markus’s iPhone", "张三", "&amp;", "a,5", "\xff", "e\u0301", "\u036d\u0365\u036b", "\u05b8\u200d\u05b4\u05b1", "9 &\u2028#65;", "&#38;#x41;", "1\u2019,0", "&#99999999;&#65;"} {
 		f.Add(s)
 	}
 	f.Fuzz(func(t *testing.T, name string) {
-		service, ok := serviceOfName(name)
-		if !ok {
-			if service != "" {
-				t.Fatalf("no service but %q", service)
-			}
-			return
-		}
-		// A derived service is Home Assistant's form: mobile_app, then letters, digits and
-		// single underscores, never one at the end; and it is its own only possible one.
+		service := serviceOfName(name)
+		// Home Assistant's form: mobile_app, then letters, digits and single underscores,
+		// never one at the end.
 		if service != "mobile_app" && !serviceSlugPattern.MatchString(service) {
 			t.Fatalf("serviceOfName(%q) = %q", name, service)
 		}
-		if !mayDerive(name, service) {
-			t.Fatalf("mayDerive(%q, %q) = false", name, service)
+		if len(name) > 2000 {
+			return // the comparison takes quadratic time
+		}
+		if want := slowServiceOfName(name); service != want {
+			t.Fatalf("serviceOfName(%q) = %q, step by step %q", name, service, want)
 		}
 	})
+}
+
+var (
+	slowQuotes  = regexp.MustCompile(`'+`)
+	slowNamed   = regexp.MustCompile(`&([0-9A-Za-z]+);`)
+	slowDecimal = regexp.MustCompile(`&#([0-9]+);`)
+	slowHex     = regexp.MustCompile(`&#x([0-9a-fA-F]+);`)
+	slowOther   = regexp.MustCompile(`[^-a-z0-9]+`)
+	slowDashes  = regexp.MustCompile(`-{2,}`)
+)
+
+// slowServiceOfName follows python-slugify line by line, with its expressions and with
+// NFKD's own sorting (marks moved one by one), over the same tables: serviceOfName must
+// give the same for every name.
+func slowServiceOfName(name string) string {
+	var parts []slugMark
+	for _, r := range slowQuotes.ReplaceAllString("mobile_app_"+name, "-") {
+		switch t := transliterate(r); {
+		case r < 0x80:
+			parts = append(parts, slugMark{text: string(r)})
+		case t == slugPart:
+			parts = append(parts, slugMark{class: 300}) // a mark without a text: in no one's way
+		case strings.HasPrefix(t, slugPart):
+			p, _ := partsOf(t)
+			parts = append(parts, p...)
+		default:
+			parts = append(parts, slugMark{text: t})
+		}
+	}
+	for i := range parts {
+		for j := i; j > 0 && parts[j].class != 0 && parts[j-1].class > parts[j].class; j-- {
+			parts[j-1], parts[j] = parts[j], parts[j-1]
+		}
+	}
+	text := ""
+	for _, p := range parts {
+		text += p.text
+	}
+	text = slowNamed.ReplaceAllStringFunc(text, func(m string) string {
+		if cp, ok := slugFolds().entities[m[1:len(m)-1]]; ok {
+			return string(cp)
+		}
+		return m
+	})
+	for _, pass := range []struct {
+		re   *regexp.Regexp
+		skip int
+		base int
+	}{{slowDecimal, 2, 10}, {slowHex, 3, 16}} {
+		failed := false
+		out := pass.re.ReplaceAllStringFunc(text, func(m string) string {
+			digits := m[pass.skip : len(m)-1]
+			n, ok := new(big.Int).SetString(digits, pass.base)
+			if !ok || pass.base == 10 && len(digits) > 4300 || n.Cmp(big.NewInt(0x10FFFF)) > 0 {
+				failed = true
+				return m
+			}
+			return string(rune(n.Int64()))
+		})
+		if !failed {
+			text = out
+		}
+	}
+	folded := ""
+	for _, r := range text {
+		switch t := slugFolds().texts[r]; {
+		case r < 0x80:
+			folded += strings.ToLower(string(r))
+		case t != "":
+			folded += t
+		default:
+			folded += "\u00b7"
+		}
+	}
+	folded = slowQuotes.ReplaceAllString(folded, "")
+	out := []rune{}
+	for i, r := range []rune(folded) {
+		rs := []rune(folded)
+		if r == ',' && i > 0 && i+1 < len(rs) && isDecimal(rs[i-1]) && isDecimal(rs[i+1]) {
+			continue
+		}
+		out = append(out, r)
+	}
+	slug := slowDashes.ReplaceAllString(slowOther.ReplaceAllString(string(out), "-"), "-")
+	return strings.ReplaceAll(strings.Trim(slug, "-"), "-", "_")
 }
 
 // The fold holds the 252 entity names of HTML 4 and the texts of code points entities may

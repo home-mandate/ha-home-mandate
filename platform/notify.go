@@ -152,6 +152,9 @@ var (
 	// ErrUnreachableChannel: the adapter cannot confirm now that the channel reaches its
 	// device (a state other than ChannelOK), so it sends nothing.
 	ErrUnreachableChannel = errors.New("platform: the channel does not reach its device now")
+	// ErrUncheckedChannel is an ErrUnreachableChannel that says nothing about the device:
+	// the adapter could not ask the platform, or it could not tell yet (ChannelUnknown).
+	ErrUncheckedChannel = fmt.Errorf("%w: not checked", ErrUnreachableChannel)
 )
 
 // CheckChannel returns nil if ch has the shape of the contract, else ErrInvalidChannel

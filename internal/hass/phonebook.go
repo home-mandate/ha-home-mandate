@@ -4,7 +4,7 @@ package hass
 
 import (
 	"context"
-	"regexp"
+	"errors"
 	"slices"
 	"sync"
 	"time"
@@ -29,6 +29,13 @@ const appDomain = "mobile_app"
 // after it reads the registry again.
 const phoneBookTTL = 30 * time.Second
 
+// phoneUnsettledTTL is phoneBookTTL for a view that may miss a service: Home Assistant is
+// still starting, or a phone's derived service is not offered.
+const phoneUnsettledTTL = 5 * time.Second
+
+// phoneChangeWait is the first wait before a third read when changes keep coming.
+const phoneChangeWait = 100 * time.Millisecond
+
 // phoneReadTimeout bounds one read of the registry and the services, which callers share.
 const phoneReadTimeout = 10 * time.Second
 
@@ -44,28 +51,35 @@ type phoneView struct {
 	// byService are the phones whose names derive a service Home Assistant offers,
 	// disabled ones too: Home Assistant may set one up again at any time.
 	byService map[string][]Device
-	// derived is the service each phone's name derives, if any.
+	// derived is the service each phone's name derives.
 	derived map[string]string
-	// unsure are the phones whose names derive no service exactly but tell enough to
-	// block some (mayBlock), with their skeletons; strays are phones whose derived
-	// service Home Assistant does not offer, by the letters and digits of that service:
-	// the derivation may be wrong for them, or they have no push.
-	unsure []unsurePhone
+	// strays are the phones whose derived service Home Assistant does not offer, by the
+	// letters and digits of that service: the service is not registered yet, the phone
+	// has no push, or the derivation is wrong for it.
 	strays map[string][]Device
+	// starting tells that Home Assistant had not finished starting when the view was
+	// read: its registry is complete, its notify services may not be.
+	starting bool
 }
 
-type unsurePhone struct {
-	d       Device
-	pattern *regexp.Regexp
+// newPhoneView is the view of a read.
+func newPhoneView(r phoneReading) *phoneView {
+	v := newPhoneViewWith(serviceOfName, r.devices, r.services)
+	v.starting = r.starting
+	return v
 }
 
-// newPhoneView is the view of devices and Home Assistant's notify services.
-func newPhoneView(devices []Device, services []string) *phoneView {
-	return newPhoneViewWith(serviceOfName, devices, services)
+// ttl is how long v may be used without a change seen: a service registered later fires
+// no event of the registry, so a view that misses one is read again soon.
+func (v *phoneView) ttl() time.Duration {
+	if v.starting || len(v.strays) > 0 {
+		return phoneUnsettledTTL
+	}
+	return phoneBookTTL
 }
 
 // newPhoneViewWith is newPhoneView with derive in place of serviceOfName (tests).
-func newPhoneViewWith(derive func(string) (string, bool), devices []Device, services []string) *phoneView {
+func newPhoneViewWith(derive func(string) string, devices []Device, services []string) *phoneView {
 	offered := map[string]bool{}
 	for _, s := range services {
 		offered[s] = true
@@ -80,17 +94,11 @@ func newPhoneViewWith(derive func(string) (string, bool), devices []Device, serv
 			twice[d.ID] = true
 		}
 		v.byID[d.ID] = d
-		s, ok := derive(d.Name)
-		switch {
-		case !ok:
-			if sk := slugSkeleton(d.Name); sk.distinct {
-				v.unsure = append(v.unsure, unsurePhone{d: d, pattern: sk.pattern})
-			}
-		case offered[s]:
-			v.derived[d.ID] = s
+		s := derive(d.Name)
+		v.derived[d.ID] = s
+		if offered[s] {
 			v.byService[s] = append(v.byService[s], d)
-		default:
-			v.derived[d.ID] = s
+		} else {
 			v.strays[alnum(s)] = append(v.strays[alnum(s)], d)
 		}
 	}
@@ -102,15 +110,9 @@ func newPhoneViewWith(derive func(string) (string, bool), devices []Device, serv
 }
 
 // behind returns the phones that have service, and the others that may have it as far
-// as Home-Mandate can tell (unsure names, strays with the same letters and digits).
+// as Home-Mandate can tell (strays with the same letters and digits).
 func (v *phoneView) behind(service string) (exact, maybe []Device) {
-	a := alnum(service)
-	for _, u := range v.unsure {
-		if u.pattern.MatchString(a) {
-			maybe = append(maybe, u.d)
-		}
-	}
-	return v.byService[service], append(maybe, v.strays[a]...)
+	return v.byService[service], v.strays[alnum(service)]
 }
 
 // firstOther is the ID of a device of lists other than id, for ChannelStatus.BlockedBy.
@@ -130,14 +132,18 @@ func firstOther(id string, lists ...[]Device) string {
 // offers it, and no other phone may have it; its phone with another service now is
 // changed (nothing follows it: a phone whose service changes is not trusted until an
 // administrator chooses it again). An unbound one names the one phone of its address, if
-// there is exactly one; the core decides whether to bind it.
+// there is exactly one; the core decides whether to bind it. While Home Assistant starts,
+// what a service not offered yet decides is unknown, and so is every unbound channel.
 func (v *phoneView) status(ch platform.Channel) platform.ChannelStatus {
 	st := platform.ChannelStatus{Channel: ch, State: platform.ChannelUnknown}
 	if CheckChannel(ch) != nil {
 		return st
 	}
 	if ch.Binding == "" {
-		return v.unboundStatus(ch)
+		if v.starting {
+			return st
+		}
+		return v.candidateStatus(ch)
 	}
 	d, ok := v.byID[ch.Binding]
 	if !ok {
@@ -145,28 +151,38 @@ func (v *phoneView) status(ch platform.Channel) platform.ChannelStatus {
 		return st
 	}
 	st.Name = phoneName(d)
-	service, derived := v.derived[d.ID]
+	service := v.derived[d.ID]
 	switch {
 	case d.DisabledBy != "":
 		st.State = platform.ChannelMissing
-	case !derived || !ValidNotifyService(service):
+	case !ValidNotifyService(service):
 		st.State = platform.ChannelUnsupported
 	case service != ch.Address:
 		st.State, st.Channel.Address = platform.ChannelChanged, service
-	case !slices.ContainsFunc(v.byService[service], func(x Device) bool { return x.ID == d.ID }):
-		st.State = platform.ChannelUnsupported // Home Assistant does not offer its service
 	default:
-		exact, maybe := v.behind(service)
-		if len(exact) != 1 || len(maybe) > 0 {
-			st.State, st.BlockedBy = platform.ChannelAmbiguous, firstOther(d.ID, exact, maybe)
-			return st
-		}
-		st.State = platform.ChannelOK
+		st.State, st.BlockedBy = v.reached(d, service)
 	}
 	return st
 }
 
-func (v *phoneView) unboundStatus(ch platform.Channel) platform.ChannelStatus {
+// reached is the state of the phone d, whose name derives service, and the ID of a phone
+// in the way if it is ambiguous.
+func (v *phoneView) reached(d Device, service string) (platform.ChannelState, string) {
+	exact, maybe := v.behind(service)
+	offered := slices.ContainsFunc(exact, func(x Device) bool { return x.ID == d.ID })
+	switch {
+	case v.starting && (!offered || len(exact) == 1 && len(maybe) > 0):
+		return platform.ChannelUnknown, ""
+	case !offered:
+		return platform.ChannelUnsupported, ""
+	case len(exact) != 1 || len(maybe) > 0:
+		return platform.ChannelAmbiguous, firstOther(d.ID, exact, maybe)
+	}
+	return platform.ChannelOK, ""
+}
+
+// candidateStatus is what is behind the address of ch, whatever it is bound to.
+func (v *phoneView) candidateStatus(ch platform.Channel) platform.ChannelStatus {
 	st := platform.ChannelStatus{Channel: ch}
 	exact, maybe := v.behind(ch.Address)
 	switch {
@@ -193,24 +209,39 @@ func phoneName(d Device) string {
 	return d.Name
 }
 
-// phoneRead reads the device registry and the notify services of the Companion App.
-type phoneRead func(ctx context.Context) ([]Device, []string, error)
+// phoneReading is one read of Home Assistant's phones: the device registry, the notify
+// services of the Companion App, and whether Home Assistant was still starting before.
+type phoneReading struct {
+	devices  []Device
+	services []string
+	starting bool
+}
 
-// readPhones is the phoneRead of src.
+// phoneRead reads the phones.
+type phoneRead func(ctx context.Context) (phoneReading, error)
+
+// readPhones is the phoneRead of src. It asks first whether Home Assistant has finished
+// starting: if it had, the services read after it are complete. A read that fails, of
+// the configuration too, is none.
 func readPhones(src interface {
+	GetConfig(ctx context.Context) (HAConfig, error)
 	ListDevices(ctx context.Context) ([]Device, error)
 	NotifyServices(ctx context.Context) ([]string, error)
 }) phoneRead {
-	return func(ctx context.Context) ([]Device, []string, error) {
+	return func(ctx context.Context) (phoneReading, error) {
+		cfg, err := src.GetConfig(ctx)
+		if err != nil {
+			return phoneReading{}, err
+		}
 		devices, err := src.ListDevices(ctx)
 		if err != nil {
-			return nil, nil, err
+			return phoneReading{}, err
 		}
 		services, err := src.NotifyServices(ctx)
 		if err != nil {
-			return nil, nil, err
+			return phoneReading{}, err
 		}
-		return devices, services, nil
+		return phoneReading{devices: devices, services: services, starting: cfg.Starting()}, nil
 	}
 }
 
@@ -219,9 +250,13 @@ func readPhones(src interface {
 type phoneBook struct {
 	read phoneRead
 	now  func() time.Time
-	// onChange, if set before use, is told of every change seen (invalidate); it must
+	// onChange, if set before use, is told of every change seen (invalidate), and again
+	// a while after a read that found Home Assistant starting (unsettledTTL) or failed on
+	// a connection (retry), so that the phones are looked at once it has started; it must
 	// not block.
 	onChange func()
+	// unsettledTTL and retry are phoneUnsettledTTL and phoneBookTTL; tests shorten them.
+	unsettledTTL, retry time.Duration
 
 	mu       sync.Mutex
 	view     *phoneView
@@ -229,6 +264,7 @@ type phoneBook struct {
 	at       time.Time
 	gen      uint64 // changes seen
 	inflight *phoneCall
+	again    *time.Timer // the next look onChange is told of; nil if none
 }
 
 // phoneCall is a read in flight that callers wait for.
@@ -239,7 +275,7 @@ type phoneCall struct {
 }
 
 func newPhoneBook(read phoneRead) *phoneBook {
-	return &phoneBook{read: read, now: time.Now}
+	return &phoneBook{read: read, now: time.Now, unsettledTTL: phoneUnsettledTTL, retry: phoneBookTTL}
 }
 
 // invalidate drops the view: the registry or the connection changed.
@@ -270,11 +306,11 @@ func (b *phoneBook) outdated(services []string) bool {
 
 // current returns the view, reading anew if it has none fresh enough; one read serves
 // every caller in the meantime. A read that fails is returned and keeps nothing (fail
-// closed); a change seen during a read makes it read once more, and a view read while
-// changes keep coming is used once, not kept.
+// closed); a change seen during a read makes it read again (load), so that no caller gets
+// a view older than a change.
 func (b *phoneBook) current(ctx context.Context) (*phoneView, error) {
 	b.mu.Lock()
-	if b.view != nil && b.now().Sub(b.at) < phoneBookTTL {
+	if b.view != nil && b.now().Sub(b.at) < b.view.ttl() {
 		v := b.view
 		b.mu.Unlock()
 		return v, nil
@@ -294,30 +330,70 @@ func (b *phoneBook) current(ctx context.Context) (*phoneView, error) {
 	}
 }
 
-// load reads for call, once more if a change came in meanwhile.
+// errPhonesChanging means the phones changed during every read phoneReadTimeout left
+// time for.
+var errPhonesChanging = errors.New("home assistant: the device registry keeps changing")
+
+// load reads for call, again if a change came in meanwhile: at once after the first
+// read, then after growing waits, until phoneReadTimeout. The view is built outside the
+// lock, which the client's read loop takes too (invalidate).
 func (b *phoneBook) load(ctx context.Context, call *phoneCall) {
 	ctx, cancel := context.WithTimeout(ctx, phoneReadTimeout)
 	defer cancel()
 	for attempt := 0; ; attempt++ {
-		b.mu.Lock()
-		gen := b.gen
-		b.mu.Unlock()
-		devices, services, err := b.read(ctx)
-		b.mu.Lock()
-		if err != nil {
-			call.err = err
-		} else {
-			call.view = newPhoneView(devices, services)
-			if b.gen == gen {
-				b.view, b.services, b.at = call.view, slices.Clone(services), b.now()
-			} else if attempt == 0 {
-				b.mu.Unlock()
-				continue
+		if attempt > 1 {
+			select {
+			case <-time.After(min(phoneChangeWait<<(attempt-2), time.Second)):
+			case <-ctx.Done():
 			}
 		}
-		b.inflight = nil
-		b.mu.Unlock()
-		close(call.done)
-		return
+		gen := b.generation()
+		r, err := b.read(ctx)
+		if err != nil {
+			if attempt > 0 && ctx.Err() != nil {
+				err = errors.Join(errPhonesChanging, err)
+			}
+			b.finish(call, nil, nil, gen, err)
+			return
+		}
+		if b.finish(call, newPhoneView(r), r.services, gen, nil) {
+			return
+		}
+	}
+}
+
+// finish ends call with view, read with services at generation gen, or with err; it
+// reports false and ends nothing if a change came in since gen.
+func (b *phoneBook) finish(call *phoneCall, view *phoneView, services []string, gen uint64, err error) bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if err == nil && b.gen != gen {
+		return false
+	}
+	if err == nil {
+		b.view, b.services, b.at = view, slices.Clone(services), b.now()
+	}
+	call.view, call.err = view, err
+	b.inflight = nil
+	switch {
+	case err == nil && view.starting:
+		b.lookAgain(b.unsettledTTL)
+	case err != nil && !errors.Is(err, ErrDisconnected) && !errors.Is(err, ErrStopped):
+		b.lookAgain(b.retry) // without a connection, the next one is told of
+	default:
+		b.lookAgain(0)
+	}
+	close(call.done)
+	return true
+}
+
+// lookAgain replaces the next look by one after wait, none for 0; b.mu is held.
+func (b *phoneBook) lookAgain(wait time.Duration) {
+	if b.again != nil {
+		b.again.Stop()
+		b.again = nil
+	}
+	if wait > 0 && b.onChange != nil {
+		b.again = time.AfterFunc(wait, b.invalidate)
 	}
 }

@@ -53,14 +53,16 @@ const (
 	ChannelChanged ChannelState = "changed"
 	// ChannelNoDevice: the channel is not bound, and no device has the address.
 	ChannelNoDevice ChannelState = "no_device"
-	// ChannelUnsupported: a device is there, but the adapter cannot tell its address
-	// exactly, e.g. from a name it cannot transliterate.
+	// ChannelUnsupported: a device is there, but the platform does not offer its address,
+	// or the address is none the adapter delivers to.
 	ChannelUnsupported ChannelState = "unsupported"
 	// ChannelNeedsChoice: the core's own state of a channel stored without binding whose
 	// first look found no single device: it is never bound on its own, an administrator
 	// chooses the device again. Adapters do not report it.
 	ChannelNeedsChoice ChannelState = "needs_choice"
-	// ChannelUnknown: the adapter could not ask the platform.
+	// ChannelUnknown: the adapter could not ask the platform, or the platform cannot tell
+	// yet, e.g. while it is starting. It is no look at the channel: the core stores
+	// nothing for it.
 	ChannelUnknown ChannelState = "unknown"
 )
 
