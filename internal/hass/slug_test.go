@@ -192,6 +192,12 @@ func TestSlugTable(t *testing.T) {
 			t.Errorf("readSlugTable(%q) = nil", broken)
 		}
 	}
+	if _, err := readSlugTable(gz(t, "80 3\na\x00b81 1\nc")); err == nil {
+		t.Error("overlapping records taken")
+	}
+	if got, err := readSlugTable(gz(t, "80 3\na\x00b82 1\nc")); err != nil || len(got) != 2 {
+		t.Errorf("adjacent records: %+v, %v", got, err)
+	}
 	if got, err := readSlugTable(gz(t, "80 3\na\x00b90 1\nc")); err != nil || len(got) != 2 || len(got[0].parts) != 2 || got[1].lo != 0x90 {
 		t.Errorf("readSlugTable = %+v, %v", got, err)
 	}
@@ -206,6 +212,29 @@ func gz(t *testing.T, s string) []byte {
 		t.Fatal(err)
 	}
 	return b.Bytes()
+}
+
+// The bounds of the character classes and of the digits Python takes, as Home Assistant's
+// image derives them.
+func TestServiceOfNameAtTheBounds(t *testing.T) {
+	for _, tc := range []struct {
+		name, slug string
+	}{
+		{"a\u0080b", "ab"}, // the first code point of the table has no text
+		{"&#x6a;&#x6A;&#x6f;&#x6F;", "jjoo"},
+		{"x&zeta;y", "x_y"},
+		{"x&Alpha;y", "x_y"},
+		{"x&Zeta;y", "x_y"},
+		{"&#" + strings.Repeat("0", 4297) + "106;", "j"}, // 4300 digits
+		{"&#" + strings.Repeat("0", 4298) + "106;", strings.Repeat("0", 4298) + "106"},
+	} {
+		if got := serviceOfName(tc.name); got != "mobile_app_"+tc.slug {
+			t.Errorf("serviceOfName(%.20q) = %.40q, want %.40q", tc.name, got, tc.slug)
+		}
+	}
+	if got := alnum("a_z0-9"); got != "az09" {
+		t.Errorf("alnum = %q", got)
+	}
 }
 
 func FuzzServiceOfName(f *testing.F) {
@@ -325,5 +354,8 @@ func TestSlugFold(t *testing.T) {
 		if _, err := readSlugFold(broken); err == nil {
 			t.Errorf("readSlugFold(%q) = nil", broken)
 		}
+	}
+	if f, err := readSlugFold(gz(t, "E last 10FFFF\nF 80 a\nF 10FFFF b\n")); err != nil || f.entities["last"] != 0x10FFFF || len(f.texts) != 2 {
+		t.Errorf("readSlugFold of the outermost code points = %+v, %v", f, err)
 	}
 }
