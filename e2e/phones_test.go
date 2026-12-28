@@ -75,8 +75,19 @@ func registerApproverPhone() error {
 }
 
 // registerPhone registers a phone named name with the token of its user, as the
-// Companion App does on Android.
+// Companion App does on Android. A Home Assistant that is still starting answers 404 until
+// the mobile_app integration is loaded: asked again, for a minute at most.
 func registerPhone(token, name string) (*phone, error) {
+	for end := time.Now().Add(time.Minute); ; time.Sleep(500 * time.Millisecond) {
+		p, status, err := tryRegisterPhone(token, name)
+		if status != http.StatusNotFound || time.Now().After(end) {
+			return p, err
+		}
+	}
+}
+
+// tryRegisterPhone sends the registration once and returns the answer's status, 0 for none.
+func tryRegisterPhone(token, name string) (*phone, int, error) {
 	p := &phone{appID: "e2e-" + randomHex(8), pushToken: "e2e-push-" + randomHex(8)}
 	body, _ := json.Marshal(map[string]any{"app_id": "io.homeassistant.companion.android", "app_name": "Home Assistant",
 		"app_version": "2026.9.0", "device_name": name, "device_id": p.appID, "manufacturer": "E2E", "model": "Test Phone",
@@ -87,18 +98,18 @@ func registerPhone(token, name string) (*phone, error) {
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := httpClient().Do(req)
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	defer resp.Body.Close()
 	var created struct {
 		WebhookID string `json:"webhook_id"`
 	}
 	if err := json.NewDecoder(resp.Body).Decode(&created); err != nil || created.WebhookID == "" || resp.StatusCode != http.StatusCreated {
-		return nil, fmt.Errorf("registration of %q: status %d, %v", name, resp.StatusCode, err)
+		return nil, resp.StatusCode, fmt.Errorf("registration of %q: status %d, %v", name, resp.StatusCode, err)
 	}
 	p.webhookID = created.WebhookID
 	env.secrets = append(env.secrets, p.webhookID)
-	return p, nil
+	return p, resp.StatusCode, nil
 }
 
 // testPhone registers a phone for one test, removed again at its end.
