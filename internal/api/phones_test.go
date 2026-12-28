@@ -7,10 +7,12 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/home-mandate/ha-home-mandate/internal/approval"
+	"github.com/home-mandate/ha-home-mandate/internal/hass"
 	"github.com/home-mandate/ha-home-mandate/platform"
 )
 
@@ -202,6 +204,18 @@ func TestPutApproverBindsTheCandidate(t *testing.T) {
 	}
 	if out := h.logs.String(); !strings.Contains(out, "old_binding=dev-iphone new_binding=dev-iphone-2") {
 		t.Errorf("an only device replaced, not logged:\n%s", out)
+	}
+	// The same for a phone renamed to a name whose service Home-Mandate does not send to.
+	h.ha.set(func(f *fakeHA) {
+		f.devices[slices.IndexFunc(f.devices, func(d hass.Device) bool { return d.ID == "dev-iphone-2" })].Name = strings.Repeat("a", 60)
+		f.addPhone("dev-iphone-3", "iPhone von Markus")
+	})
+	h.freshPhones()
+	if r := put(adminID, choose("mobile_app_iphone_von_markus", true, "dev-iphone-3")); r.code != http.StatusOK {
+		t.Fatalf("renamed beyond a service: %d %s", r.code, r.body)
+	}
+	if ch := channelOf(adminID, "mobile_app_iphone_von_markus"); ch != boundPhone("mobile_app_iphone_von_markus", "dev-iphone-3") {
+		t.Errorf("replaced %+v", ch)
 	}
 	// A device that waits for a choice is bound once chosen.
 	h.putApprover(approval.Approver{UserID: guestID, Devices: []approval.Device{{Channel: phone("mobile_app_kuchen_ipad"), NeedsChoice: true}}})

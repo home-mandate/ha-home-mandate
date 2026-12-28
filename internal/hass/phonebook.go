@@ -131,7 +131,7 @@ func firstOther(id string, lists ...[]Device) string {
 // is ok while its phone is there, switched on, has the stored service as Home Assistant
 // offers it, and no other phone may have it; its phone with another service now is
 // changed (nothing follows it: a phone whose service changes is not trusted until an
-// administrator chooses it again). An unbound one names the one phone of its address, if
+// administrator chooses it again), also if Home-Mandate does not send to the new one. An unbound one names the one phone of its address, if
 // there is exactly one; the core decides whether to bind it. While Home Assistant starts,
 // what a service not offered yet decides is unknown, and so is every unbound channel.
 func (v *phoneView) status(ch platform.Channel) platform.ChannelStatus {
@@ -155,10 +155,11 @@ func (v *phoneView) status(ch platform.Channel) platform.ChannelStatus {
 	switch {
 	case d.DisabledBy != "":
 		st.State = platform.ChannelMissing
-	case !ValidNotifyService(service):
-		st.State = platform.ChannelUnsupported
 	case service != ch.Address:
-		st.State, st.Channel.Address = platform.ChannelChanged, service
+		st.State = platform.ChannelChanged
+		if ValidNotifyService(service) { // else the status keeps the address stored
+			st.Channel.Address = service
+		}
 	default:
 		st.State, st.BlockedBy = v.reached(d, service)
 	}

@@ -256,6 +256,7 @@ func TestPhonesResolve(t *testing.T) {
 		app(Device{ID: "dev-off", Name: "Off", DisabledBy: "user"}),
 		app(Device{ID: "dev-cjk", Name: "Zhang-San\ufffd"}),
 		app(Device{ID: "dev-renamed", Name: "Neues Handy", NameByUser: "Annas Handy"}),
+		app(Device{ID: "dev-long", Name: strings.Repeat("a", 60)}), app(Device{ID: "dev-emoji", Name: "\U0001F4F1"}),
 	)
 	for _, tc := range []struct {
 		name string
@@ -265,6 +266,10 @@ func TestPhonesResolve(t *testing.T) {
 		{"bound", bound("mobile_app_pixel_9", "dev-pixel"), platform.ChannelStatus{Channel: bound("mobile_app_pixel_9", "dev-pixel"), State: platform.ChannelOK, Name: "Pixel 9"}},
 		{"renamed in the app", bound("mobile_app_altes_handy", "dev-renamed"),
 			platform.ChannelStatus{Channel: bound("mobile_app_neues_handy", "dev-renamed"), State: platform.ChannelChanged, Name: "Annas Handy"}},
+		{"renamed to a service Home-Mandate does not send to", bound("mobile_app_altes_handy", "dev-long"),
+			platform.ChannelStatus{Channel: bound("mobile_app_altes_handy", "dev-long"), State: platform.ChannelChanged, Name: strings.Repeat("a", 60)}},
+		{"renamed to a name without letters or digits", bound("mobile_app_altes_handy", "dev-emoji"),
+			platform.ChannelStatus{Channel: bound("mobile_app_altes_handy", "dev-emoji"), State: platform.ChannelChanged, Name: "\U0001F4F1"}},
 		{"removed", bound("mobile_app_pixel_9", "dev-gone"), platform.ChannelStatus{Channel: bound("mobile_app_pixel_9", "dev-gone"), State: platform.ChannelMissing}},
 		{"no phone any more", bound("mobile_app_pixel_9", "dev-tv"), platform.ChannelStatus{Channel: bound("mobile_app_pixel_9", "dev-tv"), State: platform.ChannelMissing}},
 		{"disabled", bound("mobile_app_off", "dev-off"), platform.ChannelStatus{Channel: bound("mobile_app_off", "dev-off"), State: platform.ChannelMissing, Name: "Off"}},
@@ -356,6 +361,9 @@ func FuzzPhoneView(f *testing.F) {
 		st := v.status(ch)
 		if !st.State.Valid() || st.State == platform.ChannelNeedsChoice || st.State != platform.ChannelChanged && st.State != platform.ChannelOK && !platform.SameDevice(st.Channel, ch) {
 			t.Fatalf("status %+v of %+v", st, ch)
+		}
+		if err := CheckChannel(st.Channel); err != nil {
+			t.Fatalf("status %+v of %+v: %v", st, ch, err)
 		}
 		if st.State == platform.ChannelChanged && (binding == "" || st.Channel.Binding != binding) {
 			t.Fatalf("changed without its binding: %+v of %+v", st, ch)

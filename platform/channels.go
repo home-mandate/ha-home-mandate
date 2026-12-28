@@ -49,7 +49,7 @@ const (
 	// ChannelChanged: the bound device is there, but its address is another now (e.g. a
 	// phone renamed). A device whose address changes is not trusted until an
 	// administrator chooses it again: nothing is sent, and the core keeps the address
-	// stored. ChannelStatus.Channel has the address now.
+	// stored. ChannelStatus.Channel has the address now, if the adapter delivers to it.
 	ChannelChanged ChannelState = "changed"
 	// ChannelNoDevice: the channel is not bound, and no device has the address.
 	ChannelNoDevice ChannelState = "no_device"
@@ -80,7 +80,8 @@ func (s ChannelState) Valid() bool {
 // address and the binding, also one the adapter took on now for a channel stored without
 // (exactly one device has the address), which the core stores at most on the channel's
 // first look (ChannelNeedsChoice); in state ChannelChanged the address the bound device
-// has now, which the core does not store. Name is the device's name as the platform shows
+// has now, which the core does not store, or still the stored address if the adapter
+// delivers to none the device has now. Name is the device's name as the platform shows
 // it, empty if unknown; untrusted text. BlockedBy is, in state ChannelAmbiguous, the
 // adapter's identity of a device that may have the address too (never its name), empty
 // if the adapter does not say.
