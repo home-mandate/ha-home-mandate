@@ -21,9 +21,9 @@ import {
 const candidates: ApproverCandidates = {
   people: [],
   devices: [
-    { service: 'mobile_app_pixel', name: 'Pixel', suggest_critical: true, owner_user_id: 'a' },
-    { service: 'mobile_app_mac', name: 'Mac', suggest_critical: false, owner_user_id: 'a' },
-    { service: 'mobile_app_other', name: 'Other', suggest_critical: true, owner_user_id: 'b' },
+    { service: 'mobile_app_pixel', name: 'Pixel', suggest_critical: true, owner_user_id: 'a', state: 'ok', ambiguous: false, binding: 'dev-pixel' },
+    { service: 'mobile_app_mac', name: 'Mac', suggest_critical: false, owner_user_id: 'a', state: 'ok', ambiguous: false, binding: 'dev-mac' },
+    { service: 'mobile_app_other', name: 'Other', suggest_critical: true, owner_user_id: 'b', state: 'ok', ambiguous: false, binding: 'dev-other' },
   ],
 };
 
@@ -31,7 +31,7 @@ const R = (normal: Approver['reach']['normal'], critical: Approver['reach']['cri
 const approver = (user: string, reach: Approver['reach'], extra: Partial<Approver> = {}): Approver => ({
   user_id: user,
   name: user,
-  devices: [{ service: 'mobile_app_pixel', critical: true }],
+  devices: [{ service: 'mobile_app_pixel', critical: true, state: 'ok', name: 'Pixel' }],
   ui: false,
   ui_critical: false,
   language: null,
@@ -40,6 +40,25 @@ const approver = (user: string, reach: Approver['reach'], extra: Partial<Approve
 });
 
 describe('approver changes', () => {
+  it('takes only the fields of a change from a listed approver', () => {
+    const listed = approver('a', R('push', 'push'), {
+      devices: [
+        { service: 'mobile_app_pixel', critical: true, state: 'ambiguous', name: 'Pixel', blocked_by: 'dev-2' },
+        { service: 'mobile_app_mac', critical: false, state: 'missing', name: null },
+      ],
+    });
+    // toStrictEqual: the server refuses every other field, an undefined one would hide it.
+    expect(updateOf(listed)).toStrictEqual({
+      devices: [
+        { service: 'mobile_app_pixel', critical: true },
+        { service: 'mobile_app_mac', critical: false },
+      ],
+      ui: false,
+      ui_critical: false,
+      language: null,
+    });
+  });
+
   it('adds a device with its suggestion and lists only free ones', () => {
     const u = updateOf(approver('a', R('push', 'push')));
     expect(freeDevices(u, candidates).map((d) => d.service)).toEqual(['mobile_app_mac', 'mobile_app_other']);

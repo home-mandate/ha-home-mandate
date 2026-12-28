@@ -6,6 +6,7 @@ import { approvalsOpenFixture, voiceAssistantDraft, WORST_NAME, WORST_REASON } f
 import { createMockClient, MOCK_EXPIRED_CODE, MOCK_PAIRING_CODE, MOCK_APPROVERS_VERSION } from './mock.ts';
 import type { ApprovalRequest, Rule, ServerEvent } from './types.ts';
 import { draftOf } from '../mandate/versions.ts';
+import { updateOf } from '../settings/approvers.ts';
 
 const criticalRule: Rule = {
   id: 'door-open',
@@ -758,6 +759,26 @@ describe('createMockClient: approvals, settings, audit, approvers, emergency sto
     await api.deleteApprover('u-partner', list.version);
     await expect(api.testApprover('u-partner')).rejects.toMatchObject({ code: 'not_found' });
     expect((await api.system()).approvers_configured).toBe(1);
+  });
+
+  it('refuses the fields of the list in a change, as the server', async () => {
+    const api = createMockClient();
+    const { approvers, version } = await api.approvers();
+    const listed = approvers[0]!;
+    expect(listed.devices[0]).toMatchObject({ state: 'ok', name: 'Pixel 9' });
+    const { ui, ui_critical, language } = listed;
+    await expect(api.putApprover('u-admin', { devices: listed.devices, ui, ui_critical, language }, version)).rejects.toMatchObject({ code: 'invalid_input', field: '/state' });
+    await expect(api.putApprover('u-admin', { ...listed, devices: [] }, version)).rejects.toMatchObject({ code: 'invalid_input', field: '/user_id' });
+    const saved = await api.putApprover('u-admin', { ...updateOf(listed), language: 'de' }, version);
+    expect(saved.approvers[0]).toEqual({ ...listed, language: 'de' });
+  });
+
+  it('takes the phone a change names only if it is the candidate now', async () => {
+    const api = createMockClient();
+    const put = async (binding: string) =>
+      api.putApprover('u-admin', { devices: [{ service: 'mobile_app_iphone', critical: false, binding }], ui: false, ui_critical: false, language: null }, (await api.approvers()).version);
+    await expect(put('dev-other')).rejects.toMatchObject({ code: 'conflict' });
+    expect((await put('dev-iphone')).approvers[0]?.devices).toEqual([{ service: 'mobile_app_iphone', critical: false, state: 'ok', name: 'iPhone von Alex' }]);
   });
 
   it('lets the first change of the approvers win', async () => {

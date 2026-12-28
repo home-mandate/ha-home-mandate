@@ -237,7 +237,7 @@ describe('Settings: approvers', () => {
     expect([...device.options].find((o) => o.value === 'mobile_app_pixel_9')?.textContent).toContain('Device of');
     await fireEvent.click(screen.getByRole('button', { name: 'Add person' }));
     const alex = await card('Alex');
-    expect((await api.approvers()).approvers.find((a) => a.user_id === 'u-partner')?.devices).toEqual([{ service: 'mobile_app_iphone', critical: true }]);
+    expect((await api.approvers()).approvers.find((a) => a.user_id === 'u-partner')?.devices).toMatchObject([{ service: 'mobile_app_iphone', critical: true }]);
     expect(within(alex).getByRole('switch', { name: 'Answer in Home-Mandate' }).getAttribute('aria-disabled')).toBe('true');
     expect(alex.textContent).toContain('Only for people with admin rights in Home Assistant.');
     expect(screen.getByText('Everyone from Home Assistant is already listed.')).toBeTruthy();

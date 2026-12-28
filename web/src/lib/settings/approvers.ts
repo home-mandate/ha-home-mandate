@@ -5,7 +5,7 @@
 // server checks every save and computes each person's reach; nothing here decides who
 // gets a request.
 
-import type { Approver, ApproverCandidates, ApproverDevice, ApproverUpdate, ReachChannel } from '../api/types.ts';
+import type { Approver, ApproverCandidates, ApproverDeviceUpdate, ApproverUpdate, ReachChannel } from '../api/types.ts';
 
 /** At most this many devices per person (internal/approval). */
 export const MAX_DEVICES = 5;
@@ -16,9 +16,12 @@ export const MAX_DEVICES = 5;
  */
 export type Summary = 'none' | 'ui_only' | 'no_critical' | 'critical_ui_only' | 'ok';
 
-/** updateOf is the saved form of an approver. */
+/**
+ * updateOf is an approver as a change: of each device only what a change may say, not what
+ * the server found behind it, which it refuses. Without a binding each keeps its phone.
+ */
 export function updateOf(a: Approver): ApproverUpdate {
-  return { devices: a.devices.map((d) => ({ ...d })), ui: a.ui, ui_critical: a.ui_critical, language: a.language };
+  return { devices: a.devices.map(({ service, critical }) => ({ service, critical })), ui: a.ui, ui_critical: a.ui_critical, language: a.language };
 }
 
 type Candidate = ApproverCandidates['devices'][number];
@@ -60,7 +63,7 @@ export function withoutDevice(u: ApproverUpdate, service: string): ApproverUpdat
 
 /** withDeviceCritical switches critical requests for one device. */
 export function withDeviceCritical(u: ApproverUpdate, service: string, critical: boolean): ApproverUpdate {
-  return { ...u, devices: u.devices.map((d): ApproverDevice => (d.service === service ? { ...d, critical } : d)) };
+  return { ...u, devices: u.devices.map((d): ApproverDeviceUpdate => (d.service === service ? { ...d, critical } : d)) };
 }
 
 /** withUi switches the UI channel; switching it off also ends critical requests there. */

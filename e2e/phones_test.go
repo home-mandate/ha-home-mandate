@@ -366,43 +366,10 @@ func lockDoor(t *testing.T) {
 	eventually(t, "door locked", 15*time.Second, func() bool { return haState(t, phoneDoor) == "locked" })
 }
 
-// A phone renamed in the app gets nothing (F3): its stored device shows changed with the
-// new name, no request goes to the old or the new service, and the gateway warns. Once an
-// administrator chooses the phone again under its new service, the same phone receives
-// the requests. A name the user gives the device in Home Assistant changes no service
-// (name_by_user), and the phone still receives.
-func TestPhoneRenamedInTheAppGetsNothingUntilChosenAgain(t *testing.T) {
-	p := testPhone(t, "E2E Rename Phone")
-	if err := waitNotifyService("mobile_app_e2e_rename_phone", true); err != nil {
-		t.Fatal(err)
-	}
-	phoneApprover(t, "mobile_app_e2e_rename_phone")
-	notes := watchNotifications(t)
-	askAndDeny(t, "Phone rename", notes, "mobile_app_e2e_rename_phone") // binds the phone (F5)
-	if got := pushesTo(t, p.pushToken); len(got) == 0 || got[0].Title != "Approval needed: Phone rename" || len(got[0].Actions) != 2 {
-		t.Fatalf("pushes before the rename: %+v", got)
-	}
-
-	p.rename(t, "E2E Renamed Phone")
-	if err := waitNotifyService("mobile_app_e2e_renamed_phone", true); err != nil {
-		t.Fatal(err)
-	}
-	ui := uiLogin(t, adminApprover)
-	eventually(t, "the renamed phone changed in the UI", time.Minute, func() bool {
-		devices, _ := phonesInTheUI(t, ui, adminOther)
-		return len(devices) == 1 && devices[0].Service == "mobile_app_e2e_rename_phone" && devices[0].State == "changed" &&
-			devices[0].Name != nil && *devices[0].Name == "E2E Renamed Phone"
-	})
-	askUnreachable(t, "Phone renamed", notes, "mobile_app_e2e_rename_phone", "changed", p)
-	if !hasLine(logsOf(env.hm), "another address now", "mobile_app_e2e_rename_phone", "mobile_app_e2e_renamed_phone") {
-		t.Error("no warning of the rename in the gateway's log")
-	}
-	if list := cli(t, "", "approver", "list"); !strings.Contains(list, env.users[adminOther].id+"\tnotify.mobile_app_e2e_rename_phone\t") {
-		t.Errorf("stored devices after the rename:\n%s", list)
-	}
-
-	// The administrator chooses the phone again under its new service, in the settings,
-	// which offer persons only: admin-other is one for the rest of this test.
+// otherAdminIsAPerson makes admin-other a person of Home Assistant for the rest of the
+// test: the settings offer persons only.
+func otherAdminIsAPerson(t *testing.T, ui *uiClient) {
+	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	c, err := dialHA(ctx, env.haToken)
@@ -443,6 +410,45 @@ func TestPhoneRenamedInTheAppGetsNothingUntilChosenAgain(t *testing.T) {
 			return p.UserID == env.users[adminOther].id
 		})
 	})
+}
+
+// A phone renamed in the app gets nothing (F3): its stored device shows changed with the
+// new name, no request goes to the old or the new service, and the gateway warns. Once an
+// administrator chooses the phone again under its new service, the same phone receives
+// the requests. A name the user gives the device in Home Assistant changes no service
+// (name_by_user), and the phone still receives.
+func TestPhoneRenamedInTheAppGetsNothingUntilChosenAgain(t *testing.T) {
+	p := testPhone(t, "E2E Rename Phone")
+	if err := waitNotifyService("mobile_app_e2e_rename_phone", true); err != nil {
+		t.Fatal(err)
+	}
+	phoneApprover(t, "mobile_app_e2e_rename_phone")
+	notes := watchNotifications(t)
+	askAndDeny(t, "Phone rename", notes, "mobile_app_e2e_rename_phone") // binds the phone (F5)
+	if got := pushesTo(t, p.pushToken); len(got) == 0 || got[0].Title != "Approval needed: Phone rename" || len(got[0].Actions) != 2 {
+		t.Fatalf("pushes before the rename: %+v", got)
+	}
+
+	p.rename(t, "E2E Renamed Phone")
+	if err := waitNotifyService("mobile_app_e2e_renamed_phone", true); err != nil {
+		t.Fatal(err)
+	}
+	ui := uiLogin(t, adminApprover)
+	eventually(t, "the renamed phone changed in the UI", time.Minute, func() bool {
+		devices, _ := phonesInTheUI(t, ui, adminOther)
+		return len(devices) == 1 && devices[0].Service == "mobile_app_e2e_rename_phone" && devices[0].State == "changed" &&
+			devices[0].Name != nil && *devices[0].Name == "E2E Renamed Phone"
+	})
+	askUnreachable(t, "Phone renamed", notes, "mobile_app_e2e_rename_phone", "changed", p)
+	if !hasLine(logsOf(env.hm), "another address now", "mobile_app_e2e_rename_phone", "mobile_app_e2e_renamed_phone") {
+		t.Error("no warning of the rename in the gateway's log")
+	}
+	if list := cli(t, "", "approver", "list"); !strings.Contains(list, env.users[adminOther].id+"\tnotify.mobile_app_e2e_rename_phone\t") {
+		t.Errorf("stored devices after the rename:\n%s", list)
+	}
+
+	// The administrator chooses the phone again under its new service, in the settings.
+	otherAdminIsAPerson(t, ui)
 	var list struct {
 		Version string `json:"version"`
 	}
@@ -456,9 +462,9 @@ func TestPhoneRenamedInTheAppGetsNothingUntilChosenAgain(t *testing.T) {
 	}
 
 	// A name given in Home Assistant: the service stays.
-	ctx, cancel = context.WithTimeout(context.Background(), 30*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	c, err = dialHA(ctx, env.haToken)
+	c, err := dialHA(ctx, env.haToken)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -516,6 +522,67 @@ func TestPhoneTwinAndRemovedGetNothing(t *testing.T) {
 		return len(devices) == 1 && devices[0].State == "missing"
 	})
 	askUnreachable(t, "Phone removed", notes, "mobile_app_e2e_twin_phone", "missing", second)
+}
+
+// A phone stored by its service while Home Assistant is down is looked up only once Home
+// Assistant has started again, though it answers before: the phone is bound then, without
+// anything else happening, and gets the requests. It never waits for a choice.
+func TestPhoneIsBoundOnceHomeAssistantHasStarted(t *testing.T) {
+	p := testPhone(t, "E2E Start Phone")
+	if err := waitNotifyService("mobile_app_e2e_start_phone", true); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := run("stop", "-t", "30", env.ha); err != nil {
+		t.Fatal(err)
+	}
+	phoneApprover(t, "mobile_app_e2e_start_phone")
+	startHAAgain(t)
+	eventually(t, "the phone bound", 2*time.Minute, func() bool {
+		return hasLine(logsOf(env.hm), "approver's device bound", "mobile_app_e2e_start_phone")
+	})
+	if state := haCoreState(t); state != "RUNNING" {
+		t.Errorf("bound while Home Assistant's state is %q", state)
+	}
+	if hasLine(logsOf(env.hm), "an administrator must choose it", "mobile_app_e2e_start_phone") {
+		t.Error("the phone waits for a choice")
+	}
+	ui := uiLogin(t, adminApprover)
+	if devices, _ := phonesInTheUI(t, ui, adminOther); len(devices) != 1 || devices[0].State != "ok" {
+		t.Errorf("stored devices in the UI: %+v", devices)
+	}
+	notes := watchNotifications(t)
+	askAndDeny(t, "Phone after the start", notes, "mobile_app_e2e_start_phone")
+	if got := pushesTo(t, p.pushToken); len(got) == 0 {
+		t.Error("no request on the phone")
+	}
+}
+
+// The settings in a real browser save an approver against the gateway: the notification
+// language and a device's switch, in de and en (web/e2e-live/approvers.spec.ts). The
+// phone stays the one it was.
+func TestApproverSavedInTheBrowser(t *testing.T) {
+	requirePlaywright(t)
+	testPhone(t, "E2E Settings Phone")
+	if err := waitNotifyService("mobile_app_e2e_settings_phone", true); err != nil {
+		t.Fatal(err)
+	}
+	// Another person gets critical requests as well, so that switching them off asks nothing.
+	cli(t, "", "approver", "add", env.users[adminApprover].id, approverDevice)
+	phoneApprover(t, "mobile_app_e2e_settings_phone")
+	ui := uiLogin(t, adminApprover)
+	otherAdminIsAPerson(t, ui)
+	ok := func() bool {
+		devices, _ := phonesInTheUI(t, ui, adminOther)
+		return len(devices) == 1 && devices[0].Service == "mobile_app_e2e_settings_phone" && devices[0].State == "ok"
+	}
+	eventually(t, "the phone bound", time.Minute, ok)
+	playwright(t, "e2e-live/approvers.spec.ts", "HM_LIVE_PERSON=Other Admin")
+	if !ok() {
+		t.Error("the phone is another one after the changes")
+	}
+	if list := cli(t, "", "approver", "list"); !strings.Contains(list, env.users[adminOther].id+"\tnotify.mobile_app_e2e_settings_phone\ten\t") {
+		t.Errorf("stored after the changes:\n%s", list)
+	}
 }
 
 // The service of a name with umlauts and accents is the one Home Assistant derives: the

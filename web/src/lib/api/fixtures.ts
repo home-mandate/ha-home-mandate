@@ -374,7 +374,7 @@ export const approversFixture: Omit<ApproverList, 'version'> = {
     {
       user_id: 'u-admin',
       name: 'Markus',
-      devices: [{ service: 'mobile_app_pixel_9', critical: true }],
+      devices: [{ service: 'mobile_app_pixel_9', critical: true, state: 'ok', name: 'Pixel 9' }],
       ui: true,
       ui_critical: false,
       language: null,
@@ -387,12 +387,12 @@ export const approversFixture: Omit<ApproverList, 'version'> = {
       { user_id: 'u-partner', name: 'Alex', is_admin: false },
     ],
     devices: [
-      { service: 'mobile_app_pixel_9', name: 'Pixel 9', suggest_critical: false, owner_user_id: 'u-admin' },
-      { service: 'mobile_app_iphone', name: 'iPhone von Alex', suggest_critical: true, owner_user_id: 'u-partner' },
-      { service: 'mobile_app_macbook', name: 'MacBook Pro', suggest_critical: false, owner_user_id: 'u-admin' },
-      { service: 'mobile_app_tablet', name: 'Galaxy Tab', suggest_critical: false, owner_user_id: null },
-      { service: 'mobile_app_watch', name: 'Watch', suggest_critical: false, owner_user_id: 'u-admin' },
-      { service: 'mobile_app_car', name: 'Auto', suggest_critical: false, owner_user_id: null },
+      { service: 'mobile_app_pixel_9', name: 'Pixel 9', suggest_critical: false, owner_user_id: 'u-admin', state: 'ok', ambiguous: false, binding: 'dev-pixel_9' },
+      { service: 'mobile_app_iphone', name: 'iPhone von Alex', suggest_critical: true, owner_user_id: 'u-partner', state: 'ok', ambiguous: false, binding: 'dev-iphone' },
+      { service: 'mobile_app_macbook', name: 'MacBook Pro', suggest_critical: false, owner_user_id: 'u-admin', state: 'ok', ambiguous: false, binding: 'dev-macbook' },
+      { service: 'mobile_app_tablet', name: 'Galaxy Tab', suggest_critical: false, owner_user_id: null, state: 'ok', ambiguous: false, binding: 'dev-tablet' },
+      { service: 'mobile_app_watch', name: 'Watch', suggest_critical: false, owner_user_id: 'u-admin', state: 'ok', ambiguous: false, binding: 'dev-watch' },
+      { service: 'mobile_app_car', name: 'Auto', suggest_critical: false, owner_user_id: null, state: 'ok', ambiguous: false, binding: 'dev-car' },
     ],
   },
 };

@@ -46,12 +46,14 @@ import type {
   ApprovalRequest,
   Approvals,
   Approver,
+  ApproverDevice,
   ApproverList,
   ApproverUpdate,
   AreaMove,
   AuditEntry,
   AuditEvent,
   AuditQuery,
+  CandidateDevice,
   Defaults,
   DeviceCatalog,
   Household,
@@ -333,14 +335,38 @@ type RolloutPlan =
   | { target: TemplateRolloutRequest['targets'][number]; next: MandateDraft; critical: boolean };
 const SERVICE = /^[a-z0-9_]{1,64}$/;
 
+/** As the server's decoder: a field a change does not have is refused, not ignored. */
+function checkFields(value: object, known: readonly string[]): void {
+  const other = Object.keys(value).find((k) => !known.includes(k));
+  if (other !== undefined) fail('invalid_input', `/${other}`);
+}
+
 /** checkApprover applies the server's rules for saving an approver (decision F2). */
 function checkApprover(update: ApproverUpdate, admin: boolean, known: readonly string[]): void {
+  checkFields(update, ['devices', 'ui', 'ui_critical', 'language']);
+  for (const d of update.devices) checkFields(d, ['service', 'critical', 'binding']);
   const services = update.devices.map((d) => d.service);
   if (services.length > MAX_DEVICES || new Set(services).size !== services.length) fail('invalid_input', '/devices');
   if (services.some((s) => !SERVICE.test(s) || !known.includes(s))) fail('invalid_input', '/devices');
   if (services.length === 0 && !update.ui) fail('invalid_input', '/devices');
   if (update.ui_critical && !update.ui) fail('invalid_input', '/ui_critical');
   if (update.ui && !admin) fail('invalid_input', '/ui');
+}
+
+/**
+ * listedDevices are the devices of a change as the server lists them afterwards: a device
+ * the person has keeps what is behind it unless the change names its phone; a new one is
+ * its candidate's. A binding that is not the candidate's is a conflict.
+ */
+function listedDevices(update: ApproverUpdate, stored: readonly ApproverDevice[], candidates: readonly CandidateDevice[]): ApproverDevice[] {
+  return update.devices.map(({ service, critical, binding }) => {
+    const candidate = candidates.find((c) => c.service === service);
+    if (binding !== undefined && (candidate?.state !== 'ok' || candidate.binding !== binding)) fail('conflict');
+    const kept = binding === undefined ? stored.find((d) => d.service === service) : undefined;
+    if (kept) return { ...kept, critical };
+    if (candidate?.state !== 'ok') return fail('invalid_input', '/devices');
+    return { service, critical, state: 'ok', name: candidate.name };
+  });
 }
 
 /**
@@ -1323,9 +1349,11 @@ export function createMockClient(options: MockOptions = {}): MockClient {
       checkVersion(baseVersion);
       const { candidates, approvers } = state.approvers;
       const person = candidates.people.find((p) => p.user_id === userId) ?? fail('invalid_input', '/user_id');
-      checkApprover(update, person.is_admin, candidates.devices.map((d) => d.service));
-      const approver: Approver = { user_id: userId, name: person.name, ...update, reach: reachOf(update, person.is_admin) };
       const index = approvers.findIndex((a) => a.user_id === userId);
+      const stored = approvers[index]?.devices ?? [];
+      checkApprover(update, person.is_admin, [...stored, ...candidates.devices].map((d) => d.service));
+      const devices = listedDevices(update, stored, candidates.devices);
+      const approver: Approver = { user_id: userId, name: person.name, ...update, devices, reach: reachOf(update, person.is_admin) };
       const next = index < 0 ? [...approvers, approver] : approvers.map((a, i) => (i === index ? approver : a));
       state = { ...state, approvers: { candidates, approvers: next }, approversVersion: state.approversVersion + 1 };
       // As the server: adding someone is an audit entry; other channels are not.

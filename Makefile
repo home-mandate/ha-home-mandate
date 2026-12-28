@@ -70,7 +70,8 @@ COVER_PROFILES ?= cover.out
 # refuses a name that isn't a test in e2e/, so a renamed test doesn't leave part 1 empty.
 E2E_PART1_TESTS := TestOAuthInTheBrowser TestUIInTheBrowser TestUIScenario06Revoke \
 	TestScenarioGarageDoorOpensOnce TestHouseholdSwitchesAfterHomeAssistantRestarts \
-	TestCTMonitoring TestDirectModeTakesARenewedCertificateOver TestReconnectAsksAgain
+	TestCTMonitoring TestDirectModeTakesARenewedCertificateOver TestReconnectAsksAgain \
+	TestApproverSavedInTheBrowser
 E2E_LAST := TestZZLogsContainNoSecrets
 e2e_alternatives = ^($(subst $(space),|,$(strip $(1))))$$
 
@@ -240,7 +241,7 @@ e2e:
 
 ## e2e-ui: the E2E scenarios plus Playwright (de, en) against the release image behind the
 ## Ingress stand-in, and on the sign-in, consent and pairing pages (needs make web-install
-## and Playwright's Chromium); E2E_RUN picks scenarios by name, e.g. the two that drive a
+## and Playwright's Chromium); E2E_RUN picks scenarios by name, e.g. those that drive a
 ## browser, with scenario 6 whose agent they look for:
 ## make e2e-ui E2E_RUN='UIScenario06Revoke|InTheBrowser'
 E2E_RUN ?= .
