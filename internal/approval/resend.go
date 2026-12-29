@@ -108,7 +108,7 @@ func (s *Service) send(ctx context.Context, p *pending, user string, devices []p
 		return failed
 	}
 	for _, device := range sent {
-		s.remove(ctx, removal{device, p.tag})
+		s.remove(ctx, removal{channel: device, tag: p.tag})
 	}
 	return failed
 }

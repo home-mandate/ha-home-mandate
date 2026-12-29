@@ -63,6 +63,30 @@ type Device struct {
 	Model        string   `json:"model"`
 	DisabledBy   string   `json:"disabled_by"`
 	Labels       []string `json:"labels"`
+	// Identifiers are the integrations' own IDs of the device, e.g. ["mobile_app", <the
+	// app's ID of the phone>] for a device of the Companion App.
+	Identifiers Identifiers `json:"identifiers"`
+}
+
+// Identifiers are pairs of an integration's domain and its ID of a device. One of another
+// form is left out, and a list of another form is none: an odd integration must not fail
+// the device registry, and a device without the identifier sought is simply not one.
+type Identifiers [][2]string
+
+// UnmarshalJSON reads the pairs of strings of data and leaves out everything else.
+func (ids *Identifiers) UnmarshalJSON(data []byte) error {
+	*ids = nil
+	var list []json.RawMessage
+	if json.Unmarshal(data, &list) != nil {
+		return nil
+	}
+	for _, raw := range list {
+		var pair []string
+		if json.Unmarshal(raw, &pair) == nil && len(pair) == 2 {
+			*ids = append(*ids, [2]string{pair[0], pair[1]})
+		}
+	}
+	return nil
 }
 
 // Area is an entry of the area registry.

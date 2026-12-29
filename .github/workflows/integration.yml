@@ -181,7 +181,7 @@ jobs:
 
   # A change to the gateway runs every scenario, in two jobs (make e2e-part): the long tests
   # and the browser tests in part 1, all others in part 2. A change to the UI alone runs, in
-  # part 1, the two that drive a browser against the real gateway, and scenario 6 before
+  # part 1, those that drive a browser against the real gateway, and scenario 6 before
   # them: the browser tests look for the agent it revokes. The others don't load the UI.
   # The condition of part 2 is on the steps: a skipped job with a matrix reports one check
   # without the part in its name.

@@ -1140,12 +1140,46 @@ export interface AuditVerification extends ChainStatus {
 // body, DELETE: ?base_version=); the first change wins, a later one based on an older
 // version is answered with "conflict" and stores nothing.
 
-/** A phone or computer with the Home Assistant app, as one approver uses it. */
-export interface ApproverDevice {
+/** A phone or computer with the Home Assistant app, as a change of an approver names it. */
+export interface ApproverDeviceUpdate {
   /** Service name without "notify.", e.g. "mobile_app_pixel_9". */
   service: string;
   /** Also critical requests (unlocking etc.); off for devices that ask for no unlocking (decision F2). */
   critical: boolean;
+  /**
+   * The administrator's choice of the phone: the binding of its candidate. Without it a
+   * device the person has keeps its phone, and a new one gets the candidate's.
+   */
+  binding?: string;
+}
+
+/**
+ * What the server finds behind a device now (issue #297); only ok gets requests.
+ * platform.ChannelState.
+ */
+export type DeviceState = 'ok' | 'missing' | 'ambiguous' | 'changed' | 'no_device' | 'unsupported' | 'needs_choice' | 'unknown';
+
+/** A device of an approver as the server lists it; a change takes only its service and critical. */
+export interface ApproverDevice {
+  service: string;
+  critical: boolean;
+  state: DeviceState;
+  /** The phone's name in Home Assistant (untrusted text); null if not known. */
+  name: string | null;
+  /** For ambiguous: the registry ID of another phone that has or may have the service. */
+  blocked_by?: string;
+}
+
+/** A device that can be added, or that shows why it cannot (state other than ok). */
+export interface CandidateDevice {
+  service: string;
+  name: string;
+  suggest_critical: boolean;
+  owner_user_id: string | null;
+  state: Extract<DeviceState, 'ok' | 'ambiguous' | 'no_device' | 'unsupported'>;
+  ambiguous: boolean;
+  /** Opaque ID of the phone, only with state ok; see ApproverDeviceUpdate. */
+  binding?: string;
 }
 
 /**
@@ -1164,9 +1198,11 @@ export interface Approver {
   /**
    * How requests reach the person, computed by the server from the channels and the admin
    * role now (decision S9); the UI does not recompute it. push: a device gets it; ui: only
-   * in Home-Mandate, seen only while it is open; none: not at all.
+   * in Home-Mandate, seen only while it is open; none: not at all; unknown: nothing else
+   * reaches them, and a device could not be checked now, so nothing is sent to it. What
+   * critical requests reach, normal ones reach too.
    */
-  reach: { normal: ReachChannel; critical: ReachChannel };
+  reach: { normal: ApproverReach; critical: ApproverReach };
 }
 
 export type ReachChannel = 'push' | 'ui' | 'none';
@@ -1181,7 +1217,7 @@ export interface ApproverCandidates {
    * name is Home Assistant's device name (untrusted text; the app's user can set it).
    * owner_user_id: the Home Assistant user the app is signed in with; null if unknown.
    */
-  devices: { service: string; name: string; suggest_critical: boolean; owner_user_id: string | null }[];
+  devices: CandidateDevice[];
 }
 
 export interface ApproverList {
@@ -1191,9 +1227,9 @@ export interface ApproverList {
   version: string;
 }
 
-/** PUT api/approvers/{user_id} (with base_version); invalid_input names /devices, /ui, /ui_critical or /base_version. */
+/** PUT api/approvers/{user_id} (with base_version), no other fields; a binding that is no longer the candidate's is a conflict; invalid_input names /devices, /ui, /ui_critical or /base_version. */
 export interface ApproverUpdate {
-  devices: ApproverDevice[];
+  devices: ApproverDeviceUpdate[];
   ui: boolean;
   ui_critical: boolean;
   language: Language | null;

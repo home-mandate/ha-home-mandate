@@ -47,8 +47,9 @@ const (
 
 // Notified is one device a request was sent to, with the language of its approver, so
 // that the notification can be cleared or replaced after a restart. In the journal it is
-// {"user_id", "adapter", "kind", "address", "lang"}; rows written before channels had
-// adapters hold {"user_id", "service", "lang"} instead, read by decodeNotified.
+// {"user_id", "adapter", "kind", "address", "lang"}, with "binding" after the address for a
+// bound channel; rows written before channels had adapters hold {"user_id", "service",
+// "lang"} instead, read by decodeNotified.
 type Notified struct {
 	UserID string `json:"user_id"`
 	platform.Channel
@@ -61,6 +62,7 @@ type storedNotified struct {
 	Adapter string               `json:"adapter"`
 	Kind    platform.ChannelKind `json:"kind"`
 	Address string               `json:"address"`
+	Binding string               `json:"binding"`
 	Service string               `json:"service"` // the old form: a notify service of the legacy adapter
 	Lang    string               `json:"lang"`
 }
@@ -93,12 +95,12 @@ func decodeNotified(data []byte) ([]Notified, error) {
 
 // channel is the channel of d if d has one of the two forms.
 func (d storedNotified) channel() (platform.Channel, bool) {
-	noChannel := d.Adapter == "" && d.Kind == "" && d.Address == ""
+	noChannel := d.Adapter == "" && d.Kind == "" && d.Address == "" && d.Binding == ""
 	switch {
 	case d.Service != "" && noChannel:
 		return platform.Channel{Adapter: LegacyAdapter, Kind: platform.ChannelPush, Address: d.Service}, true
 	case d.Service == "" && d.Adapter != "" && d.Kind != "" && d.Address != "":
-		ch := platform.Channel{Adapter: d.Adapter, Kind: d.Kind, Address: d.Address}
+		ch := platform.Channel{Adapter: d.Adapter, Kind: d.Kind, Address: d.Address, Binding: d.Binding}
 		return ch, platform.CheckChannel(ch) == nil
 	}
 	return platform.Channel{}, false
@@ -557,8 +559,9 @@ const (
 // went to, by one without buttons and with the same tag: the request ended and nothing
 // was executed, or for an execution under way that its outcome is unknown and the device
 // should be checked. A notice that reached at least one device is not sent again; failed
-// deliveries are logged.
-func (j *Journal) Announce(ctx context.Context, n Notifier) (int, error) {
+// deliveries are logged. With approvers, a device of a row without a binding (0.1.x)
+// takes the one its approver's device has now (Approvers.BindNotified).
+func (j *Journal) Announce(ctx context.Context, n Notifier, approvers *Approvers) (int, error) {
 	rs, err := j.db.QueryContext(ctx, `SELECT id, tag, notified, decision, notice FROM approval_journal WHERE notice <> '' ORDER BY created_at, id`)
 	if err != nil {
 		return 0, fmt.Errorf("%w: %w", ErrJournal, err)
@@ -582,6 +585,11 @@ func (j *Journal) Announce(ctx context.Context, n Notifier) (int, error) {
 		devices, err := decodeNotified([]byte(o.notified))
 		if err != nil {
 			j.logger.Error("notice after a restart: journal devices unreadable, those that can be read are told", "id", o.id, "error", err)
+		}
+		if approvers != nil {
+			if devices, err = approvers.BindNotified(ctx, devices); err != nil {
+				j.logger.Warn("notice after a restart: approvers not read, devices without a phone get none", "id", o.id, "error", err)
+			}
 		}
 		var d decision
 		if err := json.Unmarshal([]byte(o.decision), &d); err != nil {

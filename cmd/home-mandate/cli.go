@@ -296,7 +296,10 @@ func onOff(on bool) string {
 
 // approverCommand manages who receives approval requests on which devices. The UI
 // channel is set in the UI only, where administrator rights are checked; adding
-// devices here keeps it.
+// devices here keeps it. The command line runs without Home Assistant: the devices given
+// replace the person's devices without a binding, also one bound before (e.g. for a
+// replacement phone of the same name); the gateway binds each at its first resolution
+// if exactly one phone has its service.
 func approverCommand(ctx context.Context, e env, args []string) int {
 	switch {
 	case (len(args) == 3 || len(args) == 4) && args[0] == "add":
@@ -365,7 +368,7 @@ func devicesText(devices []approval.Device) string {
 	out := make([]string, len(devices))
 	for i, d := range devices {
 		out[i] = "notify." + d.Channel.Address
-		if d.Channel != phoneChannel(d.Channel.Address) {
+		if !platform.SameDevice(d.Channel, phoneChannel(d.Channel.Address)) {
 			out[i] = d.Channel.Adapter + "/" + string(d.Channel.Kind) + "/" + d.Channel.Address
 		}
 		if !d.Critical {

@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -660,5 +661,48 @@ func TestApproverAddRefusesTheCommandLine(t *testing.T) {
 	defer func() { _ = s.store.Close() }()
 	if list, err := s.approvers.List(context.Background()); err != nil || len(list) != 0 {
 		t.Errorf("approvers = %v, %v", list, err)
+	}
+}
+
+// The command line runs without Home Assistant (#297): it cannot tell whether a service
+// is a phone, so a service of no phone or of two phones is stored unbound, and the
+// gateway binds it on its first look at the device registry (F5) or shows the device as
+// no_device or ambiguous. A phone already bound keeps its binding when it is added again,
+// and a bound phone is listed like any other.
+func TestApproverAddStartsTheDevicesAfresh(t *testing.T) {
+	c := newCLI(t)
+	ctx := context.Background()
+	e, _, _ := c.env("")
+	s, err := openState(ctx, e)
+	if err != nil {
+		t.Fatal(err)
+	}
+	bound := phoneChannel("mobile_app_pixel_9")
+	bound.Binding = "dev-pixel"
+	waiting := approval.Device{Channel: phoneChannel("mobile_app_tablet"), NeedsChoice: true}
+	if err := s.approvers.Put(ctx, approval.Approver{UserID: "1a2b3c", Devices: []approval.Device{{Channel: bound, Critical: true}, waiting}}, localAdmin); err != nil {
+		t.Fatal(err)
+	}
+	_ = s.store.Close()
+	if out := c.mustRun("", "approver", "list"); out != "1a2b3c\tnotify.mobile_app_pixel_9,notify.mobile_app_tablet:no-critical\thousehold\t-\n" {
+		t.Errorf("approver list = %q", out)
+	}
+	// The output stays as it was; the devices given are stored without a binding, to be
+	// bound at their first resolution by the gateway (a replacement phone of the same
+	// name, after the old one went away).
+	if out := c.mustRun("", "approver", "add", "1a2b3c", "mobile_app_pixel_9,mobile_app_tablet:no-critical"); out != "" {
+		t.Errorf("approver add = %q", out)
+	}
+	if s, err = openState(ctx, e); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = s.store.Close() }()
+	list, err := s.approvers.List(ctx)
+	if err != nil || len(list) != 1 {
+		t.Fatalf("approvers = %v, %v", list, err)
+	}
+	want := []approval.Device{{Channel: phoneChannel("mobile_app_pixel_9"), Critical: true}, {Channel: phoneChannel("mobile_app_tablet")}}
+	if got := list[0].Devices; !slices.Equal(got, want) {
+		t.Errorf("devices = %+v", got)
 	}
 }

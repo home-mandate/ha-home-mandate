@@ -60,11 +60,11 @@ type NotificationAction struct {
 	Destructive bool
 }
 
-// Notify sends a notification through notify.<service>, e.g. notify.mobile_app_pixel_9.
+// sendNotification sends a notification through notify.<service>, e.g. notify.mobile_app_pixel_9.
 // It is a separate path from device actions: only notify services, no target, and every
 // button requires unlocking the phone (authenticationRequired, iOS). The services come
 // from the local settings, never from an agent.
-func (c *Client) Notify(ctx context.Context, service string, n Notification) error {
+func (c *Client) sendNotification(ctx context.Context, service string, n Notification) error {
 	if err := checkNotification(service, n); err != nil {
 		return err
 	}
@@ -95,10 +95,10 @@ func (c *Client) Notify(ctx context.Context, service string, n Notification) err
 	return c.notify(ctx, service, data)
 }
 
-// ClearNotification removes the notification with tag from the device behind
+// removeNotification removes the notification with tag from the device behind
 // notify.<service>, buttons included. The Companion App may need to have been used
 // recently for that (a platform limit); a notification that is gone already is no error.
-func (c *Client) ClearNotification(ctx context.Context, service, tag string) error {
+func (c *Client) removeNotification(ctx context.Context, service, tag string) error {
 	switch {
 	case !notifyServicePattern.MatchString(service):
 		return fmt.Errorf("%w: notify service %q is not a device of the Companion App (mobile_app_…)", ErrCommandNotAllowed, service)

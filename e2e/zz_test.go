@@ -23,6 +23,14 @@ func TestZZLogsContainNoSecrets(t *testing.T) {
 			t.Error("a token appears in the gateway logs")
 		}
 	}
+	// The push relay stand-in drops the phones' registration with their webhook IDs.
+	if push := logsOf(env.push); env.push != "" {
+		for _, secret := range env.secrets {
+			if secret != "" && strings.Contains(push, secret) {
+				t.Error("a secret appears in the push relay stand-in's logs")
+			}
+		}
+	}
 	// The UI's search text, CSRF tokens and pairing codes never appear either (TESTING.md §4).
 	// The buttons and tags of certificate acknowledgements carry their nonce too (S5-F9).
 	for _, prefix := range []string{"hma_", "hmr_", "hmd_", "hmc_", "HM_APPROVE_", "HM_DENY_", "HM_CT_", "Haus-T\u00fcr-Suche"} {

@@ -17,7 +17,11 @@ const AdapterName = "hass"
 // Push delivers the core's messages to the Companion App on people's phones. It
 // implements platform.Notifier: the channel's address is the notify service of the device
 // (mobile_app_…), a choice becomes an actionable button that requires unlocking the
-// phone, the key the notification's tag.
+// phone, the key the notification's tag. Before every message and every clearing it
+// checks the device registry again (phonebook.go): it sends only to a channel bound to its
+// phone that still has exactly the stored service, and nothing while the registry cannot
+// be read. A phone whose service changes is not trusted until an administrator chooses it
+// again.
 type Push struct{ c *Client }
 
 var _ platform.Notifier = Push{}
@@ -33,7 +37,11 @@ func (p Push) Send(ctx context.Context, ch platform.Channel, m platform.Message)
 	if err := platform.CheckMessage(m); err != nil {
 		return fmt.Errorf("%w: %w", ErrCommandNotAllowed, err)
 	}
-	return p.c.Notify(ctx, ch.Address, NotificationOf(m))
+	service, err := p.service(ctx, ch)
+	if err != nil {
+		return err
+	}
+	return p.c.sendNotification(ctx, service, NotificationOf(m))
 }
 
 // Clear removes the message with key from the device of ch.
@@ -41,16 +49,44 @@ func (p Push) Clear(ctx context.Context, ch platform.Channel, key string) error 
 	if err := ours(ch); err != nil {
 		return err
 	}
-	return p.c.ClearNotification(ctx, ch.Address, key)
+	service, err := p.service(ctx, ch)
+	if err != nil {
+		return err
+	}
+	return p.c.removeNotification(ctx, service, key)
 }
 
-// ours refuses a channel that is not a valid push channel of this adapter.
-func ours(ch platform.Channel) error {
-	if err := platform.CheckChannel(ch); err != nil {
-		return fmt.Errorf("%w: %w", ErrCommandNotAllowed, err)
+// service is the address of ch if it is bound and reaches exactly its phone now; else an
+// error wrapping platform.ErrUnreachableChannel, platform.ErrUncheckedChannel if Home
+// Assistant could not tell. Each refusal is logged with its reason,
+// the binding and the registry ID of a phone in the way, never with a name.
+func (p Push) service(ctx context.Context, ch platform.Channel) (string, error) {
+	if ch.Binding == "" {
+		p.c.log.Warn("nothing sent to the phone: no device chosen for it", "notify_service", ch.Address, "reason", "unbound")
+		return "", fmt.Errorf("%w: unbound", platform.ErrUnreachableChannel)
 	}
-	if ch.Adapter != AdapterName || ch.Kind != platform.ChannelPush {
-		return fmt.Errorf("%w: channel of adapter %q, kind %q", ErrCommandNotAllowed, ch.Adapter, ch.Kind)
+	view, err := p.c.phones.current(ctx)
+	if err != nil {
+		p.c.log.Warn("nothing sent to the phone: the device registry cannot be read", "notify_service", ch.Address, "error", err)
+		return "", fmt.Errorf("%w: the device registry cannot be read: %w", platform.ErrUncheckedChannel, err)
+	}
+	st := view.status(ch)
+	if st.State != platform.ChannelOK {
+		p.c.log.Warn("nothing sent to the phone: it is not certain to reach it", "notify_service", ch.Address,
+			"reason", string(st.State), "binding", ch.Binding, "blocked_by", st.BlockedBy)
+		refusal := platform.ErrUnreachableChannel
+		if st.State == platform.ChannelUnknown {
+			refusal = platform.ErrUncheckedChannel
+		}
+		return "", fmt.Errorf("%w: %s", refusal, st.State)
+	}
+	return ch.Address, nil
+}
+
+// ours refuses a channel that is not a valid push channel of this adapter (CheckChannel).
+func ours(ch platform.Channel) error {
+	if err := CheckChannel(ch); err != nil {
+		return fmt.Errorf("%w: %w", ErrCommandNotAllowed, err)
 	}
 	return nil
 }

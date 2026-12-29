@@ -42,6 +42,21 @@ type Channel struct {
 	// Address is the device as the adapter knows it, e.g. a notify service of Home
 	// Assistant's Companion App. Opaque to the core.
 	Address string `json:"address"`
+	// Binding, if set, is the adapter's own lasting identity of the device behind Address,
+	// e.g. the ID of Home Assistant's device registry. A platform may move an address to
+	// another device (a phone renamed, another registered with the same name): the
+	// adapter checks before every message that Address still reaches the bound device,
+	// and sends nothing otherwise (ChannelChanged, ChannelAmbiguous). The core keeps a binding with the
+	// channel and hands it back unchanged, opaque like Address; it takes a binding only
+	// from the adapter (ChannelCandidate, ChannelStatus). Empty: not bound yet. Printable
+	// ASCII without space, within MaxAddressLength.
+	Binding string `json:"binding,omitempty"`
+}
+
+// SameDevice tells whether a and b name the same device of one adapter: the same
+// adapter, kind and address, whatever their bindings. A person has a device once.
+func SameDevice(a, b Channel) bool {
+	return a.Adapter == b.Adapter && a.Kind == b.Kind && a.Address == b.Address
 }
 
 // Choice is an answer a person can give to a message, e.g. a button. The adapter reports
@@ -73,8 +88,11 @@ type Message struct {
 // or refused it; Clear removes the message with key from the device behind ch, choices
 // included, and a message that is gone already is no error. Both refuse a channel or a
 // message that does not pass CheckChannel and CheckMessage, or that the adapter cannot
-// deliver (another adapter, an address it does not have); an adapter may only narrow.
-// They may be called from any goroutine.
+// deliver (another adapter, an address it does not have): an adapter's checks may refuse
+// more than the contract's, never less.
+// Before each message the adapter makes sure that the channel is bound and reaches its
+// device now (ChannelDirectory.Resolve, state ChannelOK): else nothing is sent and the
+// error wraps ErrUnreachableChannel. They may be called from any goroutine.
 type Notifier interface {
 	Send(ctx context.Context, ch Channel, m Message) error
 	Clear(ctx context.Context, ch Channel, key string) error
@@ -131,11 +149,18 @@ type Inbox interface {
 var (
 	ErrInvalidChannel = errors.New("platform: invalid channel")
 	ErrInvalidMessage = errors.New("platform: invalid message")
+	// ErrUnreachableChannel: the adapter cannot confirm now that the channel reaches its
+	// device (a state other than ChannelOK), so it sends nothing.
+	ErrUnreachableChannel = errors.New("platform: the channel does not reach its device now")
+	// ErrUncheckedChannel is an ErrUnreachableChannel that says nothing about the device:
+	// the adapter could not ask the platform, or it could not tell yet (ChannelUnknown).
+	ErrUncheckedChannel = fmt.Errorf("%w: not checked", ErrUnreachableChannel)
 )
 
 // CheckChannel returns nil if ch has the shape of the contract, else ErrInvalidChannel
-// wrapped with the field: the adapter a term within MaxTermLength, a known kind, and an
-// address of printable ASCII without space within MaxAddressLength.
+// wrapped with the field: the adapter a term within MaxTermLength, a known kind, an
+// address of printable ASCII without space within MaxAddressLength, and a binding of the
+// same form or none.
 func CheckChannel(ch Channel) error {
 	field := ""
 	switch {
@@ -145,6 +170,8 @@ func CheckChannel(ch Channel) error {
 		field = "kind"
 	case !identifier(ch.Address, MaxAddressLength):
 		field = "address"
+	case ch.Binding != "" && !identifier(ch.Binding, MaxAddressLength):
+		field = "binding"
 	default:
 		return nil
 	}

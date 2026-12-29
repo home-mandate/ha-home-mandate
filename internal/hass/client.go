@@ -130,6 +130,10 @@ type Config struct {
 	// OnDisconnect, if set, runs after a connection was lost, before reconnecting. It
 	// must return quickly.
 	OnDisconnect func()
+	// OnPhonesChanged, if set, is told when the phones may have changed: the device
+	// registry changed, or the subscriptions are back after connecting. It runs on the
+	// client's read loop and must not block.
+	OnPhonesChanged func()
 
 	ReadLimit    int64 // maximum size of one message in bytes
 	AuthTimeout  time.Duration
@@ -160,6 +164,10 @@ type Client struct {
 	changed   chan struct{} // closed and replaced on every state change
 	permanent error
 	started   bool
+
+	// phones is the view of the device registry the phones are checked with before every
+	// message (phonebook.go); a registry event or a new connection drops it.
+	phones *phoneBook
 }
 
 // Format prints a Client as its type only, for every verb: its Config holds the token in
@@ -182,7 +190,7 @@ func New(cfg Config) (*Client, error) {
 	if log == nil {
 		log = slog.New(slog.DiscardHandler)
 	}
-	return &Client{
+	c := &Client{
 		cfg:        cfg,
 		log:        log,
 		httpClient: newHTTPClient(cfg.URL, cfg.RootCAs, cfg.Plaintext, cfg.ServerName),
@@ -191,7 +199,10 @@ func New(cfg Config) (*Client, error) {
 		subs:       map[*Subscription]struct{}{},
 		subByID:    map[int64]*Subscription{},
 		changed:    make(chan struct{}),
-	}, nil
+	}
+	c.phones = newPhoneBook(readPhones(c))
+	c.phones.onChange = cfg.OnPhonesChanged
+	return c, nil
 }
 
 func withDefaults(cfg Config) Config {
@@ -385,6 +396,8 @@ func (c *Client) session(ctx context.Context) (connectedFor time.Duration, err e
 			}
 			return
 		}
+		// Changes of the registry before the subscription came back were not seen.
+		c.phones.invalidate()
 		if c.cfg.OnConnect != nil && sctx.Err() == nil {
 			c.cfg.OnConnect(sctx)
 		}
@@ -489,6 +502,9 @@ func (c *Client) dispatch(m message) {
 			return
 		}
 		var e Event
+		if sub.eventType == eventDeviceRegistryUpdated {
+			c.phones.invalidate() // also for a malformed one: something changed
+		}
 		if err := json.Unmarshal(m.Event, &e); err != nil || e.EventType != sub.eventType {
 			c.log.Warn("ignored malformed home assistant event", "event_type", sub.eventType)
 			return
@@ -525,6 +541,7 @@ func (c *Client) connected(conn *websocket.Conn) {
 	c.conn = conn
 	c.gen++
 	c.notifyLocked()
+	c.phones.invalidate() // events may have been missed
 }
 
 // disconnected fails all requests in flight; they are never sent again.
@@ -532,6 +549,7 @@ func (c *Client) disconnected() {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.conn = nil
+	c.phones.invalidate()
 	for _, ch := range c.pending {
 		close(ch)
 	}

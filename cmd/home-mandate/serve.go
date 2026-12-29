@@ -278,6 +278,8 @@ type gateway struct {
 	ingressL net.Listener
 	certs    *tlscert.Loader  // the MCP certificate; nil without TLS
 	ct       *ctwatch.Watcher // Certificate Transparency monitoring; nil while it does not run
+	// phones looks at the approvers after a change of Home Assistant's phones.
+	phones *phoneWatch
 	// direct is the UI of direct mode on the MCP listener; nil while it is off. Set once in
 	// newGateway, before the listener serves, so it needs no synchronization.
 	direct http.Handler
@@ -288,11 +290,12 @@ func newGateway(ctx context.Context, s *state, logger *slog.Logger) (*gateway, e
 	g.timeZone.Store("")
 	g.language.Store("")
 	g.self.Store("")
+	g.phones = newPhoneWatch(phoneLookEvery, g.lookAtPhones)
 	if s.cfg.Mode == config.ModeApp {
 		g.slug = lookUpSlug(ctx, s.cfg, logger)
 	}
 	client, err := hass.New(hass.Config{URL: s.cfg.HAURL, Token: s.cfg.HAToken, RootCAs: s.cfg.HARootCAs, Plaintext: s.cfg.HAPlaintext, Logger: logger,
-		OnConnect: g.onConnect, OnDisconnect: g.onDisconnect})
+		OnConnect: g.onConnect, OnDisconnect: g.onDisconnect, OnPhonesChanged: g.phones.changed})
 	if err != nil {
 		return nil, err
 	}
@@ -337,6 +340,10 @@ func newGateway(ctx context.Context, s *state, logger *slog.Logger) (*gateway, e
 	// Until the API exists nobody is an administrator, the bell is off and nothing is
 	// announced; Home Assistant events may arrive before newGateway returns.
 	var uiAPI atomic.Pointer[api.Server]
+	// The approvers see Home Assistant's phones (#297): which device is behind a stored
+	// service, bound at its first resolution if exactly one phone has it; a phone whose
+	// service changes gets nothing until an administrator chooses it again.
+	s.approvers.SetResolver(hass.AdapterName, client.Phones().Resolve, logger)
 	// The platform's people (#238 step 6): who is an administrator, names, the household.
 	// One cache for the UI, the approvals, the monitoring and the authorization server.
 	g.people = people.New(people.Config{Identity: client.Identity(), Service: g.serviceUser, Logger: logger})
@@ -785,12 +792,22 @@ func (g *gateway) askAgain(ctx context.Context) {
 	g.approvals.Reconnected()
 }
 
+// lookAtPhones lists the approvers after the phones changed (phoneWatch): the devices
+// are resolved, bound at their first resolution, and each that turned bad is warned of.
+func (g *gateway) lookAtPhones(ctx context.Context) {
+	ctx, cancel := context.WithTimeout(ctx, phoneLookTimeout)
+	defer cancel()
+	if _, err := g.state.approvers.List(ctx); err != nil {
+		g.logger.Warn("approvers not looked at after a change of the phones", "error", err)
+	}
+}
+
 // announceRecovered replaces, on the approvers' devices, the notifications of requests
 // the restart ended (approval.Journal.Announce).
 func (g *gateway) announceRecovered() {
 	ctx, cancel := context.WithTimeout(context.Background(), bellCleanup)
 	defer cancel()
-	n, err := g.state.journal.Announce(ctx, g.client.Push())
+	n, err := g.state.journal.Announce(ctx, g.client.Push(), g.state.approvers)
 	if err != nil {
 		g.logger.Error("approvers not told about requests the restart ended", "error", err)
 		return
@@ -887,6 +904,7 @@ func (g *gateway) run(ctx context.Context) int {
 		checkpointer{log: g.state.log, settings: g.state.store, now: time.Now, logger: g.logger,
 			anchor: approverAnchor{approvers: g.state.approvers, notify: g.client.Push().Send, language: g.householdLanguage}}.run(ctx)
 	})
+	wg.Go(func() { g.phones.run(ctx) })
 	wg.Go(func() { g.api.RunTail(ctx) })
 	wg.Go(func() { g.api.RunVerifier(ctx) })
 	if g.ct != nil {

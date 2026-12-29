@@ -23,9 +23,26 @@ const (
 	candidatesTimeout    = 10 * time.Second
 )
 
+// wireApproverDevice is a device as a change names it. Binding is the administrator's
+// choice of the phone, the binding of its candidate (wireCandidateDevice); without it a
+// device the person has stays as it is stored, and a new one is its candidate's phone.
 type wireApproverDevice struct {
-	Service  string `json:"service"`
-	Critical bool   `json:"critical"`
+	Service  string  `json:"service"`
+	Critical bool    `json:"critical"`
+	Binding  *string `json:"binding"`
+}
+
+// wireStoredDevice is a stored device as the list shows it: service and critical, then
+// what the adapter found behind it now (#297): state (platform.ChannelState: ok,
+// missing, ambiguous, changed, no_device, unsupported, needs_choice, unknown), the
+// device's name as the platform shows it (null if not known), and for ambiguous the
+// registry ID of a device in the way (blocked_by, left out if none). Only ok is sent to.
+type wireStoredDevice struct {
+	Service   string  `json:"service"`
+	Critical  bool    `json:"critical"`
+	State     string  `json:"state"`
+	Name      *string `json:"name"`
+	BlockedBy string  `json:"blocked_by,omitempty"`
 }
 
 type wireReach struct {
@@ -34,13 +51,13 @@ type wireReach struct {
 }
 
 type wireApprover struct {
-	UserID     string               `json:"user_id"`
-	Name       string               `json:"name"`
-	Devices    []wireApproverDevice `json:"devices"`
-	UI         bool                 `json:"ui"`
-	UICritical bool                 `json:"ui_critical"`
-	Language   *string              `json:"language"`
-	Reach      wireReach            `json:"reach"`
+	UserID     string             `json:"user_id"`
+	Name       string             `json:"name"`
+	Devices    []wireStoredDevice `json:"devices"`
+	UI         bool               `json:"ui"`
+	UICritical bool               `json:"ui_critical"`
+	Language   *string            `json:"language"`
+	Reach      wireReach          `json:"reach"`
 }
 
 type wirePerson struct {
@@ -49,13 +66,26 @@ type wirePerson struct {
 	IsAdmin bool   `json:"is_admin"`
 }
 
-// wireCandidateDevice is a candidate channel; service is the channel's address.
+// wireCandidateDevice is a candidate channel; service is the channel's address. state is
+// ok for one that can be chosen, else ambiguous, no_device or unsupported
+// (platform.ChannelCandidate.State); ambiguous says the one case the editor must not
+// offer for choosing because another phone may have the service (#297, F6). binding is
+// the adapter's identity of the phone, opaque, only for one that can be chosen: a change
+// that names it chooses this phone.
 type wireCandidateDevice struct {
 	Service         string  `json:"service"`
 	Name            string  `json:"name"`
 	SuggestCritical bool    `json:"suggest_critical"`
 	OwnerUserID     *string `json:"owner_user_id"`
+	State           string  `json:"state"`
+	Ambiguous       bool    `json:"ambiguous"`
+	Binding         string  `json:"binding,omitempty"`
 	channel         platform.Channel
+}
+
+// choosable tells whether d may be stored for someone who does not have it yet.
+func (d wireCandidateDevice) choosable() bool {
+	return d.State == string(platform.ChannelOK)
 }
 
 type wireCandidates struct {
@@ -102,7 +132,12 @@ func (s *Server) candidates(ctx context.Context) (wireCandidates, error) {
 		if !ok {
 			continue
 		}
-		d := wireCandidateDevice{Service: c.Channel.Address, Name: c.Name, SuggestCritical: c.SuggestCritical, channel: c.Channel}
+		state := c.State
+		if state == "" {
+			state = platform.ChannelOK
+		}
+		d := wireCandidateDevice{Service: c.Channel.Address, Name: c.Name, SuggestCritical: c.SuggestCritical, State: string(state),
+			Ambiguous: state == platform.ChannelAmbiguous, Binding: c.Channel.Binding, channel: c.Channel}
 		if isPerson(c.Owner) {
 			d.OwnerUserID = optional(c.Owner)
 		}
@@ -123,9 +158,17 @@ func (s *Server) usableCandidate(c platform.ChannelCandidate) (platform.ChannelC
 		s.cfg.Logger.Warn("approver device of the adapter shown by its address", "address", c.Channel.Address, "field", "name")
 		c.Name = c.Channel.Address
 	}
-	if platform.CheckCandidate(c) != nil {
+	if platform.CheckCandidate(c) != nil && platform.CheckCandidate(platform.ChannelCandidate{Channel: c.Channel, Name: c.Name, Owner: c.Owner}) != nil {
 		s.cfg.Logger.Warn("approver device of the adapter shown without its owner", "address", c.Channel.Address, "field", "owner")
 		c.Owner = ""
+	}
+	if platform.CheckCandidate(c) != nil {
+		// A state the contract refuses, or one that cannot be chosen with a binding, an
+		// owner or a suggestion: shown as a candidate that cannot be chosen, nothing of a
+		// device.
+		s.cfg.Logger.Warn("approver device of the adapter shown as ambiguous", "address", c.Channel.Address, "field", "state")
+		c = platform.ChannelCandidate{Channel: platform.Channel{Adapter: c.Channel.Adapter, Kind: c.Channel.Kind, Address: c.Channel.Address},
+			Name: c.Channel.Address, State: platform.ChannelAmbiguous}
 	}
 	return c, true
 }
@@ -150,7 +193,7 @@ func (s *Server) approverList(ctx context.Context) (wireApproverList, error) {
 			return wireApproverList{}, err
 		}
 		normal, critical := ap.ReachBy(admin)
-		w := wireApprover{UserID: ap.UserID, Name: ap.UserID, Devices: make([]wireApproverDevice, 0, len(ap.Devices)), UI: ap.UI,
+		w := wireApprover{UserID: ap.UserID, Name: ap.UserID, Devices: make([]wireStoredDevice, 0, len(ap.Devices)), UI: ap.UI,
 			UICritical: ap.UICritical, Language: optional(ap.Language), Reach: wireReach{Normal: normal, Critical: critical}}
 		if i := slices.IndexFunc(cand.People, func(p wirePerson) bool { return p.UserID == ap.UserID }); i >= 0 {
 			w.Name = cand.People[i].Name
@@ -158,7 +201,12 @@ func (s *Server) approverList(ctx context.Context) (wireApproverList, error) {
 			w.Name = *n
 		}
 		for _, d := range ap.Devices {
-			w.Devices = append(w.Devices, wireApproverDevice{Service: d.Channel.Address, Critical: d.Critical})
+			state := d.State
+			if !state.Valid() {
+				state = platform.ChannelUnknown
+			}
+			w.Devices = append(w.Devices, wireStoredDevice{Service: d.Channel.Address, Critical: d.Critical, State: string(state), Name: optional(d.Name),
+				BlockedBy: d.BlockedBy})
 		}
 		out.Approvers = append(out.Approvers, w)
 	}
@@ -203,6 +251,16 @@ func (s *Server) putApprover(r *request) (any, error) {
 	if !approversVersionPattern.MatchString(in.BaseVersion) {
 		return nil, failField(codeInvalidInput, "/base_version")
 	}
+	// The approvers as they are now, with what the adapter found behind their devices:
+	// a device bound at its first resolution is stored first.
+	all, err := s.cfg.Approvers.List(r.Context())
+	if err != nil {
+		return nil, err
+	}
+	var stored []approval.Device
+	if i := slices.IndexFunc(all, func(a approval.Approver) bool { return a.UserID == id }); i >= 0 {
+		stored = all[i].Devices
+	}
 	cand, err := s.candidates(r.Context())
 	if err != nil {
 		return nil, unavailableOr(err)
@@ -211,7 +269,7 @@ func (s *Server) putApprover(r *request) (any, error) {
 	if person < 0 || id == s.cfg.Status().ServiceUser {
 		return nil, failField(codeInvalidInput, "/user_id")
 	}
-	ap, err := approverOf(id, in.Devices, in.UI, in.UICritical, in.Language, cand.Devices)
+	ap, err := approverOf(id, in.Devices, in.UI, in.UICritical, in.Language, cand.Devices, stored)
 	if err != nil {
 		return nil, err
 	}
@@ -239,6 +297,7 @@ func (s *Server) putApprover(r *request) (any, error) {
 		}
 		return nil, err
 	}
+	s.logReplaced(id, stored, ap.Devices)
 	s.publish(event{Type: "approvers.changed"})
 	s.publishSystem(r.Context())
 	out, err := s.approverList(r.Context())
@@ -248,11 +307,25 @@ func (s *Server) putApprover(r *request) (any, error) {
 	return out, nil
 }
 
+// logReplaced logs each device of the approver id whose phone a change replaced, by the
+// phones' bindings, never by a name.
+func (s *Server) logReplaced(id string, before, after []approval.Device) {
+	for _, d := range after {
+		i := slices.IndexFunc(before, func(b approval.Device) bool { return platform.SameDevice(b.Channel, d.Channel) })
+		if i >= 0 && !d.Kept && before[i].Channel.Binding != "" && before[i].Channel.Binding != d.Channel.Binding {
+			s.cfg.Logger.Info("approver's device is another phone now, chosen by an administrator", "approver", id, "address", d.Channel.Address,
+				"old_binding", before[i].Channel.Binding, "new_binding", d.Channel.Binding)
+		}
+	}
+}
+
 // approverOf applies the rules of saving (decision F2) that need no Home Assistant:
-// known devices, each named by an address that only one candidate has (the wire carries
-// no adapter or kind until step 6), at most five, a channel, ui_critical only with ui, a
-// UI language.
-func approverOf(id string, devices []wireApproverDevice, ui, uiCritical bool, lang *string, known []wireCandidateDevice) (approval.Approver, error) {
+// known devices, each named by an address that only one device has (the wire carries no
+// adapter or kind until step 6), at most five, a channel, ui_critical only with ui, a UI
+// language. deviceOf says which phone a device is. One phone (binding) is stored once per
+// person (Approvers.PutIf).
+func approverOf(id string, devices []wireApproverDevice, ui, uiCritical bool, lang *string, known []wireCandidateDevice,
+	stored []approval.Device) (approval.Approver, error) {
 	ap := approval.Approver{UserID: id, UI: ui, UICritical: uiCritical}
 	if lang != nil {
 		if *lang != "de" && *lang != "en" {
@@ -261,14 +334,12 @@ func approverOf(id string, devices []wireApproverDevice, ui, uiCritical bool, la
 		ap.Language = *lang
 	}
 	for _, d := range devices {
-		i := slices.IndexFunc(known, func(c wireCandidateDevice) bool { return c.Service == d.Service })
-		// The same address offered as two different channels is ambiguous on the wire.
-		if i < 0 || slices.ContainsFunc(known[i+1:], func(c wireCandidateDevice) bool {
-			return c.Service == d.Service && c.channel != known[i].channel
-		}) {
-			return approval.Approver{}, failField(codeInvalidInput, "/devices")
+		device, err := deviceOf(d, known, stored)
+		if err != nil {
+			return approval.Approver{}, err
 		}
-		ap.Devices = append(ap.Devices, approval.Device{Channel: known[i].channel, Critical: d.Critical})
+		device.Critical = d.Critical
+		ap.Devices = append(ap.Devices, device)
 	}
 	switch {
 	case len(ap.Devices) > 5, len(ap.Devices) == 0 && !ap.UI:
@@ -277,6 +348,62 @@ func approverOf(id string, devices []wireApproverDevice, ui, uiCritical bool, la
 		return approval.Approver{}, failField(codeInvalidInput, "/ui_critical")
 	}
 	return ap, nil
+}
+
+// deviceOf is the device to store for d, a device of a change, of a person with the
+// devices stored. With a binding it is the phone the administrator chose (chosenDevice).
+// Without one, a device the person has stays as it is stored, whatever is behind its
+// service now, so that no other change of the person chooses a phone or fails for one;
+// a device they do not have yet is its candidate, which must be one that can be chosen.
+func deviceOf(d wireApproverDevice, known []wireCandidateDevice, stored []approval.Device) (approval.Device, error) {
+	invalid := failField(codeInvalidInput, "/devices")
+	if d.Binding == nil {
+		has := func(s approval.Device) bool { return s.Channel.Address == d.Service }
+		if i := slices.IndexFunc(stored, has); i >= 0 {
+			if slices.ContainsFunc(stored[i+1:], has) {
+				return approval.Device{}, invalid // the same address in two adapters
+			}
+			return approval.Device{Channel: stored[i].Channel, NeedsChoice: stored[i].NeedsChoice, Kept: true}, nil
+		}
+	}
+	i := slices.IndexFunc(known, func(c wireCandidateDevice) bool { return c.Service == d.Service })
+	// The same address offered as two different channels is ambiguous on the wire.
+	if i >= 0 && slices.ContainsFunc(known[i+1:], func(c wireCandidateDevice) bool { return c.Service == d.Service && c.channel != known[i].channel }) {
+		return approval.Device{}, invalid
+	}
+	switch {
+	case d.Binding != nil:
+		if i < 0 {
+			return approval.Device{}, fail(codeConflict)
+		}
+		return chosenDevice(*d.Binding, known[i], stored)
+	case i < 0, !known[i].choosable():
+		return approval.Device{}, invalid
+	}
+	return approval.Device{Channel: known[i].channel}, nil
+}
+
+// chosenDevice is the phone with binding, chosen for the service of candidate c. It must
+// be the phone that has the service now, and it replaces another one stored for the
+// service only if that one is missing, changed or waits for a choice (a replacement
+// phone, or one renamed back). Otherwise, e.g. while the stored one cannot be checked, the
+// editor's view is stale: a conflict.
+func chosenDevice(binding string, c wireCandidateDevice, stored []approval.Device) (approval.Device, error) {
+	if !c.choosable() || binding == "" || binding != c.channel.Binding {
+		return approval.Device{}, fail(codeConflict)
+	}
+	if slices.ContainsFunc(stored, func(d approval.Device) bool {
+		return platform.SameDevice(d.Channel, c.channel) && d.Channel.Binding != "" && d.Channel.Binding != binding && !replaceable(d.State)
+	}) {
+		return approval.Device{}, fail(codeConflict)
+	}
+	return approval.Device{Channel: c.channel}, nil
+}
+
+// replaceable tells whether a stored device in state st may be replaced by another
+// phone of its address.
+func replaceable(st platform.ChannelState) bool {
+	return st == platform.ChannelMissing || st == platform.ChannelChanged || st == platform.ChannelNeedsChoice
 }
 
 // deleteApprover removes a person and takes them out of open requests: their answer
@@ -304,8 +431,27 @@ func (s *Server) deleteApprover(r *request) (any, error) {
 	return nil, nil
 }
 
+// wireTestResult is what a test notification did: for each stored device whether it
+// went out (sent), with the state the adapter found behind it (wireStoredDevice).
+type wireTestResult struct {
+	Devices []wireTestDevice `json:"devices"`
+}
+
+type wireTestDevice struct {
+	Service string `json:"service"`
+	State   string `json:"state"`
+	Sent    bool   `json:"sent"`
+}
+
+// Why a test notification reached no device (errorBody.Reason).
+const (
+	reasonNotReachable   = "not_reachable"   // the adapter found no device reaching its phone
+	reasonDeliveryFailed = "delivery_failed" // Home Assistant did not deliver it
+)
+
 // testApprover sends a neutral test notification to the person's stored devices: no
-// buttons, no nonce, nothing of a request.
+// buttons, no nonce, nothing of a request. The answer tells each device's result; if
+// every device refused it, it is unavailable with the reason.
 func (s *Server) testApprover(r *request) (any, error) {
 	id, err := approverID(r)
 	if err != nil {
@@ -330,22 +476,38 @@ func (s *Server) testApprover(r *request) (any, error) {
 		lang = i18n.Pick(s.cfg.Status().Language)
 	}
 	n := platform.Message{Title: i18n.T(lang, i18n.ApprovalTestTitle, nil), Body: i18n.T(lang, i18n.ApprovalTestMessage, nil)}
+	devices := list[i].Devices
 	if s.cfg.Notifier == nil { // nothing can be sent: a device makes it unavailable
-		if len(list[i].Devices) > 0 {
+		if len(devices) > 0 {
 			return nil, fail(codeUnavailable)
 		}
-		return nil, nil
+		return wireTestResult{Devices: []wireTestDevice{}}, nil
 	}
-	sent := 0
-	for _, d := range list[i].Devices {
-		if err := s.cfg.Notifier.Send(r.Context(), d.Channel, n); err != nil {
-			s.cfg.Logger.Warn("test notification not delivered", "approver", id, "notify_service", d.Channel.Address, "error", err)
-			continue
+	out := wireTestResult{Devices: make([]wireTestDevice, 0, len(devices))}
+	sent, unreachable := 0, 0
+	for _, d := range devices {
+		state := d.State
+		if !state.Valid() {
+			state = platform.ChannelUnknown
 		}
-		sent++
+		result := wireTestDevice{Service: d.Channel.Address, State: string(state)}
+		switch err := s.cfg.Notifier.Send(r.Context(), d.Channel, n); {
+		case err == nil:
+			result.Sent = true
+			sent++
+		case errors.Is(err, platform.ErrUnreachableChannel):
+			unreachable++
+			s.cfg.Logger.Warn("test notification not delivered", "approver", id, "notify_service", d.Channel.Address, "error", err)
+		default:
+			s.cfg.Logger.Warn("test notification not delivered", "approver", id, "notify_service", d.Channel.Address, "error", err)
+		}
+		out.Devices = append(out.Devices, result)
 	}
-	if sent == 0 && len(list[i].Devices) > 0 {
-		return nil, fail(codeUnavailable)
+	switch {
+	case sent > 0 || len(devices) == 0:
+		return out, nil
+	case unreachable == len(devices):
+		return nil, failReason(codeUnavailable, reasonNotReachable)
 	}
-	return nil, nil
+	return nil, failReason(codeUnavailable, reasonDeliveryFailed)
 }

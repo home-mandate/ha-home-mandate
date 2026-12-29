@@ -9,6 +9,7 @@ import (
 	"crypto/tls"
 	"encoding/json"
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -164,8 +165,9 @@ func startHAAgain(t *testing.T) {
 }
 
 // Issue #34: Home Assistant goes away while a request waits, so an answer could get lost.
-// When it is back, the request asks again, and the answer counts. The phone's notify
-// service writes to a file: a watcher could connect only after the gateway did.
+// When it is back, the request asks again, and the answer counts. The phone's pushes are
+// read at the push relay stand-in: a watcher of Home Assistant could connect only after
+// the gateway did.
 func TestReconnectAsksAgain(t *testing.T) {
 	// Only this test switches it: a restart of Home Assistant resets the demo lights.
 	const light = "light.entrance_color_white_lights"
@@ -185,8 +187,7 @@ func TestReconnectAsksAgain(t *testing.T) {
 	startHAAgain(t)
 	const note = "may not have arrived"
 	eventually(t, "the request asks again", time.Minute, func() bool {
-		out, err := run("exec", env.ha, "cat", "/config/notifications.log")
-		return err == nil && strings.Contains(out, note)
+		return slices.ContainsFunc(pushesTo(t, env.phone.pushToken), func(p push) bool { return strings.Contains(p.Message, note) })
 	})
 	answer(t, adminApprover, n.Actions[0])
 	if r := settled(t, s, toolResult{map[string]any{"status": "pending", "approval_id": id}, ""}); r.errText != "" || r.out["status"] != "executed" {

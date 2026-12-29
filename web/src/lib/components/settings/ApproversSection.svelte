@@ -214,7 +214,7 @@
         isAdmin={data.candidates.people.find((p) => p.user_id === approver.user_id)?.is_admin ?? false}
         candidates={data.candidates}
         {people}
-        last={approver.reach.normal !== 'none' && isLastReachable(data.approvers, approver.user_id)}
+        last={isLastReachable(data.approvers, approver.user_id)}
         lastCritical={isLastCritical(data.approvers, approver.user_id)}
         error={errors[approver.user_id] ?? ''}
         onchange={(edit) => change(approver.user_id, approver.name, edit)}

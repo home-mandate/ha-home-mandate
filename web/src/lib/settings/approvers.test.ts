@@ -9,6 +9,7 @@ import {
   isLastReachable,
   newApprover,
   ownDevices,
+  reachable,
   suggestedCritical,
   summary,
   updateOf,
@@ -21,9 +22,9 @@ import {
 const candidates: ApproverCandidates = {
   people: [],
   devices: [
-    { service: 'mobile_app_pixel', name: 'Pixel', suggest_critical: true, owner_user_id: 'a' },
-    { service: 'mobile_app_mac', name: 'Mac', suggest_critical: false, owner_user_id: 'a' },
-    { service: 'mobile_app_other', name: 'Other', suggest_critical: true, owner_user_id: 'b' },
+    { service: 'mobile_app_pixel', name: 'Pixel', suggest_critical: true, owner_user_id: 'a', state: 'ok', ambiguous: false, binding: 'dev-pixel' },
+    { service: 'mobile_app_mac', name: 'Mac', suggest_critical: false, owner_user_id: 'a', state: 'ok', ambiguous: false, binding: 'dev-mac' },
+    { service: 'mobile_app_other', name: 'Other', suggest_critical: true, owner_user_id: 'b', state: 'ok', ambiguous: false, binding: 'dev-other' },
   ],
 };
 
@@ -31,7 +32,7 @@ const R = (normal: Approver['reach']['normal'], critical: Approver['reach']['cri
 const approver = (user: string, reach: Approver['reach'], extra: Partial<Approver> = {}): Approver => ({
   user_id: user,
   name: user,
-  devices: [{ service: 'mobile_app_pixel', critical: true }],
+  devices: [{ service: 'mobile_app_pixel', critical: true, state: 'ok', name: 'Pixel' }],
   ui: false,
   ui_critical: false,
   language: null,
@@ -40,6 +41,25 @@ const approver = (user: string, reach: Approver['reach'], extra: Partial<Approve
 });
 
 describe('approver changes', () => {
+  it('takes only the fields of a change from a listed approver', () => {
+    const listed = approver('a', R('push', 'push'), {
+      devices: [
+        { service: 'mobile_app_pixel', critical: true, state: 'ambiguous', name: 'Pixel', blocked_by: 'dev-2' },
+        { service: 'mobile_app_mac', critical: false, state: 'missing', name: null },
+      ],
+    });
+    // toStrictEqual: the server refuses every other field, an undefined one would hide it.
+    expect(updateOf(listed)).toStrictEqual({
+      devices: [
+        { service: 'mobile_app_pixel', critical: true },
+        { service: 'mobile_app_mac', critical: false },
+      ],
+      ui: false,
+      ui_critical: false,
+      language: null,
+    });
+  });
+
   it('adds a device with its suggestion and lists only free ones', () => {
     const u = updateOf(approver('a', R('push', 'push')));
     expect(freeDevices(u, candidates).map((d) => d.service)).toEqual(['mobile_app_mac', 'mobile_app_other']);
@@ -93,6 +113,24 @@ describe('summary', () => {
     expect(summary([approver('a', R('push', 'ui'))])).toBe('critical_ui_only');
     expect(summary([approver('a', R('push', 'none')), approver('b', R('ui', 'ui'))])).toBe('critical_ui_only');
     expect(summary([approver('a', R('push', 'none')), approver('b', R('push', 'push'))])).toBe('ok');
+  });
+
+  it('counts a person whose devices could not be checked as not reached', () => {
+    expect((['push', 'ui', 'none', 'unknown'] as const).filter(reachable)).toEqual(['push', 'ui']);
+    expect(summary([approver('a', R('unknown', 'unknown'))])).toBe('none');
+    expect(summary([approver('a', R('unknown', 'none')), approver('b', R('ui', 'none'))])).toBe('ui_only');
+    expect(summary([approver('a', R('push', 'unknown'))])).toBe('no_critical');
+    expect(summary([approver('a', R('push', 'unknown')), approver('b', R('ui', 'ui'))])).toBe('critical_ui_only');
+    expect(summary([approver('a', R('unknown', 'unknown')), approver('b', R('push', 'push'))])).toBe('ok');
+    const list = [approver('a', R('push', 'push')), approver('b', R('unknown', 'unknown'))];
+    expect(isLastReachable(list, 'a')).toBe(true);
+    expect(isLastReachable(list, 'b')).toBe(false);
+    expect(isLastCritical(list, 'a')).toBe(true);
+    expect(isLastCritical(list, 'b')).toBe(false);
+    // Of two who are not reached now, neither is "the only one".
+    const none = [approver('a', R('unknown', 'unknown')), approver('b', R('unknown', 'none'))];
+    expect(isLastReachable(none, 'a')).toBe(false);
+    expect(isLastCritical(none, 'a')).toBe(false);
   });
 
   it('knows when a removal would leave nobody, or nobody for critical requests', () => {

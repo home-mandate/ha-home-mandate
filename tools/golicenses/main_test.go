@@ -33,13 +33,14 @@ func TestRunAppendsTheLicenses(t *testing.T) {
 	list := func() (string, error) {
 		return "example.org/b\tv1.0.0\t" + b + "\nexample.org/a\tv2.1.0\t" + a + "\nexample.org/a\tv2.1.0\t" + a + "\n\n", nil
 	}
-	if err := run(file, pending{}, list, func() (string, error) { return goroot, nil }); err != nil {
+	write(t, root, "DATA-NOTICE", "Data X: GPL-2.0-or-later")
+	if err := run(file, pending{}, list, func() (string, error) { return goroot, nil }, []string{filepath.Join(root, "DATA-NOTICE")}); err != nil {
 		t.Fatal(err)
 	}
 	data, _ := os.ReadFile(file)
 	out := string(data)
 	for _, want := range []string{"third-party code.\n\n" + rule, "Go standard library\n\nBSD-3-Clause Go",
-		"example.org/a v2.1.0\n\nMIT A\n\nNotice A", "example.org/b v1.0.0\n\nApache B"} {
+		"example.org/a v2.1.0\n\nMIT A\n\nNotice A", "example.org/b v1.0.0\n\nApache B", rule + "\n\nData X: GPL-2.0-or-later\n"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("missing %q in\n%s", want, out)
 		}
@@ -71,7 +72,7 @@ func TestRunRefuses(t *testing.T) {
 		"go env failed":          {func() (string, error) { return "", nil }, func() (string, error) { return "", errors.New("boom") }, file},
 		"no licenses.txt":        {func() (string, error) { return "", nil }, ok, filepath.Join(root, "missing.txt")},
 	} {
-		if err := run(tc.file, pending{}, tc.list, tc.root); err == nil {
+		if err := run(tc.file, pending{}, tc.list, tc.root, nil); err == nil {
 			t.Errorf("%s: no error", name)
 		}
 	}
@@ -102,6 +103,21 @@ func TestTheBinaryHasLicensesForEverything(t *testing.T) {
 	}
 	if !strings.Contains(text, "github.com/home-mandate/spec") || !strings.Contains(text, "modernc.org/sqlite") {
 		t.Errorf("licenses miss modules:\n%.500s", text)
+	}
+	// The data the binary embeds from others ships its notice too: licenses.txt has it.
+	file := filepath.Join(t.TempDir(), "licenses.txt")
+	if err := os.WriteFile(file, []byte("UI\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := run(file, pending{}, goList, goRoot, dataNotices); err != nil {
+		t.Fatal(err)
+	}
+	data, _ := os.ReadFile(file)
+	for _, want := range []string{"text-unidecode 1.3", "Mikhail Korobov", "Sean M. Burke", "GPL-2.0-or-later",
+		"GNU GENERAL PUBLIC LICENSE\n                       Version 2, June 1991"} {
+		if !strings.Contains(string(data), want) {
+			t.Errorf("licenses.txt misses %q", want)
+		}
 	}
 }
 

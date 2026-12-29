@@ -37,6 +37,9 @@ const (
 	// EventMobileAppNotificationCleared: the Companion App (Android) reports a notification
 	// that was swiped away or dismissed by a tap.
 	EventMobileAppNotificationCleared = "mobile_app_notification_cleared"
+	// eventDeviceRegistryUpdated changes the device registry: the client drops its view
+	// of the phones (phonebook.go). The directory subscribes to it.
+	eventDeviceRegistryUpdated = "device_registry_updated"
 )
 
 // allowedCommands is the fixed allowlist of WebSocket commands from docs/ARCHITECTURE.md

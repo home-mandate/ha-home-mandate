@@ -44,7 +44,7 @@ without restructuring.
 |---|---|
 | `cmd/home-mandate` | Entry point, configuration, starting the services |
 | `internal/config` | Reads `/data/options.json` (app mode) or environment variables (container mode) |
-| `internal/hass` | Client for the HA WebSocket API: states, entity/device/area registry, service calls, notifications, event subscriptions. The Home Assistant adapter: the rest of the gateway is cut loose from it step by step (#238, [Boundaries](#boundaries)). Its directory adapter (`hass.Directory`) maps entities, areas and floors to `platform` snapshots (category from the domain and, for covers, the class in the entity registry, registry ID as identity, `floor:` areas), counts the changes it learns of from events and the connection, and runs the refresh loop; after every connection it first waits until Home Assistant has finished starting (`get_config` state, at most five minutes), so that it never takes a part of the household's entities. It sends the states the same way (`hass.StateOf`): in the snapshot and, between fetches, as state updates from `state_changed` events, with the gone ones of removed entities. Its executor (`hass.Executor`) carries out the core's commands: allowlist, the target checked against the last fetch, one service call each, the client's errors as outcomes. `hass.Push` delivers the core's messages to the Companion App (`notify.mobile_app_*`, each choice a button that requires unlocking, the key as tag), `hass.Bell` is the board (persistent notifications), `hass.Phones` the channel directory (the `notify.mobile_app_*` services with the device each belongs to by the slug of its name, its owner by the device trackers of the household the core hands it, critical requests suggested for iOS; `hass.CheckChannel` admits only those services), `hass.Identity` the people (`config/auth/list` as persons with the one administrator rule, the persons `person.*` of one `get_states` as the household with their device trackers), `hass.SignIn` the sign-in of humans through Home Assistant's OAuth (code exchange at `/auth/token`, `auth/current_user` with the human's token, the refresh token revoked at once: the core never sees a human's token), `hass.Ingress` the user Ingress names (`X-Remote-User-Id`), and `hass.Answers` and `hass.Dismissals` read `mobile_app_notification_action` and `_cleared` events as answers and dismissals for the core |
+| `internal/hass` | Client for the HA WebSocket API: states, entity/device/area registry, service calls, notifications, event subscriptions. The Home Assistant adapter: the rest of the gateway is cut loose from it step by step (#238, [Boundaries](#boundaries)). Its directory adapter (`hass.Directory`) maps entities, areas and floors to `platform` snapshots (category from the domain and, for covers, the class in the entity registry, registry ID as identity, `floor:` areas), counts the changes it learns of from events and the connection, and runs the refresh loop; after every connection it first waits until Home Assistant has finished starting (`get_config` state, at most five minutes), so that it never takes a part of the household's entities. It sends the states the same way (`hass.StateOf`): in the snapshot and, between fetches, as state updates from `state_changed` events, with the gone ones of removed entities. Its executor (`hass.Executor`) carries out the core's commands: allowlist, the target checked against the last fetch, one service call each, the client's errors as outcomes. `hass.Push` delivers the core's messages to the Companion App (`notify.mobile_app_*`, each choice a button that requires unlocking, the key as tag), `hass.Bell` is the board (persistent notifications), `hass.Phones` the channel directory (the phones of the Companion App: devices of the device registry with a `mobile_app` identifier, each with the notify service Home Assistant derives from its registered name and its registry ID as the binding, its owner by the device trackers of the household the core hands it, critical requests suggested for iOS; `hass.CheckChannel` admits only `notify.mobile_app_*` services; see [Which phone a service is](#which-phone-a-service-is)), `hass.Identity` the people (`config/auth/list` as persons with the one administrator rule, the persons `person.*` of one `get_states` as the household with their device trackers), `hass.SignIn` the sign-in of humans through Home Assistant's OAuth (code exchange at `/auth/token`, `auth/current_user` with the human's token, the refresh token revoked at once: the core never sees a human's token), `hass.Ingress` the user Ingress names (`X-Remote-User-Id`), and `hass.Answers` and `hass.Dismissals` read `mobile_app_notification_action` and `_cleared` events as answers and dismissals for the core |
 | `platform` | The contract between the gateway's core and its platform adapters: neutral types and interfaces, standard library only. So far the directory, the states and commands: an adapter reports every resource and area as a snapshot, then what changed as an update with revision numbers; `Check` and `Apply` are the rules both sides use. States travel in the snapshot and as state updates, each in full: readings under neutral names fixed per category (numbers in the vocabulary's units, temperatures in degrees of the household's unit with that unit), their quality (reported, assumed, unknown), availability, and the caps of each action; `Check` and `CheckStates` leave out invalid readings, invalid caps and states of resources the directory does not have. The catalog takes them (#238 step 2b). A command is one action on one resource, with the identity the decision used, parameters in the vocabulary's names and units (whole numbers) and a deadline; an `Executor` sends it at most once and answers with an outcome (done, not sent, refused by the adapter, refused by the platform, unknown); `CheckCommand` checks its shape; `Dispatch`, the only way the core calls an adapter, hands it a private copy, bounds the call by the deadline, counts a panic or a missing answer as unknown and reads the answer with `Interpret`. The core sends every action this way (#238 step 3b); the Home Assistant adapter's executor is `hass.Executor`. Notifications (#238 step 5a): the core sends a message (title, body, up to three choices, a key, a link) to a person's channel (adapter, kind `push`, the device's address) through a `Notifier` and clears it by its key; an optional `Board` shows a hint without a person in the platform's interface; the adapter reports a choice as an `Answer` and a message removed unanswered as a `Dismissal` to the core's `Inbox`, which counts an answer only from an adapter the request went out over; `CheckChannel`, `CheckMessage` and `ValidLink` hold the limits. Every sender of the core goes through it: approvals, the certificate monitoring, the notices of audit mode, the test notification and the checkpoints. An adapter's `ChannelDirectory` (#238 step 5b) lists the channels it offers for people's settings as `ChannelCandidate`s (channel, name, whether to suggest critical requests, the platform's user who owns it, found in the household the core hands it; `CheckCandidate`) and checks a channel the core is to store. People (#238 step 6a): an adapter's `Identity` reports every account as a `Person` (subject, name, administrator now, active, system account) and the people of the household as `HouseholdPerson`s (subject, name, the adapter's opaque references to their devices); `CheckPerson`, `CheckHouseholdPerson` and `ValidSubject` (1 to 64 of `A-Z a-z 0-9 _ -`, the one ID pattern of the core) hold the limits. An optional `SignIn` signs a human in with the platform (sign-in URL, `Complete` with the code returns who signed in, never their rights), an optional `Frontend` names the user of a request behind the platform's own interface; whether a request comes from the platform's proxy stays the core's configuration. `Secret` holds a credential and never formats, logs or encodes its value. `platform/textfold` folds text ignoring case and accents, for the core's search and the adapter's names. `platform/fake` is an adapter for tests, also a hostile one (directory, states and commands), that passes every message through JSON, records messages and hints and reports answers, and reports people (switching administrators, failing), signs in by code and names a request's user. The catalog is the core's host of the directory |
 | `internal/catalog` | The resource directory as the PEP sees it: takes the directory from an adapter as a `platform.Host` (checked with `platform.Check`, refused snapshots keep the last one and the catalog not ready), keeps the states it gets with the snapshot and as state updates (checked with `platform.CheckStates`), keeps the household's critical marks, reports renamed entities (by their identity) and devices that changed their areas. `Ready` tells whether actions can be decided on it, `Readable` whether it can be read: also while a registry change is fetched, for at most a minute, never on a directory from before the newest connection (#285) |
 | `internal/people` | The gateway's persons in the store (#238 step 6b, `Store`: `Ensure` on first sighting, the logins of the sign-in source of a request's approvers, whether an ID is a person; [Boundaries](#boundaries)) and the platform's people for the core (#238 step 6a): the accounts of the adapter's `platform.Identity` kept 30 s (asked with a timeout of 5 s, after a failure nobody is an administrator and the platform is asked again after 3 s at the earliest, never answered from an older list), `IsAdmin` by the one rule (S6-F2: what the adapter reports, for an active account; Home Assistant's: active, and the owner or in `system-admin`) for the UI, direct mode, the authorization server, the approvals and the certificate monitoring, `OtherAdmin`, `Name`, and the household that can be approvers: active accounts that are neither system accounts nor Home-Mandate's own, the account's name where the person has none, one read of the household per list; an account or person the contract refuses (its subject, an inactive administrator, a device) is left out, a name it refuses is dropped and the account kept, all logged by the field; one refresh serves all callers waiting and outlives the one that started it; `IsAdminNow` asks the platform afresh for the authorization server |
@@ -638,6 +638,107 @@ the stop are checked on every request.
   (seen only while Home-Mandate is open), or not at all. The settings warn when a kind of
   request reaches nobody by push.
 - Action identifiers contain a random nonce (128 bits): `HM_APPROVE_<nonce>`, `HM_DENY_<nonce>`.
+
+### Which phone a service is
+
+An approver's phone is stored as a channel of the Home Assistant adapter: the notify
+service as its address and, since migration 0028, the ID of its device in Home Assistant's
+device registry as its binding (`platform.Channel.Binding`, opaque to the core; the version
+of the approvers ignores it, so binding a device changes no version). Issue #297:
+
+- **A phone is a device of the Companion App:** a device of the registry with a
+  `mobile_app` identifier. Devices of other integrations never count, whatever their
+  names. Its notify service is the one Home Assistant derives: `mobile_app_` and the slug
+  of the name the app registered (`name`, not the name a user gives the device in Home
+  Assistant, `name_by_user`, which changes no service). `internal/hass/slug.go` does what
+  Home Assistant 2026.9's `slugify` does: python-slugify's steps (apostrophes to
+  separators, NFKD with its order of combining marks, the transliteration table of
+  text-unidecode, HTML entities decoded as python-slugify decodes them, named, decimal
+  and hex, generated quotes removed before a comma between digits goes), with tables
+  generated from Home Assistant's image by `tools/hassslug` and checked against a corpus
+  of 3000 names Home Assistant derived. Every name is derived, in time linear in its
+  length; characters without a text (emoji and other characters outside the Basic
+  Multilingual Plane without a decomposition) drop out, as in Home Assistant. A phone
+  whose derived service Home Assistant does not offer (`get_services`) is not trusted
+  (`unsupported`), and it blocks the services with the same letters and digits.
+- **Bound at the first resolution only (F5):** a stored device without a binding (stored
+  by 0.1.x, or by `approver add`, which runs without Home Assistant) is bound at its first
+  resolution after it was stored (for devices of 0.1.x the first start after the update)
+  if exactly one phone derives its service, logged as "approver's device bound" with the
+  binding. If no phone or more than one may have it then, the device waits for an
+  administrator's choice for good (`needs_choice`, stored in migration 0028): it is never
+  bound by itself later, a warning names the state and the registry ID of a phone in the
+  way. A resolution the adapter could not answer (in five seconds) does not count. Of
+  two lists that resolve a device at the same time one stores its result, and the other
+  takes what is stored.
+- **While Home Assistant starts** its registry is complete, but the notify services of the
+  phones may not be offered yet. Every read therefore asks for the state first
+  (`get_config`; a read of which any part fails is none). Until Home Assistant has started
+  an unbound device is `unknown`, which is no resolution: nothing is stored or marked. A
+  bound phone whose service is not offered yet is `unknown` too, without a warning per
+  phone; one whose service is offered and unambiguous is sent to. While it starts the
+  gateway looks again every 5 seconds by itself, and 30 seconds after a read that failed
+  on a connection.
+- **A changed phone is not followed (F3):** the registry ID alone does not prove whose
+  phone it is. When a bound phone derives another service now (renamed in the app, or
+  otherwise changed), its device is `changed`, with the new name; nothing is sent to it,
+  neither to the stored nor to the new service, the stored device stays as it is, and the
+  gateway warns once with the approver, the binding and the old and the new service. A
+  phone whose service changes is not trusted until an administrator chooses it again:
+  saving the candidate stores the new service with its binding. The state is found anew
+  each time: a phone that has its stored service again (renamed back) is `ok` again.
+- **Checked before every send (F4):** `hass.Push` sends only to a bound channel and checks
+  the phone again before every message and every clearing (requests, sending again, the
+  journal's notices after a restart, the certificate alarm and its confirmation, test
+  notifications, checkpoints) against a view of the registry and the notify services that
+  is at most 30 seconds old (5 seconds if Home Assistant was starting or a phone's service
+  was not offered: a service registered later fires no event of the registry), shared by
+  callers at the same time, dropped at every `device_registry_updated` event and every
+  reconnection (again once the subscriptions are back). No caller gets a view older than a
+  change: if one came in during the read, it reads again, with growing pauses, and fails
+  after 10 seconds. Nothing is sent, and a warning
+  "nothing sent to the phone" with the service, the reason, the binding and the registry
+  ID of a phone in the way (`blocked_by`, never a name) is logged, unless the state is
+  `ok`. The journal's rows of 0.1.x have no bindings: their notices after the update take
+  the binding the approver's device has after its first resolution; if the approvers
+  cannot be read, that is logged. A clearing refused because the device is not reachable
+  is tried as often as any other, then given up with one log line; a refusal because the
+  phone could not be checked (`platform.ErrUncheckedChannel`: state `unknown`, or the
+  registry not read) uses up no try.
+- **States in the API:** every stored device carries its state and the phone's name as
+  Home Assistant shows it: `ok` (sent to), `missing` (the bound phone is gone or
+  disabled), `ambiguous` (another phone has or may have the service; `blocked_by` is the
+  registry ID of one), `changed` (the bound phone has another service now, also one
+  Home-Mandate does not send to), `no_device` (no phone has the service), `unsupported`
+  (Home Assistant does not offer the phone's service), `needs_choice` (no binding, and its
+  first resolution found no single phone), `unknown` (the adapter could not be asked, or
+  Home Assistant is still starting).
+  Only `ok` counts as reachable by push in the reach and the admission's preview;
+  a device that is `unknown` makes the reach unknown, never reachable, if nothing else
+  (another device, the UI) reaches the person; the settings show that as not reached,
+  since nothing is sent to it. A list whose caller went away says nothing about the
+  adapter: no warning, nothing stored. A service several phones may have
+  is offered once as a candidate, marked `ambiguous`, without owner or suggestion, and
+  cannot be chosen. The test notification tells each device's state and whether it went
+  out, and if none did, why (`not_reachable`, `delivery_failed`).
+- **Only a choice changes a phone:** a candidate that can be chosen carries its `binding`
+  (opaque). In a change (`PUT api/approvers/{id}`) a device takes `service`, `critical`
+  and optionally `binding`, nothing else. Without `binding` a device the person has stays
+  exactly as it is stored, binding and mark included, whatever has its service now and
+  also if nothing has; only `critical` changes. A device the person does not have yet is
+  added as its candidate, with the candidate's phone. With `binding` the administrator
+  chooses the phone: it must be the one the candidate has now, else a conflict. It
+  replaces another phone stored for the service only if that device is `missing`,
+  `changed` or `needs_choice` (a replacement phone of the same name); otherwise, e.g.
+  while it is `unknown`, the editor's view is stale: a conflict. A replaced phone is
+  logged at info with the old and the new binding, never with a name. One phone is stored
+  once per person. Removing a device, saving and adding it again chooses its phone as
+  well.
+- **Looked at after changes:** after a change of the registry and after each connection
+  the gateway lists the approvers (at most once every two seconds), so that devices are
+  bound and turns for the worse are warned of before the next request. Each device that
+  turns bad is warned of once; an adapter that cannot answer once until it answers again.
+- **No audit event (F8):** binding, the need of a choice and refusing are logged only.
 - Handling of the `mobile_app_notification_action` event: the Home Assistant adapter reads
   it as an answer (`hass.Answers`: the button and `context.user_id`, as sent); the nonce must
   be open and the user must be an approver; otherwise the answer is discarded and logged.
@@ -1107,7 +1208,11 @@ once their data is deleted and only the tombstone is left), `tokens` (hashes), `
 (hash-chained) with its search index `audit_search`, `approvers` with their devices in
 `approver_devices` (since migration 0026 a channel each: `adapter`, `kind`, `address`,
 and the switch `critical`, one per person, adapter, kind and address; the phones of
-before became `hass`/`push` with their notify service as address), `mandate_templates`,
+before became `hass`/`push` with their notify service as address; since migration 0028 a
+nullable `binding`, for phones the device registry ID, and `needs_choice` for a device
+without one that waits for an administrator's choice, see
+[Which phone a service is](#which-phone-a-service-is); its Down drops both columns, and
+with them every binding and mark), `mandate_templates`,
 `settings`, `persons` and their logins in `person_logins` (since migration 0027: a person
 by ID, a login by source and subject, once each, with when and how it was confirmed:
 `migration`, `sign_in`, `household`, `approver`; every approver is a person, removing a

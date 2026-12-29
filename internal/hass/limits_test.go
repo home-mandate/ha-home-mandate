@@ -28,7 +28,7 @@ func TestNotificationsUpToTheirLimits(t *testing.T) {
 	}
 	<-got
 	n := Notification{Title: "t", Message: "m", Actions: []NotificationAction{{Action: "HM_APPROVE_x", Title: longest}}}
-	if err := c.Notify(context.Background(), "mobile_app_pixel_9", n); err != nil {
+	if err := c.sendNotification(context.Background(), "mobile_app_pixel_9", n); err != nil {
 		t.Fatalf("action title of %d characters: %v", maxNotifyText, err)
 	}
 	<-got
