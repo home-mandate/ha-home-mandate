@@ -760,8 +760,9 @@ func (g *gateway) onDisconnect() {
 // (ctx): nothing is decided without them. The client waits for onConnect before it
 // reconnects or Run returns, so no attempt outlives the connection.
 func (g *gateway) onConnect(ctx context.Context) {
+	connected := time.Now() // the subscriptions are confirmed: answers arrive from here on
 	g.mu.Lock()
-	g.haSince = time.Now()
+	g.haSince = connected
 	g.mu.Unlock()
 	g.directory.Reconnected()
 	defer func() {
@@ -776,14 +777,15 @@ func (g *gateway) onConnect(ctx context.Context) {
 	g.bellClean.Do(func() { go g.clearBells() })
 	g.announce.Do(func() { g.background.Go(g.announceRecovered) })
 	if g.approvals != nil {
-		g.background.Go(func() { g.askAgain(ctx) })
+		g.background.Go(func() { g.askAgain(ctx, connected) })
 	}
 }
 
 // askAgain lets open requests ask again (approval.Service.Reconnected) once an answer can
 // be acted on: until the catalog is back, a confirmed request would fail as unavailable.
-// If the connection ends first, the next one asks.
-func (g *gateway) askAgain(ctx context.Context) {
+// If the connection ends first, the next one asks. connected is when this one came up:
+// requests made since then, while this waits, do not ask again.
+func (g *gateway) askAgain(ctx context.Context, connected time.Time) {
 	for !g.catalog.Ready() {
 		select {
 		case <-ctx.Done():
@@ -791,7 +793,7 @@ func (g *gateway) askAgain(ctx context.Context) {
 		case <-time.After(catalogPoll):
 		}
 	}
-	g.approvals.Reconnected()
+	g.approvals.Reconnected(connected)
 }
 
 // lookAtPhones lists the approvers after the phones changed (phoneWatch): the devices

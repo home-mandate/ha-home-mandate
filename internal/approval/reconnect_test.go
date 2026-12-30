@@ -25,7 +25,7 @@ func TestOpenRequestAsksAgainAfterAReconnect(t *testing.T) {
 	third := je.notifier.next(t)
 
 	je.delivered(t, 3)
-	je.svc.Reconnected()
+	je.svc.Reconnected(je.now.Add(time.Second))
 
 	got := map[string]sent{}
 	for range 3 {
@@ -58,7 +58,7 @@ func TestAskingAgainUsesTheApproversLanguage(t *testing.T) {
 		je.notifier.next(t)
 	}
 	je.delivered(t, 3)
-	je.svc.Reconnected()
+	je.svc.Reconnected(je.now.Add(time.Second))
 	want := map[string]string{
 		"mobile_app_markus": i18n.T(i18n.DE, i18n.ApprovalReconnected, nil),
 		"mobile_app_anna":   i18n.T(i18n.EN, i18n.ApprovalReconnected, nil),
@@ -81,7 +81,7 @@ func TestOnlyOpenRequestsAskAgainOnDevicesThatHadThem(t *testing.T) {
 	je.notifier.setFail("mobile_app_tablet", false)
 
 	je.delivered(t, 2)
-	je.svc.Reconnected()
+	je.svc.Reconnected(je.now.Add(time.Second))
 	again := []string{je.notifier.next(t).service, je.notifier.next(t).service}
 	if slices.Contains(again, "mobile_app_tablet") {
 		t.Errorf("asked again on %v", again)
@@ -91,7 +91,7 @@ func TestOnlyOpenRequestsAskAgainOnDevicesThatHadThem(t *testing.T) {
 	wait(t, ch)
 	je.svc.background.Wait()
 	before := je.notifier.count()
-	je.svc.Reconnected()
+	je.svc.Reconnected(je.now.Add(time.Second))
 	if je.notifier.count() != before {
 		t.Error("an ended request asked again")
 	}
@@ -113,14 +113,14 @@ func TestRemovalMissedDuringTheGapFollowsWithTheReconnect(t *testing.T) {
 	je.clearer.err = nil
 	je.clearer.mu.Unlock()
 	before := je.notifier.count()
-	je.svc.Reconnected()
+	je.svc.Reconnected(je.now.Add(time.Second))
 	if got := je.clearer.list()[failed:]; len(got) != failed {
 		t.Errorf("after the reconnect cleared %+v, want %d", got, failed)
 	}
 	if je.notifier.count() != before {
 		t.Error("an ended request asked again")
 	}
-	je.svc.Reconnected()
+	je.svc.Reconnected(je.now.Add(time.Second))
 	if got := len(je.clearer.list()); got != 2*failed {
 		t.Errorf("cleared %d times, want %d", got, 2*failed)
 	}
@@ -147,14 +147,40 @@ func TestARequestAsksAgainOnce(t *testing.T) {
 		je.notifier.next(t)
 	}
 	je.delivered(t, 3)
-	je.svc.Reconnected()
+	je.svc.Reconnected(je.now.Add(time.Second))
 	for range 3 {
 		je.notifier.next(t)
 	}
 	before := je.notifier.count()
-	je.svc.Reconnected()
+	je.svc.Reconnected(je.now.Add(time.Second))
 	if je.notifier.count() != before {
 		t.Error("asked again a second time")
+	}
+}
+
+// A request made on the connection that just came back missed nothing: it does not ask
+// again, and it still can after the next gap, when an answer may really be lost.
+func TestARequestMadeAfterTheReconnectAsksAgainOnlyAfterTheNextGap(t *testing.T) {
+	for name, up := range map[string]time.Duration{"before the request": -time.Second, "at the same time": 0} {
+		t.Run("connected "+name, func(t *testing.T) {
+			je := newJournalEnv(t)
+			je.ask(journaled())
+			for range 3 {
+				je.notifier.next(t)
+			}
+			je.delivered(t, 3)
+			before := je.notifier.count()
+			je.svc.Reconnected(je.now.Add(up))
+			if got := je.notifier.count() - before; got != 0 {
+				t.Fatalf("a request made after the reconnect asked again %d times", got)
+			}
+			je.svc.Reconnected(je.now.Add(time.Second))
+			for range 3 {
+				if s := je.notifier.next(t); !strings.Contains(s.n.Body, "\n") {
+					t.Errorf("%s: no note after the next gap: %q", s.service, s.n.Body)
+				}
+			}
+		})
 	}
 }
 
@@ -167,7 +193,7 @@ func TestNothingAsksAgainAfterAnswersStopped(t *testing.T) {
 	}
 	before := je.notifier.count()
 	je.svc.StopAnswers()
-	je.svc.Reconnected()
+	je.svc.Reconnected(je.now.Add(time.Second))
 	if je.notifier.count() != before {
 		t.Error("asked again after StopAnswers")
 	}
@@ -187,7 +213,7 @@ func TestRemovalIsRetriedWhileTheNotifyServiceIsNotThereYet(t *testing.T) {
 	je.svc.background.Wait()
 
 	before := len(je.clearer.list())
-	je.svc.Reconnected()
+	je.svc.Reconnected(je.now.Add(time.Second))
 	waitUntil(t, func() bool { return len(je.clearer.list()) > before+3 }, "the removal is tried again")
 
 	je.clearer.mu.Lock()
@@ -213,7 +239,7 @@ func TestAskingAgainIsRetriedWhileTheNotifyServiceIsNotThereYet(t *testing.T) {
 	je.delivered(t, 3)
 	je.notifier.setFail(s.service, true)
 
-	je.svc.Reconnected()
+	je.svc.Reconnected(je.now.Add(time.Second))
 	for range 2 {
 		if got := je.notifier.next(t); got.service == s.service {
 			t.Fatalf("%s should have failed", s.service)
@@ -241,7 +267,7 @@ func TestRetryDoesNotAskForAnEndedRequest(t *testing.T) {
 	}
 	je.delivered(t, 3)
 	je.notifier.setFail(s.service, true)
-	je.svc.Reconnected()
+	je.svc.Reconnected(je.now.Add(time.Second))
 	for range 2 {
 		je.notifier.next(t)
 	}
@@ -300,7 +326,7 @@ func TestRemovalForAnUnreachableDeviceIsGivenUpWithOneLine(t *testing.T) {
 	wait(t, ch)
 	waitUntil(t, func() bool { return len(je.clearer.list()) == devices }, "the first removals fail")
 	je.svc.background.Wait()
-	je.svc.Reconnected()
+	je.svc.Reconnected(je.now.Add(time.Second))
 	waitUntil(t, func() bool { return strings.Count(je.logs.String(), "given up") == devices }, "the removals are given up")
 	time.Sleep(20 * time.Millisecond) // no retry left to run
 	if n := len(je.clearer.list()); n != devices*reconnectAttempts {
@@ -311,7 +337,7 @@ func TestRemovalForAnUnreachableDeviceIsGivenUpWithOneLine(t *testing.T) {
 		t.Errorf("%d log lines for %d devices:\n%s", n, devices, logs)
 	}
 	before := len(je.clearer.list())
-	je.svc.Reconnected()
+	je.svc.Reconnected(je.now.Add(time.Second))
 	je.svc.background.Wait()
 	if n := len(je.clearer.list()); n != before {
 		t.Errorf("tried again after giving up: %d", n-before)

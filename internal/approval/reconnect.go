@@ -42,14 +42,16 @@ type missedAsk struct {
 // Reconnected runs after the connection to Home Assistant came back (issue #34). Answers
 // tapped during the gap never arrived: each request that is still open replaces its
 // notifications under the same tag, with the same buttons and a note, so that the person
-// can answer again, once per request. Removals that failed during the gap follow.
-func (s *Service) Reconnected() {
+// can answer again, once per request. since is when the connection could carry answers
+// again: a request made from then on missed nothing and does not ask again, which would
+// also use up its one time before a real gap. Removals that failed during the gap follow.
+func (s *Service) Reconnected(since time.Time) {
 	s.mu.Lock()
 	if !s.stopped {
 		for _, p := range s.pending {
 			// Once per request: an unsteady connection must not wear the approvers down
 			// (SPEC-v0 section 11.1 item 7). Without an answer the request is denied.
-			if p.done || p.reasked {
+			if p.done || p.reasked || !p.created.Before(since) {
 				continue
 			}
 			p.reasked = true
