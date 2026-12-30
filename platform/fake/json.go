@@ -40,6 +40,77 @@ func (j jsonHost) States(u platform.StateUpdate) platform.Ack {
 	return trip(j.tb, j.h.States(trip(j.tb, u)))
 }
 
+func (j jsonHost) Home(h platform.Home)           { j.h.Home(trip(j.tb, h)) }
+func (j jsonHost) Account(a platform.Account)     { j.h.Account(trip(j.tb, a)) }
+func (j jsonHost) ChannelsChanged()               { j.h.ChannelsChanged() }
+func (j jsonHost) Answered(a platform.Answer)     { j.h.Answered(trip(j.tb, a)) }
+func (j jsonHost) Dismissed(d platform.Dismissal) { j.h.Dismissed(trip(j.tb, d)) }
+
+// AdapterJSON returns a with every message between it and the core passed through
+// encoding/json: those of Run (JSON), commands and results, people, channels and
+// notifications. Sign-ins, the frontend and the board stay as they are.
+func AdapterJSON(tb testing.TB, a platform.Adapter) platform.Adapter {
+	return jsonAdapter{Adapter: a, tb: tb}
+}
+
+type jsonAdapter struct {
+	platform.Adapter
+	tb testing.TB
+}
+
+func (j jsonAdapter) Run(ctx context.Context, h platform.Host) error {
+	return j.Adapter.Run(ctx, JSON(j.tb, h))
+}
+
+func (j jsonAdapter) Parts() platform.Parts {
+	p := j.Adapter.Parts()
+	if p.Executor != nil {
+		p.Executor = ExecutorJSON(j.tb, p.Executor)
+	}
+	if p.Identity != nil {
+		p.Identity = IdentityJSON(j.tb, p.Identity)
+	}
+	if p.Notifier != nil {
+		p.Notifier = jsonNotifier{j.tb, p.Notifier}
+	}
+	if p.Channels != nil {
+		p.Channels = jsonChannels{j.tb, p.Channels}
+	}
+	return p
+}
+
+type jsonNotifier struct {
+	tb testing.TB
+	n  platform.Notifier
+}
+
+func (j jsonNotifier) Send(ctx context.Context, ch platform.Channel, m platform.Message) error {
+	return j.n.Send(ctx, trip(j.tb, ch), trip(j.tb, m))
+}
+
+func (j jsonNotifier) Clear(ctx context.Context, ch platform.Channel, key string) error {
+	return j.n.Clear(ctx, trip(j.tb, ch), key)
+}
+
+type jsonChannels struct {
+	tb testing.TB
+	c  platform.ChannelDirectory
+}
+
+func (j jsonChannels) Channels(ctx context.Context, household []platform.HouseholdPerson) ([]platform.ChannelCandidate, error) {
+	out, err := j.c.Channels(ctx, trip(j.tb, household))
+	return trip(j.tb, out), err
+}
+
+func (j jsonChannels) CheckChannel(ch platform.Channel) error {
+	return j.c.CheckChannel(trip(j.tb, ch))
+}
+
+func (j jsonChannels) Resolve(ctx context.Context, chs []platform.Channel) ([]platform.ChannelStatus, error) {
+	out, err := j.c.Resolve(ctx, trip(j.tb, chs))
+	return trip(j.tb, out), err
+}
+
 // ExecutorJSON returns an executor that passes every command to e, and every result back,
 // through encoding/json, as the wire to an adapter in another process will; what does not
 // come back the same is reported to tb, as with JSON. The deadline travels in UTC: e gets

@@ -38,7 +38,7 @@ func hostHouse() platform.Snapshot {
 // through JSON.
 func hostCatalog(t testing.TB) (*Catalog, platform.Host) {
 	c := New(nil)
-	h := fake.JSON(t, c)
+	h := fake.JSON(t, fake.DirectoryOnly(c))
 	h.Status(platform.Status{Connected: true, Behind: 1})
 	return c, h
 }
@@ -386,7 +386,7 @@ func TestHostileAdapters(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			c, h := hostCatalog(t)
 			if name == "garbage" { // a name that is not UTF-8 has no JSON form
-				h = c
+				h = fake.DirectoryOnly(c)
 			}
 			a := &fake.Adapter{Script: script}
 			ctx, cancel := context.WithCancel(context.Background())
@@ -530,7 +530,7 @@ func TestHostileStates(t *testing.T) {
 			a := &fake.Adapter{Script: script}
 			ctx, cancel := context.WithCancel(context.Background())
 			done := make(chan error, 1)
-			go func() { done <- a.Run(ctx, c) }()
+			go func() { done <- a.Run(ctx, fake.DirectoryOnly(c)) }()
 			waitWithin(t, hostileScriptLimit, "the script", func() bool { return len(a.Acks()) == len(script) })
 			cancel()
 			<-done

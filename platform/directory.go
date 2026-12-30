@@ -4,7 +4,6 @@ package platform
 
 import (
 	"cmp"
-	"context"
 	"errors"
 	"fmt"
 	"slices"
@@ -131,25 +130,6 @@ var (
 	ErrGap               = errors.New("platform: update does not follow the snapshot")
 	ErrUpdate            = errors.New("platform: invalid update")
 )
-
-// Host is the core as an adapter sees it. Its methods may be called from any goroutine.
-// Directory, Changed and States come one at a time and in order; Status may come at any
-// time, also while one of them runs, and statuses come in order. States brings new states
-// of resources the directory has, as the last snapshot and updates made it, and the
-// resources whose state is gone; a state update the host refuses as a whole makes it ask
-// for a snapshot, which carries every state. Status and States must not call back into the
-// adapter: an adapter may call them with its own locks held.
-type Host interface {
-	Status(Status)
-	Directory(Snapshot) Ack
-	Changed(Update) Ack
-	States(StateUpdate) Ack
-}
-
-// Adapter connects a platform to the core: Run reports to h until ctx ends.
-type Adapter interface {
-	Run(ctx context.Context, h Host) error
-}
 
 // Check returns the valid part of s, its resources and states sorted by ID, and what it
 // left out. v must not be nil. A snapshot that names an ID, a non-empty identity or the

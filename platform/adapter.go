@@ -1,0 +1,125 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+package platform
+
+import (
+	"context"
+	"errors"
+	"fmt"
+)
+
+// ErrCredentialsRefused: the platform refuses the gateway's credentials for good. An
+// adapter whose Run returns an error wrapping it has nothing left to try; the gateway ends
+// with a failure, so that somebody gives it others.
+var ErrCredentialsRefused = errors.New("platform: credentials refused")
+
+// ErrIncompleteAdapter refuses an adapter without a part the core cannot do without.
+var ErrIncompleteAdapter = errors.New("platform: incomplete adapter")
+
+// DirectoryHost is the core as it takes the directory. Directory, Changed and States come
+// one at a time and in order; Status may come at any time, also while one of them runs,
+// and statuses come in order. States brings new states of resources the directory has, as
+// the last snapshot and updates made it, and the resources whose state is gone; a state
+// update the host refuses as a whole makes it ask for a snapshot, which carries every
+// state. Status and States must not call back into the adapter: an adapter may call them
+// with its own locks held. Directory and Changed may take a while: the core stores what
+// they changed before it answers.
+type DirectoryHost interface {
+	Status(Status)
+	Directory(Snapshot) Ack
+	Changed(Update) Ack
+	States(StateUpdate) Ack
+}
+
+// Host is the core as an adapter sees it, from the start of Run until Run returns; what
+// comes later is ignored. Its methods may be called from any goroutine. None of them calls
+// back into the adapter before it returns.
+//
+// The connection is told by Status. Its first Connected status says that answers, state
+// changes and changes of the channels are reported from now on: an adapter sends it once
+// its subscriptions are confirmed and before it reads anything again, so that nothing
+// falls between. Requests the core made before then ask their approvers again. A status
+// that is not connected ends the connection for the core at once.
+//
+// On every connection the adapter then sends Home and Account, in any order and beside the
+// directory, each as soon as it was read: the core decides nothing before it has a time
+// zone (Home), its own account (Account) and the directory. Both belong to the connection
+// they were read on: the core ignores them while not connected, and an adapter must not
+// send what it read on an earlier connection. Either may come again when it changed. They
+// may wait for the core's database.
+type Host interface {
+	DirectoryHost
+	Inbox
+	// Home takes the facts of the household, all in one message: whoever sees the new time
+	// zone sees the units that came with it. The core checks it (CheckHome).
+	Home(Home)
+	// Account takes the gateway's own account on the platform, which never approves.
+	Account(Account)
+	// ChannelsChanged says that the channels of ChannelDirectory may have changed. It
+	// returns at once and may come with the adapter's locks held; the core looks again
+	// later, once for several of them.
+	ChannelsChanged()
+}
+
+// Adapter connects a platform to the core.
+type Adapter interface {
+	// Name names the adapter in its channels, answers and the logins of its people, e.g.
+	// "hass"; it never changes.
+	Name() string
+	// Parts are what the adapter offers. The core asks once, before Run; the parts are used
+	// from any goroutine, also before Run and after it returned, and then answer with an
+	// error instead of waiting for a connection.
+	Parts() Parts
+	// Run connects to the platform and reports to h until ctx ends, and connects again
+	// whenever the connection is lost; it is called once. When ctx ends it stops reporting,
+	// ends its goroutines and returns. An error before that ends the gateway;
+	// ErrCredentialsRefused says why if the platform refuses the gateway for good.
+	Run(ctx context.Context, h Host) error
+}
+
+// Parts are the interfaces of an adapter. Executor and Identity are required; without one of
+// the others (nil) the platform has none, and the core does without it.
+type Parts struct {
+	// Executor carries out commands.
+	Executor Executor
+	// Identity reports the platform's people.
+	Identity Identity
+	// Notifier delivers messages to people; without it approvers answer in the gateway's UI.
+	Notifier Notifier
+	// Board shows hints in the platform's own interface.
+	Board Board
+	// Channels lists and resolves the channels Notifier delivers to.
+	Channels ChannelDirectory
+	// Frontend names the user of a request behind the platform's own interface.
+	Frontend Frontend
+	// SignIn makes a sign-in of humans with the platform that comes back to callback, a path
+	// of the gateway. The core has more than one, each with a callback of its own.
+	SignIn func(callback string) (SignIn, error)
+	// Page returns the link (ValidLink) that opens the page path of the gateway's UI inside
+	// the platform's own interface: "" or a path such as "/requests/<id>". It returns "" if
+	// the UI is not there.
+	Page func(path string) string
+	// Operations are the platform's operations the adapter may ever use, by the platform's
+	// names; the UI shows them to explain the rights the gateway needs.
+	Operations []string
+}
+
+// CheckAdapter returns nil if a has a name (printable ASCII without space within
+// MaxTermLength) and the required parts, else ErrIncompleteAdapter wrapped with what is
+// missing.
+func CheckAdapter(a Adapter) error {
+	if a == nil {
+		return fmt.Errorf("%w: none", ErrIncompleteAdapter)
+	}
+	if !identifier(a.Name(), MaxTermLength) {
+		return fmt.Errorf("%w: name", ErrIncompleteAdapter)
+	}
+	p := a.Parts()
+	switch {
+	case p.Executor == nil:
+		return fmt.Errorf("%w: %s has no executor", ErrIncompleteAdapter, a.Name())
+	case p.Identity == nil:
+		return fmt.Errorf("%w: %s has no identity", ErrIncompleteAdapter, a.Name())
+	}
+	return nil
+}

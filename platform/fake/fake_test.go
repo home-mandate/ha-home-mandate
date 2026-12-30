@@ -44,6 +44,12 @@ func (r *recorder) Directory(s platform.Snapshot) platform.Ack { return r.keep(s
 func (r *recorder) Changed(u platform.Update) platform.Ack     { return r.keep(u) }
 func (r *recorder) States(u platform.StateUpdate) platform.Ack { return r.keep(u) }
 
+func (r *recorder) Home(h platform.Home)           { r.keep(h) }
+func (r *recorder) Account(a platform.Account)     { r.keep(a) }
+func (r *recorder) ChannelsChanged()               { r.keep("channels") }
+func (r *recorder) Answered(a platform.Answer)     { r.keep(a) }
+func (r *recorder) Dismissed(d platform.Dismissal) { r.keep(d) }
+
 func (r *recorder) messages() []any {
 	r.mu.Lock()
 	defer r.mu.Unlock()

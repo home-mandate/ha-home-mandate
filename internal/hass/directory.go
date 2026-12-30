@@ -83,7 +83,7 @@ var ErrNeedFull = errors.New("hass: the core asks for a whole snapshot")
 // errNoHost: Refresh before Attach or Run.
 var errNoHost = errors.New("hass: no host attached to the directory")
 
-// Directory is the Home Assistant adapter of the directory (platform.Adapter): it reads
+// Directory is the part of the adapter that reports the directory: it reads
 // the states, the four registries and the registry classes of the covers, sends them to
 // the core as a whole snapshot with the states of its resources, sends every later state
 // of a resource as a state update, and tells the core with a status when what it sent is
@@ -109,7 +109,7 @@ type Directory struct {
 	fetchMu  sync.Mutex
 	statusMu sync.Mutex
 	mu       sync.Mutex
-	host     platform.Host
+	host     platform.DirectoryHost
 	// connected is set by Reconnected and cleared by Disconnected; false until the
 	// subscriptions of the first connection are confirmed.
 	connected bool
@@ -157,8 +157,6 @@ type Directory struct {
 	missed uint64
 }
 
-var _ platform.Adapter = (*Directory)(nil)
-
 // NewDirectory returns the adapter; Run or Attach connects it to the core.
 func NewDirectory(cfg DirectoryConfig) *Directory {
 	log := cfg.Logger
@@ -175,7 +173,7 @@ func NewDirectory(cfg DirectoryConfig) *Directory {
 
 // Attach makes h the host of the directory and sends it the status. Run does this; call
 // it directly only to drive Refresh in step, as tests do.
-func (d *Directory) Attach(h platform.Host) {
+func (d *Directory) Attach(h platform.DirectoryHost) {
 	d.statusMu.Lock()
 	defer d.statusMu.Unlock()
 	d.mu.Lock()
@@ -302,7 +300,7 @@ func (d *Directory) stateEvent(id string, state *State) bool {
 // states it holds may be stale then, which counts as a change, and a fetch must follow.
 // The caller holds statusMu, not mu, so that the status goes out in the order of the
 // changes.
-func (d *Directory) sendStates(h platform.Host, u platform.StateUpdate) bool {
+func (d *Directory) sendStates(h platform.DirectoryHost, u platform.StateUpdate) bool {
 	ack := h.States(u)
 	if !ack.NeedFull {
 		if len(ack.Rejected) > 0 {
@@ -658,7 +656,7 @@ func (d *Directory) Modes(id, action string) []string {
 
 // finish ends a fetch: the events kept since its snapshot was built go to the host as
 // one state update, and state events go to the host at once again.
-func (d *Directory) finish(h platform.Host) {
+func (d *Directory) finish(h platform.DirectoryHost) {
 	unit := d.unit()
 	d.statusMu.Lock()
 	defer d.statusMu.Unlock()
@@ -696,7 +694,7 @@ func (d *Directory) keptUpdateLocked(unit string) platform.StateUpdate {
 // every resync. It waits the debounce after a request, and retries a fetch that failed or
 // that the host did not take, waiting twice as long after every failure (retryDelay). A
 // request during that time is served by the next attempt, after the current delay.
-func (d *Directory) Run(ctx context.Context, h platform.Host) error {
+func (d *Directory) Run(ctx context.Context, h platform.DirectoryHost) error {
 	d.Attach(h)
 	d.RequestRefresh()
 	delay := d.debounce

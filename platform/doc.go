@@ -1,9 +1,17 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 // Package platform is the contract between the gateway's core and the adapters that connect
-// it to a smart home platform such as Home Assistant. Its types arrive while the core is cut
-// loose from internal/hass (#238); so far it holds the directory, the states, commands,
-// notifications and people.
+// it to a smart home platform such as Home Assistant.
+//
+// An Adapter has a name, its Parts and Run. The parts are the interfaces the core calls:
+// an Executor for commands and the Identity of the platform's people are required
+// (CheckAdapter), the others are nil where the platform has nothing of the kind. Run
+// connects, reports to the core's Host until its context ends, and connects again by
+// itself; it returns before only for good, with ErrCredentialsRefused if the platform
+// refuses the gateway. The Host takes the directory and its states (DirectoryHost), the
+// facts of the household in one message (Home), the gateway's own account, which never
+// approves (Account), the answers of people (Inbox) and that the channels changed. Host
+// says what comes when; CheckHome and CheckAccount are the rules of both sides.
 //
 // The directory: an adapter reports every resource and area it knows as a Snapshot, then
 // what changed as an Update from one revision to the next, and its connection as a Status.

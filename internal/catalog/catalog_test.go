@@ -159,7 +159,7 @@ type rig struct {
 func newRig(tb testing.TB, src hass.DirectorySource) *rig {
 	c := New(nil)
 	dir := hass.NewDirectory(hass.DirectoryConfig{Source: src})
-	dir.Attach(fake.JSON(tb, c))
+	dir.Attach(fake.JSON(tb, fake.DirectoryOnly(c)))
 	return &rig{tb: tb, src: src, dir: dir, c: c}
 }
 
@@ -198,7 +198,7 @@ func (r *rig) run(t *testing.T, debounce time.Duration) {
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	go func() {
-		_ = dir.Run(ctx, fake.JSON(t, r.c))
+		_ = dir.Run(ctx, fake.JSON(t, fake.DirectoryOnly(r.c)))
 		close(done)
 	}()
 	t.Cleanup(func() {
@@ -898,7 +898,7 @@ func sameCatalog(a, b *Catalog) bool {
 		slices.Equal(a.Areas(), b.Areas())
 }
 
-var _ platform.Host = (*Catalog)(nil)
+var _ platform.DirectoryHost = (*Catalog)(nil)
 
 // oldSuggestCritical is SuggestCritical as it was on main 7ecc359, on the attributes of
 // Home Assistant, copied unchanged but for its name and the device: the oracle of #238
