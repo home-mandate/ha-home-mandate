@@ -237,7 +237,8 @@ person's, its owner; then the phone takes the device's place in one step.
   requests start as for a device you add: on only for the person's own iPhone or iPad.
 
 If no other phone can be chosen, there is no button. If someone else changed the approvers
-or the phone meanwhile, nothing is saved, and the settings show how it is now.
+or the phone meanwhile, or the device gets requests again, nothing is saved, and the
+settings show how it is now.
 
 **What the settings say about a device.** A device that gets the requests shows nothing
 special. Any other says why it gets none, and changes by itself when the phone changes,
@@ -253,9 +254,13 @@ without reloading the page:
 | Home-Mandate could not match the device to exactly one phone | `needs_choice` | Choose another phone |
 | Home Assistant is not answering or is still starting | `unknown` | Wait; Home-Mandate looks again by itself |
 
+While Home Assistant does not answer, the settings show every device as not checkable, and
+no person or phone can be added or chosen; an open question stays and can be applied
+afterwards. All of it comes back by itself.
+
 If none of a person's devices can be checked, the person shows as getting no requests right
 now; removing them asks first if requests reach nobody else. The test notification says
-whether all, some or none of the devices got it.
+whether all, some or none of the devices got it, and each device then shows what was found.
 
 ### Approval requests
 

@@ -744,11 +744,19 @@ of the approvers ignores it, so binding a device changes no version). Issue #297
   A read after a change that misses a phone's service is repeated once after five seconds:
   Home Assistant registers the service of a new name after the name, without an event.
 - **Told to the UI:** a look that finds another state, name or binding of a device than
-  the look before, or that a `changed` phone can be chosen under its new service now,
-  publishes `approvers.changed`; the settings then read the list again and keep an open
-  question or choice. Reading the list publishes nothing, or the two would go in circles.
+  the look before publishes `approvers.changed`. While a device waits for a phone (any
+  state but `ok` and `unknown`), so do other phones to choose: a new one, one that is gone,
+  or a renamed one under its new service. A look that fails changes nothing of what was
+  seen and is repeated after 15 seconds. The settings then read the list again and keep an
+  open question or choice. Reading the list publishes nothing, or the two would go in
+  circles.
   The first look after a start may publish once. The status holds no reach, so
   `system` is not sent.
+- **Home Assistant gone:** `GET api/approvers` needs it for people and phones and answers
+  503. The settings then keep the list last read with every device as `unknown` and reach
+  by push as `unknown`, and offer nothing to choose. When the connection ends or is back,
+  `system` and `approvers.changed` come; a list that still fails is read again after 2
+  seconds, then ever less often, at most every 30.
 - **No audit event (F8):** binding, the need of a choice and refusing are logged only.
 - Handling of the `mobile_app_notification_action` event: the Home Assistant adapter reads
   it as an answer (`hass.Answers`: the button and `context.user_id`, as sent); the nonce must

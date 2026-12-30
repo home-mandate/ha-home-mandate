@@ -2,7 +2,8 @@
 
 // The phones of approvers against the mock build (issue #297): a phone renamed in the
 // Companion App says so without a reload and is used again with the keyboard, another phone
-// takes the place of one that is gone, and the test notification tells of a part.
+// takes the place of one that is gone, the test notification tells of a part, and nothing
+// can be chosen while Home Assistant does not answer.
 import type { Page } from '@playwright/test';
 import { expect, mockReady, pageScroll, test } from './support.ts';
 
@@ -10,11 +11,13 @@ const text = {
   de: {
     changed: 'Dieses Telefon meldet sich jetzt unter einem anderen Namen. Bis du es hier neu auswählst, gehen keine Rückfragen daran.',
     again: 'Wieder verwenden', other: 'Anderes Telefon wählen', apply: 'Übernehmen', cancel: 'Abbrechen', test: 'Test senden', device: 'Gerät',
+    unknown: 'Home Assistant antwortet nicht oder startet noch. So lange gehen keine Rückfragen an dieses Telefon.',
     part: /Testnachricht an 1 von 3 Geräten von .*Alex.* gesendet\./,
   },
   en: {
     changed: 'This phone now reports a different name. Requests are not sent to it until you choose it here again.',
     again: 'Use again', other: 'Choose another phone', apply: 'Apply', cancel: 'Cancel', test: 'Send test', device: 'Device',
+    unknown: 'Home Assistant is not answering or is still starting. Until then, requests are not sent to this phone.',
     part: /Test notification sent to 1 of 3 devices of .*Alex.*\./,
   },
 } as const;
@@ -69,4 +72,26 @@ test('the test notification says how many devices got it', async ({ page }, info
   await open(page);
   await page.getByRole('article', { name: 'Alex' }).getByRole('button', { name: t.test }).click();
   await expect(page.getByText(t.part)).toBeVisible();
+});
+
+test('no phone can be chosen while Home Assistant does not answer, and an open question waits', async ({ page }, info) => {
+  const t = text[info.project.name as Lang];
+  const connected = (on: boolean) => page.evaluate((c) => (window as unknown as { hmMock: { setHaConnected(c: boolean): void } }).hmMock.setHaConnected(c), on);
+  await open(page);
+  const markus = page.getByRole('article', { name: 'Markus' });
+  const gone = markus.locator('[data-service="mobile_app_pixel_7"]');
+  await gone.getByRole('button', { name: t.other }).click();
+  const changed = markus.locator('[data-service="mobile_app_pixel_9"]');
+  await changed.getByRole('button', { name: t.again }).focus();
+  await connected(false);
+  await expect(changed).toHaveAccessibleDescription(t.unknown);
+  await expect(page.locator('[data-service="mobile_app_iphone"]')).toHaveAccessibleDescription(t.unknown);
+  await expect(changed.getByRole('switch')).toBeFocused(); // its button is gone
+  await expect(changed.getByRole('button', { name: t.again })).toHaveCount(0);
+  await expect(gone.getByRole('button', { name: t.apply })).toHaveAttribute('aria-disabled', 'true');
+  await connected(true);
+  await expect(changed.getByRole('button', { name: t.again })).toBeVisible();
+  await expect(gone.getByRole('button', { name: t.apply })).toHaveAccessibleDescription(/mobile_app_pixel_7/);
+  await gone.getByRole('button', { name: t.apply }).click();
+  await expect(gone.locator('.state')).toHaveCount(0);
 });
