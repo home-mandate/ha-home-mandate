@@ -58,6 +58,40 @@ type fakeHomeAssistant struct {
 	// gone refuses new connections; drop ends the one there is.
 	gone bool
 	drop func()
+	// holdConfig, if set, holds the answers to get_config until it is closed.
+	holdConfig chan struct{}
+	// refused are the event types whose subscription is refused; rejectToken refuses the
+	// access token.
+	refused     []string
+	rejectToken bool
+	// actions are the buttons of the last notification with any; tell sends an event to the
+	// connection that subscribed its type.
+	actions []string
+	tell    map[string]func(data map[string]any, user string)
+}
+
+// press reports that user pressed the button action, as the Companion App does.
+func (f *fakeHomeAssistant) press(user, action string) {
+	f.mu.Lock()
+	tell := f.tell["mobile_app_notification_action"]
+	f.mu.Unlock()
+	tell(map[string]any{"action": action}, user)
+}
+
+// takeActions keeps the buttons of a notification.
+func (f *fakeHomeAssistant) takeActions(msg map[string]any) {
+	data, _ := msg["service_data"].(map[string]any)
+	data, _ = data["data"].(map[string]any)
+	list, _ := data["actions"].([]any)
+	if len(list) == 0 {
+		return
+	}
+	f.actions = nil
+	for _, a := range list {
+		button, _ := a.(map[string]any)
+		id, _ := button["action"].(string)
+		f.actions = append(f.actions, id)
+	}
 }
 
 // leave ends the connection and takes no new one, as Home Assistant while it restarts,
@@ -134,6 +168,13 @@ func (f *fakeHomeAssistant) serve(w http.ResponseWriter, r *http.Request) {
 	if _, _, err := conn.Read(ctx); err != nil {
 		return
 	}
+	f.mu.Lock()
+	rejected, refused, hold := f.rejectToken, f.refused, f.holdConfig
+	f.mu.Unlock()
+	if rejected {
+		write(map[string]any{"type": "auth_invalid", "message": "Invalid access token or password"})
+		return
+	}
 	write(map[string]any{"type": "auth_ok", "ha_version": "2026.9.4"})
 	for {
 		_, data, err := conn.Read(ctx)
@@ -164,6 +205,13 @@ func (f *fakeHomeAssistant) serve(w http.ResponseWriter, r *http.Request) {
 			f.ask("get_config:" + state)
 			result = map[string]any{"state": state, "version": "2026.9.4", "time_zone": "Europe/Berlin", "language": "de", "country": "DE",
 				"unit_system": map[string]string{"temperature": "°C", "length": "km"}}
+			if hold != nil {
+				go func() {
+					<-hold
+					write(map[string]any{"id": id, "type": "result", "success": true, "result": result})
+				}()
+				continue
+			}
 		case "auth/current_user":
 			if f.fails(&f.failUser) {
 				write(map[string]any{"id": id, "type": "result", "success": false, "error": map[string]any{"code": "unknown_error", "message": "starting"}})
@@ -178,6 +226,7 @@ func (f *fakeHomeAssistant) serve(w http.ResponseWriter, r *http.Request) {
 		case "call_service":
 			f.mu.Lock()
 			f.calls = append(f.calls, msg["domain"].(string)+"."+msg["service"].(string))
+			f.takeActions(msg)
 			f.mu.Unlock()
 			result = map[string]any{}
 		case "config/device_registry/list": // Markus' phone: the gateway checks it before every send (#297)
@@ -194,6 +243,19 @@ func (f *fakeHomeAssistant) serve(w http.ResponseWriter, r *http.Request) {
 			f.mu.Unlock()
 			result = map[string]any{"notify": notify}
 		case "subscribe_events":
+			event, _ := msg["event_type"].(string)
+			if slices.Contains(refused, event) {
+				write(map[string]any{"id": id, "type": "result", "success": false, "error": map[string]any{"code": "unauthorized", "message": "Unauthorized"}})
+				continue
+			}
+			f.mu.Lock()
+			if f.tell == nil {
+				f.tell = map[string]func(map[string]any, string){}
+			}
+			f.tell[event] = func(data map[string]any, user string) {
+				write(map[string]any{"id": id, "type": "event", "event": map[string]any{"event_type": event, "data": data, "context": map[string]any{"user_id": user}}})
+			}
+			f.mu.Unlock()
 			if msg["event_type"] == "device_registry_updated" {
 				f.mu.Lock()
 				f.registryChanged = func() {
@@ -610,6 +672,12 @@ func TestRunWaitsForBackgroundAnnouncements(t *testing.T) {
 // returns run's result.
 func startGateway(t *testing.T, fake *fakeHomeAssistant) (g *gateway, stop func() int) {
 	t.Helper()
+	return startGatewayLogging(t, fake, slog.New(slog.DiscardHandler))
+}
+
+// startGatewayLogging is startGateway with a logger.
+func startGatewayLogging(t *testing.T, fake *fakeHomeAssistant, logger *slog.Logger) (g *gateway, stop func() int) {
+	t.Helper()
 	haSrv := httptest.NewServer(http.HandlerFunc(fake.serve))
 	t.Cleanup(haSrv.Close)
 	c := newCLI(t)
@@ -621,7 +689,7 @@ func startGateway(t *testing.T, fake *fakeHomeAssistant) (g *gateway, stop func(
 	s.cfg = config.Config{Mode: config.ModeContainer, HAURL: "ws" + strings.TrimPrefix(haSrv.URL, "http") + "/api/websocket", HAToken: "t",
 		MCPAddr: "127.0.0.1:0", ApprovalTimeout: 2 * time.Minute}
 	ctx, cancel := context.WithCancel(context.Background())
-	g, err = newGateway(ctx, s, slog.New(slog.DiscardHandler))
+	g, err = newGateway(ctx, s, logger)
 	if err != nil {
 		cancel()
 		t.Fatal(err)
