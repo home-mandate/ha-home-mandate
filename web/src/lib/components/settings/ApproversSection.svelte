@@ -9,10 +9,10 @@
   A reload that fails is repeated. While Home Assistant does not answer, the known list
   stays with every device as not checkable, and no phone can be chosen.
   Adding a person needs an explicit device choice when none of the devices is theirs, so
-  nobody gets someone else's phone by default.
+  nobody gets someone else's phone by default. A preselected device never becomes another.
 -->
 <script lang="ts">
-  import { onMount, tick } from 'svelte';
+  import { onMount, tick, untrack } from 'svelte';
   import { ApiError } from '../../api/client.ts';
   import type { Approver, ApproverList, ApproverUpdate } from '../../api/types.ts';
   import type { AppState } from '../../app/state.svelte.ts';
@@ -33,6 +33,7 @@
     whileUnreachable,
   } from '../../settings/approvers.ts';
   import { optionLabel } from '../../settings/device-text.ts';
+  import { lostFocus } from '../../ui/focus.ts';
   import { toasts } from '../../ui/toasts.ts';
   import { cleanUntrusted, isolate } from '../../untrusted.ts';
   import Banner from '../Banner.svelte';
@@ -66,10 +67,11 @@
   let addError = $state('');
   let announcement = $state('');
   let person = $state('');
-  /** The device picked for that person (phoneKey or UI_ONLY); null before anyone picks one. */
-  let device = $state<string | null>(null);
+  /** The device for that person (phoneKey or UI_ONLY): their own phone at first, else NONE until one is picked. */
+  let device = $state(NONE);
   let adding = $state(false);
   let personSelect: HTMLElement | undefined = $state();
+  let addGroup: HTMLElement | undefined = $state();
 
   /** Wait before a failed reload is repeated: doubled each time up to the longest. */
   const RETRY_FIRST_MS = 2000;
@@ -79,24 +81,46 @@
   let mounted = true;
   /** Home Assistant did not answer at the last reload that could tell. */
   let offline = $state(false);
+  /** The first load failed: the error page stays until one works, or someone tries again. */
+  let broken = $state(false);
+  let latest: Promise<void> = Promise.resolve();
 
-  /** refresh reads the list; if a reload fails, one more follows after a pause, until one works. */
+  /**
+   * refresh reads the list; if that fails, one more read follows after a pause, until one
+   * works. It resolves once no newer read is under way, so that what comes next sees the
+   * newest list: an event can start a read that overtakes this one.
+   */
   async function refresh(): Promise<void> {
-    await list.run();
+    const mine = list.run();
+    latest = mine;
+    await mine;
+    if (mine === latest) settle();
+    for (let run = mine; run !== latest; ) {
+      run = latest;
+      await run;
+    }
+  }
+
+  function settle(): void {
     clearTimeout(retryTimer);
-    if (!list.failed) {
-      offline = false;
+    if (list.status === 'ready' && !list.failed) {
+      offline = broken = false;
       retryDelay = RETRY_FIRST_MS;
       return;
     }
+    if (!list.data) broken = true;
     // Status 0 is the gateway not answering: that says nothing about Home Assistant.
-    if (list.failed.code === 'unavailable' && list.failed.status === 503) offline = true;
+    if (list.failed?.code === 'unavailable' && list.failed.status === 503) offline = true;
     if (!mounted) return;
     retryTimer = setTimeout(reload, retryDelay);
     retryDelay = Math.min(retryDelay * 2, RETRY_MAX_MS);
   }
 
   const reload = () => void refresh();
+  function tryAgain() {
+    broken = false;
+    reload();
+  }
   onMount(() => {
     let connected = app.system?.ha.connected;
     const stop = [
@@ -131,6 +155,7 @@
       .sort((a, b) => Number(b.user_id === app.session?.user.id) - Number(a.user_id === app.session?.user.id))
       .map((p) => ({ value: p.user_id, label: cleanUntrusted(p.name) })),
   ]);
+  const NOT_PICKED = { value: NONE, label: `${m.set_approver_device_label()} …` };
   const deviceOptions = $derived.by(() => {
     if (!data || !chosen) return [];
     const { user_id: userId, is_admin: isAdmin } = chosen;
@@ -139,17 +164,15 @@
     if (devices.length === 0 && !isAdmin) return [];
     const own = ownDevices(devices, userId);
     const option = (d: (typeof devices)[number]) => ({ value: phoneKey(d), label: optionLabel(d, userId, people) });
-    const gone = device !== null && device !== UI_ONLY && !devices.some((d) => phoneKey(d) === device);
-    return [
-      // Without an own device the person must choose: nothing is preselected. Nor is anything
-      // once the picked one cannot be chosen.
-      ...((own.length === 0 && !isAdmin) || gone ? [{ value: NONE, label: m.set_approver_device_label() + ' …' }] : []),
+    const options = [
       ...own.map(option),
       ...(isAdmin ? [{ value: UI_ONLY, label: m.set_approver_ui() }] : []),
       ...devices.filter((d) => !own.includes(d)).map(option),
     ];
+    // Without an own device the person must choose, and so once the chosen one is gone.
+    return options.some((o) => o.value === device) ? options : [NOT_PICKED, ...options];
   });
-  const chosenDevice = $derived(deviceOptions.some((o) => o.value === device) ? (device as string) : (deviceOptions[0]?.value ?? NONE));
+  const chosenDevice = $derived(deviceOptions.some((o) => o.value === device) ? device : NONE);
   /** Phones that cannot be chosen for the person being added; empty while nobody is chosen. */
   const ambiguous = $derived(data && chosen ? ambiguousDevices([], data.candidates) : []);
   const me = $derived(data?.approvers.find((a) => a.user_id === app.session?.user.id));
@@ -199,19 +222,46 @@
     return ok;
   }
 
+  /** focusAdding moves the focus to adding a person, to the whole row while nobody can be chosen. */
+  function focusAdding() {
+    const select = personSelect?.querySelector('select');
+    (select && !select.disabled ? select : addGroup)?.focus();
+  }
+
+  // Home Assistant gone, or a phone, can take the focus from the row that adds a person.
+  $effect.pre(() => {
+    void [data, offline];
+    const el = document.activeElement;
+    const group = untrack(() => addGroup);
+    if (!el || el === group || !group?.contains(el)) return;
+    void tick().then(() => {
+      if (lostFocus(el)) focusAdding();
+    });
+  });
+
+  /** pick chooses the person to add, with their own phone if they have one. */
+  function pick(userId: string) {
+    person = userId;
+    const own = ownDevices(choosable(data?.candidates.devices ?? []), userId)[0];
+    device = own ? phoneKey(own) : NONE;
+  }
+
   async function remove(userId: string, name: string) {
     await enqueue(
       name,
       async () => {
         if (!list.data) throw new Error('gone');
         await app.api.deleteApprover(userId, list.data.version);
+        // They are gone, whether or not the list can be read now.
+        const known = list.data;
+        list.set({ ...known, approvers: known.approvers.filter((a) => a.user_id !== userId) });
         return m.set_approver_removed({ person: isolate(name) });
       },
       (text) => (errors = { ...errors, [userId]: text }),
     );
     await tick();
     // The card is gone: the focus goes to adding a person.
-    personSelect?.querySelector('select')?.focus();
+    focusAdding();
   }
 
   async function test(userId: string, name: string) {
@@ -251,8 +301,7 @@
     );
     adding = false;
     if (ok) {
-      person = '';
-      device = null;
+      pick(NONE);
     }
   }
 </script>
@@ -260,8 +309,8 @@
 <p class="hm-visually-hidden" role="status">{announcement}</p>
 <p class="desc">{m.set_approvers_desc()}</p>
 
-{#if list.status === 'error' && !data}
-  <ErrorState title={m.settings_error_title()} body={m.settings_error_body()} onretry={reload} />
+{#if !data && (broken || list.status === 'error')}
+  <ErrorState title={m.settings_error_title()} body={m.settings_error_body()} onretry={tryAgain} />
 {:else if !data}
   <Skeleton lines={['50%', '80%', '60%']} />
 {:else}
@@ -299,7 +348,7 @@
     {/each}
   </div>
 
-  <div class="add" role="group" aria-labelledby="{id}-add">
+  <div class="add" role="group" tabindex="-1" aria-labelledby="{id}-add" bind:this={addGroup}>
     <span id="{id}-add" class="hm-visually-hidden">{m.set_approver_add()}</span>
     {#if missing.length === 0}
       <p class="muted">{m.set_approver_add_none()}</p>
@@ -310,10 +359,7 @@
           value={chosen?.user_id ?? NONE}
           options={personOptions}
           disabled={offline}
-          onchange={(v) => {
-            person = v;
-            device = null; // picked for someone else
-          }}
+          onchange={pick}
         />
         {#if !chosen}
           <Button icon="plus" disabled onclick={add}>{m.set_approver_add()}</Button>

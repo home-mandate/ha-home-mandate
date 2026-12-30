@@ -15,12 +15,19 @@ import ApproversSection from './ApproversSection.svelte';
 export const plain = (text: string | null | undefined) => (text ?? '').replace(/[\u2068\u2069]/g, '').replace(/\s+/g, ' ').trim();
 export const matcher = (text: string) => (content: string) => plain(content) === text;
 
-export async function start(prepare?: (api: MockClient) => void) {
+/** mount shows the section, whatever it loads. */
+export async function mount(prepare?: (api: MockClient) => void) {
   const api = createMockClient({ now: () => new Date(NOW), phoneStates: true });
   prepare?.(api);
   const app = new AppState(api, () => Date.parse(NOW));
   await app.start();
   render(ApproversSection, { app, notifier: new BrowserNotifier({ hidden: () => true }), bell: false, onbell: () => {} });
+  return api;
+}
+
+/** start shows the section with its list. */
+export async function start(prepare?: (api: MockClient) => void) {
+  const api = await mount(prepare);
   await screen.findByRole('article', { name: 'Markus' });
   return api;
 }

@@ -20,6 +20,7 @@
     freeDevices,
     getsCritical,
     isAnother,
+    ownDevices,
     phoneKey,
     phoneOf,
     reachable,
@@ -32,6 +33,7 @@
     withUi,
   } from '../../settings/approvers.ts';
   import { optionLabel, storedLabel } from '../../settings/device-text.ts';
+  import { lostFocus } from '../../ui/focus.ts';
   import { cleanUntrusted, isolate } from '../../untrusted.ts';
   import Button from '../Button.svelte';
   import Icon from '../Icon.svelte';
@@ -83,7 +85,10 @@
     removing: boolean;
   }
 
-  /** The phone picked to be added (phoneKey); null before anyone picks one. */
+  /**
+   * The phone to be added (phoneKey), picked or preselected; NONE until someone picks one, null
+   * until a choice is shown. It never moves to another phone by itself.
+   */
   let adding = $state<string | null>(null);
   let pending: Pending | null = $state(null);
   let testing = $state(false);
@@ -94,8 +99,15 @@
   const update = $derived(updateOf(approver));
   const free = $derived(freeDevices(approver.devices, candidates));
   const ambiguous = $derived(ambiguousDevices(approver.devices, candidates));
-  /** The device to add: the first until one is picked, and none once the picked one cannot be chosen. */
-  const toAdd = $derived(adding === null ? free[0] : free.find((d) => phoneKey(d) === adding));
+  const preselected = $derived.by(() => {
+    const own = ownDevices(free, approver.user_id)[0];
+    return own ? phoneKey(own) : NONE;
+  });
+  $effect(() => {
+    if (adding === null && free.length > 0) adding = preselected;
+  });
+  /** The device to add; none once it cannot be chosen any more. */
+  const toAdd = $derived(free.find((d) => phoneKey(d) === (adding ?? preselected)));
   const full = $derived(update.devices.length >= MAX_DEVICES);
   const uiInactive = $derived(update.ui && !isAdmin);
   // Not known counts as not reached: nothing is sent to a device that cannot be checked.
@@ -169,15 +181,15 @@
     change(edit, undefined, () => void changeRemoving({ service: seen.service, index }, edit));
   }
 
-  function replaceDevice(seen: Device, index: number, phone: CandidateDevice) {
-    const edit: Change = (_, latest) => withReplacement(latest, seen, phone);
+  function replaceDevice(seen: Device, index: number, phone: CandidateDevice, gone?: Device) {
+    const edit: Change = (_, latest) => withReplacement(latest, seen, phone, gone);
     if (phone.service === seen.service) void onchange(edit);
     else void changeRemoving({ service: seen.service, index, by: phone.service }, edit);
   }
 
   /** endsCritical tells whether critical requests, meant for this device, would reach nobody with phone in its place. */
-  function endsCritical(seen: Device, phone: CandidateDevice): boolean {
-    const after = withReplacement(approver, seen, phone);
+  function endsCritical(seen: Device, phone: CandidateDevice, gone?: Device): boolean {
+    const after = withReplacement(approver, seen, phone, gone);
     return aloneCritical && seen.critical && after !== null && !getsCritical(after, approver, isAdmin);
   }
 
@@ -194,9 +206,6 @@
     });
   });
 
-  /** lost tells whether the focus was on el, which is gone or cannot have it any more. */
-  const lost = (el: Element) => (!el.isConnected || el.matches(':disabled')) && (document.activeElement ?? document.body) === document.body;
-
   // An answer of the server can take away what has the focus, such as a button of a device or
   // an open question: the focus goes to the switch of that device, else to the card. After a
   // change made here the effect above decides.
@@ -208,7 +217,7 @@
     const service = el.closest<HTMLElement>('.device')?.dataset.service;
     if (removed && !devices.some((d) => d.service === removed?.service)) return;
     void tick().then(() => {
-      if (!lost(el)) return;
+      if (!lostFocus(el)) return;
       const next = service && body?.querySelector<HTMLElement>(`[data-service="${CSS.escape(service)}"] [role="switch"]`);
       (next || article)?.focus();
     });
@@ -225,11 +234,14 @@
     change(edit, warning);
   }
 
-  function add() {
+  async function add() {
     const device = toAdd;
     if (!device || full || offline) return;
-    adding = null;
-    void onchange((u) => (u.devices.some((d) => d.service === device.service) ? u : withDevice(u, device, approver.user_id)));
+    const picked = phoneKey(device);
+    adding = NONE;
+    const saved = await onchange((u) => (u.devices.some((d) => d.service === device.service) ? u : withDevice(u, device, approver.user_id)));
+    // Someone may have picked the next one meanwhile.
+    if (adding === NONE) adding = saved ? null : picked;
   }
 
   async function test() {
@@ -273,10 +285,10 @@
               {people}
               {offline}
               helpId="{id}-critical-help"
-              endsCritical={(phone) => endsCritical(device, phone)}
+              endsCritical={(phone, gone) => endsCritical(device, phone, gone)}
               oncritical={(on) => deviceCritical(device, on)}
               onremove={() => removeDevice(device, index)}
-              onreplace={(seen, phone) => replaceDevice(seen, index, phone)}
+              onreplace={(seen, phone, gone) => replaceDevice(seen, index, phone, gone)}
             />
           </li>
         {/each}

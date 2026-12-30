@@ -222,7 +222,11 @@ describe('phones of the devices (issue #297)', () => {
     const c = offered(phone('new', 'p1'));
     expect(sameAgain(changed, [changed], c)?.service).toBe('new');
     expect(sameAgain(changed, [changed], offered(phone('new', 'p2'), not('old', 'ambiguous')))).toBeUndefined();
-    expect(sameAgain(changed, [changed, stored('new', 'missing', 'p2')], c)).toBeUndefined();
+    // The service of a device whose phone is gone is free; any other device keeps its own.
+    expect(sameAgain(changed, [changed, stored('new', 'missing', 'p2')], c)?.service).toBe('new');
+    for (const state of ['ok', 'changed', 'unknown', 'needs_choice', 'unsupported', 'ambiguous'] as const) {
+      expect(sameAgain(changed, [changed, stored('new', state, 'p2')], c)).toBeUndefined();
+    }
     expect(sameAgain(stored('new', 'ok', 'p1'), [], c)).toBeUndefined();
   });
 
@@ -263,6 +267,21 @@ describe('phones of the devices (issue #297)', () => {
     const before = stored('old', 'changed', 'p1');
     expect(withReplacement(approver('a', R('none', 'none')), before, phone('new', 'p1'))).toBeNull();
     expect(withReplacement(approver('a', R('push', 'none'), { devices: [stored('old', 'ok', 'p2')] }), before, phone('new', 'p1'))).toBeNull();
+  });
+
+  it('takes the place of a device whose phone is gone too, if both are as they were', () => {
+    const before = stored('old', 'changed', 'p1', true);
+    const gone = stored('new', 'missing', 'p2');
+    const at = (...devices: ApproverDevice[]) => approver('a', R('none', 'none'), { devices });
+    const p = phone('new', 'p1');
+    expect(withReplacement(at(before, stored('last', 'ok', 'p6'), gone), before, p, gone)?.devices).toStrictEqual([
+      { service: 'new', critical: true, binding: 'p1' },
+      { service: 'last', critical: false },
+    ]);
+    expect(withReplacement(at(before), before, p, gone)).toBeNull();
+    expect(withReplacement(at(before, gone), before, p)).toBeNull();
+    expect(withReplacement(at(before, stored('new', 'ok', 'p2')), before, p, gone)).toBeNull();
+    expect(withReplacement(at(before, stored('new', 'missing', 'p3')), before, p, gone)).toBeNull();
   });
 
   it('gives no change if the device works again, but one while it is only in another bad state', () => {

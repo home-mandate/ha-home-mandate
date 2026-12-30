@@ -91,11 +91,21 @@ export function phoneOf(device: ApproverDevice, candidates: ApproverCandidates):
 
 const others = (device: ApproverDevice, devices: readonly ApproverDevice[]) => devices.filter((d) => d.service !== device.service);
 
-/** sameAgain is the phone of a changed device under the service it has now, if it can be chosen. */
+/** goneHolder is the other device of a person that has the service of phone, if its own phone is gone. */
+export function goneHolder(device: ApproverDevice, devices: readonly ApproverDevice[], phone: Candidate): ApproverDevice | undefined {
+  return others(device, devices).find((d) => d.service === phone.service && d.state === 'missing');
+}
+
+/**
+ * sameAgain is the phone of a changed device under the service it has now, if it can be
+ * chosen: also under the one of a device whose phone is gone, which it then replaces too.
+ */
 export function sameAgain(device: ApproverDevice, devices: readonly ApproverDevice[], candidates: ApproverCandidates): Candidate | undefined {
   if (device.state !== 'changed' || device.binding === undefined) return undefined;
   const phone = phoneOf(device, candidates);
-  return phone && !has(others(device, devices), phone) ? phone : undefined;
+  if (!phone) return undefined;
+  const gone = goneHolder(device, devices, phone);
+  return has(others(device, devices).filter((d) => d !== gone), phone) ? undefined : phone;
 }
 
 const REPLACEABLE: ReadonlySet<ApproverDevice['state']> = new Set(['missing', 'needs_choice', 'unsupported', 'changed']);
@@ -122,15 +132,19 @@ export function ambiguousDevices(devices: readonly ApproverDevice[], candidates:
  * withReplacement puts a chosen phone in the place of the device seen when it was chosen,
  * as one change. Critical requests stay as they were only for the same phone; for another
  * one they start as for an added device. Null if the person no longer has that device with
- * that phone, or it gets requests again: it changed meanwhile.
+ * that phone, or it gets requests again: it changed meanwhile. gone is the device seen then
+ * whose place the phone takes as well (goneHolder); it goes with the change, and also has to
+ * be as it was.
  */
-export function withReplacement(a: Approver, seen: ApproverDevice, phone: Candidate): ApproverUpdate | null {
+export function withReplacement(a: Approver, seen: ApproverDevice, phone: Candidate, gone?: ApproverDevice): ApproverUpdate | null {
   const now = a.devices.find((d) => d.service === seen.service);
   if (!now || now.binding !== seen.binding || now.state === 'ok') return null;
+  const holder = others(now, a.devices).find((d) => d.service === phone.service);
+  if (holder?.service !== gone?.service || holder?.binding !== gone?.binding || (holder && holder.state !== 'missing')) return null;
   const same = now.binding !== undefined && now.binding === phone.binding;
   const chosen = choice(phone, same ? now.critical : suggestedCritical(phone, a.user_id));
   const u = updateOf(a);
-  return { ...u, devices: u.devices.map((d) => (d.service === seen.service ? chosen : d)) };
+  return { ...u, devices: u.devices.filter((d) => d.service !== holder?.service).map((d) => (d.service === seen.service ? chosen : d)) };
 }
 
 /** isAnother tells whether a has another phone behind the service of the device seen. */

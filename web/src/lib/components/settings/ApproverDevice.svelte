@@ -10,7 +10,7 @@
   import { tick } from 'svelte';
   import type { Approver, ApproverCandidates, ApproverDevice, CandidateDevice } from '../../api/types.ts';
   import { m } from '../../i18n.ts';
-  import { phoneKey, replacements, sameAgain } from '../../settings/approvers.ts';
+  import { goneHolder, phoneKey, replacements, sameAgain } from '../../settings/approvers.ts';
   import { candidateLabel, optionLabel, stateText, storedLabel } from '../../settings/device-text.ts';
   import { isolate } from '../../untrusted.ts';
   import Button from '../Button.svelte';
@@ -28,12 +28,12 @@
     offline: boolean;
     /** ID of the sentence about critical requests that applies to every device. */
     helpId: string;
-    /** Whether critical requests would reach nobody once phone is in this device's place. */
-    endsCritical: (phone: CandidateDevice) => boolean;
+    /** Whether critical requests would reach nobody once phone is in this device's place, and in that of gone. */
+    endsCritical: (phone: CandidateDevice, gone?: ApproverDevice) => boolean;
     oncritical: (on: boolean) => void;
     onremove: () => void;
-    /** seen is the device as it was when the question opened. */
-    onreplace: (seen: ApproverDevice, phone: CandidateDevice) => void;
+    /** seen is the device as it was when the question opened, and so is gone, whose place the phone takes too. */
+    onreplace: (seen: ApproverDevice, phone: CandidateDevice, gone?: ApproverDevice) => void;
   }
 
   let { approver, device, candidates, people, offline, helpId, endsCritical, oncritical, onremove, onreplace }: Props = $props();
@@ -56,6 +56,8 @@
   let phone = $state.raw<CandidateDevice | null>(null);
   /** The device asked about, as it was when the question opened. */
   let asked: ApproverDevice | null = null;
+  /** The device whose phone is gone and whose service the phone asked about has now, likewise. */
+  let gone = $state.raw<ApproverDevice | undefined>(undefined);
   const same = (d: CandidateDevice) => phone !== null && phoneKey(d) === phoneKey(phone);
   // The picked phone stands in its place as it was picked, as the question names it.
   const options = $derived(!phone ? others : others.some(same) ? others.map((d) => (phone && same(d) ? phone : d)) : [...others, phone]);
@@ -64,7 +66,7 @@
   let cancelButton: HTMLButtonElement | undefined = $state();
 
   const chosen = $derived(phone ? candidateLabel(phone, approver.user_id, people) : null);
-  const warns = $derived(phone !== null && endsCritical(phone));
+  const warns = $derived(phone !== null && endsCritical(phone, gone));
   /** All the question says, read when the focus enters it: a live region tells only later changes. */
   const described = $derived(
     [chosen && `${id}-question`, chosen?.owner && `${id}-owner`, warns && `${id}-warning`].filter(Boolean).join(' ') || undefined,
@@ -76,6 +78,7 @@
     if (!again) return;
     phone = again;
     asked = device;
+    gone = goneHolder(device, approver.devices, again);
     open = 'again';
     await tick();
     cancelButton?.focus();
@@ -86,6 +89,7 @@
     const own = others.filter((d) => d.owner_user_id === approver.user_id);
     phone = own.find((d) => d.service === device.service) ?? own[0] ?? null;
     asked = device;
+    gone = undefined;
     open = 'other';
     await tick();
     focusFirst('.choice select');
@@ -100,9 +104,9 @@
 
   function confirm() {
     if (!phone || !asked || offline) return;
-    const [seen, taken] = [asked, phone];
+    const [seen, taken, holder] = [asked, phone, gone];
     void close('[role="switch"]');
-    onreplace(seen, taken);
+    onreplace(seen, taken, holder);
   }
 </script>
 

@@ -115,12 +115,13 @@ describe('the devices offered', () => {
     const api = await start();
     const put = vi.spyOn(api, 'putApprover');
     const alex = card('Alex');
-    expect(optionsOf(within(alex).getByLabelText('Device'))).toEqual(['Galaxy Tab · Owner unknown', 'Pixel 7 · Device of Markus', 'Pixel von Markus · Device of Markus']);
+    expect(optionsOf(within(alex).getByLabelText('Device'))).toEqual(['Device …', 'Galaxy Tab · Owner unknown', 'Pixel 7 · Device of Markus', 'Pixel von Markus · Device of Markus']);
     const hint = 'Several phones are called “mobile_app_kitchen”. Rename one of them in the Companion App to choose it.';
     expect(within(alex).getByText(matcher(hint))).toBeTruthy();
     expect(within(alex).getByText(matcher(hint.replace('kitchen', 'iphone_15')))).toBeTruthy();
     // Markus's own ambiguous iPhone says so itself.
     expect(within(card('Markus')).queryByText(matcher(hint.replace('kitchen', 'iphone_15')))).toBeNull();
+    await fireEvent.change(within(alex).getByLabelText('Device'), { target: { value: 'dev-tablet' } });
     await fireEvent.click(button(alex, 'Add device'));
     await waitFor(() => expect(put).toHaveBeenCalled());
     expect(put.mock.calls[0]?.[1].devices.at(-1)).toEqual({ service: 'mobile_app_galaxy_tab', critical: false, binding: 'dev-tablet' });
