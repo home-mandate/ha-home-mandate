@@ -172,6 +172,7 @@ requests. For each approver you choose:
 - **Devices with the Home Assistant app**: up to 5 devices with the Companion app (the
   `notify.mobile_app_…` services). Other notify services (groups, messengers,
   `notify.notify`) are refused, because they could reach people who are no approvers.
+  Only a phone of the person themselves is preselected; any other one you pick.
 - **Critical requests too**, per device. iPhones and iPads ask for unlocking before a
   button in a notification counts, so they are suited. Android phones and the Mac app do
   not; whoever holds the unlocked device can approve. The UI proposes it only for iOS
@@ -231,7 +232,11 @@ these buttons. Each asks first, naming the phone, its service and, if it is not 
 person's, its owner; then the phone takes the device's place in one step.
 
 - **Use again**, for a renamed phone: the same phone under its new service. Whether it gets
-  critical requests stays as it was.
+  critical requests stays as it was. If the person still has a device under that service
+  whose phone is gone, the renamed phone takes its place as well, and only one device is
+  left. If the phone of that other device is not gone, for example when two phones swapped
+  their names, there is no button: remove the other device first, then choose the phone
+  again.
 - **Choose another phone**, for a device whose phone is gone, renamed, without
   notifications or not known: pick one of the other phones Home Assistant offers. Critical
   requests start as for a device you add: on only for the person's own iPhone or iPad.

@@ -90,8 +90,8 @@ func gatewayWithPhone(t *testing.T, fake *fakeHomeAssistant) *state {
 
 // watchApprovers opens the UI's event stream of g as the owner and reads the approvers
 // whenever approvers.changed comes, as the settings do. It returns the devices read and the
-// phones offered, or the status if they cannot be read, one entry per event.
-func watchApprovers(t *testing.T, g *gateway) <-chan string {
+// phones offered, or the status if they cannot be read, one entry per event, and what reads it at any time.
+func watchApprovers(t *testing.T, g *gateway) (<-chan string, func() string) {
 	t.Helper()
 	const supervisor = "172.30.32.2:1234"
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -124,6 +124,23 @@ func watchApprovers(t *testing.T, g *gateway) <-chan string {
 	if err := conn.Write(ctx, websocket.MessageText, hello); err != nil {
 		t.Fatal(err)
 	}
+	// read is the list as the settings read it, or the status that says why not.
+	read := func() string {
+		var list struct {
+			Approvers []struct {
+				Devices []struct{ Service, State, Name string } `json:"devices"`
+			} `json:"approvers"`
+			Candidates struct {
+				Devices []struct{ Service, State string } `json:"devices"`
+			} `json:"candidates"`
+		}
+		code, body := get("/api/approvers")
+		if code != http.StatusOK {
+			return fmt.Sprint(code)
+		}
+		_ = json.Unmarshal(body, &list)
+		return fmt.Sprint(list.Approvers, list.Candidates.Devices)
+	}
 	seen := make(chan string, 100)
 	done := make(chan struct{})
 	t.Cleanup(func() {
@@ -140,24 +157,10 @@ func watchApprovers(t *testing.T, g *gateway) <-chan string {
 			if !strings.Contains(string(data), `"approvers.changed"`) {
 				continue
 			}
-			var list struct {
-				Approvers []struct {
-					Devices []struct{ Service, State, Name string } `json:"devices"`
-				} `json:"approvers"`
-				Candidates struct {
-					Devices []struct{ Service, State string } `json:"devices"`
-				} `json:"candidates"`
-			}
-			code, body := get("/api/approvers")
-			if code != http.StatusOK {
-				seen <- fmt.Sprint(code)
-				continue
-			}
-			_ = json.Unmarshal(body, &list)
-			seen <- fmt.Sprint(list.Approvers, list.Candidates.Devices)
+			seen <- read()
 		}
 	}()
-	return seen
+	return seen, read
 }
 
 // toldGateway is a running gateway with the owner's phone at mobile_app_markus, bound to
@@ -165,6 +168,7 @@ func watchApprovers(t *testing.T, g *gateway) <-chan string {
 type toldGateway struct {
 	t     *testing.T
 	seen  <-chan string
+	read  func() string
 	looks atomic.Int32
 }
 
@@ -200,7 +204,7 @@ func newToldGateway(t *testing.T, fake *fakeHomeAssistant, binding string) *told
 	go func() { done <- g.run(ctx) }()
 	t.Cleanup(func() { cancel(); <-done })
 	waitUntil(t, func() bool { return g.status().HAConnected && tg.looks.Load() > 0 && g.serviceUser() != "" })
-	tg.seen = watchApprovers(t, g)
+	tg.seen, tg.read = watchApprovers(t, g)
 	return tg
 }
 
@@ -271,13 +275,19 @@ func TestHomeAssistantGoneAndBackIsToldToTheUI(t *testing.T) {
 	fake.leave(true)
 	g.told("503")
 	fake.leave(false)
-	// The read right after may come too early for the people of the household; the UI reads again.
 	select {
-	case got := <-g.seen:
-		if got != "503" && got != "[{[{mobile_app_markus ok Markus}]}] [{mobile_app_markus ok}]" {
-			t.Errorf("read after the return: %s", got)
-		}
+	case <-g.seen:
 	case <-time.After(testwait.Long):
 		t.Fatal("the UI was not told of the return")
+	}
+	// The read right after may come too early for the people of the household; the UI reads
+	// again until the phone is there.
+	const back = "[{[{mobile_app_markus ok Markus}]}] [{mobile_app_markus ok}]"
+	last := ""
+	for deadline := time.Now().Add(testwait.Long); last != back; time.Sleep(lookEvery) {
+		if time.Now().After(deadline) {
+			t.Fatalf("the UI last read %s, want %s", last, back)
+		}
+		last = g.read()
 	}
 }

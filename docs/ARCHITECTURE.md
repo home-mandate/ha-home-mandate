@@ -736,7 +736,9 @@ of the approvers ignores it, so binding a device changes no version). Issue #297
   once per person. The settings send the candidate's `binding` with every choice. A phone
   chosen in a device's place is one change that leaves the old device out: with the same
   phone (`changed`, "Use again") `critical` stays, with another one it starts as for an
-  added device.
+  added device. If the changed phone now has the service of another device of the person
+  that is `missing`, the same change leaves that one out too; both have to be as they were
+  when the question was asked.
 - **Looked at after changes:** after a change of the registry and after each connection
   the gateway lists the approvers (at most once every two seconds), so that devices are
   bound and turns for the worse are warned of before the next request. Each device that
@@ -756,7 +758,7 @@ of the approvers ignores it, so binding a device changes no version). Issue #297
   503. The settings then keep the list last read with every device as `unknown` and reach
   by push as `unknown`, and offer nothing to choose. When the connection ends or is back,
   `system` and `approvers.changed` come; a list that still fails is read again after 2
-  seconds, then ever less often, at most every 30.
+  seconds, then ever less often, at most every 30, and so is a first load that failed.
 - **No audit event (F8):** binding, the need of a choice and refusing are logged only.
 - Handling of the `mobile_app_notification_action` event: the Home Assistant adapter reads
   it as an answer (`hass.Answers`: the button and `context.user_id`, as sent); the nonce must

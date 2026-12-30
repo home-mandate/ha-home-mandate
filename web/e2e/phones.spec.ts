@@ -10,13 +10,13 @@ import { expect, mockReady, pageScroll, test } from './support.ts';
 const text = {
   de: {
     changed: 'Dieses Telefon meldet sich jetzt unter einem anderen Namen. Bis du es hier neu auswählst, gehen keine Rückfragen daran.',
-    again: 'Wieder verwenden', other: 'Anderes Telefon wählen', apply: 'Übernehmen', cancel: 'Abbrechen', test: 'Test senden', device: 'Gerät',
+    again: 'Wieder verwenden', other: 'Anderes Telefon wählen', apply: 'Übernehmen', cancel: 'Abbrechen', test: 'Test senden', device: 'Gerät', person: 'Person aus Home Assistant', add: 'Person hinzufügen',
     unknown: 'Home Assistant antwortet nicht oder startet noch. So lange gehen keine Rückfragen an dieses Telefon.',
     part: /Testnachricht an 1 von 3 Geräten von .*Alex.* gesendet\./,
   },
   en: {
     changed: 'This phone now reports a different name. Requests are not sent to it until you choose it here again.',
-    again: 'Use again', other: 'Choose another phone', apply: 'Apply', cancel: 'Cancel', test: 'Send test', device: 'Device',
+    again: 'Use again', other: 'Choose another phone', apply: 'Apply', cancel: 'Cancel', test: 'Send test', device: 'Device', person: 'Person from Home Assistant', add: 'Add person',
     unknown: 'Home Assistant is not answering or is still starting. Until then, requests are not sent to this phone.',
     part: /Test notification sent to 1 of 3 devices of .*Alex.*\./,
   },
@@ -94,4 +94,20 @@ test('no phone can be chosen while Home Assistant does not answer, and an open q
   await expect(gone.getByRole('button', { name: t.apply })).toHaveAccessibleDescription(/mobile_app_pixel_7/);
   await gone.getByRole('button', { name: t.apply }).click();
   await expect(gone.locator('.state')).toHaveCount(0);
+});
+
+test('the focus stays near a choice that ends while Home Assistant does not answer', async ({ page }, info) => {
+  const t = text[info.project.name as Lang];
+  const connected = (on: boolean) => page.evaluate((c) => (window as unknown as { hmMock: { setHaConnected(c: boolean): void } }).hmMock.setHaConnected(c), on);
+  await open(page);
+  const alex = page.getByRole('article', { name: 'Alex' });
+  const add = page.getByRole('group', { name: t.add });
+  for (const [select, place] of [[alex.getByLabel(t.device, { exact: true }), alex], [add.getByLabel(t.person), add]] as const) {
+    await select.focus();
+    await connected(false);
+    await expect(select).toBeDisabled();
+    await expect(place).toBeFocused();
+    await connected(true);
+    await expect(select).toBeEnabled();
+  }
 });

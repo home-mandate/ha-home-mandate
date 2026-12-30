@@ -125,6 +125,41 @@ func TestAChangedPhoneIsChosenAgainInOneChange(t *testing.T) {
 	}
 }
 
+// A phone renamed to the name of one that is gone takes both places in one change: the
+// person's device under its old service is left out, and the one of the gone phone, which
+// has the new service, is replaced. While that one is not gone, it is a conflict.
+func TestAPhoneRenamedToTheNameOfAGoneOneTakesBothPlaces(t *testing.T) {
+	for _, gone := range []bool{true, false} {
+		h := newHarness(t)
+		h.putApprover(approval.Approver{UserID: adminID, Devices: []approval.Device{{Channel: boundPhone("mobile_app_iphone_von_markus", "dev-iphone")},
+			{Channel: boundPhone("mobile_app_macbook_pro", "dev-mac"), Critical: true}}})
+		h.ha.set(func(f *fakeHA) {
+			if gone {
+				f.removePhone("dev-iphone")
+			}
+			f.renamePhone("dev-mac", "iPhone von Markus")
+		})
+		h.freshPhones()
+		var list wireApproverList
+		h.ok(http.MethodGet, "/api/approvers", nil, &list)
+		if states := []string{list.Approvers[0].Devices[0].State, list.Approvers[0].Devices[1].State}; gone && !slices.Equal(states, []string{"missing", "changed"}) {
+			t.Fatalf("states %v", states)
+		}
+		body := putBody([]map[string]any{choose("mobile_app_iphone_von_markus", true, "dev-mac")}, false, false, nil)
+		body["base_version"] = list.Version
+		if !gone {
+			if r := h.do(http.MethodPut, "/api/approvers/"+adminID, body); r.code != http.StatusConflict {
+				t.Errorf("both phones there: %d %s", r.code, r.body)
+			}
+			continue
+		}
+		h.ok(http.MethodPut, "/api/approvers/"+adminID, body, &list)
+		if got, _ := json.Marshal(list.Approvers[0].Devices); string(got) != `[{"service":"mobile_app_iphone_von_markus","critical":true,"state":"ok","name":"Arbeits-Mac \u003cb\u003e","binding":"dev-mac"}]` {
+			t.Errorf("devices %s", got)
+		}
+	}
+}
+
 // choose is a device of a change that names its phone, the binding of its candidate.
 func choose(service string, critical bool, binding string) map[string]any {
 	d := dev(service, critical)
