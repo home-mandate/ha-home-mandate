@@ -239,7 +239,12 @@ func TestTwoAgentsOpenTheGarageOnce(t *testing.T) {
 	// The relay pulses: the door starts opening.
 	h.ha.onCall = func() { h.setState("cover.garage_door", "opening") }
 	f.end(fmt.Sprintf("%032x", 1), approvedNow(h))
-	waitFor(t, func() bool { return len(h.ha.recorded()) == 1 })
+	// Finished, not only sent: its audit entry comes before the second one's.
+	first := h.session()
+	waitFor(t, func() bool {
+		out, _ := h.call(first, "approval_status", map[string]any{"approval_id": a["approval_id"]})
+		return out["status"] == "executed"
+	})
 	f.end(fmt.Sprintf("%032x", 2), approvedNow(h))
 	s := h.sessionWith(h.issue(other.ClientID))
 	waitFor(t, func() bool {

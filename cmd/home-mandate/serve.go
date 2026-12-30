@@ -760,7 +760,7 @@ func (g *gateway) onDisconnect() {
 // (ctx): nothing is decided without them. The client waits for onConnect before it
 // reconnects or Run returns, so no attempt outlives the connection.
 func (g *gateway) onConnect(ctx context.Context) {
-	connected := time.Now() // the subscriptions are confirmed: answers arrive from here on
+	connected := time.Now() // answers arrive from here on, unless Home Assistant refused their optional subscription
 	g.mu.Lock()
 	g.haSince = connected
 	g.mu.Unlock()
