@@ -162,6 +162,13 @@ func (s *Server) SystemChanged() {
 	s.publishSystem(ctx)
 }
 
+// ApproversChanged announces that what the approvers list shows of their devices changed
+// without a change of the approvers, e.g. a phone was renamed in its app: the UI reloads
+// the list. The system status holds nothing of it.
+func (s *Server) ApproversChanged() {
+	s.publish(event{Type: "approvers.changed"})
+}
+
 // DevicesChanged announces that the device catalog changed, e.g. a device was renamed or
 // an area removed: the UI reloads devices and the references of mandates.
 func (s *Server) DevicesChanged() {

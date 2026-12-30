@@ -315,6 +315,27 @@ func TestPhonesAreLookedAtAgainOnceStarted(t *testing.T) {
 	quiet("disconnected")
 }
 
+// After a change whose read misses a phone's service the phones are looked at once more: Home
+// Assistant registers the service of a new name only after the name. A phone that never gets
+// one makes no further look.
+func TestPhonesAreLookedAtOnceMoreForAServiceNotOfferedYet(t *testing.T) {
+	var reads atomic.Int32
+	b := newPhoneBook(func(context.Context) (phoneReading, error) {
+		reads.Add(1)
+		return phoneReading{devices: []Device{app(Device{ID: "dev-pixel", Name: "Pixel 9"})}}, nil
+	})
+	b.unsettledTTL = 40 * time.Millisecond
+	b.onChange = func() { go func() { _, _ = b.current(context.Background()) }() }
+	for i := range int32(2) {
+		b.invalidate()
+		eventually(t, "looked at once more", func() bool { return reads.Load() == 2*(i+1) })
+		time.Sleep(200 * time.Millisecond)
+		if n := reads.Load(); n != 2*(i+1) {
+			t.Fatalf("%d reads after %d changes", n, i+1)
+		}
+	}
+}
+
 // A view that may miss a service is kept only a short time: registering one fires no event
 // of the registry.
 func TestViewWithoutAServiceIsReadAgainSoon(t *testing.T) {

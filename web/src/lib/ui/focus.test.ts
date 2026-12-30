@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 import { afterEach, describe, expect, it } from 'vitest';
-import { focusables, trapTab } from './focus.ts';
+import { focusables, lostFocus, trapTab } from './focus.ts';
 
 afterEach(() => document.body.replaceChildren());
 
@@ -85,5 +85,23 @@ describe('trapTab', () => {
     const e = tab();
     expect(trapTab(root, e)).toBe(true);
     expect(e.defaultPrevented).toBe(true);
+  });
+});
+
+describe('lostFocus', () => {
+  it('tells of an element that is gone or disabled, unless the focus is elsewhere by now', () => {
+    const root = setup('<select id="a"></select><button id="b">b</button>');
+    const a = root.querySelector('select') as HTMLSelectElement;
+    const b = root.querySelector('button') as HTMLButtonElement;
+    a.focus();
+    expect(lostFocus(a)).toBe(false);
+    a.disabled = true; // the browser takes the focus only later
+    expect(lostFocus(a)).toBe(true);
+    b.focus();
+    expect(lostFocus(a)).toBe(false);
+    a.remove();
+    expect(lostFocus(a)).toBe(false);
+    b.remove();
+    expect(lostFocus(b)).toBe(true);
   });
 });

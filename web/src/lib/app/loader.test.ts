@@ -60,6 +60,33 @@ describe('Loader', () => {
     expect(loader).toMatchObject({ status: 'ready', data: 'first' });
   });
 
+  it('tells of a reload that failed until one works', async () => {
+    let fail: unknown = null;
+    const loader = new Loader(async () => {
+      if (fail) throw fail;
+      return 'first';
+    });
+    fail = new ApiError('unavailable', 503);
+    await loader.run();
+    expect(loader.failed).toBeNull(); // the first load has its code
+    fail = null;
+    await loader.run();
+    expect(loader.failed).toBeNull();
+    fail = new ApiError('unavailable', 503);
+    await loader.run();
+    expect(loader.failed).toMatchObject({ code: 'unavailable', status: 503 });
+    fail = new Error('boom');
+    await loader.run();
+    expect(loader).toMatchObject({ failed: { code: 'internal' }, status: 'ready', code: null, data: 'first' });
+    fail = null;
+    await loader.run();
+    expect(loader.failed).toBeNull();
+    fail = new Error('boom');
+    await loader.run();
+    loader.set('written');
+    expect(loader.failed).toBeNull();
+  });
+
   it('ignores the answer of an earlier run that arrives late', async () => {
     const slow = deferred<string>();
     const fast = deferred<string>();

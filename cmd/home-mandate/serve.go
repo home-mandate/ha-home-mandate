@@ -280,6 +280,8 @@ type gateway struct {
 	ct       *ctwatch.Watcher // Certificate Transparency monitoring; nil while it does not run
 	// phones looks at the approvers after a change of Home Assistant's phones.
 	phones *phoneWatch
+	// phonesSeen is what the last of these looks found.
+	phonesSeen phoneLooks
 	// direct is the UI of direct mode on the MCP listener; nil while it is off. Set once in
 	// newGateway, before the listener serves, so it needs no synchronization.
 	direct http.Handler
@@ -794,12 +796,28 @@ func (g *gateway) askAgain(ctx context.Context) {
 
 // lookAtPhones lists the approvers after the phones changed (phoneWatch): the devices
 // are resolved, bound at their first resolution, and each that turned bad is warned of.
-func (g *gateway) lookAtPhones(ctx context.Context) {
+// The UI is told if that differs from the look before. Only a look tells it, never a list:
+// the UI reads the list when it is told. It reports false if it could not look: what the
+// last look saw stays, and phoneWatch looks again.
+func (g *gateway) lookAtPhones(ctx context.Context) bool {
 	ctx, cancel := context.WithTimeout(ctx, phoneLookTimeout)
 	defer cancel()
-	if _, err := g.state.approvers.List(ctx); err != nil {
+	list, err := g.state.approvers.List(ctx)
+	if err != nil {
 		g.logger.Warn("approvers not looked at after a change of the phones", "error", err)
+		return false
 	}
+	var offered map[string]string
+	if anyWaiting(list) {
+		if offered, err = offeredPhones(ctx, g.client.Phones()); err != nil {
+			g.logger.Warn("phones that can be chosen not looked at", "error", err)
+			return false
+		}
+	}
+	if g.phonesSeen.differs(list, offered) {
+		g.api.ApproversChanged()
+	}
+	return true
 }
 
 // announceRecovered replaces, on the approvers' devices, the notifications of requests

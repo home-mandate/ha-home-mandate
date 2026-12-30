@@ -253,8 +253,9 @@ type phoneBook struct {
 	now  func() time.Time
 	// onChange, if set before use, is told of every change seen (invalidate), and again
 	// a while after a read that found Home Assistant starting (unsettledTTL) or failed on
-	// a connection (retry), so that the phones are looked at once it has started; it must
-	// not block.
+	// a connection (retry), so that the phones are looked at once it has started; and once
+	// more a while after a change whose read missed a phone's service (unsettledTTL), which
+	// Home Assistant registers only after the phone's new name. It must not block.
 	onChange func()
 	// unsettledTTL and retry are phoneUnsettledTTL and phoneBookTTL; tests shorten them.
 	unsettledTTL, retry time.Duration
@@ -265,6 +266,7 @@ type phoneBook struct {
 	at       time.Time
 	gen      uint64 // changes seen
 	inflight *phoneCall
+	unread   bool        // a change came in since the last read
 	again    *time.Timer // the next look onChange is told of; nil if none
 }
 
@@ -280,10 +282,14 @@ func newPhoneBook(read phoneRead) *phoneBook {
 }
 
 // invalidate drops the view: the registry or the connection changed.
-func (b *phoneBook) invalidate() {
+func (b *phoneBook) invalidate() { b.drop(true) }
+
+// drop is invalidate for a change; without one it only makes the phones be read again.
+func (b *phoneBook) drop(change bool) {
 	b.mu.Lock()
 	b.gen++
 	b.view = nil
+	b.unread = b.unread || change
 	notify := b.onChange
 	b.mu.Unlock()
 	if notify != nil {
@@ -376,25 +382,30 @@ func (b *phoneBook) finish(call *phoneCall, view *phoneView, services []string, 
 	}
 	call.view, call.err = view, err
 	b.inflight = nil
+	change := b.unread
+	b.unread = false
 	switch {
 	case err == nil && view.starting:
-		b.lookAgain(b.unsettledTTL)
+		b.lookAgain(b.unsettledTTL, true)
+	case err == nil && change && len(view.strays) > 0:
+		b.lookAgain(b.unsettledTTL, false) // once: a phone without push never has a service
 	case err != nil && !errors.Is(err, ErrDisconnected) && !errors.Is(err, ErrStopped):
-		b.lookAgain(b.retry) // without a connection, the next one is told of
+		b.lookAgain(b.retry, true) // without a connection, the next one is told of
 	default:
-		b.lookAgain(0)
+		b.lookAgain(0, false)
 	}
 	close(call.done)
 	return true
 }
 
-// lookAgain replaces the next look by one after wait, none for 0; b.mu is held.
-func (b *phoneBook) lookAgain(wait time.Duration) {
+// lookAgain replaces the next look by one after wait, none for 0, which counts as a change
+// or not (drop); b.mu is held.
+func (b *phoneBook) lookAgain(wait time.Duration, change bool) {
 	if b.again != nil {
 		b.again.Stop()
 		b.again = nil
 	}
 	if wait > 0 && b.onChange != nil {
-		b.again = time.AfterFunc(wait, b.invalidate)
+		b.again = time.AfterFunc(wait, func() { b.drop(change) })
 	}
 }

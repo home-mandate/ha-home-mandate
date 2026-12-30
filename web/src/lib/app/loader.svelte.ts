@@ -15,6 +15,9 @@ export class Loader<T> {
   /** Code of the failed first load; null while loading or ready. */
   code: ApiErrorCode | null = $state(null);
 
+  /** Why the last reload failed while data is there, for those who show it; null after one that worked. */
+  failed: ApiError | null = $state.raw(null);
+
   readonly #load: () => Promise<T>;
   #run = 0;
 
@@ -32,11 +35,13 @@ export class Loader<T> {
     try {
       const data = await this.#load();
       if (run !== this.#run) return;
-      this.data = data;
-      this.status = 'ready';
-      this.code = null;
+      this.#show(data);
     } catch (err) {
-      if (run !== this.#run || this.data !== null) return;
+      if (run !== this.#run) return;
+      if (this.data !== null) {
+        this.failed = err instanceof ApiError ? err : new ApiError('internal', 0);
+        return;
+      }
       this.status = 'error';
       this.code = err instanceof ApiError ? err.code : 'internal';
     }
@@ -45,8 +50,13 @@ export class Loader<T> {
   /** set replaces the data, e.g. with the answer of a write. */
   set(data: T): void {
     this.#run++;
+    this.#show(data);
+  }
+
+  #show(data: T): void {
     this.data = data;
     this.status = 'ready';
     this.code = null;
+    this.failed = null;
   }
 }

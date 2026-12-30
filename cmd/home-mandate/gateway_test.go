@@ -3,6 +3,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -48,6 +49,51 @@ type fakeHomeAssistant struct {
 	started      bool
 	// asked are the commands received in order, get_config with the state it answered.
 	asked []string
+	// phoneName is the name Markus' phone registered with, "" for Markus.
+	phoneName string
+	// offered is the notify service Home Assistant offers for the phone, "" for its name's.
+	offered string
+	// registryChanged sends device_registry_updated to the connection that subscribed it.
+	registryChanged func()
+	// gone refuses new connections; drop ends the one there is.
+	gone bool
+	drop func()
+}
+
+// leave ends the connection and takes no new one, as Home Assistant while it restarts,
+// until away is false.
+func (f *fakeHomeAssistant) leave(away bool) {
+	f.mu.Lock()
+	f.gone = away
+	drop := f.drop
+	f.mu.Unlock()
+	if away {
+		drop()
+	}
+}
+
+// phone is the name of Markus' phone and the notify service Home Assistant offers for it.
+func (f *fakeHomeAssistant) phone() (name, service string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	name = cmp.Or(f.phoneName, "Markus")
+	return name, cmp.Or(f.offered, "mobile_app_"+strings.ToLower(strings.ReplaceAll(name, " ", "_")))
+}
+
+// touchPhone gives the phone name, as its app does, and tells of a change of the registry.
+func (f *fakeHomeAssistant) touchPhone(name string) {
+	f.mu.Lock()
+	f.phoneName = name
+	tell := f.registryChanged
+	f.mu.Unlock()
+	tell()
+}
+
+// offer sets the notify service offered, without telling anything, as Home Assistant does.
+func (f *fakeHomeAssistant) offer(service string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.offered = service
 }
 
 // fails tells whether the command with *remaining failures left fails now.
@@ -64,11 +110,21 @@ func (f *fakeHomeAssistant) fails(remaining *int) bool {
 }
 
 func (f *fakeHomeAssistant) serve(w http.ResponseWriter, r *http.Request) {
+	f.mu.Lock()
+	gone := f.gone
+	f.mu.Unlock()
+	if gone {
+		http.Error(w, "gone", http.StatusBadGateway)
+		return
+	}
 	conn, err := websocket.Accept(w, r, nil)
 	if err != nil {
 		return
 	}
 	defer conn.CloseNow()
+	f.mu.Lock()
+	f.drop = func() { _ = conn.CloseNow() }
+	f.mu.Unlock()
 	ctx := r.Context()
 	write := func(v any) {
 		data, _ := json.Marshal(v)
@@ -125,9 +181,11 @@ func (f *fakeHomeAssistant) serve(w http.ResponseWriter, r *http.Request) {
 			f.mu.Unlock()
 			result = map[string]any{}
 		case "config/device_registry/list": // Markus' phone: the gateway checks it before every send (#297)
-			result = []map[string]any{{"id": "dev-markus", "name": "Markus", "identifiers": [][]string{{"mobile_app", "app-markus"}}}}
+			name, _ := f.phone()
+			result = []map[string]any{{"id": "dev-markus", "name": name, "identifiers": [][]string{{"mobile_app", "app-markus"}}}}
 		case "get_services": // and the notify service Home Assistant offers for it
-			notify := map[string]any{"mobile_app_markus": map[string]any{}}
+			_, service := f.phone()
+			notify := map[string]any{service: map[string]any{}}
 			f.mu.Lock()
 			if !f.started {
 				f.lateServices++
@@ -135,6 +193,14 @@ func (f *fakeHomeAssistant) serve(w http.ResponseWriter, r *http.Request) {
 			}
 			f.mu.Unlock()
 			result = map[string]any{"notify": notify}
+		case "subscribe_events":
+			if msg["event_type"] == "device_registry_updated" {
+				f.mu.Lock()
+				f.registryChanged = func() {
+					write(map[string]any{"id": id, "type": "event", "event": map[string]any{"event_type": "device_registry_updated", "data": map[string]any{"action": "update", "device_id": "dev-markus"}}})
+				}
+				f.mu.Unlock()
+			}
 		case "get_states", "config/entity_registry/list", "config/area_registry/list":
 			result = []any{}
 		}

@@ -17,6 +17,7 @@ import type {
   ApprovalPage,
   Approvals,
   ApproverList,
+  ApproverTestResult,
   ApproverUpdate,
   AreaMove,
   AuditPage,
@@ -136,7 +137,7 @@ export interface ApiClient {
   approvers(): Promise<ApproverList>;
   /** baseVersion: the version of the approvers the change is based on (ApproverList.version). */
   putApprover(userId: string, update: ApproverUpdate, baseVersion: string): Promise<ApproverList>;
-  testApprover(userId: string): Promise<void>;
+  testApprover(userId: string): Promise<ApproverTestResult>;
   deleteApprover(userId: string, baseVersion: string): Promise<void>;
 
   /** revokeTokens also withdraws every agent's access, for who suspects a stolen one. */

@@ -76,7 +76,7 @@ describe('AppState', () => {
     api.control.setHaConnected(false);
     expect(seen).toEqual(['apr-9']);
     expect(app.system?.ha.connected).toBe(false);
-    expect(all).toEqual(['approval.opened', 'system']);
+    expect(all).toEqual(['approval.opened', 'system', 'approvers.changed']);
     stop();
     api.control.openApproval({ ...approvalsOpenFixture[0]!, id: 'apr-10' });
     expect(seen).toEqual(['apr-9']);

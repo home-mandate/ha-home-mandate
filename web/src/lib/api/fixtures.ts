@@ -374,7 +374,7 @@ export const approversFixture: Omit<ApproverList, 'version'> = {
     {
       user_id: 'u-admin',
       name: 'Markus',
-      devices: [{ service: 'mobile_app_pixel_9', critical: true, state: 'ok', name: 'Pixel 9' }],
+      devices: [{ service: 'mobile_app_pixel_9', critical: true, state: 'ok', name: 'Pixel 9', binding: 'dev-pixel_9' }],
       ui: true,
       ui_critical: false,
       language: null,
