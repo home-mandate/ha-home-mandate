@@ -90,7 +90,7 @@ func gatewayWithPhone(t *testing.T, fake *fakeHomeAssistant) *state {
 
 // watchApprovers opens the UI's event stream of g as the owner and reads the approvers
 // whenever approvers.changed comes, as the settings do. It returns the devices read and the
-// phones offered, one entry per event.
+// phones offered, or the status if they cannot be read, one entry per event.
 func watchApprovers(t *testing.T, g *gateway) <-chan string {
 	t.Helper()
 	const supervisor = "172.30.32.2:1234"
@@ -99,22 +99,19 @@ func watchApprovers(t *testing.T, g *gateway) <-chan string {
 		g.ingress.Handler.ServeHTTP(w, r)
 	}))
 	t.Cleanup(srv.Close)
-	get := func(path string) []byte {
+	get := func(path string) (int, []byte) {
 		req := httptest.NewRequest(http.MethodGet, path, nil)
 		req.RemoteAddr = supervisor
 		req.Header.Set("X-Remote-User-Id", ownerID)
 		rec := httptest.NewRecorder()
 		g.ingress.Handler.ServeHTTP(rec, req)
-		if rec.Code != http.StatusOK {
-			t.Errorf("%s = %d %s", path, rec.Code, rec.Body)
-		}
-		return rec.Body.Bytes()
+		return rec.Code, rec.Body.Bytes()
 	}
 	var session struct {
 		CSRF string `json:"csrf_token"`
 	}
-	if err := json.Unmarshal(get("/api/session"), &session); err != nil || session.CSRF == "" {
-		t.Fatalf("session: %v", err)
+	if _, body := get("/api/session"); json.Unmarshal(body, &session) != nil || session.CSRF == "" {
+		t.Fatalf("session: %s", body)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
@@ -151,28 +148,40 @@ func watchApprovers(t *testing.T, g *gateway) <-chan string {
 					Devices []struct{ Service, State string } `json:"devices"`
 				} `json:"candidates"`
 			}
-			_ = json.Unmarshal(get("/api/approvers"), &list)
+			code, body := get("/api/approvers")
+			if code != http.StatusOK {
+				seen <- fmt.Sprint(code)
+				continue
+			}
+			_ = json.Unmarshal(body, &list)
 			seen <- fmt.Sprint(list.Approvers, list.Candidates.Devices)
 		}
 	}()
 	return seen
 }
 
-// A phone renamed in its app shows in the open settings without a reload: the gateway
-// tells the UI once a look found another state, name or binding, and again once the phone
-// can be chosen under its new service. A change of the registry
-// that changes nothing of the approvers' devices tells nothing, and reading the list,
-// which the UI does each time, never makes another event.
-func TestAChangeOfAPhoneIsToldToTheUI(t *testing.T) {
-	fake := &fakeHomeAssistant{t: t}
+// toldGateway is a running gateway with the owner's phone at mobile_app_markus, bound to
+// binding ("" for the phone there is), and what the open settings read of it.
+type toldGateway struct {
+	t     *testing.T
+	seen  <-chan string
+	looks atomic.Int32
+}
+
+const lookEvery = 20 * time.Millisecond
+
+func newToldGateway(t *testing.T, fake *fakeHomeAssistant, binding string) *toldGateway {
+	t.Helper()
 	haSrv := httptest.NewServer(http.HandlerFunc(fake.serve))
-	defer haSrv.Close()
+	t.Cleanup(haSrv.Close)
 	s, err := openStore(context.Background(), newCLI(t).envVars["HM_DATA_DIR"])
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer s.store.Close()
-	if err := s.approvers.Put(context.Background(), approval.Approver{UserID: ownerID, Devices: []approval.Device{{Channel: phoneChannel("mobile_app_markus")}}}, localAdmin); err != nil {
+	t.Cleanup(func() { _ = s.store.Close() })
+	ch := phoneChannel("mobile_app_markus")
+	ch.Binding = binding
+	if err := s.approvers.Put(context.Background(), approval.Approver{UserID: ownerID, Devices: []approval.Device{{Channel: ch}}}, localAdmin); err != nil {
 		t.Fatal(err)
 	}
 	s.cfg = config.Config{Mode: config.ModeContainer, HAURL: "ws" + strings.TrimPrefix(haSrv.URL, "http") + "/api/websocket", HAToken: "t",
@@ -183,43 +192,92 @@ func TestAChangeOfAPhoneIsToldToTheUI(t *testing.T) {
 		cancel()
 		t.Fatal(err)
 	}
-	const every = 20 * time.Millisecond
-	g.phones.every = every
-	var looks atomic.Int32
+	tg := &toldGateway{t: t}
+	g.phones.every = lookEvery
 	look := g.phones.look
-	g.phones.look = func(ctx context.Context) { look(ctx); looks.Add(1) }
+	g.phones.look = func(ctx context.Context) bool { ok := look(ctx); tg.looks.Add(1); return ok }
 	done := make(chan int, 1)
 	go func() { done <- g.run(ctx) }()
-	defer func() { cancel(); <-done }()
-	waitUntil(t, func() bool { return g.status().HAConnected && looks.Load() > 0 && g.serviceUser() != "" })
+	t.Cleanup(func() { cancel(); <-done })
+	waitUntil(t, func() bool { return g.status().HAConnected && tg.looks.Load() > 0 && g.serviceUser() != "" })
+	tg.seen = watchApprovers(t, g)
+	return tg
+}
 
-	seen := watchApprovers(t, g)
-	told := func(want string) {
-		t.Helper()
-		last := "nothing"
-		for deadline := time.After(testwait.Long); last != want; {
-			select {
-			case last = <-seen:
-			case <-deadline:
-				t.Fatalf("the UI last read %s, want %s", last, want)
-			}
+// told waits until the settings read want after an event.
+func (g *toldGateway) told(want string) {
+	g.t.Helper()
+	last := "nothing"
+	for deadline := time.After(testwait.Long); last != want; {
+		select {
+		case last = <-g.seen:
+		case <-deadline:
+			g.t.Fatalf("the UI last read %s, want %s", last, want)
 		}
 	}
+}
+
+// quiet wants no event within a few looks.
+func (g *toldGateway) quiet() {
+	g.t.Helper()
+	time.Sleep(5 * lookEvery)
+	select {
+	case got := <-g.seen:
+		g.t.Errorf("told again without a change: %s", got)
+	default:
+	}
+}
+
+// A phone renamed in its app shows in the open settings without a reload: the gateway
+// tells the UI once a look found another state, name or binding, and again once the phone
+// can be chosen under its new service. A change of the registry that changes nothing of
+// the approvers' devices tells nothing, and reading the list, which the UI does each
+// time, never makes another event.
+func TestAChangeOfAPhoneIsToldToTheUI(t *testing.T) {
+	fake := &fakeHomeAssistant{t: t}
+	g := newToldGateway(t, fake, "")
 	// Home Assistant offers the new service only a moment after the new name.
 	fake.offer("mobile_app_markus")
 	fake.touchPhone("Markus neu")
-	told("[{[{mobile_app_markus changed Markus neu}]}] [{mobile_app_markus no_device}]")
+	g.told("[{[{mobile_app_markus changed Markus neu}]}] [{mobile_app_markus no_device}]")
 	fake.offer("")
-	told("[{[{mobile_app_markus changed Markus neu}]}] [{mobile_app_markus_neu ok}]")
+	g.told("[{[{mobile_app_markus changed Markus neu}]}] [{mobile_app_markus_neu ok}]")
 	for range 5 {
-		before := looks.Load()
+		before := g.looks.Load()
 		fake.touchPhone("Markus neu")
-		waitUntil(t, func() bool { return looks.Load() > before })
+		waitUntil(t, func() bool { return g.looks.Load() > before })
 	}
-	time.Sleep(5 * every)
+	g.quiet()
+}
+
+// A device whose phone is gone waits for another one: a phone that can be chosen now, or
+// under another service, is told to the UI though the device shows the same.
+func TestAPhoneThatCanBeChosenIsToldToTheUI(t *testing.T) {
+	fake := &fakeHomeAssistant{t: t, phoneName: "Neu", offered: "mobile_app_other"}
+	g := newToldGateway(t, fake, "dev-old")
+	fake.offer("")
+	fake.touchPhone("Neu")
+	g.told("[{[{mobile_app_markus missing }]}] [{mobile_app_neu ok}]")
+	fake.touchPhone("Neuer")
+	g.told("[{[{mobile_app_markus missing }]}] [{mobile_app_neuer ok}]")
+	g.quiet()
+}
+
+// While Home Assistant is gone the list cannot be read (its candidates come from there),
+// but the UI is told: when the connection ends and when the phones are known again.
+func TestHomeAssistantGoneAndBackIsToldToTheUI(t *testing.T) {
+	fake := &fakeHomeAssistant{t: t}
+	g := newToldGateway(t, fake, "")
+	fake.leave(true)
+	g.told("503")
+	fake.leave(false)
+	// The read right after may come too early for the people of the household; the UI reads again.
 	select {
-	case got := <-seen:
-		t.Errorf("told again without a change: %s", got)
-	default:
+	case got := <-g.seen:
+		if got != "503" && got != "[{[{mobile_app_markus ok Markus}]}] [{mobile_app_markus ok}]" {
+			t.Errorf("read after the return: %s", got)
+		}
+	case <-time.After(testwait.Long):
+		t.Fatal("the UI was not told of the return")
 	}
 }

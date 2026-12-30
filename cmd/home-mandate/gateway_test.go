@@ -55,6 +55,21 @@ type fakeHomeAssistant struct {
 	offered string
 	// registryChanged sends device_registry_updated to the connection that subscribed it.
 	registryChanged func()
+	// gone refuses new connections; drop ends the one there is.
+	gone bool
+	drop func()
+}
+
+// leave ends the connection and takes no new one, as Home Assistant while it restarts,
+// until away is false.
+func (f *fakeHomeAssistant) leave(away bool) {
+	f.mu.Lock()
+	f.gone = away
+	drop := f.drop
+	f.mu.Unlock()
+	if away {
+		drop()
+	}
 }
 
 // phone is the name of Markus' phone and the notify service Home Assistant offers for it.
@@ -95,11 +110,21 @@ func (f *fakeHomeAssistant) fails(remaining *int) bool {
 }
 
 func (f *fakeHomeAssistant) serve(w http.ResponseWriter, r *http.Request) {
+	f.mu.Lock()
+	gone := f.gone
+	f.mu.Unlock()
+	if gone {
+		http.Error(w, "gone", http.StatusBadGateway)
+		return
+	}
 	conn, err := websocket.Accept(w, r, nil)
 	if err != nil {
 		return
 	}
 	defer conn.CloseNow()
+	f.mu.Lock()
+	f.drop = func() { _ = conn.CloseNow() }
+	f.mu.Unlock()
 	ctx := r.Context()
 	write := func(v any) {
 		data, _ := json.Marshal(v)

@@ -17,7 +17,7 @@ import (
 // after a quiet period is looked at again.
 func TestPhoneWatchLooksBoundedly(t *testing.T) {
 	var looks atomic.Int32
-	w := newPhoneWatch(50*time.Millisecond, func(context.Context) { looks.Add(1) })
+	w := newPhoneWatch(50*time.Millisecond, func(context.Context) bool { looks.Add(1); return true })
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	go func() { w.run(ctx); close(done) }()
@@ -74,34 +74,88 @@ func TestPhoneLooksDiffer(t *testing.T) {
 		{"another name", list(device("mobile_app_pixel", platform.ChannelChanged, "Anna", "dev-1"), mac), true},
 		{"another binding", list(device("mobile_app_pixel", platform.ChannelChanged, "Anna", "dev-3"), mac), true},
 		{"the same again", list(device("mobile_app_pixel", platform.ChannelChanged, "Anna", "dev-3"), mac), false},
-		{"a changed phone offered", list(device("mobile_app_pixel", platform.ChannelChanged, "Anna", "dev-4"), mac), true},
 		{"a device gone", list(mac), true},
 		{"another approver", []approval.Approver{{UserID: "bob", Devices: []approval.Device{mac}}}, true},
 		{"nobody", nil, true},
 	} {
-		if got := looks.differs(step.list, map[string]bool{"dev-4": true}); got != step.want {
+		if got := looks.differs(step.list, nil); got != step.want {
 			t.Errorf("%d, %s: %v, want %v", i, step.name, got, step.want)
 		}
 	}
 }
 
-// A changed phone whose new service is offered later can be chosen again only then: that
-// differs, though the device shows the same. For any other device it says nothing.
-func TestPhoneLooksDifferOnceAChangedPhoneIsOffered(t *testing.T) {
-	list := func(state platform.ChannelState) []approval.Approver {
-		ch := phoneChannel("mobile_app_pixel")
-		ch.Binding = "dev-1"
-		return []approval.Approver{{UserID: "anna", Devices: []approval.Device{{Channel: ch, State: state, Name: "Pixel"}}}}
+// While a device waits for a phone, the phones that can be chosen count too: one more, one
+// less or one under another service differs. Without such a device nobody asks for them.
+func TestPhoneLooksDifferWithThePhonesOffered(t *testing.T) {
+	list := []approval.Approver{{UserID: "anna", Devices: []approval.Device{{Channel: phoneChannel("mobile_app_pixel"), State: platform.ChannelMissing}}}}
+	var looks phoneLooks
+	for i, step := range []struct {
+		offered map[string]string
+		want    bool
+	}{
+		{nil, true},
+		{map[string]string{"dev-1": "mobile_app_neu"}, true},
+		{map[string]string{"dev-1": "mobile_app_neu"}, false},
+		{map[string]string{"dev-1": "mobile_app_neuer"}, true},
+		{map[string]string{"dev-1": "mobile_app_neuer", "dev-2": "mobile_app_mac"}, true},
+		{map[string]string{}, true},
+		{nil, false},
+	} {
+		if got := looks.differs(list, step.offered); got != step.want {
+			t.Errorf("%d: %v, want %v", i, got, step.want)
+		}
 	}
-	offered := map[string]bool{"dev-1": true}
-	for state, want := range map[platform.ChannelState]bool{platform.ChannelChanged: true, platform.ChannelAmbiguous: false} {
-		var looks phoneLooks
-		looks.differs(list(state), nil)
-		if got := looks.differs(list(state), offered); got != want {
-			t.Errorf("%s, offered now: %v, want %v", state, got, want)
+}
+
+func TestDevicesThatWaitForAPhone(t *testing.T) {
+	for state, want := range map[platform.ChannelState]bool{platform.ChannelOK: false, platform.ChannelUnknown: false, platform.ChannelChanged: true,
+		platform.ChannelMissing: true, platform.ChannelNeedsChoice: true, platform.ChannelAmbiguous: true, platform.ChannelUnsupported: true} {
+		list := []approval.Approver{{UserID: "anna", Devices: []approval.Device{{State: platform.ChannelOK}, {State: state}}}}
+		if got := anyWaiting(list); got != want {
+			t.Errorf("%s: %v", state, got)
 		}
-		if looks.differs(list(state), offered) {
-			t.Errorf("%s: the same look differs", state)
-		}
+	}
+}
+
+// A look that failed is repeated after a while without another change, one at a time, until
+// one succeeds; changes meanwhile add none, and the end of the context stops it.
+func TestPhoneWatchLooksAgainAfterAFailure(t *testing.T) {
+	var looks atomic.Int32
+	var works atomic.Bool
+	w := newPhoneWatch(time.Millisecond, func(context.Context) bool { looks.Add(1); return works.Load() })
+	if w.retry != phoneLookRetry {
+		t.Errorf("retry %s", w.retry)
+	}
+	w.retry = 50 * time.Millisecond
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { w.run(ctx); close(done) }()
+	begin := time.Now()
+	for range 3 {
+		w.changed()
+		time.Sleep(5 * time.Millisecond)
+	}
+	kicked := looks.Load()
+	waitUntil(t, func() bool { return looks.Load() >= kicked+3 })
+	if d := time.Since(begin); d < 3*w.retry {
+		t.Errorf("three repeats within %s", d)
+	}
+	works.Store(true)
+	before := looks.Load()
+	waitUntil(t, func() bool { return looks.Load() > before })
+	settled := looks.Load()
+	time.Sleep(4 * w.retry)
+	if n := looks.Load(); n != settled {
+		t.Errorf("%d looks after one that worked", n-settled)
+	}
+	works.Store(false)
+	w.changed()
+	waitUntil(t, func() bool { return looks.Load() > settled })
+	cancel()
+	<-done
+	stopped := looks.Load()
+	time.Sleep(3 * w.retry)
+	if looks.Load() != stopped {
+		t.Error("looked after the end")
 	}
 }

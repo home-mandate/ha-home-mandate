@@ -18,19 +18,23 @@ import (
 // next request.
 const phoneLookEvery = 2 * time.Second
 
+// phoneLookRetry is the wait before a look that failed is repeated.
+const phoneLookRetry = 15 * time.Second
+
 // phoneLookTimeout bounds one look.
 const phoneLookTimeout = 30 * time.Second
 
 // phoneWatch runs look after the phones changed (changed), at most once per period:
-// changes meanwhile make one more look after it, never a storm.
+// changes meanwhile make one more look after it, never a storm. A look that reports false
+// failed and is repeated after retry, or at the next change if that comes first.
 type phoneWatch struct {
-	kick  chan struct{}
-	every time.Duration
-	look  func(ctx context.Context)
+	kick         chan struct{}
+	every, retry time.Duration
+	look         func(ctx context.Context) bool
 }
 
-func newPhoneWatch(every time.Duration, look func(ctx context.Context)) *phoneWatch {
-	return &phoneWatch{kick: make(chan struct{}, 1), every: every, look: look}
+func newPhoneWatch(every time.Duration, look func(ctx context.Context) bool) *phoneWatch {
+	return &phoneWatch{kick: make(chan struct{}, 1), every: every, retry: phoneLookRetry, look: look}
 }
 
 // changed tells that the phones may have changed; it never blocks (it runs on the
@@ -42,15 +46,20 @@ func (w *phoneWatch) changed() {
 	}
 }
 
-// run looks after each change until ctx ends.
+// run looks after each change, and again after a look that failed, until ctx ends.
 func (w *phoneWatch) run(ctx context.Context) {
+	var again <-chan time.Time // after a look that failed; nil otherwise
 	for {
 		select {
 		case <-ctx.Done():
 			return
 		case <-w.kick:
+		case <-again:
 		}
-		w.look(ctx)
+		again = nil
+		if !w.look(ctx) {
+			again = time.After(w.retry)
+		}
 		select {
 		case <-ctx.Done():
 			return
@@ -68,51 +77,54 @@ type approverPhone struct {
 type phoneFound struct {
 	state         platform.ChannelState
 	name, binding string
-	// again: a changed phone can be chosen again (its new service is offered).
-	again bool
 }
 
-// phoneLooks remembers what the last look found. Only the goroutine of phoneWatch.run
-// uses it.
+// phoneLooks remembers what the last look that worked found: the approvers' devices, and
+// the phones offered for a choice. Only the goroutine of phoneWatch.run uses it.
 type phoneLooks struct {
-	last map[approverPhone]phoneFound
+	last    map[approverPhone]phoneFound
+	offered map[string]string
 }
 
-// differs takes over what a look found (list, and the phones offered for a choice by
-// their binding) and reports whether that is something else than the look before found:
-// another state, name or binding of a device, a changed phone that can be chosen again now
-// or no longer, or other devices. The first look differs if there is a device.
-func (l *phoneLooks) differs(list []approval.Approver, offered map[string]bool) bool {
+// differs takes over what a look found (list, and the addresses of the phones offered for a
+// choice by their binding, nil if no device waits for one: anyWaiting) and reports whether
+// that is something else than the look before found: another state, name or binding of a
+// device, other devices, or other phones to choose, e.g. a renamed one under its new
+// service. The first look differs if there is a device.
+func (l *phoneLooks) differs(list []approval.Approver, offered map[string]string) bool {
 	found := map[approverPhone]phoneFound{}
 	for _, ap := range list {
 		for _, d := range ap.Devices {
 			ch := d.Channel
-			found[approverPhone{ap.UserID, ch.Adapter, string(ch.Kind), ch.Address}] = phoneFound{d.State, d.Name, ch.Binding,
-				d.State == platform.ChannelChanged && offered[ch.Binding]}
+			found[approverPhone{ap.UserID, ch.Adapter, string(ch.Kind), ch.Address}] = phoneFound{d.State, d.Name, ch.Binding}
 		}
 	}
-	changed := !maps.Equal(found, l.last)
-	l.last = found
+	changed := !maps.Equal(found, l.last) || !maps.Equal(offered, l.offered)
+	l.last, l.offered = found, offered
 	return changed
 }
 
-// anyChanged tells whether a device of list has state changed.
-func anyChanged(list []approval.Approver) bool {
+// anyWaiting tells whether a device of list gets nothing until another phone is chosen or
+// something changes. One that is unknown does not count: the adapter cannot be asked, for
+// the phones to choose neither.
+func anyWaiting(list []approval.Approver) bool {
 	return slices.ContainsFunc(list, func(ap approval.Approver) bool {
-		return slices.ContainsFunc(ap.Devices, func(d approval.Device) bool { return d.State == platform.ChannelChanged })
+		return slices.ContainsFunc(ap.Devices, func(d approval.Device) bool {
+			return d.State != platform.ChannelOK && d.State != platform.ChannelUnknown
+		})
 	})
 }
 
-// offeredPhones are the bindings of the phones channels offers for a choice.
-func offeredPhones(ctx context.Context, channels platform.ChannelDirectory) (map[string]bool, error) {
+// offeredPhones are the addresses of the phones channels offers for a choice, by binding.
+func offeredPhones(ctx context.Context, channels platform.ChannelDirectory) (map[string]string, error) {
 	candidates, err := channels.Channels(ctx, nil)
 	if err != nil {
 		return nil, err
 	}
-	offered := map[string]bool{}
+	offered := map[string]string{}
 	for _, c := range candidates {
 		if c.State == platform.ChannelOK {
-			offered[c.Channel.Binding] = true
+			offered[c.Channel.Binding] = c.Channel.Address
 		}
 	}
 	return offered, nil
