@@ -1135,7 +1135,8 @@ export interface AuditVerification extends ChainStatus {
 
 // ---------------------------------------------------------------------------
 // Approvers: GET api/approvers, PUT|DELETE api/approvers/{user_id},
-// POST api/approvers/{user_id}/test (sends a test notification, no actions in it).
+// POST api/approvers/{user_id}/test (sends a test notification, no actions in it;
+// answers with ApproverTestResult, or unavailable if it went to no device).
 // A change names the version of the approvers it is based on (PUT: base_version in the
 // body, DELETE: ?base_version=); the first change wins, a later one based on an older
 // version is answered with "conflict" and stores nothing.
@@ -1159,15 +1160,23 @@ export interface ApproverDeviceUpdate {
  */
 export type DeviceState = 'ok' | 'missing' | 'ambiguous' | 'changed' | 'no_device' | 'unsupported' | 'needs_choice' | 'unknown';
 
-/** A device of an approver as the server lists it; a change takes only its service and critical. */
+/**
+ * A device of an approver as the server lists it; a change takes only its service and
+ * critical, and binding for a choice of the phone (ApproverDeviceUpdate).
+ */
 export interface ApproverDevice {
   service: string;
   critical: boolean;
   state: DeviceState;
-  /** The phone's name in Home Assistant (untrusted text); null if not known. */
+  /** The phone's name in Home Assistant now (untrusted text); null if not known or too long. */
   name: string | null;
   /** For ambiguous: the registry ID of another phone that has or may have the service. */
   blocked_by?: string;
+  /**
+   * Opaque ID of the phone stored, left out while none is. The candidate with the same
+   * binding is the same phone, for changed under the service it has now.
+   */
+  binding?: string;
 }
 
 /** A device that can be added, or that shows why it cannot (state other than ok). */
@@ -1227,6 +1236,11 @@ export interface ApproverList {
   version: string;
 }
 
+/** What a test notification did, per stored device; at least one is sent if there are devices. */
+export interface ApproverTestResult {
+  devices: { service: string; state: DeviceState; sent: boolean }[];
+}
+
 /** PUT api/approvers/{user_id} (with base_version), no other fields; a binding that is no longer the candidate's is a conflict; invalid_input names /devices, /ui, /ui_critical or /base_version. */
 export interface ApproverUpdate {
   devices: ApproverDeviceUpdate[];
@@ -1253,6 +1267,7 @@ export type ServerEvent =
   | { type: 'agents.changed' }
   | { type: 'mandates.changed'; id: string }
   | { type: 'templates.changed' }
+  /** The approvers changed, or what their devices show (state, name, binding): load the list again. */
   | { type: 'approvers.changed' }
   | { type: 'devices.changed' }
   | { type: 'settings.changed' };

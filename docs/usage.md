@@ -172,6 +172,7 @@ requests. For each approver you choose:
 - **Devices with the Home Assistant app**: up to 5 devices with the Companion app (the
   `notify.mobile_app_…` services). Other notify services (groups, messengers,
   `notify.notify`) are refused, because they could reach people who are no approvers.
+  Only a phone of the person themselves is preselected; any other one you pick.
 - **Critical requests too**, per device. iPhones and iPads ask for unlocking before a
   button in a notification counts, so they are suited. Android phones and the Mac app do
   not; whoever holds the unlocked device can approve. The UI proposes it only for iOS
@@ -190,11 +191,12 @@ discarded, denies the request at once and warns the approvers.
 name. If you rename the device in the Companion app (its device name in the app's
 settings), Home Assistant gives it a new `notify.mobile_app_…` service. Home-Mandate does
 not follow it on its own: a phone whose service changes is not trusted until an
-administrator chooses it again. The device shows as changed, with its new name, it gets
-nothing, and the gateway logs a warning. Open the person in the settings, remove the
-device, then add the phone under its new name (one phone is stored only once per person,
-so the old entry goes first; see "Choosing a phone again" below). From then on it gets the
-requests again. If you give the phone its old name back in the app instead, it gets the
+administrator chooses it again. The settings say so at the device, with its new name, it
+gets nothing, and the gateway logs a warning. Open the person in the settings and choose
+**Use again** at the device: Home-Mandate names the phone and its new service and asks
+you to check that it is this person's. From then on it gets the requests again, critical
+ones as before. The button appears once Home Assistant offers the new service, a few
+seconds after the rename. If you give the phone its old name back in the app instead, it gets the
 requests again without a new choice. A name you give the device in Home Assistant
 (Settings, Devices) changes nothing.
 
@@ -202,7 +204,8 @@ requests again without a new choice. A name you give the device in Home Assistan
 example a new phone that took over the old one's name while the old registration is still
 there, Home Assistant has one notify service for both and would send to whichever
 registered last. Home-Mandate then sends nothing to that service: the device shows as
-ambiguous, and as a choice it cannot be picked. Remove the old registration (Settings,
+having the same name as another phone, and it cannot be chosen; the settings say which
+service several phones have. Remove the old registration (Settings,
 Devices, the old phone, delete it) or give one phone another device name in the app.
 Emoji in a name are fine: they drop out of the service name, as in Home Assistant.
 A phone without a notify service of its own (for example registered without push) also
@@ -211,8 +214,8 @@ makes a phone ambiguous whose name has the same letters and digits, such as "Pix
 
 **Replacing a phone.** A phone whose registration was removed from Home Assistant shows as
 missing and gets nothing, even if another phone later registers under its name. To use the
-new phone, also when it has the same name as the old one, choose it again as described
-below. Saving the person for another reason, for example another language, never changes
+new phone, also when it has the same name as the old one, choose it in the old one's
+place as described below. Saving the person for another reason, for example another language, never changes
 the phone. On the command line, `approver add` with the service starts the device afresh
 (see below).
 
@@ -224,17 +227,45 @@ have it then, the device shows as needing a choice and gets nothing, even if a m
 phone appears later; choose the phone in the settings as described below. While Home
 Assistant is still starting nothing is decided: Home-Mandate looks again by itself.
 
-**Choosing a phone again.** Open the person in the settings, remove the device, and once
-that is saved add it again. The phone that has the service at that moment is stored. A person needs at least one way to get requests: if this
-is their only device and they do not get requests in the web interface, remove the person
-and add them again with the phone.
+**Choosing a phone again.** A device in the settings that waits for you has one or both of
+these buttons. Each asks first, naming the phone, its service and, if it is not this
+person's, its owner; then the phone takes the device's place in one step.
 
-The states a device can show in the settings (and in the API): ok (gets the requests),
-missing (the phone is gone or switched off), ambiguous (another phone has or may have the
-service), changed (the phone has another name now), no device (no phone has the service),
-unsupported (Home Assistant offers no notify service for the phone's name), needs choice
-(see above), unknown (Home Assistant could not be asked or is still starting). Only ok
-gets requests. The test notification tells for each device whether it went out.
+- **Use again**, for a renamed phone: the same phone under its new service. Whether it gets
+  critical requests stays as it was. If the person still has a device under that service
+  whose phone is gone, the renamed phone takes its place as well, and only one device is
+  left. If the phone of that other device is not gone, for example when two phones swapped
+  their names, there is no button: remove the other device first, then choose the phone
+  again.
+- **Choose another phone**, for a device whose phone is gone, renamed, without
+  notifications or not known: pick one of the other phones Home Assistant offers. Critical
+  requests start as for a device you add: on only for the person's own iPhone or iPad.
+
+If no other phone can be chosen, there is no button. If someone else changed the approvers
+or the phone meanwhile, or the device gets requests again, nothing is saved, and the
+settings show how it is now.
+
+**What the settings say about a device.** A device that gets the requests shows nothing
+special. Any other says why it gets none, and changes by itself when the phone changes,
+without reloading the page:
+
+| What it says | State in the API | What to do |
+|---|---|---|
+| The phone is no longer in Home Assistant, or disabled there | `missing` | Choose another phone, or switch it on again in Home Assistant |
+| Another phone has the same or nearly the same name | `ambiguous` | Rename one of them in the app, or remove the old registration |
+| The phone now reports a different name | `changed` | Use again |
+| The service is not a Companion App phone | `no_device`, `needs_choice` | Choose another phone |
+| Home Assistant offers no notifications for the phone | `unsupported` | Allow notifications in the app, or choose another phone |
+| Home-Mandate could not match the device to exactly one phone | `needs_choice` | Choose another phone |
+| Home Assistant is not answering or is still starting | `unknown` | Wait; Home-Mandate looks again by itself |
+
+While Home Assistant does not answer, the settings show every device as not checkable, and
+no person or phone can be added or chosen; an open question stays and can be applied
+afterwards. All of it comes back by itself.
+
+If none of a person's devices can be checked, the person shows as getting no requests right
+now; removing them asks first if requests reach nobody else. The test notification says
+whether all, some or none of the devices got it, and each device then shows what was found.
 
 ### Approval requests
 

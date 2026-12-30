@@ -37,6 +37,15 @@ export function focusables(root: HTMLElement): HTMLElement[] {
   );
 }
 
+/**
+ * lostFocus tells whether el, which had the focus, is gone or was disabled, and nothing else
+ * has the focus since. A browser takes it from a disabled element only a moment later.
+ */
+export function lostFocus(el: Element): boolean {
+  const active = document.activeElement ?? document.body;
+  return el.isConnected ? el.matches(':disabled') && (active === el || active === document.body) : active === document.body;
+}
+
 /** trapTab keeps Tab and Shift+Tab inside root; returns whether it moved focus itself. */
 export function trapTab(root: HTMLElement, event: KeyboardEvent): boolean {
   if (event.key !== 'Tab') return false;

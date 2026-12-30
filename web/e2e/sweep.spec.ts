@@ -201,6 +201,28 @@ const SCREENS: Screen[] = [
     },
   },
   { name: 'settings, Home Assistant connection of a household in the US (#43)', path: './#/settings/ha', mock: { household: US_HOUSEHOLD } },
+  { name: 'settings, phones in every state (#297)', path: './#/settings/approvers', mock: { phoneStates: true } },
+  {
+    name: 'settings, using a phone again and choosing another one (#297)',
+    path: './#/settings/approvers',
+    mock: { phoneStates: true },
+    setup: async (page) => {
+      await page.locator('[data-service="mobile_app_pixel_9"] .again').click();
+      await page.locator('[data-service="mobile_app_pixel_7"] .other').click();
+      await page.locator('[data-service="mobile_app_pixel_7"] select').selectOption('dev-iphone');
+      await expect(page.locator('.device .choice .actions')).toHaveCount(2);
+    },
+  },
+  {
+    name: 'settings, phones while Home Assistant does not answer (#297)',
+    path: './#/settings/approvers',
+    mock: { phoneStates: true },
+    setup: async (page) => {
+      await page.locator('[data-service="mobile_app_pixel_7"] .other').click();
+      await page.evaluate(() => (window as unknown as Mock).hmMock.setHaConnected(false));
+      await expect(page.locator('.device .state')).toHaveCount(8);
+    },
+  },
   {
     name: 'mandate editor, a rule open in a household in the US (#43)',
     path: './#/mandates/mandate-voice',

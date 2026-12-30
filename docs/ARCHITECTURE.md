@@ -705,8 +705,9 @@ of the approvers ignores it, so binding a device changes no version). Issue #297
   is tried as often as any other, then given up with one log line; a refusal because the
   phone could not be checked (`platform.ErrUncheckedChannel`: state `unknown`, or the
   registry not read) uses up no try.
-- **States in the API:** every stored device carries its state and the phone's name as
-  Home Assistant shows it: `ok` (sent to), `missing` (the bound phone is gone or
+- **States in the API:** every stored device carries its state, its `binding` (opaque, left
+  out if there is none) and the phone's name as Home Assistant shows it, null if there is
+  none or the contract refuses it (`platform.CheckCandidate`: too long, not UTF-8): `ok` (sent to), `missing` (the bound phone is gone or
   disabled), `ambiguous` (another phone has or may have the service; `blocked_by` is the
   registry ID of one), `changed` (the bound phone has another service now, also one
   Home-Mandate does not send to), `no_device` (no phone has the service), `unsupported`
@@ -715,8 +716,8 @@ of the approvers ignores it, so binding a device changes no version). Issue #297
   Home Assistant is still starting).
   Only `ok` counts as reachable by push in the reach and the admission's preview;
   a device that is `unknown` makes the reach unknown, never reachable, if nothing else
-  (another device, the UI) reaches the person; the settings show that as not reached,
-  since nothing is sent to it. A list whose caller went away says nothing about the
+  (another device, the UI) reaches the person; the settings say that the devices cannot be
+  checked and count the person as not reached, since nothing is sent to them. A list whose caller went away says nothing about the
   adapter: no warning, nothing stored. A service several phones may have
   is offered once as a candidate, marked `ambiguous`, without owner or suggestion, and
   cannot be chosen. The test notification tells each device's state and whether it went
@@ -732,12 +733,32 @@ of the approvers ignores it, so binding a device changes no version). Issue #297
   `changed` or `needs_choice` (a replacement phone of the same name); otherwise, e.g.
   while it is `unknown`, the editor's view is stale: a conflict. A replaced phone is
   logged at info with the old and the new binding, never with a name. One phone is stored
-  once per person. Removing a device, saving and adding it again chooses its phone as
-  well.
+  once per person. The settings send the candidate's `binding` with every choice. A phone
+  chosen in a device's place is one change that leaves the old device out: with the same
+  phone (`changed`, "Use again") `critical` stays, with another one it starts as for an
+  added device. If the changed phone now has the service of another device of the person
+  that is `missing`, the same change leaves that one out too; both have to be as they were
+  when the question was asked.
 - **Looked at after changes:** after a change of the registry and after each connection
   the gateway lists the approvers (at most once every two seconds), so that devices are
   bound and turns for the worse are warned of before the next request. Each device that
   turns bad is warned of once; an adapter that cannot answer once until it answers again.
+  A read after a change that misses a phone's service is repeated once after five seconds:
+  Home Assistant registers the service of a new name after the name, without an event.
+- **Told to the UI:** a look that finds another state, name or binding of a device than
+  the look before publishes `approvers.changed`. While a device waits for a phone (any
+  state but `ok` and `unknown`), so do other phones to choose: a new one, one that is gone,
+  or a renamed one under its new service. A look that fails changes nothing of what was
+  seen and is repeated after 15 seconds. The settings then read the list again and keep an
+  open question or choice. Reading the list publishes nothing, or the two would go in
+  circles.
+  The first look after a start may publish once. The status holds no reach, so
+  `system` is not sent.
+- **Home Assistant gone:** `GET api/approvers` needs it for people and phones and answers
+  503. The settings then keep the list last read with every device as `unknown` and reach
+  by push as `unknown`, and offer nothing to choose. When the connection ends or is back,
+  `system` and `approvers.changed` come; a list that still fails is read again after 2
+  seconds, then ever less often, at most every 30, and so is a first load that failed.
 - **No audit event (F8):** binding, the need of a choice and refusing are logged only.
 - Handling of the `mobile_app_notification_action` event: the Home Assistant adapter reads
   it as an answer (`hass.Answers`: the button and `context.user_id`, as sent); the nonce must

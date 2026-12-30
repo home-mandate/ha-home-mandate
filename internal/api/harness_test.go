@@ -93,6 +93,11 @@ func (f *fakeHA) replacePhone(old, id string) {
 	f.devices = append(f.devices, appDevice(hass.Device{ID: id, Name: d.Name, Manufacturer: d.Manufacturer, Model: d.Model}))
 }
 
+// removePhone removes the phone id from the registry.
+func (f *fakeHA) removePhone(id string) {
+	f.devices = slices.DeleteFunc(f.devices, func(d hass.Device) bool { return d.ID == id })
+}
+
 // renamePhone gives the phone id another name in the app.
 func (f *fakeHA) renamePhone(id, name string) {
 	f.devices[slices.IndexFunc(f.devices, func(d hass.Device) bool { return d.ID == id })].Name = name

@@ -755,7 +755,7 @@ describe('createMockClient: approvals, settings, audit, approvers, emergency sto
     await expect(api.putApprover('u-stranger', { devices: [{ service: 'mobile_app_iphone', critical: true }], ui: false, ui_critical: false, language: null }, list.version)).rejects.toMatchObject({
       field: '/user_id',
     });
-    await expect(api.testApprover('u-partner')).resolves.toBeUndefined();
+    await expect(api.testApprover('u-partner')).resolves.toEqual({ devices: [{ service: 'mobile_app_iphone', state: 'ok', sent: true }] });
     await api.deleteApprover('u-partner', list.version);
     await expect(api.testApprover('u-partner')).rejects.toMatchObject({ code: 'not_found' });
     expect((await api.system()).approvers_configured).toBe(1);
@@ -778,7 +778,53 @@ describe('createMockClient: approvals, settings, audit, approvers, emergency sto
     const put = async (binding: string) =>
       api.putApprover('u-admin', { devices: [{ service: 'mobile_app_iphone', critical: false, binding }], ui: false, ui_critical: false, language: null }, (await api.approvers()).version);
     await expect(put('dev-other')).rejects.toMatchObject({ code: 'conflict' });
-    expect((await put('dev-iphone')).approvers[0]?.devices).toEqual([{ service: 'mobile_app_iphone', critical: false, state: 'ok', name: 'iPhone von Alex' }]);
+    expect((await put('dev-iphone')).approvers[0]?.devices).toEqual([{ service: 'mobile_app_iphone', critical: false, state: 'ok', name: 'iPhone von Alex', binding: 'dev-iphone' }]);
+  });
+
+  it('has devices in every state, and answers a test and a choice for them as the server', async () => {
+    const api = createMockClient({ phoneStates: true });
+    const { events } = listen(api);
+    let list = await api.approvers();
+    const states = list.approvers.flatMap((a) => a.devices.map((d) => d.state));
+    expect(new Set(states)).toEqual(new Set(['ok', 'missing', 'ambiguous', 'changed', 'unsupported', 'needs_choice', 'unknown']));
+    expect(list.approvers.map((a) => a.reach)).toEqual([
+      { normal: 'none', critical: 'none' },
+      { normal: 'push', critical: 'push' },
+    ]);
+    expect((await api.system()).approvers_configured).toBe(2);
+    expect((await api.testApprover('u-partner')).devices.map((d) => d.sent)).toEqual([false, true, false]);
+    await expect(api.testApprover('u-admin')).rejects.toMatchObject({ code: 'unavailable' });
+
+    const put = async (service: string, binding: string, keep: readonly string[] = []) => {
+      const devices = [...keep.map((s) => ({ service: s, critical: false })), { service, critical: false, binding }];
+      return api.putApprover('u-admin', { devices, ui: false, ui_critical: false, language: null }, (await api.approvers()).version);
+    };
+    // The changed phone under its new service while its old entry stays: stored once per person.
+    await expect(put('mobile_app_pixel_von_markus', 'dev-pixel_9', ['mobile_app_pixel_9'])).rejects.toMatchObject({ code: 'invalid_input', field: '/devices' });
+    list = await put('mobile_app_pixel_7', 'dev-pixel_7-2'); // the new phone of the same name
+    expect(list.approvers[0]?.devices).toEqual([{ service: 'mobile_app_pixel_7', critical: false, state: 'ok', name: 'Pixel 7', binding: 'dev-pixel_7-2' }]);
+
+    api.control.renamePhone('dev-iphone', 'mobile_app_alex_neu', 'Alex neu');
+    list = await api.approvers();
+    expect(list.approvers[1]?.devices[1]).toMatchObject({ service: 'mobile_app_iphone', state: 'changed', name: 'Alex neu' });
+    expect(list.approvers[1]?.reach).toEqual({ normal: 'unknown', critical: 'none' });
+    expect(list.candidates.devices.find((d) => d.binding === 'dev-iphone')?.service).toBe('mobile_app_alex_neu');
+    expect(types(events).at(-1)).toBe('approvers.changed');
+    api.control.renamePhone('dev-iphone', 'mobile_app_iphone', 'iPhone von Alex');
+    expect((await api.approvers()).approvers[1]?.devices[1]?.state).toBe('ok');
+  });
+
+  it('refuses another phone for a service whose stored phone is not to be replaced', async () => {
+    const api = createMockClient();
+    const { version } = await api.approvers();
+    const list = await api.putApprover('u-partner', { devices: [{ service: 'mobile_app_iphone', critical: true }], ui: false, ui_critical: false, language: null }, version);
+    api.control.renamePhone('dev-iphone', 'mobile_app_other', 'Other');
+    api.control.renamePhone('dev-tablet', 'mobile_app_iphone', 'iPhone von Alex');
+    const update = { devices: [{ service: 'mobile_app_iphone', critical: false, binding: 'dev-tablet' }], ui: false, ui_critical: false, language: null };
+    await expect(api.putApprover('u-partner', update, list.version)).resolves.toBeDefined(); // changed: replaced
+    api.control.renamePhone('dev-iphone', 'mobile_app_iphone', 'iPhone von Alex');
+    const back = { ...update, devices: [{ service: 'mobile_app_iphone', critical: false, binding: 'dev-iphone' }] };
+    await expect(api.putApprover('u-partner', back, (await api.approvers()).version)).rejects.toMatchObject({ code: 'conflict' });
   });
 
   it('lets the first change of the approvers win', async () => {
