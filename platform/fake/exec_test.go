@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 	"unicode/utf8"
 
@@ -194,8 +195,6 @@ func TestExecutorAfterSeesTheCommandSent(t *testing.T) {
 }
 
 func TestHostileExecutorsThroughDispatch(t *testing.T) {
-	release := make(chan struct{})
-	t.Cleanup(func() { close(release) })
 	want := map[string]platform.Outcome{
 		"panics":                  platform.OutcomeUnknown,
 		"panics with an error":    platform.OutcomeUnknown,
@@ -208,13 +207,17 @@ func TestHostileExecutorsThroughDispatch(t *testing.T) {
 		"keeps the params":        platform.OutcomeDone,
 		"lies not_sent":           platform.OutcomeNotSent, // the contract cannot catch it
 	}
-	hostile := HostileExecutors(release)
-	if len(hostile) != len(want) {
+	if hostile := HostileExecutors(nil); len(hostile) != len(want) {
 		t.Fatalf("%d hostile executors, want %d", len(hostile), len(want))
 	}
-	for name, e := range hostile {
+	for name := range want {
 		for _, params := range []map[string]platform.Value{{"brightness": {Kind: platform.KindNumber, Number: 40}}, nil} {
-			t.Run(fmt.Sprintf("%s, params %v", name, params), func(t *testing.T) {
+			// In a bubble the clock stands still while an executor works, so the load of the
+			// machine does not decide which side of the deadline an answer falls on.
+			run := func(t *testing.T) {
+				release := make(chan struct{})
+				defer close(release)
+				e := HostileExecutors(release)[name]
 				c := order("c")
 				c.Params = params
 				c.Deadline = time.Now().Add(50 * time.Millisecond)
@@ -235,7 +238,8 @@ func TestHostileExecutorsThroughDispatch(t *testing.T) {
 				if got.Outcome != want[name] || got.Detail == "" && got.Outcome == platform.OutcomeUnknown {
 					t.Fatalf("result %+v, want %q with a detail", got, want[name])
 				}
-			})
+			}
+			t.Run(fmt.Sprintf("%s, params %v", name, params), func(t *testing.T) { synctest.Test(t, run) })
 		}
 	}
 }

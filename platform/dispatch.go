@@ -36,7 +36,8 @@ const answerGrace = 250 * time.Millisecond
 //     answerGrace after its end an answer comes that says the command was not sent
 //     (OutcomeNotSent, OutcomeRefusedByAdapter), which it takes; any other answer after
 //     the end, also within the grace, is dropped as unknown: it may have been sent and the
-//     platform's answer is not to be trusted after the deadline. An adapter that ignores
+//     platform's answer is not to be trusted after the deadline. The clock decides, too,
+//     not only the context, whose timer can fire late under load. An adapter that ignores
 //     ctx leaks its own goroutine, which ends when Execute returns; the core waits at most
 //     until the deadline and answerGrace after it.
 func Dispatch(ctx context.Context, e Executor, c Command) Result {
@@ -49,7 +50,7 @@ func Dispatch(ctx context.Context, e Executor, c Command) Result {
 	go execute(ctx, e, private(c), answer)
 	select {
 	case r := <-answer:
-		if ctx.Err() == nil {
+		if inTime(ctx) {
 			return Interpret(r)
 		}
 		return late(r)
@@ -63,6 +64,12 @@ func Dispatch(ctx context.Context, e Executor, c Command) Result {
 	case <-grace.C:
 	}
 	return Result{Outcome: OutcomeUnknown, Detail: detailNoAnswer}
+}
+
+// inTime reports whether ctx has not ended and the clock has not reached its deadline.
+func inTime(ctx context.Context) bool {
+	deadline, ok := ctx.Deadline()
+	return ctx.Err() == nil && (!ok || time.Now().Before(deadline))
 }
 
 // late reads an answer that came after the end of the call: taken if it says that the
