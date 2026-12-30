@@ -71,7 +71,8 @@ COVER_PROFILES ?= cover.out
 E2E_PART1_TESTS := TestOAuthInTheBrowser TestUIInTheBrowser TestUIScenario06Revoke \
 	TestScenarioGarageDoorOpensOnce TestHouseholdSwitchesAfterHomeAssistantRestarts \
 	TestCTMonitoring TestDirectModeTakesARenewedCertificateOver TestReconnectAsksAgain \
-	TestApproverSavedInTheBrowser TestPhoneUsedAgainInTheBrowser
+	TestApproverSavedInTheBrowser TestPhoneUsedAgainInTheBrowser \
+	TestSettingsRecoverFromARestartInTheBrowser
 E2E_LAST := TestZZLogsContainNoSecrets
 e2e_alternatives = ^($(subst $(space),|,$(strip $(1))))$$
 

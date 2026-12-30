@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"net/http/httptest"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -629,6 +630,47 @@ func TestPhoneUsedAgainInTheBrowser(t *testing.T) {
 	askAndDeny(t, "Phone used again", watchNotifications(t), "mobile_app_e2e_again_en")
 	if got := pushesTo(t, p.pushToken); !slices.ContainsFunc(got[pushed:], func(m push) bool { return m.Title == "Approval needed: Phone used again" }) {
 		t.Errorf("no request on the phone used again: %+v", got[pushed:])
+	}
+}
+
+// Home Assistant restarts while the settings are open in a real browser, in de and en: the
+// device cannot be checked meanwhile, and is fine again afterwards without a reload
+// (web/e2e-live/phone-restart.spec.ts). The test notification sent there is on the phone.
+func TestSettingsRecoverFromARestartInTheBrowser(t *testing.T) {
+	requirePlaywright(t)
+	p := testPhone(t, "E2E Restart Phone")
+	if err := waitNotifyService("mobile_app_e2e_restart_phone", true); err != nil {
+		t.Fatal(err)
+	}
+	phoneApprover(t, "mobile_app_e2e_restart_phone")
+	ui := uiLogin(t, adminApprover)
+	otherAdminIsAPerson(t, ui)
+	ok := func() bool {
+		devices, _ := phonesInTheUI(t, ui, adminOther)
+		return len(devices) == 1 && devices[0].State == "ok"
+	}
+	eventually(t, "the phone bound", time.Minute, ok)
+	control := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var err error
+		switch r.URL.Path {
+		case "/stop":
+			_, err = run("stop", "-t", "10", env.ha)
+		case "/start":
+			err = startStoppedHA()
+		default:
+			err = fmt.Errorf("no action %s", r.URL.Path)
+		}
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+		}
+	}))
+	defer control.Close()
+	playwright(t, "e2e-live/phone-restart.spec.ts", "HM_LIVE_PERSON=Other Admin", "HM_LIVE_CONTROL="+control.URL)
+	if !ok() {
+		t.Error("the phone is not reachable after the restarts")
+	}
+	if got := pushesTo(t, p.pushToken); len(got) != 1 {
+		t.Errorf("pushes on the phone: %+v, want the test notification", got)
 	}
 }
 

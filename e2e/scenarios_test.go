@@ -151,17 +151,22 @@ func TestScenario08RateLimit(t *testing.T) {
 // startHAAgain starts the stopped Home Assistant, which publishes a new port.
 func startHAAgain(t *testing.T) {
 	t.Helper()
-	if _, err := run("start", env.ha); err != nil {
+	if err := startStoppedHA(); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// startStoppedHA is startHAAgain for another goroutine than the test's.
+func startStoppedHA() error {
+	if _, err := run("start", env.ha); err != nil {
+		return err
 	}
 	addr, err := hostPort(env.ha, "8123")
 	if err != nil {
-		t.Fatal(err)
+		return err
 	}
 	env.haURL = "https://" + addr
-	if err := waitHTTP(env.haURL+"/api/onboarding", 3*time.Minute); err != nil {
-		t.Fatal(err)
-	}
+	return waitHTTP(env.haURL+"/api/onboarding", 3*time.Minute)
 }
 
 // Issue #34: Home Assistant goes away while a request waits, so an answer could get lost.
