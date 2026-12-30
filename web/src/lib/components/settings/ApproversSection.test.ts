@@ -4,53 +4,19 @@
 // replaced (issue #297), against the mock client.
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
+import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/svelte';
 import { ApiError } from '../../api/client.ts';
-import { NOW } from '../../api/fixtures.ts';
-import { createMockClient, type MockClient } from '../../api/mock.ts';
-import type { ApproverDevice, ApproverList, ApproverTestResult, CandidateDevice } from '../../api/types.ts';
-import { BrowserNotifier } from '../../app/notifier.svelte.ts';
-import { AppState } from '../../app/state.svelte.ts';
+import type { MockClient } from '../../api/mock.ts';
+import type { ApproverDevice, ApproverTestResult, CandidateDevice } from '../../api/types.ts';
 import { setLocale } from '../../paraglide/runtime.js';
 import { toasts } from '../../ui/toasts.ts';
-import ApproversSection from './ApproversSection.svelte';
+import { button, card, description, device, matcher, optionsOf, plain, start, withList } from './approvers-testkit.ts';
 
 beforeEach(() => setLocale('en', { reload: false }));
 afterEach(() => {
   cleanup();
   toasts.list().forEach((t) => toasts.dismiss(t.id));
 });
-
-/** Isolates around untrusted text are invisible; the texts are compared without them. */
-const plain = (text: string | null | undefined) => (text ?? '').replace(/[\u2068\u2069]/g, '').replace(/\s+/g, ' ').trim();
-const matcher = (text: string) => (content: string) => plain(content) === text;
-
-async function start(prepare?: (api: MockClient) => void) {
-  const api = createMockClient({ now: () => new Date(NOW), phoneStates: true });
-  prepare?.(api);
-  const app = new AppState(api, () => Date.parse(NOW));
-  await app.start();
-  render(ApproversSection, { app, notifier: new BrowserNotifier({ hidden: () => true }), bell: false, onbell: () => {} });
-  await screen.findByRole('article', { name: 'Markus' });
-  return api;
-}
-
-/** withList makes the mock answer every list as edit changes it. */
-function withList(api: MockClient, edit: (list: ApproverList) => ApproverList) {
-  const approvers = api.approvers.bind(api);
-  api.approvers = async () => edit(await approvers());
-}
-
-const card = (name: string) => screen.getByRole('article', { name });
-const device = (person: string, service: string) => {
-  const el = card(person).querySelector<HTMLElement>(`[data-service="${service}"]`);
-  if (!el) throw new Error(`no device ${service}`);
-  return el;
-};
-const description = (el: Element) =>
-  plain((el.getAttribute('aria-describedby') ?? '').split(/\s+/).filter(Boolean).map((id) => document.getElementById(id)?.textContent ?? '').join(' '));
-const button = (within_: HTMLElement, name: string) => within(within_).getByRole('button', { name });
-const optionsOf = (select: HTMLElement) => [...(select as HTMLSelectElement).options].map((o) => plain(o.textContent));
 
 const PIXEL = 'mobile_app_pixel_9';
 const NEW_PIXEL = { service: 'mobile_app_pixel_von_markus', binding: 'dev-pixel_9' };
@@ -364,12 +330,12 @@ it('shows a phone renamed in the app without a reload, and keeps what is being c
   const api = await start();
   const add = screen.getByRole('group', { name: 'Add person' });
   await fireEvent.change(within(add).getByLabelText('Person from Home Assistant'), { target: { value: 'u-guest' } });
-  await fireEvent.change(within(add).getByLabelText('Device'), { target: { value: 'mobile_app_pixel_7' } });
-  await fireEvent.change(within(card('Alex')).getByLabelText('Device'), { target: { value: 'mobile_app_pixel_7' } });
+  await fireEvent.change(within(add).getByLabelText('Device'), { target: { value: 'dev-pixel_7-2' } });
+  await fireEvent.change(within(card('Alex')).getByLabelText('Device'), { target: { value: 'dev-pixel_7-2' } });
   api.control.renamePhone('dev-iphone', 'mobile_app_alex_neu', 'Alex neu');
   await waitFor(() => expect(within(card('Alex')).getByRole('group', { name: 'Alex neu' })).toBeTruthy());
   expect(button(device('Alex', 'mobile_app_iphone'), 'Use again')).toBeTruthy();
   expect((within(add).getByLabelText('Person from Home Assistant') as HTMLSelectElement).value).toBe('u-guest');
-  expect((within(add).getByLabelText('Device') as HTMLSelectElement).value).toBe('mobile_app_pixel_7');
-  expect((within(card('Alex')).getByLabelText('Device') as HTMLSelectElement).value).toBe('mobile_app_pixel_7');
+  expect((within(add).getByLabelText('Device') as HTMLSelectElement).value).toBe('dev-pixel_7-2');
+  expect((within(card('Alex')).getByLabelText('Device') as HTMLSelectElement).value).toBe('dev-pixel_7-2');
 });

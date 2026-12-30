@@ -714,6 +714,11 @@ export function createMockClient(options: MockOptions = {}): MockClient {
     return key;
   }
 
+  /** The server answers these only while Home Assistant does: people and phones come from there. */
+  function needsHa(): void {
+    if (!state.system.ha.connected) throw new ApiError('unavailable', 503);
+  }
+
   /** approverList is the list with its version, as the server answers it. */
   function approverList(): ApproverList {
     return { ...state.approvers, version: state.approversVersion.toString(16).padStart(32, '0') };
@@ -805,6 +810,8 @@ export function createMockClient(options: MockOptions = {}): MockClient {
     },
     setHaConnected(connected) {
       setSystem({ ...state.system, ha: { ...state.system.ha, connected, since: now().toISOString() } });
+      // As the server: what is known about each phone changes with it.
+      emit({ type: 'approvers.changed' });
     },
     breakChain(seq) {
       setSystem({ ...state.system, chain: { valid: false, broken_at_seq: seq, checked_at: now().toISOString() } });
@@ -1301,9 +1308,11 @@ export function createMockClient(options: MockOptions = {}): MockClient {
     },
 
     async approvers() {
+      needsHa();
       return copy(approverList());
     },
     async putApprover(userId, update, baseVersion) {
+      needsHa();
       checkVersion(baseVersion);
       const { candidates, approvers } = state.approvers;
       const person = candidates.people.find((p) => p.user_id === userId) ?? fail('invalid_input', '/user_id');
@@ -1318,6 +1327,7 @@ export function createMockClient(options: MockOptions = {}): MockClient {
       return copy(approverList());
     },
     async testApprover(userId) {
+      needsHa();
       const { devices } = state.approvers.approvers.find((a) => a.user_id === userId) ?? fail('not_found');
       const sent = devices.map((d) => ({ service: d.service, state: d.state, sent: d.state === 'ok' }));
       return sent.length === 0 || sent.some((d) => d.sent) ? { devices: sent } : fail('unavailable');

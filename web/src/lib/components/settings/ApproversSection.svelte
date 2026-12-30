@@ -6,6 +6,8 @@
   Changes run one after another, each on the state the server answered last, so quick
   clicks never undo each other; controls stay usable meanwhile. A refused change is said
   where it happened and the server's state shows again; a saved one is announced.
+  A reload that fails is repeated. While Home Assistant does not answer, the known list
+  stays with every device as not checkable, and no phone can be chosen.
   Adding a person needs an explicit device choice when none of the devices is theirs, so
   nobody gets someone else's phone by default.
 -->
@@ -24,9 +26,11 @@
     isLastReachable,
     newApprover,
     ownDevices,
+    phoneKey,
     reachesNobodyElse,
     summary,
     updateOf,
+    whileUnreachable,
   } from '../../settings/approvers.ts';
   import { optionLabel } from '../../settings/device-text.ts';
   import { toasts } from '../../ui/toasts.ts';
@@ -62,18 +66,59 @@
   let addError = $state('');
   let announcement = $state('');
   let person = $state('');
+  /** The device picked for that person (phoneKey or UI_ONLY); null before anyone picks one. */
   let device = $state<string | null>(null);
   let adding = $state(false);
   let personSelect: HTMLElement | undefined = $state();
 
-  const reload = () => void list.run();
+  /** Wait before a failed reload is repeated: doubled each time up to the longest. */
+  const RETRY_FIRST_MS = 2000;
+  const RETRY_MAX_MS = 30_000;
+  let retryDelay = RETRY_FIRST_MS;
+  let retryTimer: ReturnType<typeof setTimeout> | undefined;
+  let mounted = true;
+  /** Home Assistant did not answer at the last reload that could tell. */
+  let offline = $state(false);
+
+  /** refresh reads the list; if a reload fails, one more follows after a pause, until one works. */
+  async function refresh(): Promise<void> {
+    await list.run();
+    clearTimeout(retryTimer);
+    if (!list.failed) {
+      offline = false;
+      retryDelay = RETRY_FIRST_MS;
+      return;
+    }
+    // Status 0 is the gateway not answering: that says nothing about Home Assistant.
+    if (list.failed.code === 'unavailable' && list.failed.status === 503) offline = true;
+    if (!mounted) return;
+    retryTimer = setTimeout(reload, retryDelay);
+    retryDelay = Math.min(retryDelay * 2, RETRY_MAX_MS);
+  }
+
+  const reload = () => void refresh();
   onMount(() => {
-    const stop = [app.on('approvers.changed', reload), app.on('reconnected', reload)];
+    let connected = app.system?.ha.connected;
+    const stop = [
+      app.on('approvers.changed', reload),
+      app.on('reconnected', reload),
+      app.on('system', ({ system }) => {
+        if (system.ha.connected === connected) return;
+        connected = system.ha.connected;
+        // People and phones follow shortly after the connection: ask often again.
+        retryDelay = RETRY_FIRST_MS;
+        reload();
+      }),
+    ];
     reload();
-    return () => stop.forEach((off) => off());
+    return () => {
+      mounted = false;
+      clearTimeout(retryTimer);
+      stop.forEach((off) => off());
+    };
   });
 
-  const data = $derived(list.data);
+  const data = $derived(list.data && offline ? whileUnreachable(list.data) : list.data);
   const overall = $derived(data ? summary(data.approvers) : null);
   const people = $derived(new Map((data?.candidates.people ?? []).map((p) => [p.user_id, cleanUntrusted(p.name)])));
   const missing = $derived(data ? data.candidates.people.filter((p) => !data.approvers.some((a) => a.user_id === p.user_id)) : []);
@@ -93,10 +138,12 @@
     // Nothing to choose from: the row says that this person cannot get requests.
     if (devices.length === 0 && !isAdmin) return [];
     const own = ownDevices(devices, userId);
-    const option = (d: (typeof devices)[number]) => ({ value: d.service, label: optionLabel(d, userId, people) });
+    const option = (d: (typeof devices)[number]) => ({ value: phoneKey(d), label: optionLabel(d, userId, people) });
+    const gone = device !== null && device !== UI_ONLY && !devices.some((d) => phoneKey(d) === device);
     return [
-      // Without an own device the person must choose: nothing is preselected.
-      ...(own.length === 0 && !isAdmin ? [{ value: NONE, label: m.set_approver_device_label() + ' …' }] : []),
+      // Without an own device the person must choose: nothing is preselected. Nor is anything
+      // once the picked one cannot be chosen.
+      ...((own.length === 0 && !isAdmin) || gone ? [{ value: NONE, label: m.set_approver_device_label() + ' …' }] : []),
       ...own.map(option),
       ...(isAdmin ? [{ value: UI_ONLY, label: m.set_approver_ui() }] : []),
       ...devices.filter((d) => !own.includes(d)).map(option),
@@ -125,14 +172,16 @@
       } catch (err) {
         onerror(errorText(err, name));
       }
-      await list.run();
+      await refresh();
     });
     return queue;
   }
 
-  function change(userId: string, name: string, edit: (u: ApproverUpdate, approver: Approver) => ApproverUpdate | null) {
+  /** change saves an edit of a person; it resolves to whether that worked. */
+  async function change(userId: string, name: string, edit: (u: ApproverUpdate, approver: Approver) => ApproverUpdate | null): Promise<boolean> {
     errors = { ...errors, [userId]: '' };
-    void enqueue(
+    let ok = false;
+    await enqueue(
       name,
       async () => {
         // The latest state the server gave, not the one the click saw; its version is the base.
@@ -142,10 +191,12 @@
         // Someone else changed what this edit is about; the list already shows it.
         if (!update) throw new ApiError('conflict', 0);
         await app.api.putApprover(userId, update, list.data.version);
+        ok = true;
         return m.set_approver_saved({ person: isolate(name) });
       },
       (text) => (errors = { ...errors, [userId]: text }),
     );
+    return ok;
   }
 
   async function remove(userId: string, name: string) {
@@ -175,13 +226,16 @@
     } catch {
       toasts.show({ kind: 'error', text: m.set_approver_test_failed() });
     }
+    // Sending can find out about a phone: its state shows at the device.
+    reload();
   }
 
   async function add() {
     const p = chosen;
-    if (!p || !data || chosenDevice === NONE || adding) return;
-    const candidate = data.candidates.devices.find((d) => d.service === chosenDevice) ?? null;
-    const update = newApprover(p.user_id, chosenDevice === UI_ONLY ? null : candidate);
+    if (!p || !data || chosenDevice === NONE || adding || offline) return;
+    const candidate = choosable(data.candidates.devices).find((d) => phoneKey(d) === chosenDevice);
+    if (chosenDevice !== UI_ONLY && !candidate) return;
+    const update = newApprover(p.user_id, candidate ?? null);
     adding = true;
     addError = '';
     let ok = false;
@@ -229,6 +283,7 @@
     {#each data.approvers as approver (approver.user_id)}
       <ApproverCard
         {approver}
+        {offline}
         isAdmin={data.candidates.people.find((p) => p.user_id === approver.user_id)?.is_admin ?? false}
         candidates={data.candidates}
         {people}
@@ -254,18 +309,22 @@
           label={m.set_approver_add_label()}
           value={chosen?.user_id ?? NONE}
           options={personOptions}
-          onchange={(v) => (person = v)}
+          disabled={offline}
+          onchange={(v) => {
+            person = v;
+            device = null; // picked for someone else
+          }}
         />
         {#if !chosen}
           <Button icon="plus" disabled onclick={add}>{m.set_approver_add()}</Button>
         {:else if deviceOptions.length > 0}
-          <SelectField label={m.set_approver_device_label()} value={chosenDevice} options={deviceOptions} onchange={(v) => (device = v)} />
-          <Button icon="plus" busy={adding} disabled={chosenDevice === NONE} onclick={add}>{m.set_approver_add()}</Button>
-        {:else if ambiguous.length === 0}
+          <SelectField label={m.set_approver_device_label()} value={chosenDevice} options={deviceOptions} disabled={offline} onchange={(v) => (device = v)} />
+          <Button icon="plus" busy={adding} disabled={chosenDevice === NONE || offline} onclick={add}>{m.set_approver_add()}</Button>
+        {:else if ambiguous.length === 0 && !offline}
           <p class="muted">{m.set_approver_no_device()}</p>
         {/if}
       </div>
-      <AmbiguousHints devices={ambiguous} />
+      {#if !offline}<AmbiguousHints devices={ambiguous} />{/if}
       <p class="error" role="alert">{#if addError}<Icon name="warning" size={16} />{addError}{/if}</p>
     {/if}
   </div>

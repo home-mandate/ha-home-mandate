@@ -136,7 +136,7 @@ describe('Settings: approvers', () => {
     const markus = await card('Markus');
     const sentence =
       'Only iPhone and iPad ask for Face ID or the passcode before Allow takes effect. On Android and computers, anyone holding the device can approve – for example unlocking the front door. Leave this off there.';
-    await fireEvent.change(within(markus).getByLabelText('Device'), { target: { value: 'mobile_app_macbook' } });
+    await fireEvent.change(within(markus).getByLabelText('Device'), { target: { value: 'dev-macbook' } });
     await fireEvent.click(within(markus).getByRole('button', { name: 'Add device' }));
     const mac = await within(markus).findByRole('group', { name: 'MacBook Pro' });
     const pixel = within(markus).getByRole('group', { name: 'Pixel 9' });
@@ -185,7 +185,7 @@ describe('Settings: approvers', () => {
     await fireEvent.click(within(markus).getByRole('button', { name: 'Switch on' }));
     await waitFor(async () => expect((await api.approvers()).approvers[0]?.ui_critical).toBe(true));
 
-    await fireEvent.change(within(markus).getByLabelText('Device'), { target: { value: 'mobile_app_macbook' } });
+    await fireEvent.change(within(markus).getByLabelText('Device'), { target: { value: 'dev-macbook' } });
     await fireEvent.click(within(markus).getByRole('button', { name: 'Add device' }));
     const mac = await within(markus).findByRole('group', { name: 'MacBook Pro' });
     // Decision S11: the Mac starts without critical requests.
@@ -233,8 +233,8 @@ describe('Settings: approvers', () => {
     await card('Markus');
     await fireEvent.change(screen.getByLabelText('Person from Home Assistant'), { target: { value: 'u-partner' } });
     const device = screen.getAllByLabelText('Device').at(-1) as HTMLSelectElement;
-    expect(device.value).toBe('mobile_app_iphone'); // Alex's own phone, not Markus's
-    expect([...device.options].find((o) => o.value === 'mobile_app_pixel_9')?.textContent).toContain('Device of');
+    expect(device.value).toBe('dev-iphone'); // Alex's own phone, not Markus's
+    expect([...device.options].find((o) => o.value === 'dev-pixel_9')?.textContent).toContain('Device of');
     await fireEvent.click(screen.getByRole('button', { name: 'Add person' }));
     const alex = await card('Alex');
     expect((await api.approvers()).approvers.find((a) => a.user_id === 'u-partner')?.devices).toMatchObject([{ service: 'mobile_app_iphone', critical: true }]);

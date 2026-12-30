@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 import { describe, expect, it } from 'vitest';
-import type { Approver, ApproverCandidates, ApproverDevice, CandidateDevice } from '../api/types.ts';
+import type { Approver, ApproverCandidates, ApproverDevice, ApproverList, CandidateDevice } from '../api/types.ts';
 import {
   ambiguousDevices,
   freeDevices,
@@ -18,6 +18,7 @@ import {
   suggestedCritical,
   summary,
   updateOf,
+  whileUnreachable,
   withDevice,
   withDeviceCritical,
   withReplacement,
@@ -262,5 +263,29 @@ describe('phones of the devices (issue #297)', () => {
     const before = stored('old', 'changed', 'p1');
     expect(withReplacement(approver('a', R('none', 'none')), before, phone('new', 'p1'))).toBeNull();
     expect(withReplacement(approver('a', R('push', 'none'), { devices: [stored('old', 'ok', 'p2')] }), before, phone('new', 'p1'))).toBeNull();
+  });
+
+  it('gives no change if the device works again, but one while it is only in another bad state', () => {
+    const before = stored('old', 'changed', 'p1');
+    const now = (state: ApproverDevice['state']) => withReplacement(approver('a', R('none', 'none'), { devices: [stored('old', state, 'p1')] }), before, phone('new', 'p1'));
+    expect(now('ok')).toBeNull();
+    expect(now('unknown')?.devices).toStrictEqual([{ service: 'new', critical: false, binding: 'p1' }]);
+  });
+
+  it('knows nothing of phones while Home Assistant does not answer; the UI still reaches people', () => {
+    const list: ApproverList = {
+      approvers: [
+        approver('a', R('push', 'push'), { devices: [stored('one', 'ok', 'p1', true), stored('two', 'missing', 'p2')] }),
+        approver('b', R('ui', 'none'), { ui: true }),
+        approver('c', R('push', 'ui'), { devices: [stored('three', 'ok', 'p3')], ui: true, ui_critical: true }),
+      ],
+      candidates: offered(phone('one', 'p1')),
+      version: '1',
+    };
+    const shown = whileUnreachable(list);
+    expect(shown.approvers.map((a) => a.reach)).toEqual([R('unknown', 'unknown'), R('ui', 'none'), R('unknown', 'ui')]);
+    expect(shown.approvers[0]?.devices).toEqual([stored('one', 'unknown', 'p1', true), stored('two', 'unknown', 'p2')]);
+    expect(shown).toMatchObject({ candidates: list.candidates, version: '1' });
+    expect(list.approvers[0]?.devices[0]?.state).toBe('ok');
   });
 });

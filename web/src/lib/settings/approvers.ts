@@ -10,6 +10,7 @@ import type {
   ApproverCandidates,
   ApproverDevice,
   ApproverDeviceUpdate,
+  ApproverList,
   ApproverReach,
   ApproverUpdate,
   CandidateDevice,
@@ -121,15 +122,41 @@ export function ambiguousDevices(devices: readonly ApproverDevice[], candidates:
  * withReplacement puts a chosen phone in the place of the device seen when it was chosen,
  * as one change. Critical requests stay as they were only for the same phone; for another
  * one they start as for an added device. Null if the person no longer has that device with
- * that phone: someone else changed it meanwhile.
+ * that phone, or it gets requests again: it changed meanwhile.
  */
 export function withReplacement(a: Approver, seen: ApproverDevice, phone: Candidate): ApproverUpdate | null {
   const now = a.devices.find((d) => d.service === seen.service);
-  if (!now || now.binding !== seen.binding) return null;
+  if (!now || now.binding !== seen.binding || now.state === 'ok') return null;
   const same = now.binding !== undefined && now.binding === phone.binding;
   const chosen = choice(phone, same ? now.critical : suggestedCritical(phone, a.user_id));
   const u = updateOf(a);
   return { ...u, devices: u.devices.map((d) => (d.service === seen.service ? chosen : d)) };
+}
+
+/** isAnother tells whether a has another phone behind the service of the device seen. */
+export function isAnother(a: Approver, seen: ApproverDevice): boolean {
+  return a.devices.some((d) => d.service === seen.service && d.binding !== seen.binding);
+}
+
+/**
+ * whileUnreachable is the list last read, as far as it holds while Home Assistant does not
+ * answer: no phone can be checked, so nothing is sent to any.
+ */
+export function whileUnreachable(list: ApproverList): ApproverList {
+  const reach = (r: ApproverReach): ApproverReach => (r === 'push' ? 'unknown' : r);
+  return {
+    ...list,
+    approvers: list.approvers.map((a) => ({
+      ...a,
+      devices: a.devices.map((d) => ({ ...d, state: 'unknown' })),
+      reach: { normal: reach(a.reach.normal), critical: reach(a.reach.critical) },
+    })),
+  };
+}
+
+/** phoneKey tells phones to choose apart: by the phone itself, so another one under its service is not it. */
+export function phoneKey(d: Candidate): string {
+  return d.binding ?? d.service;
 }
 
 /** withDevice adds a device for userId, with critical requests as suggestedCritical says. */

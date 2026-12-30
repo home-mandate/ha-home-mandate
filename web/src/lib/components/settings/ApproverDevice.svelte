@@ -4,13 +4,13 @@
   technical name, "critical requests too" and removal; a device that gets nothing says why.
   A changed phone can be used again under its new service, and a device whose phone is gone
   or unclear can be replaced by another phone. Both ask first, naming the phone, its service
-  and its owner; the phone asked about stays the same while the list reloads.
+  and its owner; the phone and the device asked about stay the same while the list reloads.
 -->
 <script lang="ts">
   import { tick } from 'svelte';
   import type { Approver, ApproverCandidates, ApproverDevice, CandidateDevice } from '../../api/types.ts';
   import { m } from '../../i18n.ts';
-  import { replacements, sameAgain } from '../../settings/approvers.ts';
+  import { phoneKey, replacements, sameAgain } from '../../settings/approvers.ts';
   import { candidateLabel, optionLabel, stateText, storedLabel } from '../../settings/device-text.ts';
   import { isolate } from '../../untrusted.ts';
   import Button from '../Button.svelte';
@@ -24,16 +24,19 @@
     device: ApproverDevice;
     candidates: ApproverCandidates;
     people: ReadonlyMap<string, string>;
+    /** Home Assistant does not answer: a question stays, but nothing can be applied. */
+    offline: boolean;
     /** ID of the sentence about critical requests that applies to every device. */
     helpId: string;
     /** Whether critical requests would reach nobody once phone is in this device's place. */
     endsCritical: (phone: CandidateDevice) => boolean;
     oncritical: (on: boolean) => void;
     onremove: () => void;
-    onreplace: (phone: CandidateDevice) => void;
+    /** seen is the device as it was when the question opened. */
+    onreplace: (seen: ApproverDevice, phone: CandidateDevice) => void;
   }
 
-  let { approver, device, candidates, people, helpId, endsCritical, oncritical, onremove, onreplace }: Props = $props();
+  let { approver, device, candidates, people, offline, helpId, endsCritical, oncritical, onremove, onreplace }: Props = $props();
 
   const id = $props.id();
   /** No phone chosen yet. */
@@ -51,18 +54,28 @@
    * it away nor puts another one in its place; the server refuses it if it is out of date.
    */
   let phone = $state.raw<CandidateDevice | null>(null);
-  const options = $derived(phone && !others.some((d) => d.binding === phone?.binding) ? [...others, phone] : others);
+  /** The device asked about, as it was when the question opened. */
+  let asked: ApproverDevice | null = null;
+  const same = (d: CandidateDevice) => phone !== null && phoneKey(d) === phoneKey(phone);
+  // The picked phone stands in its place as it was picked, as the question names it.
+  const options = $derived(!phone ? others : others.some(same) ? others.map((d) => (phone && same(d) ? phone : d)) : [...others, phone]);
   const choosing = $derived(open === 'other');
   let element: HTMLElement | undefined = $state();
   let cancelButton: HTMLButtonElement | undefined = $state();
 
   const chosen = $derived(phone ? candidateLabel(phone, approver.user_id, people) : null);
+  const warns = $derived(phone !== null && endsCritical(phone));
+  /** All the question says, read when the focus enters it: a live region tells only later changes. */
+  const described = $derived(
+    [chosen && `${id}-question`, chosen?.owner && `${id}-owner`, warns && `${id}-warning`].filter(Boolean).join(' ') || undefined,
+  );
 
   const focusFirst = (selector: string) => element?.querySelector<HTMLElement>(selector)?.focus();
 
   async function useAgain() {
     if (!again) return;
     phone = again;
+    asked = device;
     open = 'again';
     await tick();
     cancelButton?.focus();
@@ -72,6 +85,7 @@
     // Preselected is only a phone of this person, first the one that has the same service.
     const own = others.filter((d) => d.owner_user_id === approver.user_id);
     phone = own.find((d) => d.service === device.service) ?? own[0] ?? null;
+    asked = device;
     open = 'other';
     await tick();
     focusFirst('.choice select');
@@ -85,10 +99,10 @@
   }
 
   function confirm() {
-    const taken = phone;
-    if (!taken) return;
+    if (!phone || !asked || offline) return;
+    const [seen, taken] = [asked, phone];
     void close('[role="switch"]');
-    onreplace(taken);
+    onreplace(seen, taken);
   }
 </script>
 
@@ -108,16 +122,17 @@
       role="group"
       aria-labelledby={choosing ? undefined : `${id}-question`}
       aria-label={choosing ? m.set_device_choose_other() : undefined}
+      aria-describedby={described}
     >
       {#if choosing}
         <SelectField
           label={m.set_approver_device_label()}
-          value={phone?.binding ?? NONE}
+          value={phone ? phoneKey(phone) : NONE}
           options={[
             ...(phone ? [] : [{ value: NONE, label: `${m.set_approver_device_label()} …` }]),
-            ...options.map((d) => ({ value: d.binding ?? NONE, label: `${optionLabel(d, approver.user_id, people)} (${d.service})` })),
+            ...options.map((d) => ({ value: phoneKey(d), label: `${optionLabel(d, approver.user_id, people)} (${d.service})` })),
           ]}
-          onchange={(v) => (phone = options.find((d) => d.binding === v) ?? null)}
+          onchange={(v) => (phone = options.find((d) => phoneKey(d) === v) ?? null)}
         />
       {/if}
       <div aria-live="polite">
@@ -125,19 +140,19 @@
           <p id="{id}-question">
             {m.set_device_confirm_choice({ person: isolate(approver.name), device: isolate(chosen.name), service: isolate(phone.service) })}
           </p>
-          {#if chosen.owner}<p class="owner">{chosen.owner}</p>{/if}
-          {#if endsCritical(phone)}<p>{m.set_confirm_last_critical()}</p>{/if}
+          {#if chosen.owner}<p class="owner" id="{id}-owner">{chosen.owner}</p>{/if}
+          {#if warns}<p id="{id}-warning">{m.set_confirm_last_critical()}</p>{/if}
         {/if}
       </div>
       <div class="actions">
         <Button bind:element={cancelButton} onclick={() => void close(choosing ? '.other' : '.again')}>{m.common_cancel()}</Button>
-        <Button variant="primary" disabled={!phone} onclick={confirm}>{choosing ? m.common_apply() : m.set_device_use_again()}</Button>
+        <Button variant="primary" disabled={!phone || offline} aria-describedby={described} onclick={confirm}>{choosing ? m.common_apply() : m.set_device_use_again()}</Button>
       </div>
     </div>
   {:else if again || others.length > 0}
     <div class="actions">
-      {#if again}<Button class="again" aria-describedby="{id}-state" onclick={() => void useAgain()}>{m.set_device_use_again()}</Button>{/if}
-      {#if others.length > 0}<Button class="other" aria-describedby="{id}-state" onclick={() => void chooseOther()}>{m.set_device_choose_other()}</Button>{/if}
+      {#if again}<Button class="again" aria-describedby="{id}-name {id}-state" onclick={() => void useAgain()}>{m.set_device_use_again()}</Button>{/if}
+      {#if others.length > 0}<Button class="other" aria-describedby="{id}-name {id}-state" onclick={() => void chooseOther()}>{m.set_device_choose_other()}</Button>{/if}
     </div>
   {/if}
 </div>
