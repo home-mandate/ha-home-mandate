@@ -169,7 +169,7 @@
       ...(isAdmin ? [{ value: UI_ONLY, label: m.set_approver_ui() }] : []),
       ...devices.filter((d) => !own.includes(d)).map(option),
     ];
-    // Without an own device the person must choose, and so once the chosen one is gone.
+    // With nothing preselected (pick) a device must be chosen, and so once the chosen one is gone.
     return options.some((o) => o.value === device) ? options : [NOT_PICKED, ...options];
   });
   const chosenDevice = $derived(deviceOptions.some((o) => o.value === device) ? device : NONE);
@@ -239,11 +239,15 @@
     });
   });
 
-  /** pick chooses the person to add, with their own phone if they have one. */
+  /**
+   * pick chooses the person to add, with their own phone if they have one, otherwise an
+   * administrator with answering in Home-Mandate; never with a phone that is not theirs.
+   */
   function pick(userId: string) {
     person = userId;
     const own = ownDevices(choosable(data?.candidates.devices ?? []), userId)[0];
-    device = own ? phoneKey(own) : NONE;
+    const fallback = chosen?.is_admin ? UI_ONLY : NONE;
+    device = own ? phoneKey(own) : fallback;
   }
 
   async function remove(userId: string, name: string) {

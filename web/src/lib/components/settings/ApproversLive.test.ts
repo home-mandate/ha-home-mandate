@@ -237,13 +237,16 @@ describe('the phone preselected before anyone picks one', () => {
     expect(put).not.toHaveBeenCalled();
   });
 
-  it.each([false, true])('is none when adding a person without a phone of their own (administrator: %s)', async (admin) => {
+  it.each([
+    [false, '', 'true'],
+    [true, 'ui', null],
+  ])('is no phone when adding a person without one of their own (administrator: %s)', async (admin, value, disabled) => {
     const kim: Edit = (list) => ({ ...list, candidates: { ...list.candidates, people: list.candidates.people.map((p) => (p.user_id === 'u-guest' ? { ...p, is_admin: admin } : p)) } });
     await live((api) => withList(api, kim));
     const row = screen.getByRole('group', { name: 'Add person' });
     await fireEvent.change(within(row).getByLabelText('Person from Home Assistant'), { target: { value: 'u-guest' } });
-    expect((within(row).getByLabelText('Device') as HTMLSelectElement).value).toBe('');
-    expect(button(row, 'Add person').getAttribute('aria-disabled')).toBe('true');
+    expect((within(row).getByLabelText('Device') as HTMLSelectElement).value).toBe(value);
+    expect(button(row, 'Add person').getAttribute('aria-disabled')).toBe(disabled);
   });
 });
 
