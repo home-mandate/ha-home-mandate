@@ -5,7 +5,16 @@
 // server checks every save and computes each person's reach; nothing here decides who
 // gets a request.
 
-import type { Approver, ApproverCandidates, ApproverDeviceUpdate, ApproverReach, ApproverUpdate, ReachChannel } from '../api/types.ts';
+import type {
+  Approver,
+  ApproverCandidates,
+  ApproverDevice,
+  ApproverDeviceUpdate,
+  ApproverReach,
+  ApproverUpdate,
+  CandidateDevice,
+  ReachChannel,
+} from '../api/types.ts';
 
 /** At most this many devices per person (internal/approval). */
 export const MAX_DEVICES = 5;
@@ -24,7 +33,19 @@ export function updateOf(a: Approver): ApproverUpdate {
   return { devices: a.devices.map(({ service, critical }) => ({ service, critical })), ui: a.ui, ui_critical: a.ui_critical, language: a.language };
 }
 
-type Candidate = ApproverCandidates['devices'][number];
+type Candidate = CandidateDevice;
+/** A device a person has: as listed, or as a change names it. */
+type Held = Pick<ApproverDeviceUpdate, 'service' | 'binding'>;
+
+/** choosable: only a phone in state ok can be chosen; the server refuses any other. */
+export function choosable(devices: readonly Candidate[]): Candidate[] {
+  return devices.filter((d) => d.state === 'ok');
+}
+
+/** choice is a device of a change that names the phone the administrator chose. */
+function choice(device: Candidate, critical: boolean): ApproverDeviceUpdate {
+  return { service: device.service, critical, ...(device.binding === undefined ? {} : { binding: device.binding }) };
+}
 
 /**
  * suggestedCritical: critical requests start switched on only for the person's own device
@@ -42,18 +63,78 @@ export function ownDevices(devices: readonly Candidate[], userId: string): Candi
 /** newApprover is what "Add person" saves: a chosen device, or (service null) only the UI. */
 export function newApprover(userId: string, device: Candidate | null): ApproverUpdate {
   return device
-    ? { devices: [{ service: device.service, critical: suggestedCritical(device, userId) }], ui: false, ui_critical: false, language: null }
+    ? { devices: [choice(device, suggestedCritical(device, userId))], ui: false, ui_critical: false, language: null }
     : { devices: [], ui: true, ui_critical: false, language: null };
 }
 
-/** freeDevices are the candidate devices the approver does not use yet. */
-export function freeDevices(a: Pick<ApproverUpdate, 'devices'>, candidates: ApproverCandidates): ApproverCandidates['devices'] {
-  return candidates.devices.filter((d) => !a.devices.some((x) => x.service === d.service));
+/** has tells whether one of devices is the phone of candidate, or has its service. */
+function has(devices: readonly Held[], candidate: Candidate): boolean {
+  return devices.some((d) => d.service === candidate.service || (d.binding !== undefined && d.binding === candidate.binding));
+}
+
+/**
+ * freeDevices are the devices the person can be given in addition: a phone they have under
+ * another service now is chosen again instead (sameAgain), since each is stored once.
+ */
+export function freeDevices(devices: readonly Held[], candidates: ApproverCandidates): Candidate[] {
+  return choosable(candidates.devices).filter((c) => !has(devices, c));
+}
+
+/**
+ * phoneOf is the candidate that is the phone of a stored device: the one with its binding,
+ * whatever its service is now; for a device without a phone the one with its service.
+ */
+export function phoneOf(device: ApproverDevice, candidates: ApproverCandidates): Candidate | undefined {
+  return choosable(candidates.devices).find((c) => (device.binding === undefined ? c.service === device.service : c.binding === device.binding));
+}
+
+const others = (device: ApproverDevice, devices: readonly ApproverDevice[]) => devices.filter((d) => d.service !== device.service);
+
+/** sameAgain is the phone of a changed device under the service it has now, if it can be chosen. */
+export function sameAgain(device: ApproverDevice, devices: readonly ApproverDevice[], candidates: ApproverCandidates): Candidate | undefined {
+  if (device.state !== 'changed' || device.binding === undefined) return undefined;
+  const phone = phoneOf(device, candidates);
+  return phone && !has(others(device, devices), phone) ? phone : undefined;
+}
+
+const REPLACEABLE: ReadonlySet<ApproverDevice['state']> = new Set(['missing', 'needs_choice', 'unsupported', 'changed']);
+
+/**
+ * replacements are the other phones that can take the place of a device that gets nothing
+ * until someone chooses: also a new one that has the same service.
+ */
+export function replacements(device: ApproverDevice, devices: readonly ApproverDevice[], candidates: ApproverCandidates): Candidate[] {
+  if (!REPLACEABLE.has(device.state)) return [];
+  const rest = others(device, devices);
+  return choosable(candidates.devices).filter((c) => !has(rest, c) && (device.binding === undefined || c.binding !== device.binding));
+}
+
+/**
+ * ambiguousDevices are the services several phones have, which cannot be chosen; without
+ * those a listed device says so about itself.
+ */
+export function ambiguousDevices(devices: readonly ApproverDevice[], candidates: ApproverCandidates): Candidate[] {
+  return candidates.devices.filter((c) => c.state === 'ambiguous' && !devices.some((d) => d.service === c.service && d.state === 'ambiguous'));
+}
+
+/**
+ * withReplacement puts a chosen phone in the place of the device seen when it was chosen,
+ * as one change. Critical requests stay as they were only for the same phone; for another
+ * one they start as for an added device. Null if the person no longer has that device with
+ * that phone: someone else changed it meanwhile.
+ */
+export function withReplacement(a: Approver, seen: ApproverDevice, phone: Candidate): ApproverUpdate | null {
+  const now = a.devices.find((d) => d.service === seen.service);
+  if (!now || now.binding !== seen.binding) return null;
+  const same = now.binding !== undefined && now.binding === phone.binding;
+  const chosen = choice(phone, same ? now.critical : suggestedCritical(phone, a.user_id));
+  const u = updateOf(a);
+  return { ...u, devices: u.devices.map((d) => (d.service === seen.service ? chosen : d)) };
 }
 
 /** withDevice adds a device for userId, with critical requests as suggestedCritical says. */
 export function withDevice(u: ApproverUpdate, device: Candidate, userId: string): ApproverUpdate {
-  return { ...u, devices: [...u.devices, { service: device.service, critical: suggestedCritical(device, userId) }] };
+  return { ...u, devices: [...u.devices, choice(device, suggestedCritical(device, userId))] };
 }
 
 /** withoutDevice removes a device. */
@@ -99,11 +180,19 @@ export function isLastCritical(approvers: readonly Approver[], userId: string): 
 }
 
 function isLast(approvers: readonly Approver[], userId: string, kind: 'normal' | 'critical'): boolean {
-  const reached = approvers.filter((a) => reachable(a.reach[kind]));
-  return reached.length > 0 && reached.every((a) => a.user_id === userId);
+  return approvers.some((a) => a.user_id === userId && reachable(a.reach[kind])) && reachesNobodyElse(approvers, userId, kind);
 }
 
-/** canGetCritical tells whether a saved form still has a channel for critical requests. */
-export function canGetCritical(u: ApproverUpdate): boolean {
-  return u.devices.some((d) => d.critical) || (u.ui && u.ui_critical);
+/** reachesNobodyElse tells whether requests of a kind reach no one but, at most, userId. */
+export function reachesNobodyElse(approvers: readonly Approver[], userId: string, kind: 'normal' | 'critical'): boolean {
+  return !approvers.some((a) => a.user_id !== userId && reachable(a.reach[kind]));
+}
+
+/**
+ * getsCritical tells whether critical requests reach a after the change u: on a device in
+ * state ok or one chosen now, or in the UI for an administrator.
+ */
+export function getsCritical(u: ApproverUpdate, a: Approver, isAdmin: boolean): boolean {
+  const works = (d: ApproverDeviceUpdate) => d.binding !== undefined || a.devices.some((s) => s.service === d.service && s.state === 'ok');
+  return u.devices.some((d) => d.critical && works(d)) || (isAdmin && u.ui && u.ui_critical);
 }

@@ -311,8 +311,8 @@ describe('Settings: approvers', () => {
     ['ui', 'none', 'Gets normal requests only, and only while Home-Mandate is open', /^Requests reach nobody by push/],
     ['ui', 'unknown', 'Gets normal requests only, and only while Home-Mandate is open', /^Requests reach nobody by push/],
     ['none', 'none', 'Gets no requests', 'At least one person must receive approvals.'],
-    ['unknown', 'none', 'Gets no requests', 'At least one person must receive approvals.'],
-    ['unknown', 'unknown', 'Gets no requests', 'At least one person must receive approvals.'],
+    ['unknown', 'none', 'Gets no requests right now: devices cannot be checked', 'At least one person must receive approvals.'],
+    ['unknown', 'unknown', 'Gets no requests right now: devices cannot be checked', 'At least one person must receive approvals.'],
   ] as const)('says how requests reach a person: normal %s, critical %s', async (normal, critical, pill, overall) => {
     await start({
       prepare: (api) => {
@@ -353,7 +353,7 @@ describe('Settings: approvers', () => {
 
   it('sends a test notification once while one is on its way', async () => {
     let done: () => void = () => {};
-    const { api } = await start({ prepare: (api) => void (api.testApprover = () => new Promise<void>((resolve) => (done = resolve))) });
+    const { api } = await start({ prepare: (api) => void (api.testApprover = () => new Promise((resolve) => (done = () => resolve({ devices: [] })))) });
     const test = vi.spyOn(api, 'testApprover');
     const button = within(await card('Markus')).getByRole('button', { name: 'Send test' });
     await fireEvent.click(button);

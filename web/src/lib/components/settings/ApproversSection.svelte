@@ -12,12 +12,23 @@
 <script lang="ts">
   import { onMount, tick } from 'svelte';
   import { ApiError } from '../../api/client.ts';
-  import type { ApproverList, ApproverUpdate } from '../../api/types.ts';
+  import type { Approver, ApproverList, ApproverUpdate } from '../../api/types.ts';
   import type { AppState } from '../../app/state.svelte.ts';
   import type { BrowserNotifier } from '../../app/notifier.svelte.ts';
   import { Loader } from '../../app/loader.svelte.ts';
   import { m } from '../../i18n.ts';
-  import { isLastCritical, isLastReachable, newApprover, ownDevices, summary, updateOf } from '../../settings/approvers.ts';
+  import {
+    ambiguousDevices,
+    choosable,
+    isLastCritical,
+    isLastReachable,
+    newApprover,
+    ownDevices,
+    reachesNobodyElse,
+    summary,
+    updateOf,
+  } from '../../settings/approvers.ts';
+  import { optionLabel } from '../../settings/device-text.ts';
   import { toasts } from '../../ui/toasts.ts';
   import { cleanUntrusted, isolate } from '../../untrusted.ts';
   import Banner from '../Banner.svelte';
@@ -27,6 +38,7 @@
   import SelectField from '../SelectField.svelte';
   import Skeleton from '../Skeleton.svelte';
   import Switch from '../Switch.svelte';
+  import AmbiguousHints from './AmbiguousHints.svelte';
   import ApproverCard from './ApproverCard.svelte';
 
   interface Props {
@@ -42,7 +54,6 @@
   /** Device choice "only in Home-Mandate" (administrators) and "nothing chosen yet". */
   const UI_ONLY = 'ui';
   const NONE = '';
-  const DEVICE_NAME_MAX = 60;
 
   const id = $props.id();
   const list = new Loader<ApproverList>(() => app.api.approvers());
@@ -77,24 +88,23 @@
   ]);
   const deviceOptions = $derived.by(() => {
     if (!data || !chosen) return [];
+    const { user_id: userId, is_admin: isAdmin } = chosen;
+    const devices = choosable(data.candidates.devices);
     // Nothing to choose from: the row says that this person cannot get requests.
-    if (data.candidates.devices.length === 0 && !chosen.is_admin) return [];
-    const own = ownDevices(data.candidates.devices, chosen.user_id);
-    const others = data.candidates.devices.filter((d) => !own.includes(d));
-    const label = (d: (typeof others)[number]) => cleanUntrusted(d.name, DEVICE_NAME_MAX) || d.service;
-    const ownerOf = (d: (typeof others)[number]) => {
-      const owner = d.owner_user_id ? people.get(d.owner_user_id) : undefined;
-      return owner ? m.set_device_of({ person: isolate(owner) }) : m.set_device_unknown_owner();
-    };
+    if (devices.length === 0 && !isAdmin) return [];
+    const own = ownDevices(devices, userId);
+    const option = (d: (typeof devices)[number]) => ({ value: d.service, label: optionLabel(d, userId, people) });
     return [
       // Without an own device the person must choose: nothing is preselected.
-      ...(own.length === 0 && !chosen.is_admin ? [{ value: NONE, label: m.set_approver_device_label() + ' …' }] : []),
-      ...own.map((d) => ({ value: d.service, label: label(d) })),
-      ...(chosen.is_admin ? [{ value: UI_ONLY, label: m.set_approver_ui() }] : []),
-      ...others.map((d) => ({ value: d.service, label: `${label(d)} · ${ownerOf(d)}` })),
+      ...(own.length === 0 && !isAdmin ? [{ value: NONE, label: m.set_approver_device_label() + ' …' }] : []),
+      ...own.map(option),
+      ...(isAdmin ? [{ value: UI_ONLY, label: m.set_approver_ui() }] : []),
+      ...devices.filter((d) => !own.includes(d)).map(option),
     ];
   });
   const chosenDevice = $derived(deviceOptions.some((o) => o.value === device) ? (device as string) : (deviceOptions[0]?.value ?? NONE));
+  /** Phones that cannot be chosen for the person being added; empty while nobody is chosen. */
+  const ambiguous = $derived(data && chosen ? ambiguousDevices([], data.candidates) : []);
   const me = $derived(data?.approvers.find((a) => a.user_id === app.session?.user.id));
 
   function errorText(err: unknown, name: string): string {
@@ -120,7 +130,7 @@
     return queue;
   }
 
-  function change(userId: string, name: string, edit: (u: ApproverUpdate) => ApproverUpdate) {
+  function change(userId: string, name: string, edit: (u: ApproverUpdate, approver: Approver) => ApproverUpdate | null) {
     errors = { ...errors, [userId]: '' };
     void enqueue(
       name,
@@ -128,7 +138,10 @@
         // The latest state the server gave, not the one the click saw; its version is the base.
         const current = list.data?.approvers.find((a) => a.user_id === userId);
         if (!current || !list.data) throw new Error('gone');
-        await app.api.putApprover(userId, edit(updateOf(current)), list.data.version);
+        const update = edit(updateOf(current), current);
+        // Someone else changed what this edit is about; the list already shows it.
+        if (!update) throw new ApiError('conflict', 0);
+        await app.api.putApprover(userId, update, list.data.version);
         return m.set_approver_saved({ person: isolate(name) });
       },
       (text) => (errors = { ...errors, [userId]: text }),
@@ -152,8 +165,13 @@
 
   async function test(userId: string, name: string) {
     try {
-      await app.api.testApprover(userId);
-      toasts.show({ kind: 'success', text: m.set_approver_test_sent({ person: isolate(name) }) });
+      const { devices } = await app.api.testApprover(userId);
+      const total = devices.length;
+      const sent = devices.filter((d) => d.sent).length;
+      if (sent === 0) toasts.show({ kind: 'error', text: m.set_approver_test_failed() });
+      // Not a success: it stays until dismissed, with the warning icon.
+      else if (sent < total) toasts.show({ kind: 'error', text: m.set_approver_test_partly({ sent, total, person: isolate(name) }) });
+      else toasts.show({ kind: 'success', text: m.set_approver_test_sent({ person: isolate(name) }) });
     } catch {
       toasts.show({ kind: 'error', text: m.set_approver_test_failed() });
     }
@@ -216,6 +234,8 @@
         {people}
         last={isLastReachable(data.approvers, approver.user_id)}
         lastCritical={isLastCritical(data.approvers, approver.user_id)}
+        alone={reachesNobodyElse(data.approvers, approver.user_id, 'normal')}
+        aloneCritical={reachesNobodyElse(data.approvers, approver.user_id, 'critical')}
         error={errors[approver.user_id] ?? ''}
         onchange={(edit) => change(approver.user_id, approver.name, edit)}
         ontest={() => test(approver.user_id, approver.name)}
@@ -241,10 +261,11 @@
         {:else if deviceOptions.length > 0}
           <SelectField label={m.set_approver_device_label()} value={chosenDevice} options={deviceOptions} onchange={(v) => (device = v)} />
           <Button icon="plus" busy={adding} disabled={chosenDevice === NONE} onclick={add}>{m.set_approver_add()}</Button>
-        {:else}
+        {:else if ambiguous.length === 0}
           <p class="muted">{m.set_approver_no_device()}</p>
         {/if}
       </div>
+      <AmbiguousHints devices={ambiguous} />
       <p class="error" role="alert">{#if addError}<Icon name="warning" size={16} />{addError}{/if}</p>
     {/if}
   </div>

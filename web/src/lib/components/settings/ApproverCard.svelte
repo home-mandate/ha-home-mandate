@@ -7,35 +7,40 @@
   server's latest state even when several changes queue up. Removing the last reachable
   person asks inline first (amber, decision F5), and so does switching critical requests on
   in the UI or on a device without that suggestion, or a change after which critical
-  requests reach nobody (decision S10). Device names come from the app's user:
-  cut short and shown with their technical name, and with their owner when it is not
-  this person.
+  requests reach nobody (decision S10). Each device is an ApproverDevice; only phones that
+  can be chosen are offered, and a service several phones have says why it is not.
 -->
 <script lang="ts">
   import { tick } from 'svelte';
-  import type { Approver, ApproverCandidates, ApproverUpdate, Language } from '../../api/types.ts';
+  import type { Approver, ApproverCandidates, ApproverDevice as Device, ApproverUpdate, CandidateDevice, Language } from '../../api/types.ts';
   import { m } from '../../i18n.ts';
   import {
     MAX_DEVICES,
-    canGetCritical,
+    ambiguousDevices,
     freeDevices,
+    getsCritical,
+    phoneOf,
     reachable,
     suggestedCritical,
     updateOf,
     withDevice,
     withDeviceCritical,
+    withReplacement,
     withoutDevice,
     withUi,
   } from '../../settings/approvers.ts';
+  import { optionLabel, storedLabel } from '../../settings/device-text.ts';
   import { cleanUntrusted, isolate } from '../../untrusted.ts';
   import Button from '../Button.svelte';
   import Icon from '../Icon.svelte';
-  import IconButton from '../IconButton.svelte';
   import SelectField from '../SelectField.svelte';
   import StatusPill from '../StatusPill.svelte';
   import Switch from '../Switch.svelte';
+  import AmbiguousHints from './AmbiguousHints.svelte';
+  import ApproverDevice from './ApproverDevice.svelte';
 
-  type Change = (u: ApproverUpdate) => ApproverUpdate;
+  /** An edit of the latest state the server gave; null if it no longer applies to that. */
+  type Change = (u: ApproverUpdate, approver: Approver) => ApproverUpdate | null;
 
   interface Props {
     approver: Approver;
@@ -47,17 +52,18 @@
     last: boolean;
     /** This person is the only one critical requests reach. */
     lastCritical: boolean;
+    /** Requests reach nobody else now, whether or not they reach this person. */
+    alone: boolean;
+    aloneCritical: boolean;
     error: string;
     onchange: (change: Change) => void;
     ontest: () => Promise<void>;
     onremove: () => void;
   }
 
-  let { approver, isAdmin, candidates, people, last, lastCritical, error, onchange, ontest, onremove }: Props = $props();
+  let { approver, isAdmin, candidates, people, last, lastCritical, alone, aloneCritical, error, onchange, ontest, onremove }: Props = $props();
 
   const id = $props.id();
-  /** Longest device name shown: the app's user chooses it. */
-  const DEVICE_NAME_MAX = 60;
 
   interface Pending {
     text: string;
@@ -75,12 +81,16 @@
 
   const name = $derived(cleanUntrusted(approver.name));
   const update = $derived(updateOf(approver));
-  const free = $derived(freeDevices(update, candidates));
+  const free = $derived(freeDevices(approver.devices, candidates));
+  const ambiguous = $derived(ambiguousDevices(approver.devices, candidates));
+  /** The device to add; one that can no longer be chosen gives way to the first, as shown. */
+  const toAdd = $derived(free.find((d) => d.service === adding) ?? free[0]);
   const full = $derived(update.devices.length >= MAX_DEVICES);
   const uiInactive = $derived(update.ui && !isAdmin);
   // Not known counts as not reached: nothing is sent to a device that cannot be checked.
   const reach = $derived.by(() => {
     const { normal, critical } = approver.reach;
+    if (normal === 'unknown') return { tone: 'danger' as const, text: m.set_reach_unknown() };
     if (!reachable(normal)) return { tone: 'danger' as const, text: m.set_reach_none() };
     if (normal === 'ui') return { tone: 'warning' as const, text: critical === 'ui' ? m.set_reach_ui() : m.set_reach_ui_normal() };
     if (critical === 'push') return { tone: 'positive' as const, text: m.set_reach_all() };
@@ -91,16 +101,6 @@
     { value: 'de', label: m.lang_de(), lang: 'de' },
     { value: 'en', label: m.lang_en(), lang: 'en' },
   ];
-
-
-
-  function deviceLabel(service: string): { name: string; owner: string } {
-    const d = candidates.devices.find((x) => x.service === service);
-    const shown = cleanUntrusted(d?.name, DEVICE_NAME_MAX) || service;
-    if (!d || d.owner_user_id === approver.user_id) return { name: shown, owner: '' };
-    const owner = d.owner_user_id ? people.get(d.owner_user_id) : undefined;
-    return { name: shown, owner: owner ? m.set_device_of({ person: isolate(owner) }) : m.set_device_unknown_owner() };
-  }
 
   async function ask(text: string, confirm: string, apply: () => void, danger = true) {
     pending = { text, confirm, danger, apply, from: document.activeElement instanceof HTMLElement ? document.activeElement : null };
@@ -126,12 +126,12 @@
    * change hands an edit on, after a confirmation when it switches critical requests on
    * (enabling: the warning) or when afterwards critical requests would reach nobody.
    */
-  function change(edit: Change, enabling?: string) {
+  function change(edit: (u: ApproverUpdate) => ApproverUpdate, enabling?: string) {
     if (enabling) {
       void ask(enabling, m.set_confirm_enable(), () => onchange(edit));
       return;
     }
-    if (lastCritical && canGetCritical(update) && !canGetCritical(edit(update))) {
+    if (lastCritical && !getsCritical(edit(update), approver, isAdmin)) {
       void ask(m.set_confirm_last_critical(), m.set_confirm_change(), () => onchange(edit));
       return;
     }
@@ -139,13 +139,25 @@
   }
 
   // After a device is gone (the server's answer), the focus moves to the next device's remove
-  // button, else to the device choice, instead of falling to the page (review a11y L5).
+  // button, else to the device choice, instead of falling to the page (review a11y L5). The
+  // phone chosen in a device's place gets it on its switch.
   let body: HTMLElement | undefined = $state();
-  let removed: { service: string; index: number } | null = null;
+  let removed: { service: string; index: number; by?: string } | null = null;
 
   function removeDevice(service: string, index: number) {
     removed = { service, index };
     change((u) => withoutDevice(u, service));
+  }
+
+  function replaceDevice(seen: Device, index: number, phone: CandidateDevice) {
+    removed = { service: seen.service, index, by: phone.service };
+    onchange((_, latest) => withReplacement(latest, seen, phone));
+  }
+
+  /** endsCritical tells whether critical requests, meant for this device, would reach nobody with phone in its place. */
+  function endsCritical(seen: Device, phone: CandidateDevice): boolean {
+    const after = withReplacement(approver, seen, phone);
+    return aloneCritical && seen.critical && after !== null && !getsCritical(after, approver, isAdmin);
   }
 
   $effect(() => {
@@ -154,21 +166,23 @@
     if (!gone || devices.some((d) => d.service === gone.service)) return;
     removed = null;
     void tick().then(() => {
+      const by = gone.by && body?.querySelector<HTMLElement>(`[data-service="${CSS.escape(gone.by)}"] [role="switch"]`);
       const buttons = body?.querySelectorAll<HTMLElement>('.device .wrap button') ?? [];
-      const next = buttons[Math.min(gone.index, buttons.length - 1)] ?? body?.querySelector<HTMLElement>('.add select');
+      const next = by || (buttons[Math.min(gone.index, buttons.length - 1)] ?? body?.querySelector<HTMLElement>('.add select'));
       next?.focus();
     });
   });
 
-  function deviceCritical(service: string, on: boolean) {
-    const candidate = candidates.devices.find((d) => d.service === service);
-    const suggested = candidate !== undefined && suggestedCritical(candidate, approver.user_id);
-    const warning = on && !suggested ? m.set_confirm_critical_device({ device: isolate(deviceLabel(service).name) }) : undefined;
-    change((u) => withDeviceCritical(u, service, on), warning);
+  function deviceCritical(device: Device, on: boolean) {
+    const phone = phoneOf(device, candidates);
+    const suggested = phone !== undefined && suggestedCritical(phone, approver.user_id);
+    const label = storedLabel(device, candidates, approver.user_id, people);
+    const warning = on && !suggested ? m.set_confirm_critical_device({ device: isolate(label.name) }) : undefined;
+    change((u) => withDeviceCritical(u, device.service, on), warning);
   }
 
   function add() {
-    const device = free.find((d) => d.service === adding) ?? free[0];
+    const device = toAdd;
     if (!device || full) return;
     adding = '';
     onchange((u) => (u.devices.some((d) => d.service === device.service) ? u : withDevice(u, device, approver.user_id)));
@@ -187,7 +201,9 @@
   function remove() {
     if (last) void ask(m.set_approver_remove_last({ person: isolate(name) }), m.set_approver_remove_confirm(), onremove);
     else if (lastCritical) void ask(m.set_approver_remove_last_critical({ person: isolate(name) }), m.set_approver_remove_confirm(), onremove);
-    else onremove();
+    else if (alone && approver.reach.normal === 'unknown') {
+      void ask(m.set_approver_remove_unknown({ person: isolate(name) }), m.set_approver_remove_confirm(), onremove);
+    } else onremove();
   }
 </script>
 
@@ -204,26 +220,19 @@
       <!-- One sentence for all devices (issue #39): each switch reads it as its description. -->
       <p class="help" id="{id}-critical-help">{m.set_approver_device_critical_help()}</p>
       <ul role="list">
-        {#each update.devices as device, index (device.service)}
-          {@const label = deviceLabel(device.service)}
+        {#each approver.devices as device, index (device.service)}
           <li>
-            <div class="device" role="group" aria-labelledby="{id}-{device.service}">
-              <span class="device-name" id="{id}-{device.service}"
-                ><bdi>{label.name}</bdi>{#if label.owner}<span class="owner">{label.owner}</span>{/if}</span
-              >
-              <span class="service" dir="ltr">{device.service}</span>
-              <Switch
-                checked={device.critical}
-                label={m.set_approver_device_critical()}
-                describedby="{id}-critical-help"
-                onchange={(on) => deviceCritical(device.service, on)}
-              />
-              <IconButton
-                icon="close"
-                label={m.set_approver_device_remove({ device: isolate(label.name) })}
-                onclick={() => removeDevice(device.service, index)}
-              />
-            </div>
+            <ApproverDevice
+              {approver}
+              {device}
+              {candidates}
+              {people}
+              helpId="{id}-critical-help"
+              endsCritical={(phone) => endsCritical(device, phone)}
+              oncritical={(on) => deviceCritical(device, on)}
+              onremove={() => removeDevice(device.service, index)}
+              onreplace={(phone) => replaceDevice(device, index, phone)}
+            />
           </li>
         {/each}
       </ul>
@@ -231,17 +240,15 @@
         <div class="add">
           <SelectField
             label={m.set_approver_device_label()}
-            value={adding || (free[0]?.service ?? '')}
-            options={free.map((d) => {
-              const l = deviceLabel(d.service);
-              return { value: d.service, label: l.owner ? `${l.name} · ${l.owner}` : l.name };
-            })}
+            value={toAdd?.service ?? ''}
+            options={free.map((d) => ({ value: d.service, label: optionLabel(d, approver.user_id, people) }))}
             help={full ? m.set_approver_device_max({ max: MAX_DEVICES }) : undefined}
             onchange={(v) => (adding = v)}
           />
           <Button icon="plus" disabled={full} onclick={add}>{m.set_approver_device_add()}</Button>
         </div>
       {/if}
+      <AmbiguousHints devices={ambiguous} />
     </fieldset>
 
     <div class="switches">
@@ -345,33 +352,6 @@
     margin: 0;
     padding: 0;
     list-style: none;
-  }
-  .device {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: var(--hm-space-2) var(--hm-space-4);
-    padding: var(--hm-space-2) var(--hm-space-3);
-    border-radius: var(--hm-radius-md);
-    background: var(--hm-color-surface-sunken);
-  }
-  .device-name {
-    display: inline-flex;
-    flex-direction: column;
-    flex: 1 1 160px;
-    font-weight: var(--hm-font-weight-semibold);
-    overflow-wrap: anywhere;
-  }
-  .owner {
-    font-size: var(--hm-font-size-xs);
-    font-weight: var(--hm-font-weight-regular);
-    color: var(--hm-color-warning-fg);
-  }
-  .service {
-    font-family: var(--hm-font-mono);
-    font-size: var(--hm-font-size-xs);
-    color: var(--hm-color-text-subtle);
-    overflow-wrap: anywhere;
   }
   .add {
     display: flex;

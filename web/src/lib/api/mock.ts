@@ -13,7 +13,7 @@ import { canonical, needsCriticalConfirmation } from '../engine/vocabulary.ts';
 import { withApprovers } from '../mandate/placeholder.ts';
 import { RESERVED_PREFIX, TEMPLATE_NAME } from '../mandate/template.ts';
 import { ApiError, type ApiClient, type EventHandlers } from './client.ts';
-import { previewApprovers } from './mock-approvers.ts';
+import { listedApprover, previewApprovers, renamedPhone } from './mock-approvers.ts';
 import type { EventsConnection, EventsState } from './events.ts';
 import {
   agentsFixture,
@@ -34,6 +34,7 @@ import {
   WORST_NAME,
   WORST_REASON,
 } from './fixtures.ts';
+import { phoneStatesFixture } from './fixtures-phones.ts';
 import type {
   Agent,
   ApiErrorCode,
@@ -45,15 +46,11 @@ import type {
   ApprovalPage,
   ApprovalRequest,
   Approvals,
-  Approver,
-  ApproverDevice,
   ApproverList,
-  ApproverUpdate,
   AreaMove,
   AuditEntry,
   AuditEvent,
   AuditQuery,
-  CandidateDevice,
   Defaults,
   DeviceCatalog,
   Household,
@@ -63,7 +60,6 @@ import type {
   MandateVersion,
   PairingCandidate,
   PendingAuditMode,
-  ReachChannel,
   ReconnectCandidate,
   Rename,
   Rule,
@@ -166,6 +162,8 @@ export interface MockControls {
   setCT(change: (ct: CTStatus) => CTStatus): void;
   /** As a rename in Home Assistant: the device gets another entity ID, rules keep the old one. */
   renameDevice(from: string, to: string): void;
+  /** As an app's user renaming the phone with this binding: it gets another service, and who has it nothing. */
+  renamePhone(binding: string, service: string, name: string): void;
   /** As a device moved in Home Assistant: it gets these areas (room and floor). */
   moveDevice(entityId: string, areas: string[]): void;
   breakChain(seq: number): void;
@@ -195,6 +193,8 @@ export interface MockOptions {
   noApprovers?: boolean;
   /** Home Assistant knows no phone with the Companion App. */
   noDevices?: boolean;
+  /** Two approvers whose devices are in every state, with the candidates that belong to them (issue #297). */
+  phoneStates?: boolean;
   /**
    * Starts after an emergency stop was lifted: no agent has a token, and the kitchen tablet
    * behind the pairing code was admitted before, so the pairing offers to reconnect it (#22).
@@ -323,7 +323,6 @@ function templateOrder(list: readonly Template[]): Template[] {
   return [...builtins, ...own];
 }
 
-const MAX_DEVICES = 5;
 /** internal/api maxRolloutTargets and mandateIDPattern. */
 const MAX_ROLLOUT_TARGETS = 100;
 const MANDATE_ID = /^[A-Za-z0-9_-]{4,64}$/;
@@ -333,54 +332,6 @@ const VERSION_DIGEST = /^sha256:[\w-]+$/;
 type RolloutPlan =
   | { target: TemplateRolloutRequest['targets'][number]; result: 'not_found' | 'revoked' | 'conflict' }
   | { target: TemplateRolloutRequest['targets'][number]; next: MandateDraft; critical: boolean };
-const SERVICE = /^[a-z0-9_]{1,64}$/;
-
-/** As the server's decoder: a field a change does not have is refused, not ignored. */
-function checkFields(value: object, known: readonly string[]): void {
-  const other = Object.keys(value).find((k) => !known.includes(k));
-  if (other !== undefined) fail('invalid_input', `/${other}`);
-}
-
-/** checkApprover applies the server's rules for saving an approver (decision F2). */
-function checkApprover(update: ApproverUpdate, admin: boolean, known: readonly string[]): void {
-  checkFields(update, ['devices', 'ui', 'ui_critical', 'language']);
-  for (const d of update.devices) checkFields(d, ['service', 'critical', 'binding']);
-  const services = update.devices.map((d) => d.service);
-  if (services.length > MAX_DEVICES || new Set(services).size !== services.length) fail('invalid_input', '/devices');
-  if (services.some((s) => !SERVICE.test(s) || !known.includes(s))) fail('invalid_input', '/devices');
-  if (services.length === 0 && !update.ui) fail('invalid_input', '/devices');
-  if (update.ui_critical && !update.ui) fail('invalid_input', '/ui_critical');
-  if (update.ui && !admin) fail('invalid_input', '/ui');
-}
-
-/**
- * listedDevices are the devices of a change as the server lists them afterwards: a device
- * the person has keeps what is behind it unless the change names its phone; a new one is
- * its candidate's. A binding that is not the candidate's is a conflict.
- */
-function listedDevices(update: ApproverUpdate, stored: readonly ApproverDevice[], candidates: readonly CandidateDevice[]): ApproverDevice[] {
-  return update.devices.map(({ service, critical, binding }) => {
-    const candidate = candidates.find((c) => c.service === service);
-    if (binding !== undefined && (candidate?.state !== 'ok' || candidate.binding !== binding)) fail('conflict');
-    const kept = binding === undefined ? stored.find((d) => d.service === service) : undefined;
-    if (kept) return { ...kept, critical };
-    if (candidate?.state !== 'ok') return fail('invalid_input', '/devices');
-    return { service, critical, state: 'ok', name: candidate.name };
-  });
-}
-
-/**
- * reachOf is what the server reports per kind of request (decision S9): by push when a
- * device gets it, else in the UI for an admin (critical only with ui_critical), else none.
- */
-function reachOf(update: ApproverUpdate, admin: boolean): Approver['reach'] {
-  const ui = update.ui && admin;
-  const channel = (push: boolean, inUi: boolean): ReachChannel => (push ? 'push' : inUi ? 'ui' : 'none');
-  return {
-    normal: channel(update.devices.length > 0, ui),
-    critical: channel(update.devices.some((d) => d.critical), ui && update.ui_critical),
-  };
-}
 
 /** As the server: rules that name a device or area the catalog does not have. */
 function staleReferences(rules: readonly Rule[], catalog: DeviceCatalog, renames: Readonly<Record<string, readonly string[]>>): StaleReference[] {
@@ -444,9 +395,15 @@ function matchesQuery(e: AuditEntry, q: AuditQuery): boolean {
   );
 }
 
+/** mockApprovers are the approvers and candidates the mock starts with. */
+function mockApprovers(options: MockOptions): State['approvers'] {
+  const { approvers, candidates } = options.phoneStates ? phoneStatesFixture : approversFixture;
+  return { approvers: options.noApprovers ? [] : approvers, candidates: options.noDevices ? { ...candidates, devices: [] } : candidates };
+}
+
 /** mockSystem is the system status the mock starts with. */
 function mockSystem(options: MockOptions): SystemStatus {
-  let system = options.noApprovers ? { ...systemFixture, approvers_configured: 0 } : systemFixture;
+  let system = { ...systemFixture, approvers_configured: mockApprovers(options).approvers.length };
   if (options.ctAlarm) {
     const alarm = options.hostile ? { ...ctAlarmFixture, issuer: WORST_NAME, names: [WORST_NAME, ...ctAlarmFixture.names] } : ctAlarmFixture;
     system = { ...system, ct: { ...system.ct, certificates: [alarm] } };
@@ -470,10 +427,7 @@ export function createMockClient(options: MockOptions = {}): MockClient {
     templates: templatesFixture.map(storedTemplate),
     audit: options.empty ? [] : auditFixture,
     approvals: options.empty ? { open: [], history: [] } : { open: approvalsOpenFixture, history: approvalsHistoryFixture },
-    approvers: {
-      approvers: options.noApprovers ? [] : approversFixture.approvers,
-      candidates: options.noDevices ? { ...approversFixture.candidates, devices: [] } : approversFixture.candidates,
-    },
+    approvers: mockApprovers(options),
     approversVersion: 1,
     pairing: { codes: { [normalizeCode(MOCK_PAIRING_CODE)]: 'open', [normalizeCode(MOCK_EXPIRED_CODE)]: 'expired' }, wrong: 0, lockedUntil: 0 },
   };
@@ -820,6 +774,10 @@ export function createMockClient(options: MockOptions = {}): MockClient {
       state = { ...state, devices: { ...state.devices, devices }, renames: { ...renames, [to]: [from, ...earlier] } };
       log('directory.changed', { actor: { kind: 'system', id: 'directory' }, directory: { change: 'renamed', entity_id: to, previous_entity_id: from } });
       emit({ type: 'devices.changed' });
+    },
+    renamePhone(binding, service, name) {
+      state = { ...state, approvers: renamedPhone(state.approvers, binding, service, name) };
+      emit({ type: 'approvers.changed' });
     },
     moveDevice(entityId, areas) {
       const device = state.devices.devices.find((d) => d.entity_id === entityId) ?? fail('not_found');
@@ -1350,10 +1308,7 @@ export function createMockClient(options: MockOptions = {}): MockClient {
       const { candidates, approvers } = state.approvers;
       const person = candidates.people.find((p) => p.user_id === userId) ?? fail('invalid_input', '/user_id');
       const index = approvers.findIndex((a) => a.user_id === userId);
-      const stored = approvers[index]?.devices ?? [];
-      checkApprover(update, person.is_admin, [...stored, ...candidates.devices].map((d) => d.service));
-      const devices = listedDevices(update, stored, candidates.devices);
-      const approver: Approver = { user_id: userId, name: person.name, ...update, devices, reach: reachOf(update, person.is_admin) };
+      const approver = listedApprover(person, update, approvers[index]?.devices ?? [], candidates.devices);
       const next = index < 0 ? [...approvers, approver] : approvers.map((a, i) => (i === index ? approver : a));
       state = { ...state, approvers: { candidates, approvers: next }, approversVersion: state.approversVersion + 1 };
       // As the server: adding someone is an audit entry; other channels are not.
@@ -1363,7 +1318,9 @@ export function createMockClient(options: MockOptions = {}): MockClient {
       return copy(approverList());
     },
     async testApprover(userId) {
-      if (!state.approvers.approvers.some((a) => a.user_id === userId)) fail('not_found');
+      const { devices } = state.approvers.approvers.find((a) => a.user_id === userId) ?? fail('not_found');
+      const sent = devices.map((d) => ({ service: d.service, state: d.state, sent: d.state === 'ok' }));
+      return sent.length === 0 || sent.some((d) => d.sent) ? { devices: sent } : fail('unavailable');
     },
     async deleteApprover(userId, baseVersion) {
       checkVersion(baseVersion);
