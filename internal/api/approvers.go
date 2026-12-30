@@ -35,14 +35,17 @@ type wireApproverDevice struct {
 // wireStoredDevice is a stored device as the list shows it: service and critical, then
 // what the adapter found behind it now (#297): state (platform.ChannelState: ok,
 // missing, ambiguous, changed, no_device, unsupported, needs_choice, unknown), the
-// device's name as the platform shows it (null if not known), and for ambiguous the
-// registry ID of a device in the way (blocked_by, left out if none). Only ok is sent to.
+// device's name as the platform shows it (null if not known, or if the contract refuses
+// it), and for ambiguous the registry ID of a device in the way (blocked_by, left out if
+// none). Only ok is sent to. binding is the phone stored, opaque, left out if none is: the
+// candidate with the same binding is the same phone, e.g. under its new service.
 type wireStoredDevice struct {
 	Service   string  `json:"service"`
 	Critical  bool    `json:"critical"`
 	State     string  `json:"state"`
 	Name      *string `json:"name"`
 	BlockedBy string  `json:"blocked_by,omitempty"`
+	Binding   string  `json:"binding,omitempty"`
 }
 
 type wireReach struct {
@@ -205,12 +208,22 @@ func (s *Server) approverList(ctx context.Context) (wireApproverList, error) {
 			if !state.Valid() {
 				state = platform.ChannelUnknown
 			}
-			w.Devices = append(w.Devices, wireStoredDevice{Service: d.Channel.Address, Critical: d.Critical, State: string(state), Name: optional(d.Name),
-				BlockedBy: d.BlockedBy})
+			w.Devices = append(w.Devices, wireStoredDevice{Service: d.Channel.Address, Critical: d.Critical, State: string(state), Name: s.storedName(d),
+				BlockedBy: d.BlockedBy, Binding: d.Channel.Binding})
 		}
 		out.Approvers = append(out.Approvers, w)
 	}
 	return out, nil
+}
+
+// storedName is the name of the stored device d as the settings can show it: nil if it is
+// not known or the contract refuses it, as for a candidate (usableCandidate).
+func (s *Server) storedName(d approval.Device) *string {
+	if d.Name != "" && platform.CheckCandidate(platform.ChannelCandidate{Channel: d.Channel, Name: d.Name}) != nil {
+		s.cfg.Logger.Warn("approver's device of the adapter shown without its name", "address", d.Channel.Address, "field", "name")
+		return nil
+	}
+	return optional(d.Name)
 }
 
 func (s *Server) getApprovers(r *request) (any, error) {

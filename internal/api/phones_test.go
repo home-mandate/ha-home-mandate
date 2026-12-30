@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
 
@@ -34,14 +35,15 @@ func storedDevices(t *testing.T, h *harness, user string) (string, string) {
 // (needs_choice); a phone renamed in the app is changed, under its stored service and
 // with its new name; a service another phone may have now is ambiguous, with the registry
 // ID of that phone (blocked_by); a phone removed is missing. The fields of before stay as
-// they were, the new ones come after.
+// they were, the new ones come after; binding is the phone stored, also once it has another
+// service or is gone, and left out while none is.
 func TestApproverDeviceStates(t *testing.T) {
 	h := newHarness(t)
 	h.putApprover(approval.Approver{UserID: adminID, Devices: []approval.Device{{Channel: phone("mobile_app_iphone_von_markus"), Critical: true},
 		{Channel: phone("mobile_app_macbook_pro")}, {Channel: phone("mobile_app_old_phone")}}})
 	got, before := storedDevices(t, h, adminID)
-	if want := `[{"service":"mobile_app_iphone_von_markus","critical":true,"state":"ok","name":"iPhone von Markus"},` +
-		`{"service":"mobile_app_macbook_pro","critical":false,"state":"ok","name":"Arbeits-Mac \u003cb\u003e"},` +
+	if want := `[{"service":"mobile_app_iphone_von_markus","critical":true,"state":"ok","name":"iPhone von Markus","binding":"dev-iphone"},` +
+		`{"service":"mobile_app_macbook_pro","critical":false,"state":"ok","name":"Arbeits-Mac \u003cb\u003e","binding":"dev-mac"},` +
 		`{"service":"mobile_app_old_phone","critical":false,"state":"needs_choice","name":null}]`; got != want {
 		t.Errorf("devices\n%s\nwant\n%s", got, want)
 	}
@@ -61,8 +63,8 @@ func TestApproverDeviceStates(t *testing.T) {
 	})
 	h.freshPhones()
 	got, after := storedDevices(t, h, adminID)
-	if want := `[{"service":"mobile_app_iphone_von_markus","critical":true,"state":"changed","name":"Markus iPhone"},` +
-		`{"service":"mobile_app_macbook_pro","critical":false,"state":"ambiguous","name":"Arbeits-Mac \u003cb\u003e","blocked_by":"dev-mac-2"},` +
+	if want := `[{"service":"mobile_app_iphone_von_markus","critical":true,"state":"changed","name":"Markus iPhone","binding":"dev-iphone"},` +
+		`{"service":"mobile_app_macbook_pro","critical":false,"state":"ambiguous","name":"Arbeits-Mac \u003cb\u003e","blocked_by":"dev-mac-2","binding":"dev-mac"},` +
 		`{"service":"mobile_app_old_phone","critical":false,"state":"needs_choice","name":null}]`; got != want {
 		t.Errorf("devices\n%s\nwant\n%s", got, want)
 	}
@@ -72,10 +74,54 @@ func TestApproverDeviceStates(t *testing.T) {
 	// Removed.
 	h.ha.set(func(f *fakeHA) { f.devices = f.devices[1:] })
 	h.freshPhones()
-	if got, _ := storedDevices(t, h, adminID); got != `[{"service":"mobile_app_iphone_von_markus","critical":true,"state":"missing","name":null},`+
-		`{"service":"mobile_app_macbook_pro","critical":false,"state":"ambiguous","name":"Arbeits-Mac \u003cb\u003e","blocked_by":"dev-mac-2"},`+
+	if got, _ := storedDevices(t, h, adminID); got != `[{"service":"mobile_app_iphone_von_markus","critical":true,"state":"missing","name":null,"binding":"dev-iphone"},`+
+		`{"service":"mobile_app_macbook_pro","critical":false,"state":"ambiguous","name":"Arbeits-Mac \u003cb\u003e","blocked_by":"dev-mac-2","binding":"dev-mac"},`+
 		`{"service":"mobile_app_old_phone","critical":false,"state":"needs_choice","name":null}]` {
 		t.Errorf("removed: %s", got)
+	}
+}
+
+// A name beyond the contract's bounds is not shown (null); the device, its state and its
+// binding are. One within them is shown as it is.
+func TestApproverDeviceNameWithinTheContract(t *testing.T) {
+	h := newHarness(t)
+	h.putApprover(approval.Approver{UserID: adminID, Devices: []approval.Device{{Channel: boundPhone("mobile_app_pixel_9", "dev-pixel")}}})
+	longest := strings.Repeat("n", platform.MaxNameBytes)
+	for name, want := range map[string]string{"Pixel": `"Pixel"`, longest: `"` + longest + `"`, longest + "n": "null", "Pixel \xff": "null", "": "null"} {
+		h.approvers.SetResolver(phone("mobile_app_pixel_9").Adapter, func(_ context.Context, chs []platform.Channel) ([]platform.ChannelStatus, error) {
+			return []platform.ChannelStatus{{Channel: chs[0], State: platform.ChannelChanged, Name: name}}, nil
+		}, nil)
+		if got, _ := storedDevices(t, h, adminID); got != `[{"service":"mobile_app_pixel_9","critical":false,"state":"changed","name":`+want+`,"binding":"dev-pixel"}]` {
+			t.Errorf("name of %d bytes: %.200s", len(name), got)
+		}
+	}
+}
+
+// A phone renamed in its app is chosen again in one change: the device under its old
+// service is left out, the candidate with the stored binding named. Before that the
+// phone cannot be stored a second time.
+func TestAChangedPhoneIsChosenAgainInOneChange(t *testing.T) {
+	h := newHarness(t)
+	h.putApprover(approval.Approver{UserID: adminID, Devices: []approval.Device{{Channel: boundPhone("mobile_app_iphone_von_markus", "dev-iphone"), Critical: true},
+		{Channel: boundPhone("mobile_app_macbook_pro", "dev-mac")}}})
+	h.ha.set(func(f *fakeHA) {
+		f.renamePhone("dev-iphone", "Markus iPhone")
+		f.services = append(f.services, "mobile_app_markus_iphone")
+	})
+	h.freshPhones()
+	var list wireApproverList
+	h.ok(http.MethodGet, "/api/approvers", nil, &list)
+	stored := list.Approvers[0].Devices[0]
+	i := slices.IndexFunc(list.Candidates.Devices, func(c wireCandidateDevice) bool { return c.Binding == stored.Binding })
+	if stored.State != "changed" || i < 0 || list.Candidates.Devices[i].Service != "mobile_app_markus_iphone" {
+		t.Fatalf("stored %+v, candidates %+v", stored, list.Candidates.Devices)
+	}
+	body := putBody([]map[string]any{choose(list.Candidates.Devices[i].Service, true, stored.Binding), dev("mobile_app_macbook_pro", false)}, false, false, nil)
+	body["base_version"] = list.Version
+	h.ok(http.MethodPut, "/api/approvers/"+adminID, body, &list)
+	if got, _ := json.Marshal(list.Approvers[0].Devices); string(got) != `[{"service":"mobile_app_macbook_pro","critical":false,"state":"ok","name":"Arbeits-Mac \u003cb\u003e","binding":"dev-mac"},`+
+		`{"service":"mobile_app_markus_iphone","critical":true,"state":"ok","name":"Markus iPhone","binding":"dev-iphone"}]` {
+		t.Errorf("devices %s", got)
 	}
 }
 
@@ -191,7 +237,7 @@ func TestPutApproverBindsTheCandidate(t *testing.T) {
 	// Markus's iPhone is gone and a new one of the same name registered: it replaces it.
 	h.ha.set(func(f *fakeHA) { f.replacePhone("dev-iphone", "dev-iphone-2") })
 	h.freshPhones()
-	if got, _ := storedDevices(t, h, adminID); got != `[{"service":"mobile_app_iphone_von_markus","critical":true,"state":"missing","name":null}]` {
+	if got, _ := storedDevices(t, h, adminID); got != `[{"service":"mobile_app_iphone_von_markus","critical":true,"state":"missing","name":null,"binding":"dev-iphone"}]` {
 		t.Errorf("gone: %s", got)
 	}
 	if r := put(adminID, choose("mobile_app_iphone_von_markus", true, "dev-iphone-2")); r.code != http.StatusOK {
@@ -343,7 +389,7 @@ func TestDevicesWaitForHomeAssistantToStart(t *testing.T) {
 	h.freshPhones()
 	before := len(h.logs.String())
 	if got, _ := storedDevices(t, h, adminID); got != `[{"service":"mobile_app_iphone_von_markus","critical":false,"state":"unknown","name":null},`+
-		`{"service":"mobile_app_old_phone","critical":false,"state":"unknown","name":null},{"service":"mobile_app_pixel_9","critical":false,"state":"unknown","name":"Pixel 9"}]` {
+		`{"service":"mobile_app_old_phone","critical":false,"state":"unknown","name":null},{"service":"mobile_app_pixel_9","critical":false,"state":"unknown","name":"Pixel 9","binding":"dev-pixel"}]` {
 		t.Errorf("starting: %s", got)
 	}
 	if out := h.logs.String()[before:]; strings.Contains(out, "level=WARN") {
@@ -351,8 +397,8 @@ func TestDevicesWaitForHomeAssistantToStart(t *testing.T) {
 	}
 	h.ha.set(func(f *fakeHA) { f.services, f.state = services, "RUNNING" })
 	h.freshPhones()
-	if got, _ := storedDevices(t, h, adminID); got != `[{"service":"mobile_app_iphone_von_markus","critical":false,"state":"ok","name":"iPhone von Markus"},`+
-		`{"service":"mobile_app_old_phone","critical":false,"state":"needs_choice","name":null},{"service":"mobile_app_pixel_9","critical":false,"state":"ok","name":"Pixel 9"}]` {
+	if got, _ := storedDevices(t, h, adminID); got != `[{"service":"mobile_app_iphone_von_markus","critical":false,"state":"ok","name":"iPhone von Markus","binding":"dev-iphone"},`+
+		`{"service":"mobile_app_old_phone","critical":false,"state":"needs_choice","name":null},{"service":"mobile_app_pixel_9","critical":false,"state":"ok","name":"Pixel 9","binding":"dev-pixel"}]` {
 		t.Errorf("started: %s", got)
 	}
 }
