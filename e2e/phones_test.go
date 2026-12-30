@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -257,6 +258,8 @@ type phoneDevice struct {
 	State     string  `json:"state"`
 	Name      *string `json:"name"`
 	Ambiguous bool    `json:"ambiguous"`
+	Binding   string  `json:"binding"`
+	Critical  bool    `json:"critical"`
 }
 
 // phonesInTheUI returns the stored devices of user and the candidate devices, as the
@@ -593,6 +596,39 @@ func TestApproverSavedInTheBrowser(t *testing.T) {
 	}
 	if list := cli(t, "", "approver", "list"); !strings.Contains(list, env.users[adminOther].id+"\tnotify.mobile_app_e2e_settings_phone\ten\t") {
 		t.Errorf("stored after the changes:\n%s", list)
+	}
+}
+
+// A phone renamed in the app while the settings are open in a real browser, in de and en:
+// they say so without a reload, "Use again" stores the phone under its new service with
+// critical requests as before, and an approval request arrives on it
+// (web/e2e-live/phone-again.spec.ts).
+func TestPhoneUsedAgainInTheBrowser(t *testing.T) {
+	requirePlaywright(t)
+	p := testPhone(t, "E2E Again Phone")
+	if err := waitNotifyService("mobile_app_e2e_again_phone", true); err != nil {
+		t.Fatal(err)
+	}
+	phoneApprover(t, "mobile_app_e2e_again_phone")
+	ui := uiLogin(t, adminApprover)
+	otherAdminIsAPerson(t, ui)
+	eventually(t, "the phone bound", time.Minute, func() bool {
+		devices, _ := phonesInTheUI(t, ui, adminOther)
+		return len(devices) == 1 && devices[0].State == "ok" && devices[0].Binding != ""
+	})
+	before, _ := phonesInTheUI(t, ui, adminOther)
+	playwright(t, "e2e-live/phone-again.spec.ts", "HM_LIVE_PERSON=Other Admin", "HM_LIVE_WEBHOOK="+env.haURL+"/api/webhook/"+p.webhookID,
+		"NODE_EXTRA_CA_CERTS="+filepath.Join(env.certs, "ca.pem"))
+	// The browser tests rename and choose in de, then in en.
+	devices, _ := phonesInTheUI(t, ui, adminOther)
+	if len(devices) != 1 || devices[0].Service != "mobile_app_e2e_again_en" || devices[0].State != "ok" ||
+		devices[0].Binding != before[0].Binding || devices[0].Critical != before[0].Critical {
+		t.Fatalf("stored devices after the choice: %+v, before %+v", devices, before)
+	}
+	pushed := len(pushesTo(t, p.pushToken))
+	askAndDeny(t, "Phone used again", watchNotifications(t), "mobile_app_e2e_again_en")
+	if got := pushesTo(t, p.pushToken); !slices.ContainsFunc(got[pushed:], func(m push) bool { return m.Title == "Approval needed: Phone used again" }) {
+		t.Errorf("no request on the phone used again: %+v", got[pushed:])
 	}
 }
 
