@@ -190,9 +190,13 @@ func TestReconnectAsksAgain(t *testing.T) {
 		t.Fatal(err)
 	}
 	startHAAgain(t)
+	// Only this request's push counts: one of an earlier test would let the answer go out
+	// before the gateway is connected again, and it would be lost.
 	const note = "may not have arrived"
 	eventually(t, "the request asks again", time.Minute, func() bool {
-		return slices.ContainsFunc(pushesTo(t, env.phone.pushToken), func(p push) bool { return strings.Contains(p.Message, note) })
+		return slices.ContainsFunc(pushesTo(t, env.phone.pushToken), func(p push) bool {
+			return strings.Contains(p.Message, note) && slices.Contains(p.Actions, n.Actions[0])
+		})
 	})
 	answer(t, adminApprover, n.Actions[0])
 	if r := settled(t, s, toolResult{map[string]any{"status": "pending", "approval_id": id}, ""}); r.errText != "" || r.out["status"] != "executed" {
