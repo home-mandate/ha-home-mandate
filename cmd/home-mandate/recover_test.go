@@ -71,7 +71,7 @@ func TestRequestsEndedByARestartAreRecordedAndAnnounced(t *testing.T) {
 	s.cfg = config.Config{Mode: config.ModeContainer, HAURL: "ws" + strings.TrimPrefix(haSrv.URL, "http") + "/api/websocket", HAToken: "t",
 		MCPAddr: "127.0.0.1:0", ApprovalTimeout: 2 * time.Minute}
 	runCtx, cancel := context.WithCancel(ctx)
-	g, err := newGateway(runCtx, s, slog.New(slog.DiscardHandler))
+	g, err := newGatewayForHomeAssistant(runCtx, s, slog.New(slog.DiscardHandler))
 	if err != nil {
 		cancel()
 		t.Fatal(err)

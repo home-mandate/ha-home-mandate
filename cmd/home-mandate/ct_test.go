@@ -3,7 +3,6 @@
 package main
 
 import (
-	"context"
 	"log/slog"
 	"net/http"
 	"net/netip"
@@ -11,6 +10,7 @@ import (
 
 	"github.com/home-mandate/ha-home-mandate/internal/config"
 	"github.com/home-mandate/ha-home-mandate/internal/ctwatch"
+	"github.com/home-mandate/ha-home-mandate/internal/hass"
 	"github.com/home-mandate/ha-home-mandate/internal/tlscert"
 )
 
@@ -26,7 +26,7 @@ func TestCTWatchOffOrNotApplicable(t *testing.T) {
 		{config.Config{CTWatch: true, PublicURL: "https://localhost:8765"}, "not_applicable", "not_public_name"},
 	} {
 		g := &gateway{state: &state{cfg: tc.cfg}}
-		got, err := g.newCTWatch(context.Background(), nil, nil, slog.New(slog.DiscardHandler))
+		got, err := g.newCTWatch(nil, slog.New(slog.DiscardHandler))
 		if err != nil || got.watcher != nil || got.state != tc.state || got.reason != tc.reason {
 			t.Errorf("%+v: %+v %v", tc.cfg, got, err)
 		}
@@ -67,7 +67,7 @@ func TestCTLink(t *testing.T) {
 	if g.uiLink() != "" {
 		t.Fatal("no direct mode, no app")
 	}
-	g.slug = "abc_home_mandate"
+	g.page = hass.Panel("abc_home_mandate")
 	if g.uiLink() != "/app/abc_home_mandate" {
 		t.Fatalf("app: %q", g.uiLink())
 	}

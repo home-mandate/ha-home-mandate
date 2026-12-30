@@ -104,10 +104,10 @@ func SupervisorAt(ctx context.Context, want netip.Addr, lookup func(context.Cont
 	return netip.Addr{}
 }
 
-// panel returns the pages of the app slug's panel in Home Assistant's frontend
+// Panel returns the pages of the app slug's panel in Home Assistant's frontend
 // (platform.Parts.Page): its route tail is the page's path, which the frontend hands the UI
 // (web/src/lib/app/panel.ts). Without a slug there is none.
-func panel(slug string) func(path string) string {
+func Panel(slug string) func(path string) string {
 	return func(path string) string {
 		if slug == "" {
 			return ""

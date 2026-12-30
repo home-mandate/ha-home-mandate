@@ -24,7 +24,9 @@ import (
 	"github.com/coder/websocket"
 
 	"github.com/home-mandate/ha-home-mandate/internal/config"
+	"github.com/home-mandate/ha-home-mandate/internal/hass"
 	"github.com/home-mandate/ha-home-mandate/internal/testwait"
+	"github.com/home-mandate/ha-home-mandate/platform"
 )
 
 const (
@@ -310,7 +312,7 @@ func TestGatewayWithHomeAssistantAndIngress(t *testing.T) {
 		IngressProxy:    config.SupervisorAddr,
 		ApprovalTimeout: 2 * time.Minute}
 	ctx, cancel := context.WithCancel(context.Background())
-	g, err := newGateway(ctx, s, slog.New(slog.DiscardHandler))
+	g, err := newGatewayForHomeAssistant(ctx, s, slog.New(slog.DiscardHandler))
 	if err != nil {
 		cancel()
 		t.Fatal(err)
@@ -381,7 +383,7 @@ func TestGatewayWithHomeAssistantAndIngress(t *testing.T) {
 		t.Errorf("UI = %d %v", rec.Code, rec.Header())
 	}
 
-	g.onDisconnect()
+	g.host.Status(platform.Status{})
 	if g.status().HAConnected && g.householdTimeZone() != "" {
 		t.Error("disconnect not recorded")
 	}
@@ -398,7 +400,7 @@ func TestIngressListenerNeedsAFreeAddress(t *testing.T) {
 	defer busy.Close()
 	s.cfg = config.Config{Mode: config.ModeContainer, HAURL: "ws://localhost:1/api/websocket", HAToken: "t", MCPAddr: "127.0.0.1:0",
 		IngressAddr: strings.TrimPrefix(busy.URL, "http://"), ApprovalTimeout: 2 * time.Minute}
-	if _, err := newGateway(context.Background(), s, slog.New(slog.DiscardHandler)); err == nil {
+	if _, err := newGatewayForHomeAssistant(context.Background(), s, slog.New(slog.DiscardHandler)); err == nil {
 		t.Error("gateway started on a busy Ingress address")
 	}
 }
@@ -509,7 +511,7 @@ func startBehindProxy(t *testing.T, haURL, proxy string) *gateway {
 		HABrowserURL: "https://ha.example.org", HAHTTPURL: "https://ha.example.org", IngressAddr: "127.0.0.1:0",
 		IngressProxy: config.SupervisorAddr, ApprovalTimeout: 2 * time.Minute}
 	ctx, cancel := context.WithCancel(context.Background())
-	g, err := newGateway(ctx, s, slog.New(slog.DiscardHandler))
+	g, err := newGatewayForHomeAssistant(ctx, s, slog.New(slog.DiscardHandler))
 	if err != nil {
 		cancel()
 		t.Fatal(err)
@@ -642,7 +644,7 @@ func TestRunWaitsForBackgroundAnnouncements(t *testing.T) {
 	s.cfg = config.Config{Mode: config.ModeContainer, HAURL: "ws" + strings.TrimPrefix(haSrv.URL, "http") + "/api/websocket", HAToken: "t",
 		MCPAddr: "127.0.0.1:0", ApprovalTimeout: 2 * time.Minute}
 	ctx, cancel := context.WithCancel(context.Background())
-	g, err := newGateway(ctx, s, slog.New(slog.DiscardHandler))
+	g, err := newGatewayForHomeAssistant(ctx, s, slog.New(slog.DiscardHandler))
 	if err != nil {
 		cancel()
 		t.Fatal(err)
@@ -689,12 +691,16 @@ func startGatewayLogging(t *testing.T, fake *fakeHomeAssistant, logger *slog.Log
 	s.cfg = config.Config{Mode: config.ModeContainer, HAURL: "ws" + strings.TrimPrefix(haSrv.URL, "http") + "/api/websocket", HAToken: "t",
 		MCPAddr: "127.0.0.1:0", ApprovalTimeout: 2 * time.Minute}
 	ctx, cancel := context.WithCancel(context.Background())
-	g, err = newGateway(ctx, s, logger)
+	cfg := homeAssistantConfig(ctx, s.cfg, logger)
+	cfg.RetryMin = 5 * time.Millisecond
+	adapter, err := hass.NewAdapter(cfg)
+	if err == nil {
+		g, err = newGateway(ctx, s, adapter, logger)
+	}
 	if err != nil {
 		cancel()
 		t.Fatal(err)
 	}
-	g.retryMin = 5 * time.Millisecond
 	done := make(chan int, 1)
 	go func() { done <- g.run(ctx) }()
 	var once sync.Once

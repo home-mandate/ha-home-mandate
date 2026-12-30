@@ -1,0 +1,215 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+package main
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net"
+	"net/http"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"github.com/home-mandate/ha-home-mandate/platform"
+)
+
+// connected starts what waited for a connection (coreHost.ready): once per process the hints
+// a crash left are removed and the approvers told what the restart ended, and on every
+// connection the requests still open ask again.
+func (g *gateway) connected(ctx context.Context, since time.Time) {
+	g.bellClean.Do(func() { go g.clearBells() })
+	g.announce.Do(func() { g.background.Go(g.announceRecovered) })
+	g.background.Go(func() { g.askAgain(ctx, since) })
+}
+
+// askAgain lets open requests ask again (approval.Service.Reconnected) once an answer can
+// be acted on: until the catalog is back, a confirmed request would fail as unavailable.
+// If the connection ends first, the next one asks. since is when this one came up:
+// requests made since then, while this waits, do not ask again.
+func (g *gateway) askAgain(ctx context.Context, since time.Time) {
+	for !g.catalog.Ready() {
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(catalogPoll):
+		}
+	}
+	g.approvals.Reconnected(since)
+}
+
+// lookAtPhones lists the approvers after the phones changed (phoneWatch): the devices
+// are resolved, bound at their first resolution, and each that turned bad is warned of.
+// The UI is told if that differs from the look before. Only a look tells it, never a list:
+// the UI reads the list when it is told. It reports false if it could not look: what the
+// last look saw stays, and phoneWatch looks again.
+func (g *gateway) lookAtPhones(ctx context.Context) bool {
+	ctx, cancel := context.WithTimeout(ctx, phoneLookTimeout)
+	defer cancel()
+	list, err := g.state.approvers.List(ctx)
+	if err != nil {
+		g.logger.Warn("approvers not looked at after a change of the phones", "error", err)
+		return false
+	}
+	var offered map[string]string
+	if g.parts.Channels != nil && anyWaiting(list) {
+		if offered, err = offeredPhones(ctx, g.parts.Channels); err != nil {
+			g.logger.Warn("phones that can be chosen not looked at", "error", err)
+			return false
+		}
+	}
+	if g.phonesSeen.differs(list, offered) {
+		g.api.ApproversChanged()
+	}
+	return true
+}
+
+// announceRecovered replaces, on the approvers' devices, the notifications of requests
+// the restart ended (approval.Journal.Announce).
+func (g *gateway) announceRecovered() {
+	ctx, cancel := context.WithTimeout(context.Background(), bellCleanup)
+	defer cancel()
+	n, err := g.state.journal.Announce(ctx, g.notifier, g.state.approvers)
+	if err != nil {
+		g.logger.Error("approvers not told about requests the restart ended", "error", err)
+		return
+	}
+	if n > 0 {
+		g.logger.Info("approvers told about requests the restart ended", "requests", n)
+	}
+}
+
+// clearBells removes hints of approval requests a crash left in Home Assistant's
+// notification bell; requests do not survive a restart.
+func (g *gateway) clearBells() {
+	ctx, cancel := context.WithTimeout(context.Background(), bellCleanup)
+	defer cancel()
+	bell := g.parts.Board
+	if bell == nil {
+		return
+	}
+	ids, err := bell.Leftovers(ctx)
+	if err != nil {
+		g.logger.Warn("cannot list approval hints left in Home Assistant", "error", err)
+		return
+	}
+	for _, id := range ids {
+		if err := bell.Clear(ctx, id); err != nil {
+			g.logger.Warn("approval hint left in Home Assistant not removed", "error", err)
+		}
+	}
+}
+
+// run serves until ctx ends, the adapter does, or a listener fails. The order of the stop
+// matters: what agents and people started settles while the platform is there, then the
+// adapter ends, then the servers, then everything that uses the database.
+func (g *gateway) run(ctx context.Context) int {
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	var wg sync.WaitGroup
+	var serveFailed atomic.Bool
+	g.startWork(ctx, &wg)
+	serveOn := func(name string, srv *http.Server, ln net.Listener) {
+		if err := srv.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			g.logger.Error(name+" stopped", "error", err)
+			serveFailed.Store(true)
+			cancel()
+		}
+	}
+	wg.Go(func() { serveOn("MCP endpoint", g.server, g.listener) })
+	if g.ingress != nil {
+		wg.Go(func() { serveOn("UI listener", g.ingress, g.ingressL) })
+	}
+	g.logger.Info("home-mandate started", "version", version, "mode", g.state.cfg.Mode, "household", g.state.household)
+
+	err := g.runAdapter(ctx)
+	cancel()
+	g.host.close()               // calls into the adapter end, and it reaches nothing of the core any more
+	g.mcp.Close(0)               // nothing is settled once the adapter is gone (no-op after a stop)
+	g.stopServers()              // after them no request of an agent or the UI is under way
+	g.mcp.Close(shutdownTimeout) // what was being settled fails now: it is recorded
+	wg.Wait()                    // nothing may use the database after this returns
+	g.background.Wait()          // the host is closed, no message of the adapter starts more
+	switch {
+	case errors.Is(err, platform.ErrCredentialsRefused):
+		g.logger.Error("Home Assistant rejected the access token")
+		return exitFailure
+	case errors.Is(err, errAdapterEnded):
+		g.logger.Error("the platform's adapter ended, stopping", "adapter", g.adapter.Name(), "error", err)
+		return exitFailure
+	case serveFailed.Load():
+		return exitFailure
+	}
+	return exitOK
+}
+
+// errAdapterEnded: the adapter returned though nobody stopped it.
+var errAdapterEnded = errors.New("ended by itself")
+
+// startWork starts what runs beside the servers until ctx ends.
+func (g *gateway) startWork(ctx context.Context, wg *sync.WaitGroup) {
+	wg.Go(func() { g.retention(ctx) })
+	wg.Go(func() { g.expireProposals(ctx) })
+	// Checkpoints anchor the audit log; once a day their position goes to the approvers.
+	wg.Go(func() {
+		checkpointer{log: g.state.log, settings: g.state.store, now: time.Now, logger: g.logger,
+			anchor: approverAnchor{approvers: g.state.approvers, notify: g.notifier.Send, language: g.householdLanguage}}.run(ctx)
+	})
+	wg.Go(func() { g.phones.run(ctx) })
+	wg.Go(func() { g.api.RunTail(ctx) })
+	wg.Go(func() { g.api.RunVerifier(ctx) })
+	if g.ct != nil {
+		wg.Go(func() { g.ct.Run(ctx) })
+	}
+}
+
+// runAdapter runs the adapter until ctx ends and what is under way has settled, or until
+// it ends by itself, which is a failure. It does not wait for an adapter that does not
+// stop: nothing it does afterwards reaches the core (coreHost.close).
+func (g *gateway) runAdapter(ctx context.Context) error {
+	// The adapter runs a little longer than the rest on a stop: notifications of approval
+	// requests that ended are still removed (bounded by clearDrain).
+	adapterCtx, stopAdapter := context.WithCancel(context.WithoutCancel(ctx))
+	defer stopAdapter()
+	done := make(chan error, 1)
+	go func() { done <- g.adapter.Run(adapterCtx, g.host) }()
+	select {
+	case err := <-done:
+		if ctx.Err() != nil {
+			return err
+		}
+		if err == nil {
+			return errAdapterEnded
+		}
+		return fmt.Errorf("%w: %w", errAdapterEnded, err)
+	case <-ctx.Done():
+	}
+	// Executions of confirmed actions under way finish while the platform is there;
+	// requests that end from now on are left to the next start (recovery).
+	if !g.mcp.Close(shutdownTimeout) {
+		g.logger.Warn("approval requests still being settled at the stop; the next start records them")
+	}
+	if !g.approvals.Drain(clearDrain) {
+		g.logger.Warn("notifications of ended approval requests not all removed before the stop")
+	}
+	stopAdapter()
+	select {
+	case err := <-done:
+		return err
+	case <-time.After(shutdownTimeout):
+		g.logger.Warn("the platform's adapter did not end with the gateway", "adapter", g.adapter.Name())
+		return nil
+	}
+}
+
+// stopServers ends the listeners and waits for the requests under way.
+func (g *gateway) stopServers() {
+	ctx, cancel := context.WithTimeout(context.Background(), shutdownTimeout)
+	defer cancel()
+	_ = g.server.Shutdown(ctx)
+	if g.ingress != nil {
+		_ = g.ingress.Shutdown(ctx)
+		_ = g.ingress.Close() // event streams are hijacked connections; Shutdown does not wait for them
+	}
+}

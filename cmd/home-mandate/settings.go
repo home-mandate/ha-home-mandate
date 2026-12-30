@@ -15,7 +15,7 @@ import (
 // settings that come from the configuration (SPEC-v0 section 9.2): the key that signs
 // checkpoints and, in audit/v1, the public origin, remote access, whether unbound tokens
 // are refused and the trusted proxy. The time zone comes from Home Assistant
-// (gateway.readConfig). A setting that cannot be recorded is logged and stays as it was.
+// (gateway.recordTimeZone). A setting that cannot be recorded is logged and stays as it was.
 func recordSettings(ctx context.Context, log *audit.Log, cfg config.Config, signer *audit.Signer, logger *slog.Logger) {
 	kid := ""
 	if signer != nil {

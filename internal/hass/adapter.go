@@ -119,7 +119,7 @@ func (a *Adapter) Name() string { return AdapterName }
 // Parts returns all of them.
 func (a *Adapter) Parts() platform.Parts {
 	return platform.Parts{Executor: a.executor, Identity: a.client.Identity(), Notifier: a.client.Push(), Board: a.client.Bell(),
-		Channels: a.client.Phones(), Frontend: Ingress{}, SignIn: a.signIn, Page: panel(a.cfg.Slug), Operations: AllowedCommands()}
+		Channels: a.client.Phones(), Frontend: Ingress{}, SignIn: a.signIn, Page: Panel(a.cfg.Slug), Operations: AllowedCommands()}
 }
 
 func (a *Adapter) signIn(callback string) (platform.SignIn, error) {

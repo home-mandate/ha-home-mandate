@@ -82,14 +82,9 @@ func TestTheTimeZoneOfAnEndedConnectionDoesNotCount(t *testing.T) {
 	waitUntil(t, func() bool { return g.householdTimeZone() == "Europe/Berlin" && g.catalog.Ready() })
 }
 
-// openRequest asks the owner on their phone for a request that waits, and returns it
-// with the buttons of its notification.
-func openRequest(t *testing.T, g *gateway, fake *fakeHomeAssistant) (approval.Pending, []string) {
+// startRequest opens a request to unlock the front door that waits for the owner.
+func startRequest(t *testing.T, g *gateway) approval.Pending {
 	t.Helper()
-	if err := g.state.approvers.Put(context.Background(), approval.Approver{UserID: ownerID,
-		Devices: []approval.Device{{Channel: phoneChannel("mobile_app_markus"), Critical: true}}}, localAdmin); err != nil {
-		t.Fatal(err)
-	}
 	p, err := g.approvals.Start(context.Background(), approval.Request{ClientID: "hm-client:voice", Agent: "Voice", EntityID: "lock.front",
 		Device: "Front door", Action: "unlock", Approvers: []string{ownerID}, Timeout: time.Minute,
 		Record: &approval.Record{ParamsDigest: "sha256:" + strings.Repeat("b", 64), Entry: audit.Entry{
@@ -100,6 +95,18 @@ func openRequest(t *testing.T, g *gateway, fake *fakeHomeAssistant) (approval.Pe
 	if err != nil {
 		t.Fatal(err)
 	}
+	return p
+}
+
+// openRequest asks the owner on their phone for a request that waits, and returns it
+// with the buttons of its notification.
+func openRequest(t *testing.T, g *gateway, fake *fakeHomeAssistant) (approval.Pending, []string) {
+	t.Helper()
+	if err := g.state.approvers.Put(context.Background(), approval.Approver{UserID: ownerID,
+		Devices: []approval.Device{{Channel: phoneChannel("mobile_app_markus"), Critical: true}}}, localAdmin); err != nil {
+		t.Fatal(err)
+	}
+	p := startRequest(t, g)
 	fake.mu.Lock()
 	defer fake.mu.Unlock()
 	return p, slices.Clone(fake.actions)
@@ -159,7 +166,9 @@ func TestARefusedSubscriptionOfTheDirectoryConnectsAgain(t *testing.T) {
 	logs := &lockedBuffer{}
 	fake := &fakeHomeAssistant{t: t, refused: []string{"state_changed"}}
 	g, _ := startGatewayLogging(t, fake, jsonLogger(logs))
-	waitUntil(t, func() bool { return strings.Contains(logs.String(), "home assistant subscription failed, reconnecting") })
+	waitUntil(t, func() bool {
+		return strings.Contains(logs.String(), "home assistant subscription failed, reconnecting")
+	})
 	if g.householdTimeZone() != "" || slices.Contains(fake.askedSoFar(), "auth/current_user") {
 		t.Errorf("time zone %q, asked %v", g.householdTimeZone(), fake.askedSoFar())
 	}

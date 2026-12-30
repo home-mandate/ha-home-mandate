@@ -14,7 +14,6 @@ import (
 // is not the way to fix R1: use the platform package.
 var stillImportTheAdapter = []string{
 	"internal/api/harness_test.go",     // the API's tests run on the real adapter (hass.Identity, Phones, Ingress) over a fake Home Assistant
-	"internal/api/system.go",           // hass.AllowedCommands for "Why admin rights?": not people (step 6)
 	"internal/catalog/catalog_test.go", // directory tests on hass.Directory: not people (step 6)
 	"internal/catalog/fuzz_test.go",
 	"internal/catalog/replay_test.go",

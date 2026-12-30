@@ -304,7 +304,7 @@ func TestAdapterParts(t *testing.T) {
 	if p.Notifier == nil || p.Board == nil || p.Channels == nil || p.Frontend == nil || !slices.Equal(p.Operations, AllowedCommands()) {
 		t.Errorf("parts %+v", p)
 	}
-	if got := p.Page("/requests/1"); got != "/app/local_home_mandate/requests/1" || p.Page("") != "/app/local_home_mandate" || panel("")("/x") != "" {
+	if got := p.Page("/requests/1"); got != "/app/local_home_mandate/requests/1" || p.Page("") != "/app/local_home_mandate" || Panel("")("/x") != "" {
 		t.Errorf("page %q", got)
 	}
 	for _, callback := range []string{"/oauth/ha-callback", "/ui/signin/callback"} {
