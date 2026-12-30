@@ -10,6 +10,7 @@ import (
 	"reflect"
 	"runtime"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -226,5 +227,21 @@ func TestDispatchWaitsNoLongerThanTheGrace(t *testing.T) {
 	}
 	if late := time.Since(c.Deadline); late < answerGrace || late > answerGrace+5*time.Second {
 		t.Errorf("answered %v after the deadline, want the grace %v", late, answerGrace)
+	}
+}
+
+// The deadline is a matter of the clock, not of the context's timer, which can fire late
+// under load: at the very instant of the deadline the answer and the timer race.
+func TestDispatchDropsAnAnswerAtTheDeadlineWhateverTheTimer(t *testing.T) {
+	for range 200 {
+		synctest.Test(t, func(t *testing.T) {
+			e := executorFunc(func(_ context.Context, c Command) Result {
+				time.Sleep(time.Until(c.Deadline))
+				return Result{Outcome: OutcomeDone}
+			})
+			if got := Dispatch(t.Context(), e, due(time.Second)); got.Outcome != OutcomeUnknown || got.Detail != detailNoAnswer {
+				t.Fatalf("an answer at the deadline: %+v, want unknown", got)
+			}
+		})
 	}
 }
