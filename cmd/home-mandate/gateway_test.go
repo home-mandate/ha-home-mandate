@@ -695,7 +695,7 @@ func startGatewayLogging(t *testing.T, fake *fakeHomeAssistant, logger *slog.Log
 	cfg.RetryMin = 5 * time.Millisecond
 	adapter, err := hass.NewAdapter(cfg)
 	if err == nil {
-		g, err = newGateway(ctx, s, adapter, logger)
+		g, err = newGateway(ctx, s, adapter, s.cfg.IngressProxy, logger)
 	}
 	if err != nil {
 		cancel()

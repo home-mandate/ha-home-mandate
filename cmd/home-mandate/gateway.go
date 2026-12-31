@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"net/netip"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -64,6 +65,7 @@ type gateway struct {
 	proxied  bool         // TLS ends at the reverse proxy in front (HM_PROXY)
 	ingress  *http.Server // the UI behind Ingress; nil without HM_INGRESS_ADDR in container mode
 	ingressL net.Listener
+	uiProxy  netip.Addr       // the one address the UI behind Ingress serves; zero: nobody
 	certs    *tlscert.Loader  // the MCP certificate; nil without TLS
 	ct       *ctwatch.Watcher // Certificate Transparency monitoring; nil while it does not run
 	// phones looks at the approvers after a change of the platform's channels.
@@ -76,8 +78,10 @@ type gateway struct {
 }
 
 // newGateway builds the gateway on adapter, which it does not start (run does). The core
-// learns of the platform only through the adapter's parts and what it tells the host.
-func newGateway(ctx context.Context, s *state, adapter platform.Adapter, logger *slog.Logger) (*gateway, error) {
+// learns of the platform only through the adapter's parts and what it tells the host. uiProxy
+// is the one address the UI's listener serves, checked by the caller; the zero address
+// serves nobody.
+func newGateway(ctx context.Context, s *state, adapter platform.Adapter, uiProxy netip.Addr, logger *slog.Logger) (*gateway, error) {
 	offers, err := platform.CheckAdapter(adapter)
 	if err != nil {
 		return nil, err
@@ -85,10 +89,13 @@ func newGateway(ctx context.Context, s *state, adapter platform.Adapter, logger 
 	if source := s.persons.SignInSource(); adapter.Name() != source {
 		return nil, fmt.Errorf("the adapter is %q, people sign in with %q", adapter.Name(), source)
 	}
-	g := &gateway{state: s, logger: logger, adapter: adapter, catalog: catalog.New(logger)}
+	g := &gateway{state: s, logger: logger, adapter: adapter, uiProxy: uiProxy, catalog: catalog.New(logger)}
 	g.phones = newPhoneWatch(phoneLookEvery, g.lookAtPhones)
 	g.host = newCoreHost(adapter.Name(), g.catalog, logger)
 	g.parts = newGuard(g.host.gone, logger).parts(offers)
+	if lacks := missingParts(offers); len(lacks) > 0 {
+		logger.Info("the platform's adapter does not have every optional part", "adapter", adapter.Name(), "missing", lacks)
+	}
 	g.page, g.notifier = g.parts.Page, g.parts.Notifier
 	if g.notifier == nil {
 		g.notifier = noNotifier{}
@@ -127,6 +134,23 @@ func newGateway(ctx context.Context, s *state, adapter platform.Adapter, logger 
 	}
 	g.connectHost()
 	return g, nil
+}
+
+// missingParts names the optional parts p lacks: what the gateway does without.
+func missingParts(p platform.Parts) []string {
+	var missing []string
+	for _, part := range []struct {
+		name   string
+		absent bool
+	}{
+		{"notifier", p.Notifier == nil}, {"board", p.Board == nil}, {"channels", p.Channels == nil}, {"frontend", p.Frontend == nil},
+		{"sign-in", p.SignIn == nil}, {"page", p.Page == nil}, {"operations", len(p.Operations) == 0},
+	} {
+		if part.absent {
+			missing = append(missing, part.name)
+		}
+	}
+	return missing
 }
 
 // loadDirectory loads what the household decided about the resources of the directory.
@@ -260,7 +284,7 @@ func (g *gateway) uiConfig(as *oauth.Server, uiAPI *atomic.Pointer[api.Server]) 
 		return api.Config{}, err
 	}
 	g.ct = ct.watcher
-	cfg := api.Config{Proxy: s.cfg.IngressProxy, Store: s.store, Log: s.log, Agents: s.agents, Mandates: s.mandates, Admission: s.admission,
+	cfg := api.Config{Proxy: g.uiProxy, Store: s.store, Log: s.log, Agents: s.agents, Mandates: s.mandates, Admission: s.admission,
 		Approvers: s.approvers, Persons: s.persons, Approvals: g.approvals, Closed: s.journal, People: g.people, Frontend: g.parts.Frontend, Channels: g.parts.Channels, Notifier: g.parts.Notifier, Catalog: g.catalog, Marks: g.marks, Renames: g.renames, AreaMoves: g.moves, Status: g.status, UI: webui.Handler(),
 		Principal: s.household, Mode: string(s.cfg.Mode), Version: version, Commit: commit, Retention: retention, Operations: g.parts.Operations,
 		ApprovalTimeout: s.cfg.ApprovalTimeout, TLS: g.tlsStatus, Logger: g.logger}

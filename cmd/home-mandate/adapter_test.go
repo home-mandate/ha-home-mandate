@@ -81,7 +81,7 @@ func newFakePlatform(t *testing.T, edit func(*fakePlatform)) *fakePlatform {
 	}
 	t.Cleanup(func() { _ = s.store.Close() })
 	s.cfg = config.Config{Mode: config.ModeContainer, MCPAddr: "127.0.0.1:0", PublicURL: "https://hm.example.org",
-		ApprovalTimeout: 2 * time.Minute, ApprovalWait: agentWait}
+		IngressProxy: config.SupervisorAddr, ApprovalTimeout: 2 * time.Minute, ApprovalWait: agentWait}
 	if err := s.approvers.Put(t.Context(), approval.Approver{UserID: ownerID,
 		Devices: []approval.Device{{Channel: ownersPhone, Critical: true}}}, localAdmin); err != nil {
 		t.Fatal(err)
@@ -99,7 +99,7 @@ func newFakePlatform(t *testing.T, edit func(*fakePlatform)) *fakePlatform {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	f.stop = cancel
-	if f.gateway, err = newGateway(ctx, s, watchedRun{fake.AdapterJSON(t, f.adapter), &f.over}, jsonLogger(f.logs)); err != nil {
+	if f.gateway, err = newGateway(ctx, s, watchedRun{fake.AdapterJSON(t, f.adapter), &f.over}, s.cfg.IngressProxy, jsonLogger(f.logs)); err != nil {
 		cancel()
 		t.Fatal(err)
 	}
@@ -322,6 +322,29 @@ func TestOpenRequestsAskAgainOnlyOnTheNextConnection(t *testing.T) {
 	waitUntil(t, func() bool { return slices.Equal(f.sent(), []string{"lock.front unlock"}) })
 }
 
+// A request made while the new connection is still being read asked over it already: what
+// counts is when the connection came up, not when everything of it was told.
+func TestARequestMadeWhileTheConnectionIsReadAsksOnce(t *testing.T) {
+	f := newFakePlatform(t, nil)
+	f.admit()
+	f.connects()
+	f.asks("lock.front", "unlock")
+	first := f.question(1)
+	f.goes()
+	steps := fake.Connects(f.house(), berlin, hm)
+	f.send(steps[0])
+	startRequest(t, f.gateway)
+	f.question(2)
+	f.send(steps[1:]...)
+	if again := f.question(3); again.Message.Key != first.Message.Key {
+		t.Errorf("asked again under %q, want %q", again.Message.Key, first.Message.Key)
+	}
+	time.Sleep(testwait.Never)
+	if n := len(f.questions()); n != 3 {
+		t.Errorf("%d questions, want 3", n)
+	}
+}
+
 // quietStore wants that nothing used the database after the gateway ended: the adapter
 // still sends, and the store is closed under whoever would.
 func (f *fakePlatform) quietStore() {
@@ -472,6 +495,11 @@ func TestTheGatewayEndsWithItsAdapter(t *testing.T) {
 // bareGateway builds, without running it, a gateway on a with cfg.
 func bareGateway(t *testing.T, cfg config.Config, a platform.Adapter) (*gateway, error) {
 	t.Helper()
+	return bareGatewayLogging(t, cfg, a, slog.New(slog.DiscardHandler))
+}
+
+func bareGatewayLogging(t *testing.T, cfg config.Config, a platform.Adapter, logger *slog.Logger) (*gateway, error) {
+	t.Helper()
 	s, err := openStore(t.Context(), newCLI(t).envVars["HM_DATA_DIR"])
 	if err != nil {
 		t.Fatal(err)
@@ -479,7 +507,7 @@ func bareGateway(t *testing.T, cfg config.Config, a platform.Adapter) (*gateway,
 	t.Cleanup(func() { _ = s.store.Close() })
 	cfg.Mode, cfg.MCPAddr = config.ModeContainer, "127.0.0.1:0"
 	s.cfg = cfg
-	g, err := newGateway(t.Context(), s, a, slog.New(slog.DiscardHandler))
+	g, err := newGateway(t.Context(), s, a, cfg.IngressProxy, logger)
 	if err == nil {
 		t.Cleanup(func() { _ = g.listener.Close() })
 	}

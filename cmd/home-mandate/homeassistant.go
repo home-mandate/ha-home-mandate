@@ -35,13 +35,15 @@ func newHomeAssistant(ctx context.Context, cfg config.Config, logger *slog.Logge
 	return hass.NewAdapter(homeAssistantConfig(ctx, cfg, logger))
 }
 
-// newGatewayForHomeAssistant returns the gateway on the adapter of Home Assistant.
+// newGatewayForHomeAssistant returns the gateway on the adapter of Home Assistant, its UI
+// open only to a proxy that was checked (trustedProxy).
 func newGatewayForHomeAssistant(ctx context.Context, s *state, logger *slog.Logger) (*gateway, error) {
+	proxy := trustedProxy(ctx, s.cfg, lookupHost, logger)
 	adapter, err := newHomeAssistant(ctx, s.cfg, logger)
 	if err != nil {
 		return nil, err
 	}
-	return newGateway(ctx, s, adapter, logger)
+	return newGateway(ctx, s, adapter, proxy, logger)
 }
 
 func homeAssistantConfig(ctx context.Context, cfg config.Config, logger *slog.Logger) hass.AdapterConfig {

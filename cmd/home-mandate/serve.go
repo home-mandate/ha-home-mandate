@@ -161,7 +161,6 @@ func serve(ctx context.Context, e env) int {
 		logger.Error("cannot record the executions of the previous run, not starting", "error", err)
 		return exitFailure
 	}
-	s.cfg.IngressProxy = trustedProxy(ctx, s.cfg, lookupHost, logger)
 	g, err := newGatewayForHomeAssistant(ctx, s, logger)
 	if ctx.Err() != nil {
 		return exitOK

@@ -123,14 +123,18 @@ func (g *gateway) run(ctx context.Context) int {
 	}
 	g.logger.Info("home-mandate started", "version", version, "mode", g.state.cfg.Mode, "household", g.state.household)
 
-	err := g.runAdapter(ctx)
+	deadline, err := g.runAdapter(ctx)
 	cancel()
-	g.host.close()               // calls into the adapter end, and it reaches nothing of the core any more
-	g.mcp.Close(0)               // nothing is settled once the adapter is gone (no-op after a stop)
-	g.stopServers()              // after them no request of an agent or the UI is under way
-	g.mcp.Close(shutdownTimeout) // what was being settled fails now: it is recorded
-	wg.Wait()                    // nothing may use the database after this returns
-	g.background.Wait()          // the host is closed, no message of the adapter starts more
+	g.host.close() // calls into the adapter end, and it reaches nothing of the core any more
+	g.mcp.Close(0) // nothing is settled once the adapter is gone (no-op after a stop)
+	// What was being settled fails now and is recorded, beside the servers: a client that
+	// does not end its request takes no time from it.
+	var last sync.WaitGroup
+	last.Go(func() { g.mcp.Close(time.Until(deadline)) })
+	last.Go(func() { g.stopServers(deadline) }) // after it no request of an agent or the UI is under way
+	last.Wait()
+	wg.Wait()           // nothing may use the database after this returns
+	g.background.Wait() // the host is closed, no message of the adapter starts more
 	switch {
 	case errors.Is(err, platform.ErrCredentialsRefused):
 		g.logger.Error("Home Assistant rejected the access token")
@@ -164,10 +168,16 @@ func (g *gateway) startWork(ctx context.Context, wg *sync.WaitGroup) {
 	}
 }
 
+// adapterStop is how long the stop waits for the adapter's Run to return. Short: a command
+// it never answered is recorded only after that.
+const adapterStop = time.Second
+
 // runAdapter runs the adapter until ctx ends and what is under way has settled, or until
 // it ends by itself, which is a failure. It does not wait for an adapter that does not
-// stop: nothing it does afterwards reaches the core (coreHost.close).
-func (g *gateway) runAdapter(ctx context.Context) error {
+// stop: nothing it does afterwards reaches the core (coreHost.close). Everything after the
+// end of the adapter, the wait for it included, shares shutdownTimeout: it has to be done
+// by deadline.
+func (g *gateway) runAdapter(ctx context.Context) (deadline time.Time, err error) {
 	// The adapter runs a little longer than the rest on a stop: notifications of approval
 	// requests that ended are still removed (bounded by clearDrain).
 	adapterCtx, stopAdapter := context.WithCancel(context.WithoutCancel(ctx))
@@ -176,13 +186,14 @@ func (g *gateway) runAdapter(ctx context.Context) error {
 	go func() { done <- g.adapter.Run(adapterCtx, g.host) }()
 	select {
 	case err := <-done:
-		if ctx.Err() != nil {
-			return err
+		deadline = time.Now().Add(shutdownTimeout)
+		switch {
+		case ctx.Err() != nil:
+			return deadline, g.atTheStop(err)
+		case err == nil:
+			return deadline, errAdapterEnded
 		}
-		if err == nil {
-			return errAdapterEnded
-		}
-		return fmt.Errorf("%w: %w", errAdapterEnded, err)
+		return deadline, fmt.Errorf("%w: %w", errAdapterEnded, err)
 	case <-ctx.Done():
 	}
 	// Executions of confirmed actions under way finish while the platform is there;
@@ -193,19 +204,29 @@ func (g *gateway) runAdapter(ctx context.Context) error {
 	if !g.approvals.Drain(clearDrain) {
 		g.logger.Warn("notifications of ended approval requests not all removed before the stop")
 	}
+	deadline = time.Now().Add(shutdownTimeout)
 	stopAdapter()
 	select {
 	case err := <-done:
-		return err
-	case <-time.After(shutdownTimeout):
+		return deadline, g.atTheStop(err)
+	case <-time.After(adapterStop):
 		g.logger.Warn("the platform's adapter did not end with the gateway", "adapter", g.adapter.Name())
-		return nil
+		return deadline, nil
 	}
 }
 
-// stopServers ends the listeners and waits for the requests under way.
-func (g *gateway) stopServers() {
-	ctx, cancel := context.WithTimeout(context.Background(), shutdownTimeout)
+// atTheStop returns the error Run returned while the gateway stops, and logs one that says
+// more than that it was stopped; run reports refused credentials itself.
+func (g *gateway) atTheStop(err error) error {
+	if err != nil && !errors.Is(err, context.Canceled) && !errors.Is(err, platform.ErrCredentialsRefused) {
+		g.logger.Warn("the platform's adapter ended with an error at the stop", "adapter", g.adapter.Name(), "error", err)
+	}
+	return err
+}
+
+// stopServers ends the listeners and waits for the requests under way until deadline.
+func (g *gateway) stopServers(deadline time.Time) {
+	ctx, cancel := context.WithDeadline(context.Background(), deadline)
 	defer cancel()
 	_ = g.server.Shutdown(ctx)
 	if g.ingress != nil {
