@@ -25,6 +25,7 @@ FUZZ_TARGETS := \
 	internal/hass:FuzzIngressUser \
 	internal/hass:FuzzServiceOfName \
 	internal/hass:FuzzPhoneView \
+	internal/hass:FuzzStateOf \
 	platform:FuzzSnapshot \
 	platform:FuzzApply \
 	platform:FuzzStates \
