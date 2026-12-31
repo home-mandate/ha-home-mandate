@@ -24,6 +24,7 @@ type stopper struct {
 	at    string
 	fails bool
 	end   context.CancelFunc
+	err   error // what the call fails with instead of the context
 	met   bool
 }
 
@@ -31,8 +32,8 @@ func (s *stopper) call(ctx context.Context, name string) error {
 	if name == s.at && !s.met {
 		s.met = true
 		s.end()
-		if !s.fails {
-			return nil
+		if s.err != nil || !s.fails {
+			return s.err
 		}
 	}
 	if s.met && s.fails {
@@ -119,20 +120,15 @@ func failures(log string) []string {
 
 // A stop during a round is no failure, whatever the round is at: the next start makes
 // another. The round finds a certificate that is not the gateway's, tells the approvers and
-// takes back a confirmation nobody answered.
+// takes back a confirmation nobody answered; "fetch nothing" finds none.
 func TestAStopDuringARoundIsNoFailure(t *testing.T) {
-	for _, at := range []string{"before", "key", "fetch", "record", "key again", "approvers", "send", "ring", "status", "take back"} {
+	for _, at := range []string{"before", "key", "fetch", "fetch nothing", "record", "key again", "approvers", "send", "ring", "status", "take back"} {
 		for _, fails := range []bool{true, false} {
-			h := newHarness(t)
-			ackFor(t, h)
-			h.clock.advance(5 * time.Minute)
-			h.spotter.add(foreign("another", t0, t0.Add(90*24*time.Hour)))
 			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
-			s := &stopper{h: h, at: at, fails: fails, end: cancel}
-			c := &h.w.cfg
-			c.Key, c.Sources, c.Approvers, c.Notifier, c.Bell, c.Audit = s, []Source{s}, s, s, stoppedBell{s}, s
-			h.logs.reset()
+			s, _ := newStopper(t, at)
+			s.fails, s.end = fails, cancel
+			h := s.h
 			if at == "before" {
 				s.met = true
 				cancel()
@@ -142,6 +138,73 @@ func TestAStopDuringARoundIsNoFailure(t *testing.T) {
 				t.Errorf("%s, fails %v: reached %v, log %s", at, fails, s.met, said)
 			}
 		}
+	}
+}
+
+// newStopper is a stopper at a call of the next round, and the database of its store.
+func newStopper(t *testing.T, at string) (*stopper, *sql.DB) {
+	t.Helper()
+	h := newHarness(t)
+	store, db := newStore(t)
+	h.store, h.w.cfg.Store, h.audit = store, store, audit.New(db, "household:t")
+	h.w.cfg.Audit = h.audit
+	ackFor(t, h)
+	h.clock.advance(5 * time.Minute)
+	if at == "fetch nothing" {
+		at = "fetch"
+	} else {
+		h.spotter.add(foreign("another", t0, t0.Add(90*24*time.Hour)))
+	}
+	s := &stopper{h: h, at: at, end: func() {}}
+	c := &h.w.cfg
+	c.Key, c.Sources, c.Approvers, c.Notifier, c.Bell, c.Audit = s, []Source{s}, s, s, stoppedBell{s}, s
+	h.logs.reset()
+	return s, db
+}
+
+// What fails at the same places while the gateway runs is reported: a call that fails, or
+// the database from that call on.
+func TestAFailureDuringARoundIsReported(t *testing.T) {
+	const store, record = "store unavailable", "audit log write failed"
+	for at, want := range map[string]struct{ call, database []string }{
+		"key":           {[]string{"own certificate not readable"}, []string{"server key not stored", store, store, store}},
+		"fetch":         {[]string{"query failed"}, []string{"certificate not stored", store, store}},
+		"fetch nothing": {[]string{"query failed"}, []string{store, store, store}},
+		"record":        {[]string{record}, nil},
+		"key again":     {[]string{"own certificate not readable"}, []string{"server key not stored", store, store}},
+		"approvers":     {[]string{"approvers unreadable"}, []string{store, store}},
+		"send":          {[]string{"notification not delivered"}, []string{store, store}},
+		"ring":          {[]string{"bell not updated"}, []string{store}},
+		"status":        {[]string{record}, []string{record}},
+		"take back":     {[]string{"notification not removed"}, nil},
+	} {
+		check := func(what string, s *stopper, want []string) {
+			t.Helper()
+			s.h.round()
+			said := failures(s.h.logs.String())
+			ok := s.met && len(said) == len(want)
+			for i := 0; ok && i < len(want); i++ {
+				ok = strings.Contains(said[i], want[i])
+			}
+			if !ok {
+				t.Errorf("%s, %s: reached %v, log %q, want %q", at, what, s.met, said, want)
+			}
+		}
+		s, _ := newStopper(t, at)
+		s.err = errors.New("broken")
+		check("the call", s, want.call)
+		if want.database != nil {
+			s, db := newStopper(t, at)
+			s.end = func() { _ = db.Close() }
+			check("the database", s, want.database)
+		}
+	}
+	s, _ := newStopper(t, "send") // no device at all
+	s.fails, s.err = false, nil
+	s.h.ha.failAll = true
+	s.h.round()
+	if said := s.h.logs.String(); !strings.Contains(said, "no approver's device reached") {
+		t.Errorf("log %s", said)
 	}
 }
 

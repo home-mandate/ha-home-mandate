@@ -117,6 +117,16 @@ func TestALoopReportsWhatFailsWhileTheGatewayRuns(t *testing.T) {
 	}
 }
 
+// A time limit of its own that ran out is a failure as any other.
+func TestALookAtThePhonesOutOfTimeIsReported(t *testing.T) {
+	g, logs := idleGateway(t, household(nil))
+	ctx, cancel := context.WithDeadline(t.Context(), time.Unix(0, 0))
+	defer cancel()
+	if g.lookAtPhones(ctx) || len(complaints(logs.String())) != 1 {
+		t.Errorf("log %s", logs)
+	}
+}
+
 // stops ends a context at one of its calls, which fails with it if fails is set.
 type stops struct {
 	at    string
