@@ -133,6 +133,17 @@ func TestCheckFindsEachViolation(t *testing.T) {
 			want:  []string{"R1 internal/core/a.go " + mod + "/internal/hassconfig", "R1 server/a_test.go " + mod + "/internal/hassconfig"},
 		},
 		{
+			name:  "R1 the core imports what may import the adapter",
+			files: map[string]string{"internal/core/a.go": src("core", mod+"/tools/x"), "server/a_test.go": src("server", mod+"/e2e")},
+			want:  []string{"R1 internal/core/a.go " + mod + "/tools/x", "R1 server/a_test.go " + mod + "/e2e"},
+		},
+		{
+			name: "R6 a package the go tool ignores in patterns, from anywhere",
+			files: map[string]string{"internal/core/a.go": src("core", mod+"/internal/core/testdata/h"), "platform/a.go": src("platform", mod+"/platform/_x"),
+				"tools/x/a.go": src("main", mod+"/tools/.y")},
+			want: []string{"R6 internal/core/a.go " + mod + "/internal/core/testdata/h", "R6 platform/a.go " + mod + "/platform/_x", "R6 tools/x/a.go " + mod + "/tools/.y"},
+		},
+		{
 			name:  "R3 the platform package imports the adapter",
 			files: map[string]string{"platform/a.go": src("platform", mod+"/internal/hass")},
 			want:  []string{"R3 platform/a.go " + mod + "/internal/hass"},
@@ -320,6 +331,7 @@ func TestViolationSaysWhatToDo(t *testing.T) {
 		{Violation{Rule: "R1", File: "internal/a/a.go", Import: "m/internal/hass"}, "internal/a/a.go imports m/internal/hass"},
 		{Violation{Rule: "R3", File: "platform/a.go", Import: "m/internal/a"}, "platform/a.go imports m/internal/a"},
 		{Violation{Rule: "R4", File: "internal/hass/a.go", Import: "m/internal/a"}, "internal/hass/a.go imports m/internal/a"},
+		{Violation{Rule: "R6", File: "a/a.go", Import: "m/a/testdata/h"}, "a/a.go imports m/a/testdata/h"},
 		{Violation{Rule: "R5", File: "cmd/a.go", Import: "m/internal/a"}, "cmd/a.go imports m/internal/a"},
 	} {
 		got := tc.v.String()

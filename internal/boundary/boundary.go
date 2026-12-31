@@ -14,6 +14,8 @@
 //     may also run it under the package server.
 //   - R5: the program and the adapter's configuration use the core through the packages
 //     server and platform alone, as they will have to once the core is another module.
+//   - R6: nothing imports a package below a directory the go tool ignores in patterns
+//     (testdata, _x, .x): it builds, but its own imports are not read here.
 //
 // Test files count like any other: the tests move with their packages. R2 was the check of
 // a list of files excepted from R1, which is gone.
@@ -46,7 +48,7 @@ type Rules struct {
 
 // Violation is a file that crosses a boundary.
 type Violation struct {
-	Rule   string // R1, R3, R4 or R5
+	Rule   string // R1, R3, R4, R5 or R6
 	File   string // relative to the root, with slashes
 	Import string // the import that crosses it
 }
@@ -54,11 +56,13 @@ type Violation struct {
 func (v Violation) String() string {
 	switch v.Rule {
 	case "R1":
-		return v.Rule + ": " + v.File + " imports " + v.Import + "; the core must not import the adapter (use the platform package)"
+		return v.Rule + ": " + v.File + " imports " + v.Import + "; the core must not import the adapter or what may import it (use the platform package)"
 	case "R3":
 		return v.Rule + ": " + v.File + " imports " + v.Import + "; the platform package imports only the standard library"
 	case "R5":
 		return v.Rule + ": " + v.File + " imports " + v.Import + "; the program uses the core through the packages server and platform only"
+	case "R6":
+		return v.Rule + ": " + v.File + " imports " + v.Import + "; the imports of a package below testdata, _x or .x are not checked"
 	default:
 		return v.Rule + ": " + v.File + " imports " + v.Import + "; the adapter imports only the platform package of this module (its tests also server)"
 	}
@@ -119,6 +123,8 @@ func (r Rules) file(rel string, imports []string) []Violation {
 	var found []Violation
 	for _, imp := range imports {
 		switch {
+		case r.unread(imp):
+			found = append(found, Violation{Rule: "R6", File: rel, Import: imp})
 		case within(dir, r.Leaf):
 			if !isStd(imp) && !within(imp, r.Module+"/"+r.Leaf) {
 				found = append(found, Violation{Rule: "R3", File: rel, Import: imp})
@@ -131,10 +137,9 @@ func (r Rules) file(rel string, imports []string) []Violation {
 			if within(imp, r.Module) && !r.forWiring(imp) {
 				found = append(found, Violation{Rule: "R5", File: rel, Import: imp})
 			}
+		case r.usesAdapter(dir):
 		case r.adapterSide(imp):
-			if !slices.ContainsFunc(r.AdapterUsers, func(u string) bool { return within(dir, u) }) {
-				found = append(found, Violation{Rule: "R1", File: rel, Import: imp})
-			}
+			found = append(found, Violation{Rule: "R1", File: rel, Import: imp})
 		}
 	}
 	return found
@@ -145,10 +150,21 @@ func (r Rules) wires(dir string) bool {
 	return slices.ContainsFunc(r.Wiring, func(w string) bool { return within(dir, w) })
 }
 
-// adapterSide reports whether an import is the adapter or what wires it up.
+// usesAdapter reports whether dir may import the adapter.
+func (r Rules) usesAdapter(dir string) bool {
+	return slices.ContainsFunc(r.AdapterUsers, func(u string) bool { return within(dir, u) })
+}
+
+// unread reports whether an import is a package of the module that Check skips.
+func (r Rules) unread(imp string) bool {
+	dir, ok := strings.CutPrefix(imp, r.Module+"/")
+	return ok && slices.ContainsFunc(strings.Split(dir, "/"), skipDir)
+}
+
+// adapterSide reports whether an import is the adapter or what may import it.
 func (r Rules) adapterSide(imp string) bool {
 	dir, ok := strings.CutPrefix(imp, r.Module+"/")
-	return ok && (within(dir, r.Adapter) || r.wires(dir))
+	return ok && (within(dir, r.Adapter) || r.wires(dir) || r.usesAdapter(dir))
 }
 
 // forAdapter reports whether the adapter may import imp: itself and the platform package,
@@ -160,7 +176,8 @@ func (r Rules) forAdapter(imp string, test bool) bool {
 // forWiring reports whether the program may import imp: the gateway, the platform package,
 // the adapter and its configuration.
 func (r Rules) forWiring(imp string) bool {
-	return imp == r.Module+"/"+r.Gateway || within(imp, r.Module+"/"+r.Leaf) || r.adapterSide(imp)
+	return imp == r.Module+"/"+r.Gateway || within(imp, r.Module+"/"+r.Leaf) || within(imp, r.Module+"/"+r.Adapter) ||
+		r.wires(strings.TrimPrefix(imp, r.Module+"/"))
 }
 
 // importsOf returns the import paths of a Go file in source order.

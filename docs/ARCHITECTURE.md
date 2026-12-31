@@ -72,13 +72,15 @@ The gateway becomes a platform-neutral core with adapters (#238), later two modu
 and every build tag included, and holds these rules:
 
 - **R1:** only `internal/hass` itself, `cmd/`, `e2e/` and `tools/` import `internal/hass`, and
-  no package of the core does, tests included. `server` belongs to the core. The same holds for
+  no package of the core does, tests included, nor does one import `cmd/`, `e2e/` or `tools/`. `server` belongs to the core. The same holds for
   `internal/hassconfig`. The core uses `platform` instead, and its tests `platform/fake`.
 - **R3:** `platform` and the packages below it import only the standard library and each other.
 - **R4:** `internal/hass` imports no package of the core, only `platform`; its tests may also
   run it under `server`.
 - **R5:** `cmd/home-mandate` and `internal/hassconfig` use the core through `server` and
   `platform` alone, tests included, as they will have to once the core is another module.
+- **R6:** nothing imports a package below `testdata` or a directory that begins with `_` or `.`:
+  Go builds it, but the test does not read its imports.
 
 R2 watched over a list of files excepted from R1; it went with the list in step 7c.
 
