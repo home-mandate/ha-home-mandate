@@ -135,8 +135,9 @@ func (f *fakePlatform) house() platform.Snapshot {
 	f.rev++
 	return platform.Snapshot{Rev: f.rev, Started: time.Now(), Areas: []platform.Area{{ID: "hall", Name: "Hall"}},
 		Resources: []platform.Resource{{ID: "light.hall", Identity: "l", Name: "Hall light", Category: "light", Areas: []string{"hall"}},
-			{ID: "lock.front", Identity: "d", Name: "Front door", Category: "lock", Areas: []string{"hall"}}},
-		States: []platform.State{{ID: "light.hall", Available: true}, {ID: "lock.front", Available: true}}}
+			{ID: "lock.front", Identity: "d", Name: "Front door", Category: "lock", Areas: []string{"hall"}},
+			{ID: "lock.back", Identity: "b", Name: "Back door", Category: "lock", Areas: []string{"hall"}}},
+		States: []platform.State{{ID: "light.hall", Available: true}, {ID: "lock.front", Available: true}, {ID: "lock.back", Available: true}}}
 }
 
 // connects brings a connection up and waits until requests are decided.
@@ -273,15 +274,15 @@ func TestTheGatewayRunsOnAnAdapterWithoutHomeAssistant(t *testing.T) {
 	}
 }
 
-// Decisions wait for all three of a connection: the household, the own account being
-// known since the first, and the directory.
+// Decisions wait for all three of a connection: the household, here the last to come, the
+// own account and the directory.
 func TestNothingIsDecidedBeforeTheNewConnectionToldTheHousehold(t *testing.T) {
 	f := newFakePlatform(t, nil)
 	f.admit()
 	f.connects()
 	f.goes()
 	house := f.house()
-	f.send(fake.Step{Status: &platform.Status{Connected: true, Behind: house.Rev, Missed: house.Rev}}, fake.Step{Snapshot: &house})
+	f.send(fake.Step{Status: &platform.Status{Connected: true, Behind: house.Rev, Missed: house.Rev}}, fake.Step{Snapshot: &house}, account(hm))
 	waitUntil(t, f.gateway.catalog.Ready)
 	if got := f.asks("light.hall", "turn_on"); !strings.Contains(got, "unavailable") {
 		t.Errorf("without a time zone: %s", got)
@@ -533,5 +534,36 @@ func TestEachSignInHasItsOwnCallback(t *testing.T) {
 		if !slices.Equal(callbacks, tc.want) {
 			t.Errorf("%s: callbacks %v, want %v", name, callbacks, tc.want)
 		}
+	}
+}
+
+// After a reconnect nothing is decided before the new connection told the own account: as
+// before the first one, the request is refused as unavailable.
+func TestNothingIsDecidedBeforeTheNewConnectionToldTheAccount(t *testing.T) {
+	for name, steps := range map[string][]fake.Step{
+		"none":             nil,
+		"empty":            {account(platform.Account{})},
+		"no valid subject": {account(platform.Account{Subject: "h m"})},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFakePlatform(t, nil)
+			f.admit()
+			f.connects()
+			f.goes()
+			house := f.house()
+			c := fake.Connects(house, berlin, hm)
+			f.send(append([]fake.Step{c[0], c[1], c[3]}, steps...)...)
+			waitUntil(t, f.gateway.catalog.Ready)
+			if got := f.asks("light.hall", "turn_on"); !strings.Contains(got, "unavailable") {
+				t.Errorf("without the own account: %s", got)
+			}
+			if log := f.audit(); !strings.Contains(log, `"error":"service_user_unknown"`) || f.gateway.serviceUser() != "hm" {
+				t.Errorf("own account %q, audit log %s", f.gateway.serviceUser(), log)
+			}
+			f.send(c[2])
+			if got := f.asks("light.hall", "turn_on"); !strings.Contains(got, `"executed"`) {
+				t.Errorf("with it: %s", got)
+			}
+		})
 	}
 }

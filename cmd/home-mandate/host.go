@@ -10,6 +10,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/home-mandate/ha-home-mandate/internal/approval"
 	"github.com/home-mandate/ha-home-mandate/platform"
 )
 
@@ -20,6 +21,7 @@ import (
 // and the own account only while connected and for that connection only, and after close
 // ignores everything. Set the fields before the adapter runs.
 type coreHost struct {
+	adapter   string // the name its answers must carry
 	directory platform.DirectoryHost
 	logger    *slog.Logger
 	now       func() time.Time
@@ -31,7 +33,7 @@ type coreHost struct {
 	channelsChanged func()
 	// zoneRead records the household's time zone.
 	zoneRead func(ctx context.Context, zone string)
-	// ready runs once on each connection, when the household and the own account are known:
+	// ready runs once on each connection, when the time zone and the own account are known:
 	// ctx ends with the connection, since is when it came up. It must not block.
 	ready func(ctx context.Context, since time.Time)
 	// changed runs when what the UI shows of the platform changed. It must not block.
@@ -50,7 +52,7 @@ type coreHost struct {
 	conn  connection
 	since time.Time // when the connection was made or lost
 	home  platform.Home
-	own   string
+	own   string // the last valid account; whether this connection told it: conn.account
 	// missed is the newest loss the adapter told of (platform.Status.Missed).
 	missed uint64
 
@@ -64,14 +66,14 @@ type connection struct {
 	up            bool
 	ctx           context.Context
 	end           context.CancelFunc
-	home, account bool // told on this connection
+	home, account bool // a usable time zone and a valid own account were told on this connection
 	ready         bool // coreHost.ready ran
 }
 
 var _ platform.Host = (*coreHost)(nil)
 
-func newCoreHost(directory platform.DirectoryHost, logger *slog.Logger) *coreHost {
-	h := &coreHost{directory: directory, logger: logger, now: time.Now, since: time.Now()}
+func newCoreHost(adapter string, directory platform.DirectoryHost, logger *slog.Logger) *coreHost {
+	h := &coreHost{adapter: adapter, directory: directory, logger: logger, now: time.Now, since: time.Now()}
 	h.gone, h.stop = context.WithCancel(context.Background())
 	return h
 }
@@ -186,16 +188,19 @@ func (h *coreHost) Home(home platform.Home) {
 	defer h.homeMu.Unlock()
 	home, rejected := platform.CheckHome(home)
 	ctx, ok := h.takeHome(home, rejected)
-	if !ok {
+	switch {
+	case !ok:
+		h.logger.Debug("the household came without a connection, ignored")
 		return
-	}
-	if len(rejected) > 0 {
+	case home.TimeZone == "":
+		h.logger.Warn("facts of the household outside the contract, left out; without a time zone requests are refused until a valid one comes", "fields", rejected)
+	case len(rejected) > 0:
 		h.logger.Warn("facts of the household outside the contract, left out", "fields", rejected)
 	}
 	if home.TimeZone != "" {
 		h.zoneRead(ctx, home.TimeZone)
 	}
-	h.told()
+	h.told(home.TimeZone == "")
 }
 
 // takeHome keeps home; false while there is no connection.
@@ -214,7 +219,7 @@ func (h *coreHost) takeHome(home platform.Home, rejected []string) (context.Cont
 			keep()
 		}
 	}
-	h.home, h.conn.home = home, true
+	h.home, h.conn.home = home, home.TimeZone != ""
 	return h.conn.ctx, true
 }
 
@@ -231,19 +236,23 @@ func (h *coreHost) Account(a platform.Account) {
 	if up && err == nil {
 		h.own, h.conn.account = a.Subject, true
 	}
+	known := h.conn.account
 	h.mu.Unlock()
 	switch {
 	case !up:
+		h.logger.Debug("the gateway's own account came without a connection, ignored")
+		return
+	case err != nil && known:
+		h.logger.Warn("the gateway's own account is outside the contract, left out; the one told before stays", "error", err)
 	case err != nil:
-		h.logger.Warn("the gateway's own account is outside the contract, left out", "error", err)
-	default:
-		h.told()
+		h.logger.Warn("the gateway's own account is outside the contract, left out; requests are refused until a valid one comes", "error", err)
 	}
+	h.told(err != nil)
 }
 
-// told runs once the household or the account came: with both, what waits for a connection
-// starts, once, and the UI is told.
-func (h *coreHost) told() {
+// told runs once the household or the account came: with both usable, what waits for a
+// connection starts, once. The UI is told then, and when one of them was refused.
+func (h *coreHost) told(refused bool) {
 	h.mu.Lock()
 	c, since := h.conn, h.since
 	complete := c.up && c.home && c.account
@@ -251,13 +260,12 @@ func (h *coreHost) told() {
 		h.conn.ready = true
 	}
 	h.mu.Unlock()
-	if !complete {
-		return
-	}
-	if !c.ready {
+	if complete && !c.ready {
 		h.ready(c.ctx, since)
 	}
-	h.changed()
+	if complete || refused {
+		h.changed()
+	}
 }
 
 // ChannelsChanged passes on that the channels may have changed.
@@ -269,19 +277,28 @@ func (h *coreHost) ChannelsChanged() {
 }
 
 // Answered hands an answer to everyone who waits for answers; each takes only its own.
+// One in the name of another adapter is dropped: this one did not see it.
 func (h *coreHost) Answered(a platform.Answer) {
 	if h.enter() {
 		defer h.leave()
+		if a.Adapter != h.adapter {
+			h.logger.Warn("answer in the name of another adapter dropped", "adapter", h.adapter, "named", approval.Loggable(a.Adapter))
+			return
+		}
 		for _, take := range h.answers {
 			take(a)
 		}
 	}
 }
 
-// Dismissed hands a dismissal to those who send a message again.
+// Dismissed hands a dismissal to those who send a message again, with the same rule.
 func (h *coreHost) Dismissed(d platform.Dismissal) {
 	if h.enter() {
 		defer h.leave()
+		if d.Adapter != h.adapter {
+			h.logger.Warn("dismissal in the name of another adapter dropped", "adapter", h.adapter, "named", approval.Loggable(d.Adapter))
+			return
+		}
 		for _, take := range h.dismissals {
 			take(d)
 		}
@@ -302,6 +319,17 @@ func (h *coreHost) facts() platformFacts {
 	home := h.home
 	home.Units = maps.Clone(home.Units)
 	return platformFacts{connected: h.conn.up, since: h.since, home: home, own: h.own}
+}
+
+// confirmedOwn is the gateway's own account once this connection told it, else empty: only
+// then is it certain who must not approve, and requests are decided.
+func (h *coreHost) confirmedOwn() string {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if !h.conn.account {
+		return ""
+	}
+	return h.own
 }
 
 func (h *coreHost) connected() bool {

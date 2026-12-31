@@ -56,8 +56,8 @@ func (w *hostWatch) told() (zones []string, ready []time.Time, changed int) {
 
 func watchedHost() (*coreHost, *hostWatch) {
 	w := &hostWatch{}
-	logger := slog.New(slog.NewTextHandler(&w.logs, nil))
-	h := newCoreHost(catalog.New(logger), logger)
+	logger := slog.New(slog.NewTextHandler(&w.logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
+	h := newCoreHost("fake", catalog.New(slog.New(slog.DiscardHandler)), logger)
 	h.answers = []func(platform.Answer){
 		func(a platform.Answer) { w.with(func() { w.answers[0] = append(w.answers[0], a) }) },
 		func(a platform.Answer) { w.with(func() { w.answers[1] = append(w.answers[1], a) }) }}
@@ -400,4 +400,106 @@ func TestHostCloseWaitsForAMessageUnderWay(t *testing.T) {
 		close(release)
 		<-closed
 	})
+}
+
+// Decisions need the own account of this connection; the account of an earlier one stays
+// known, so that it never approves meanwhile.
+func TestHostNeedsTheAccountOfThisConnection(t *testing.T) {
+	for name, steps := range map[string][]fake.Step{
+		"none":             nil,
+		"empty":            {account(platform.Account{})},
+		"no valid subject": {account(platform.Account{Subject: "h m"})},
+	} {
+		t.Run(name, func(t *testing.T) {
+			h, _ := watchedHost()
+			tell(t, h, up(), at(berlin), account(hm))
+			if h.confirmedOwn() != "hm" {
+				t.Fatalf("own account %q", h.confirmedOwn())
+			}
+			tell(t, h, down())
+			if h.confirmedOwn() != "" || h.facts().own != "hm" {
+				t.Errorf("without a connection: confirmed %q, known %q", h.confirmedOwn(), h.facts().own)
+			}
+			tell(t, h, append([]fake.Step{up(), at(berlin)}, steps...)...)
+			if h.confirmedOwn() != "" || h.facts().own != "hm" {
+				t.Errorf("on the next connection: confirmed %q, known %q", h.confirmedOwn(), h.facts().own)
+			}
+			tell(t, h, account(platform.Account{Subject: "hm2"}))
+			if h.confirmedOwn() != "hm2" || h.facts().own != "hm2" {
+				t.Errorf("once told: confirmed %q, known %q", h.confirmedOwn(), h.facts().own)
+			}
+		})
+	}
+}
+
+// What waits for a connection does not start with a household whose time zone was
+// refused; a valid one starts it, once, with the time the connection came up.
+func TestHostIsNotReadyWithoutAUsableTimeZone(t *testing.T) {
+	noZone := berlin
+	noZone.TimeZone = "Mars/Olympus"
+	for name, before := range map[string][]fake.Step{
+		"account first":                      {up(), account(hm), at(noZone)},
+		"household first":                    {up(), at(noZone), account(hm)},
+		"a valid zone taken back in between": {up(), at(berlin), at(noZone), account(hm)},
+	} {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				h, w := watchedHost()
+				start := time.Now()
+				tell(t, h, before...)
+				if _, ready, changed := w.told(); len(ready) != 0 || changed == 0 {
+					t.Errorf("ready %v, told %d without a time zone", ready, changed)
+				}
+				time.Sleep(time.Minute)
+				tell(t, h, at(berlin), at(noZone), at(berlin))
+				if _, ready, _ := w.told(); len(ready) != 1 || !ready[0].Equal(start) {
+					t.Errorf("ready %v, want once with %v", ready, start)
+				}
+			})
+		})
+	}
+}
+
+// The UI and the log learn of a refused account or time zone, and the log says what it
+// means.
+func TestHostTellsOfWhatItRefused(t *testing.T) {
+	const consequence = "requests are refused until a valid one comes"
+	for name, refused := range map[string]fake.Step{
+		"account":   account(platform.Account{Subject: "h m"}),
+		"time zone": at(platform.Home{TimeZone: "Mars/Olympus"}),
+	} {
+		h, w := watchedHost()
+		tell(t, h, up(), refused)
+		if _, _, changed := w.told(); changed != 1 || strings.Count(w.logs.String(), consequence) != 1 || !strings.Contains(w.logs.String(), "level=WARN") {
+			t.Errorf("%s: told %d, log %s", name, changed, w.logs.String())
+		}
+	}
+	h, w := watchedHost()
+	tell(t, h, up(), account(hm), account(platform.Account{Subject: "h m"}), at(platform.Home{TimeZone: "UTC", Version: "1\n2"}))
+	if log := w.logs.String(); strings.Contains(log, consequence) || strings.Count(log, "level=WARN") != 2 {
+		t.Errorf("nothing is refused, log %s", log)
+	}
+}
+
+func TestHostNotesWhatCameWithoutAConnection(t *testing.T) {
+	h, w := watchedHost()
+	tell(t, h, at(berlin), account(hm))
+	if log := w.logs.String(); strings.Count(log, "level=DEBUG") != 2 || strings.Count(log, "\n") != 2 || !strings.Contains(log, "household") || !strings.Contains(log, "own account") {
+		t.Errorf("log %s", log)
+	}
+}
+
+// An answer or a dismissal counts only under the name of the adapter it came over.
+func TestHostDropsAnswersInTheNameOfAnotherAdapter(t *testing.T) {
+	for _, other := range []string{"hass", "", "a b\nc"} {
+		h, w := watchedHost()
+		tell(t, h, fake.Step{Answer: &platform.Answer{Adapter: other, User: "u", Choice: "c"}},
+			fake.Step{Dismissal: &platform.Dismissal{Adapter: other, User: "u", Key: "k"}})
+		if len(w.answers[0]) != 0 || len(w.dismissals) != 0 {
+			t.Errorf("%q: answers %v, dismissals %v", other, w.answers[0], w.dismissals)
+		}
+		if log := w.logs.String(); strings.Count(log, "level=WARN") != 2 || strings.Count(log, "\n") != 2 || strings.Contains(log, "a b") {
+			t.Errorf("%q: log %s", other, log)
+		}
+	}
 }

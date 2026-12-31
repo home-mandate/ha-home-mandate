@@ -86,7 +86,7 @@ func newGateway(ctx context.Context, s *state, adapter platform.Adapter, logger 
 	}
 	g := &gateway{state: s, logger: logger, adapter: adapter, catalog: catalog.New(logger)}
 	g.phones = newPhoneWatch(phoneLookEvery, g.lookAtPhones)
-	g.host = newCoreHost(g.catalog, logger)
+	g.host = newCoreHost(adapter.Name(), g.catalog, logger)
 	g.parts = guarded(adapter.Parts(), g.host.gone)
 	g.page, g.notifier = g.parts.Page, g.parts.Notifier
 	if g.notifier == nil {
@@ -209,7 +209,7 @@ func (g *gateway) serveAgents(ctx context.Context, decider *pdp.PDP) (*oauth.Ser
 	// the platform (#238 step 3).
 	g.mcp = mcp.New(mcp.Config{Resource: resource, ResourceMetadataURL: metadata, Agents: s.agents, PDP: decider, Catalog: g.catalog,
 		HA:              execution{g.parts.Executor, g.host.connected},
-		TemperatureUnit: g.temperatureUnit, TimeZone: g.householdTimeZone, ServiceUser: g.serviceUser,
+		TemperatureUnit: g.temperatureUnit, TimeZone: g.householdTimeZone, ServiceUser: g.host.confirmedOwn,
 		Limiter: restoredLimiter(ctx, s.log, time.Now, logger), ApprovalLimit: s.cfg.ApprovalTimeout, ApprovalWait: s.cfg.ApprovalWait, Clock: s.log, Audit: s.log, Approvals: g.approvals, Journal: s.journal, Intents: s.intents, Keys: s.intents, Logger: logger, Version: version,
 		DPoPMode: s.cfg.DPoP, DPoP: proofs})
 	as, handler, err := withOAuth(s, g.parts.SignIn, g.mcp.Handler(), http.HandlerFunc(g.serveDirect), resource, proofs, g.people, logger)
@@ -331,7 +331,8 @@ func (g *gateway) temperatureUnit() string { return g.host.unit(platform.UnitTem
 // own setting (decision 5: Home Assistant does not reveal a user's language).
 func (g *gateway) householdLanguage() i18n.Lang { return i18n.Pick(g.host.facts().home.Language) }
 
-// serviceUser is the gateway's own account on the platform, which never approves.
+// serviceUser is the gateway's own account on the platform, which never approves, also one
+// told on an earlier connection. Requests are decided with coreHost.confirmedOwn.
 func (g *gateway) serviceUser() string { return g.host.facts().own }
 
 // status is the gateway's state for the UI.
