@@ -1,0 +1,354 @@
+[
+ {
+  "target": {
+   "id": "light.kitchen",
+   "identity": "",
+   "category": "light"
+  },
+  "action": "turn_on",
+  "service_call": {
+   "Domain": "light",
+   "Service": "turn_on",
+   "EntityID": "light.kitchen",
+   "Data": {}
+  }
+ },
+ {
+  "target": {
+   "id": "light.kitchen",
+   "identity": "",
+   "category": "light"
+  },
+  "action": "turn_off",
+  "service_call": {
+   "Domain": "light",
+   "Service": "turn_off",
+   "EntityID": "light.kitchen",
+   "Data": {}
+  }
+ },
+ {
+  "target": {
+   "id": "light.kitchen",
+   "identity": "",
+   "category": "light"
+  },
+  "action": "set",
+  "params": {
+   "brightness": {
+    "kind": "number",
+    "bool": false,
+    "number": 40,
+    "text": ""
+   }
+  },
+  "service_call": {
+   "Domain": "light",
+   "Service": "turn_on",
+   "EntityID": "light.kitchen",
+   "Data": {
+    "brightness_pct": 40
+   }
+  }
+ },
+ {
+  "target": {
+   "id": "switch.pump",
+   "identity": "",
+   "category": "switch"
+  },
+  "action": "turn_on",
+  "service_call": {
+   "Domain": "switch",
+   "Service": "turn_on",
+   "EntityID": "switch.pump",
+   "Data": {}
+  }
+ },
+ {
+  "target": {
+   "id": "switch.pump",
+   "identity": "",
+   "category": "switch"
+  },
+  "action": "turn_off",
+  "service_call": {
+   "Domain": "switch",
+   "Service": "turn_off",
+   "EntityID": "switch.pump",
+   "Data": {}
+  }
+ },
+ {
+  "target": {
+   "id": "climate.living_room",
+   "identity": "",
+   "category": "climate"
+  },
+  "action": "set_temperature",
+  "params": {
+   "temperature": {
+    "kind": "number",
+    "bool": false,
+    "number": 2150,
+    "text": ""
+   }
+  },
+  "service_call": {
+   "Domain": "climate",
+   "Service": "set_temperature",
+   "EntityID": "climate.living_room",
+   "Data": {
+    "temperature": 21.5
+   }
+  }
+ },
+ {
+  "target": {
+   "id": "climate.living_room",
+   "identity": "",
+   "category": "climate"
+  },
+  "action": "set_mode",
+  "params": {
+   "mode": {
+    "kind": "text",
+    "bool": false,
+    "number": 0,
+    "text": "heat"
+   }
+  },
+  "service_call": {
+   "Domain": "climate",
+   "Service": "set_hvac_mode",
+   "EntityID": "climate.living_room",
+   "Data": {
+    "hvac_mode": "heat"
+   }
+  }
+ },
+ {
+  "target": {
+   "id": "cover.blinds",
+   "identity": "",
+   "category": "cover"
+  },
+  "action": "open",
+  "service_call": {
+   "Domain": "cover",
+   "Service": "open_cover",
+   "EntityID": "cover.blinds",
+   "Data": {}
+  }
+ },
+ {
+  "target": {
+   "id": "cover.blinds",
+   "identity": "",
+   "category": "cover"
+  },
+  "action": "close",
+  "service_call": {
+   "Domain": "cover",
+   "Service": "close_cover",
+   "EntityID": "cover.blinds",
+   "Data": {}
+  }
+ },
+ {
+  "target": {
+   "id": "cover.blinds",
+   "identity": "",
+   "category": "cover"
+  },
+  "action": "stop",
+  "service_call": {
+   "Domain": "cover",
+   "Service": "stop_cover",
+   "EntityID": "cover.blinds",
+   "Data": {}
+  }
+ },
+ {
+  "target": {
+   "id": "cover.blinds",
+   "identity": "",
+   "category": "cover"
+  },
+  "action": "set_position",
+  "params": {
+   "position": {
+    "kind": "number",
+    "bool": false,
+    "number": 30,
+    "text": ""
+   }
+  },
+  "service_call": {
+   "Domain": "cover",
+   "Service": "set_cover_position",
+   "EntityID": "cover.blinds",
+   "Data": {
+    "position": 30
+   }
+  }
+ },
+ {
+  "target": {
+   "id": "cover.garage",
+   "identity": "",
+   "category": "gate"
+  },
+  "action": "open",
+  "service_call": {
+   "Domain": "cover",
+   "Service": "open_cover",
+   "EntityID": "cover.garage",
+   "Data": {}
+  }
+ },
+ {
+  "target": {
+   "id": "cover.garage",
+   "identity": "",
+   "category": "gate"
+  },
+  "action": "close",
+  "service_call": {
+   "Domain": "cover",
+   "Service": "close_cover",
+   "EntityID": "cover.garage",
+   "Data": {}
+  }
+ },
+ {
+  "target": {
+   "id": "lock.front_door",
+   "identity": "",
+   "category": "lock"
+  },
+  "action": "lock",
+  "service_call": {
+   "Domain": "lock",
+   "Service": "lock",
+   "EntityID": "lock.front_door",
+   "Data": {}
+  }
+ },
+ {
+  "target": {
+   "id": "lock.back_door",
+   "identity": "",
+   "category": "lock"
+  },
+  "action": "unlock",
+  "service_call": {
+   "Domain": "lock",
+   "Service": "unlock",
+   "EntityID": "lock.back_door",
+   "Data": {}
+  }
+ },
+ {
+  "target": {
+   "id": "alarm_control_panel.home",
+   "identity": "",
+   "category": "alarm"
+  },
+  "action": "arm",
+  "params": {
+   "mode": {
+    "kind": "text",
+    "bool": false,
+    "number": 0,
+    "text": "away"
+   }
+  },
+  "service_call": {
+   "Domain": "alarm_control_panel",
+   "Service": "alarm_arm_away",
+   "EntityID": "alarm_control_panel.home",
+   "Data": null
+  }
+ },
+ {
+  "target": {
+   "id": "media_player.tv",
+   "identity": "",
+   "category": "media"
+  },
+  "action": "play",
+  "service_call": {
+   "Domain": "media_player",
+   "Service": "media_play",
+   "EntityID": "media_player.tv",
+   "Data": {}
+  }
+ },
+ {
+  "target": {
+   "id": "media_player.tv",
+   "identity": "",
+   "category": "media"
+  },
+  "action": "pause",
+  "service_call": {
+   "Domain": "media_player",
+   "Service": "media_pause",
+   "EntityID": "media_player.tv",
+   "Data": {}
+  }
+ },
+ {
+  "target": {
+   "id": "media_player.tv",
+   "identity": "",
+   "category": "media"
+  },
+  "action": "set_volume",
+  "params": {
+   "volume": {
+    "kind": "number",
+    "bool": false,
+    "number": 33,
+    "text": ""
+   }
+  },
+  "service_call": {
+   "Domain": "media_player",
+   "Service": "volume_set",
+   "EntityID": "media_player.tv",
+   "Data": {
+    "volume_level": 0.33
+   }
+  }
+ },
+ {
+  "target": {
+   "id": "scene.evening",
+   "identity": "",
+   "category": "scene"
+  },
+  "action": "activate",
+  "service_call": {
+   "Domain": "scene",
+   "Service": "turn_on",
+   "EntityID": "scene.evening",
+   "Data": {}
+  }
+ },
+ {
+  "target": {
+   "id": "script.goodnight",
+   "identity": "",
+   "category": "script"
+  },
+  "action": "run",
+  "service_call": {
+   "Domain": "script",
+   "Service": "turn_on",
+   "EntityID": "script.goodnight",
+   "Data": {}
+  }
+ }
+]
