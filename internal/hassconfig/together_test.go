@@ -147,8 +147,8 @@ func TestTheTimeZoneOfAnEndedConnectionDoesNotCount(t *testing.T) {
 	ha.leave(false)
 	waitUntil(t, "the next connection", func() bool { return r.platform().Connected })
 	time.Sleep(waitNever)
-	if zone := r.timeZone(); zone != "" {
-		t.Errorf("time zone %q before it was read on this connection", zone)
+	if zone, shown := r.timeZone(), r.platform(); zone != "" || !shown.Connected { // connected: the UI answered
+		t.Errorf("time zone %q before it was read on this connection, %+v", zone, shown)
 	}
 	ha.set(func() { ha.failConfig = 0 })
 	r.ready()
@@ -219,16 +219,13 @@ func TestThePhoneOfTheCommandLineIsBoundAndReached(t *testing.T) {
 // up then, and it is bound once Home Assistant has started, without a request or a change of
 // the registry.
 func TestThePhoneIsBoundOnceHomeAssistantHasStarted(t *testing.T) {
-	ha := &replica{starting: 3}
+	ha := &replica{startsOnceAsked: true}
 	r := start(t, ha, nil, "approver add "+ownerID+" mobile_app_markus")
-	waitUntil(t, "the phone is bound", func() bool {
-		var late int
-		ha.set(func() { late = ha.lateServices })
-		if late == 0 { // the settings open meanwhile
-			_ = r.phones()
-		}
-		return late > 0 && r.phones() == markusOK
-	})
+	// The log tells: a look at the settings would bind the phone itself.
+	waitUntil(t, "the phone is bound", func() bool { return strings.Contains(r.logs.String(), `"msg":"approver's device bound"`) })
+	if got := r.phones(); got != markusOK {
+		t.Errorf("phones %s, want %s", got, markusOK)
+	}
 }
 
 // A phone renamed in its app shows in the open settings without a reload, first under its

@@ -350,8 +350,7 @@ var vocabularyNames = map[string]struct {
 
 // autoAlike tells where the core must decide a set_mode call of Home Assistant's heat_cool
 // or auto alike with the oracle: the vocabulary has one auto for both (S4-F2), so the core
-// can do it where the entity offers either form, and has reached it in either state
-// (TestAutoIsEitherForm pins that). Where the entity offers or is in the other form only,
+// can do it where the entity offers either form, and has reached it in either state. Where the entity offers or is in the other form only,
 // the two part on purpose; every other call is decided alike.
 func autoAlike(dev oldDevice, call oldServiceCall) (canDoAlike, reachedAlike bool) {
 	mode, _ := call.Data["hvac_mode"].(string)

@@ -518,6 +518,33 @@ func TestANewCatalogIsNotReadyBeforeItsFirstConnection(t *testing.T) {
 	}
 }
 
+// The first status of a new connection carries what the ended one may have missed, also from
+// an adapter that says nothing of lost events (Status.Missed): a snapshot from before it is
+// neither read nor decided on.
+func TestTheFirstStatusOfAConnectionCountsAsMissed(t *testing.T) {
+	c, h := hostCatalog(t)
+	from := func(rev uint64) platform.Snapshot {
+		s := hostHouse()
+		s.Rev = rev
+		return s
+	}
+	if ack := h.Directory(from(1)); ack.NeedFull || !c.Ready() {
+		t.Fatalf("first snapshot: %+v, ready %v", ack, c.Ready())
+	}
+	h.Status(platform.Status{Connected: false})
+	h.Status(platform.Status{Connected: true, Behind: 5})
+	if ack := h.Directory(from(4)); ack.NeedFull {
+		t.Fatalf("snapshot refused: %+v", ack)
+	}
+	if c.Readable() || c.Ready() {
+		t.Errorf("readable %v, ready %v on a snapshot from before the connection", c.Readable(), c.Ready())
+	}
+	h.Status(platform.Status{Connected: true, Behind: 6})
+	if ack := h.Directory(from(5)); ack.NeedFull || !c.Readable() || c.Ready() {
+		t.Errorf("a snapshot of the connection, one change behind: %+v, readable %v, ready %v", ack, c.Readable(), c.Ready())
+	}
+}
+
 // A connection lost and made again without a refresh in between leaves the catalog not
 // ready: events may be missing from the snapshot read before the loss.
 func TestAReconnectRightAfterADisconnectNeedsARefresh(t *testing.T) {

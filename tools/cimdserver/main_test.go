@@ -11,6 +11,7 @@ import (
 	"crypto/x509/pkix"
 	"encoding/json"
 	"encoding/pem"
+	"errors"
 	"io"
 	"math/big"
 	"net"
@@ -19,6 +20,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -157,17 +159,20 @@ func TestRunArguments(t *testing.T) {
 // the gateway does: TLS 1.2 or later with the test CA.
 func TestRunServesOverTLS(t *testing.T) {
 	cert, key := writeCertificate(t)
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
+	addr, errs := "", make(chan error, 1)
+	serve := func() {
+		ln, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		addr = ln.Addr().String()
+		ln.Close()
+		go func(addr string) {
+			errs <- run([]string{"-listen", addr, "-cert", cert, "-key", key, "-client-id", testClientID, "-name", "E2E agent",
+				"-redirect-uri", "http://127.0.0.1/callback"}, io.Discard)
+		}(addr)
 	}
-	addr := ln.Addr().String()
-	ln.Close()
-	errs := make(chan error, 1)
-	go func() {
-		errs <- run([]string{"-listen", addr, "-cert", cert, "-key", key, "-client-id", testClientID, "-name", "E2E agent",
-			"-redirect-uri", "http://127.0.0.1/callback"}, io.Discard)
-	}()
+	serve()
 	pemData, _ := os.ReadFile(cert)
 	roots := x509.NewCertPool()
 	roots.AppendCertsFromPEM(pemData)
@@ -177,7 +182,10 @@ func TestRunServesOverTLS(t *testing.T) {
 	for {
 		select {
 		case err := <-errs:
-			t.Fatalf("server stopped: %v", err)
+			if !errors.Is(err, syscall.EADDRINUSE) || time.Now().After(deadline) {
+				t.Fatalf("server stopped: %v", err)
+			}
+			serve() // another process took the port in between
 		default:
 		}
 		resp, err := client.Get("https://" + addr + "/agent.json")

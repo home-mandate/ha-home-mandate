@@ -98,7 +98,9 @@ type ChannelStatus struct {
 // names only one of them as Owner: the last whose devices include the channel's device.
 // Channels needs no second read of the people, so that one list of candidates reads them
 // once. CheckChannel narrows platform.CheckChannel for the adapter: nil if it can deliver
-// to ch (its own adapter and kind, an address and a binding of its form). The core checks
+// to ch (its own adapter and kind, an address and a binding of its form). The text of its
+// error, without that of ErrInvalidChannel at its beginning, is shown to the person who
+// typed the address: it says what the adapter takes. The core checks
 // every channel it stores with it. Resolve tells of each stored channel of chs, all of
 // this adapter, what is behind it now (ChannelStatus), one status per channel in their
 // order; an error if it cannot ask the platform. All may be called from any goroutine.

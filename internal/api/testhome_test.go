@@ -103,7 +103,9 @@ func (f *testHome) Channels(_ context.Context, household []platform.HouseholdPer
 	return out, nil
 }
 
-// ownerOf is the last person of household that names p.
+// ownerOf is the last person of household that names p, as the contract says
+// (platform.ChannelDirectory). That the Home Assistant adapter does so is proven in
+// internal/hass (TestPhonesChannels).
 func ownerOf(p testPhone, household []platform.HouseholdPerson) string {
 	owner := ""
 	for _, h := range household {

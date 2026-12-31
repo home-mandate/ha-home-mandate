@@ -19,13 +19,13 @@ import (
 // their discovery into the adapter, but for the fields state and ambiguous that step 6c-1
 // added at the end of each device (#297): people, devices with names, owners and the
 // suggestion for critical requests, also when a person whose user is no candidate (Home-Mandate's own)
-// has a device of someone else, when two people have one device (the later one counts), and
-// with a reference to no device.
+// has a device of someone else, and with a reference to no device. The owner is the one the
+// adapter names; who that is of two people with one device is tested in internal/hass.
 func TestApproverCandidatesUnchanged(t *testing.T) {
 	h := newHarness(t)
 	h.home.set(func(f *testHome) {
 		f.household[3].Devices = []string{"pixel", "gone"}
-		f.household[2].Devices = []string{"mac"} // a later person has the Mac too: the last one counts
+		f.household[2].Devices = []string{"mac"} // a later person has the Mac too
 	})
 	var list wireApproverList
 	h.ok(http.MethodGet, "/api/approvers", nil, &list)

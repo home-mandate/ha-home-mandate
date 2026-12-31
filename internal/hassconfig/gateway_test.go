@@ -15,6 +15,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime/pprof"
 	"slices"
 	"strings"
 	"sync"
@@ -125,6 +126,14 @@ func start(t *testing.T, ha *replica, vars map[string]string, commands ...string
 		}
 	}
 	t.Cleanup(func() { r.stop() })
+	begun := false
+	t.Cleanup(func() {
+		if !begun { // where it hangs
+			var stacks bytes.Buffer
+			_ = pprof.Lookup("goroutine").WriteTo(&stacks, 1)
+			t.Logf("goroutines: %s", &stacks)
+		}
+	})
 	waitUntil(t, "the start", func() bool {
 		if strings.Contains(r.logs.String(), "home-mandate started") {
 			return true
@@ -136,6 +145,7 @@ func start(t *testing.T, ha *replica, vars map[string]string, commands ...string
 		}
 		return false
 	})
+	begun = true
 	log := r.logs.String()
 	r.ui, r.mcp = uiListens.FindStringSubmatch(log)[1], mcpListens.FindStringSubmatch(log)[1]
 	return r
@@ -201,6 +211,15 @@ func (r *running) asks(method, path string, out any) int {
 	return res.StatusCode
 }
 
+// reads asks for what the UI shows, and leaves out as it is while the gateway does not know
+// the people of the household (503). Any other refusal fails the test: it is no empty answer.
+func (r *running) reads(path string, out any) {
+	r.t.Helper()
+	if code := r.asks(http.MethodGet, path, out); code != http.StatusOK && code != http.StatusServiceUnavailable {
+		r.t.Fatalf("GET %s: %d", path, code)
+	}
+}
+
 type session struct {
 	CSRF      string `json:"csrf_token"`
 	Household struct {
@@ -213,7 +232,7 @@ type session struct {
 
 func (r *running) session() (s session) {
 	r.t.Helper()
-	r.asks(http.MethodGet, "/api/session", &s)
+	r.reads("/api/session", &s)
 	return s
 }
 
@@ -229,7 +248,7 @@ func (r *running) platform() platformShown {
 	var system struct {
 		HA platformShown `json:"ha"`
 	}
-	r.asks(http.MethodGet, "/api/system", &system)
+	r.reads("/api/system", &system)
 	return system.HA
 }
 

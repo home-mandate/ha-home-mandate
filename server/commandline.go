@@ -38,7 +38,8 @@ type CommandLine struct {
 	// another adapter have IDs of the gateway's own (approval.Approvers).
 	Adapter string
 	// CheckChannel is the check of the channels the adapter delivers to
-	// (platform.ChannelDirectory.CheckChannel). Without it approver add is refused.
+	// (platform.ChannelDirectory.CheckChannel); approver add prints the reason it gives.
+	// Without it approver add is refused.
 	CheckChannel func(platform.Channel) error
 	// Serve runs the gateway until ctx ends and returns the exit code.
 	Serve func(ctx context.Context) int

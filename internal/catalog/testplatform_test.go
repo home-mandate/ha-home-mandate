@@ -195,7 +195,15 @@ func (a *testAdapter) stateEvent(id string, st *platform.State) {
 		a.request()
 	}
 	if known && !sending {
-		h.States(stateUpdate(id, st))
+		sendStates(h, stateUpdate(id, st))
+	}
+}
+
+// sendStates sends u, which no test means to be refused as a whole: that would leave the
+// catalog without the state, and the test without the case it is about.
+func sendStates(h platform.DirectoryHost, u platform.StateUpdate) {
+	if ack := h.States(u); ack.NeedFull {
+		panic(fmt.Sprintf("the core refuses %+v", u))
 	}
 }
 
@@ -256,7 +264,7 @@ func (a *testAdapter) fetch() error {
 	a.mu.Unlock()
 	for _, id := range slices.Sorted(maps.Keys(kept)) {
 		if a.sent[id] {
-			h.States(stateUpdate(id, kept[id]))
+			sendStates(h, stateUpdate(id, kept[id]))
 		}
 	}
 	if ack.NeedFull {

@@ -30,6 +30,10 @@ type replica struct {
 	failConfig, failUser int
 	// starting is how many answers to get_config say Home Assistant is still starting.
 	starting int
+	// startsOnceAsked keeps Home Assistant starting until get_services was asked for after
+	// the gateway's own user: the reads before that may be those the gateway repeats anyway
+	// once its subscriptions are confirmed.
+	startsOnceAsked bool
 	// lateServices counts the answers to get_services without the phone's service, given
 	// until Home Assistant said it has started.
 	lateServices int
@@ -107,6 +111,17 @@ func (f *replica) fails(remaining *int) bool {
 	return true
 }
 
+// keepsStarting tells whether startsOnceAsked still holds the start back.
+func (f *replica) keepsStarting() bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if !f.startsOnceAsked {
+		return false
+	}
+	self := slices.Index(f.asked, "auth/current_user")
+	return self < 0 || !slices.Contains(f.asked[self:], "get_services")
+}
+
 func (f *replica) serve(w http.ResponseWriter, r *http.Request) {
 	f.mu.Lock()
 	gone := f.gone
@@ -160,7 +175,7 @@ func (f *replica) serve(w http.ResponseWriter, r *http.Request) {
 				continue
 			}
 			state := "RUNNING"
-			if f.fails(&f.starting) {
+			if f.fails(&f.starting) || f.keepsStarting() {
 				state = "STARTING"
 			}
 			f.mu.Lock()
