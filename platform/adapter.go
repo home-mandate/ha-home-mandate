@@ -83,9 +83,9 @@ type Adapter interface {
 	// Run connects to the platform and reports to h until ctx ends, and connects again
 	// whenever the connection is lost; it is called once. When ctx ends it stops reporting,
 	// ends its goroutines and returns. The gateway waits for that only about one second and
-	// then goes on without it; nothing the adapter sends afterwards counts. An error before
-	// ctx ended ends the gateway; ErrCredentialsRefused says why if the platform refuses the
-	// gateway for good.
+	// then goes on without it; nothing the adapter sends afterwards counts. Returning before
+	// ctx ended, with an error or without one, ends the gateway with a failure;
+	// ErrCredentialsRefused says why if the platform refuses the gateway for good.
 	Run(ctx context.Context, h Host) error
 }
 

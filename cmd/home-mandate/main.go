@@ -24,6 +24,7 @@ import (
 	"os"
 	"os/signal"
 	"syscall"
+	_ "time/tzdata" // the time zones of platform.CheckHome, also where the system has none
 )
 
 // version and commit are set at build time via -ldflags "-X main.version=… -X main.commit=…".

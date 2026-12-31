@@ -5,6 +5,7 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"runtime"
 	"strings"
@@ -177,6 +178,94 @@ func TestAPanicOfTheAdapterReachesTheCaller(t *testing.T) {
 	}
 }
 
+// fails is every part of an adapter that answers with err, or panics with it.
+type fails struct {
+	hangs
+	err    error
+	panics bool
+}
+
+func (f fails) fail() error {
+	if f.panics {
+		panic(f.err)
+	}
+	return f.err
+}
+
+func (f fails) Persons(context.Context) ([]platform.Person, error) { return nil, f.fail() }
+func (f fails) HouseholdPersons(context.Context) ([]platform.HouseholdPerson, error) {
+	return nil, f.fail()
+}
+func (f fails) Send(context.Context, platform.Channel, platform.Message) error { return f.fail() }
+func (f fails) Clear(context.Context, platform.Channel, string) error          { return f.fail() }
+func (f fails) Channels(context.Context, []platform.HouseholdPerson) ([]platform.ChannelCandidate, error) {
+	return nil, f.fail()
+}
+func (f fails) CheckChannel(platform.Channel) error { return f.fail() }
+func (f fails) Resolve(context.Context, []platform.Channel) ([]platform.ChannelStatus, error) {
+	return nil, f.fail()
+}
+func (f fails) Complete(context.Context, string) (platform.Person, error) {
+	return platform.Person{}, f.fail()
+}
+
+type failingBoard struct{ fails }
+
+func (f failingBoard) Ring(context.Context, string, platform.Message) error { return f.fail() }
+func (f failingBoard) Clear(context.Context, string) error                  { return f.fail() }
+func (f failingBoard) Leftovers(context.Context) ([]string, error)          { return nil, f.fail() }
+
+// failingCalls are the calls of the core into parts that fail with err, except execute,
+// whose answer is a result.
+func failingCalls(t *testing.T, f fails) map[string]func(context.Context) error {
+	t.Helper()
+	parts := unbounded().parts(platform.Parts{Executor: f, Identity: f, Notifier: f, Board: failingBoard{f}, Channels: f,
+		SignIn: func(string) (platform.SignIn, error) { return f, nil }})
+	calls := everyCall(t, parts)
+	delete(calls, "execute")
+	calls["check channel"] = func(context.Context) error { return parts.Channels.CheckChannel(platform.Channel{}) }
+	calls["make a sign-in"] = func(context.Context) error {
+		_, err := unbounded().parts(platform.Parts{SignIn: func(string) (platform.SignIn, error) { return nil, f.fail() }}).SignIn("/c")
+		return err
+	}
+	return calls
+}
+
+// hostile is an error text no log line may carry as it is.
+const hostile = "no\n\u202ewire"
+
+// Whoever logs an error of the adapter logs a clean and bounded text, and still finds the
+// adapter's own error in it.
+func TestErrorsOfTheAdapterAreFitForTheLog(t *testing.T) {
+	own := fmt.Errorf("%s %s: %w", hostile, strings.Repeat("x", 500), platform.ErrUnreachableChannel)
+	for name, call := range failingCalls(t, fails{err: own}) {
+		err := call(t.Context())
+		if !errors.Is(err, own) || !errors.Is(err, platform.ErrUnreachableChannel) {
+			t.Fatalf("%s: %v is not the adapter's error", name, err)
+		}
+		if text := err.Error(); !strings.HasPrefix(text, "no wire xxx") || len([]rune(text)) > maxFailureShown {
+			t.Errorf("%s: %q", name, text)
+		}
+	}
+}
+
+// So does a panic of the adapter that goes on in its caller.
+func TestAPanicOfTheAdapterIsFitForTheLog(t *testing.T) {
+	calls := failingCalls(t, fails{err: errors.New(hostile), panics: true})
+	delete(calls, "check channel") // answered at once, in the caller's own goroutine
+	delete(calls, "make a sign-in")
+	for name, call := range calls {
+		func() {
+			defer func() {
+				if got := recover(); got != "no wire" {
+					t.Errorf("%s: recovered %q", name, got)
+				}
+			}()
+			_ = call(t.Context())
+		}()
+	}
+}
+
 // Parts the platform does not have stay absent; a sign-in that cannot be made stays an
 // error.
 func TestAbsentPartsStayAbsent(t *testing.T) {
@@ -264,6 +353,53 @@ func TestCallsLeftBehindAreCapped(t *testing.T) {
 				t.Errorf("%s once they returned: %v", name, err)
 			}
 		}
+	})
+}
+
+// The log says that calls are refused once, also while some that were left behind return but
+// too many are left; once enough returned, it says so again the next time.
+func TestTheCapIsLoggedOnceUntilEnoughCallsReturned(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var logs lockedBuffer
+		g := newGuard(context.Background(), slog.New(slog.NewTextHandler(&logs, nil)))
+		releases := make([]chan struct{}, 0, maxLeftBehind+2)
+		leave := func(name string) {
+			ended, cancel := context.WithCancel(t.Context())
+			cancel()
+			release := make(chan struct{})
+			releases = append(releases, release)
+			if err := withinErr(ended, g, name, func(context.Context) error { <-release; return nil }); !errors.Is(err, errAdapterGone) || errors.Is(err, errNotCalled) {
+				t.Fatalf("%v, want a call left behind", err)
+			}
+		}
+		give := func(n int) {
+			for _, release := range releases[:n] {
+				close(release)
+			}
+			releases = releases[n:]
+			synctest.Wait()
+		}
+		refused := func(lines int) {
+			t.Helper()
+			if err := withinErr(t.Context(), g, "send", func(context.Context) error { return nil }); !errors.Is(err, errNotCalled) {
+				t.Errorf("%v, want a refused call", err)
+			}
+			if n := strings.Count(logs.String(), "leaves calls without an answer"); n != lines {
+				t.Errorf("%d lines, want %d: %s", n, lines, logs.String())
+			}
+		}
+		for range maxLeftBehind {
+			leave("send")
+		}
+		leave(callClear)
+		leave(callClear)
+		refused(1)
+		give(2) // maxLeftBehind are left still
+		refused(1)
+		give(1)
+		leave("send")
+		refused(2)
+		give(len(releases))
 	})
 }
 

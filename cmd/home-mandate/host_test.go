@@ -120,12 +120,19 @@ func TestHostIsReadyOncePerConnection(t *testing.T) {
 func TestHostTakesTheTimeOfTheConnectionFromItsStatus(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		h, w := watchedHost()
+		time.Sleep(time.Hour) // the host is older than the connection
 		start := time.Now()
 		tell(t, h, up())
 		time.Sleep(time.Minute)
 		tell(t, h, up(), at(berlin), account(hm))
 		if _, ready, _ := w.told(); len(ready) != 1 || !ready[0].Equal(start) || !h.facts().since.Equal(start) {
 			t.Errorf("ready since %v, shown %v, want %v", ready, h.facts().since, start)
+		}
+		end := time.Now()
+		tell(t, h, down())
+		time.Sleep(time.Minute)
+		if since := h.facts().since; !since.Equal(end) {
+			t.Errorf("lost since %v, want %v", since, end)
 		}
 	})
 }

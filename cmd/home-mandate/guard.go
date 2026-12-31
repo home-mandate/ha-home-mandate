@@ -52,7 +52,8 @@ var (
 // caller's and with gone, and at most adapterGrace later the caller goes on without an
 // answer. So an adapter that hangs holds no goroutine that uses the database beyond the
 // stop. Once gone has ended, or while maxLeftBehind calls left behind have not returned, no
-// new call is made. An adapter that keeps to the contract is not changed by it.
+// new call is made. An adapter that keeps to the contract is not changed by it, except that
+// its errors are given on fit for the log (adapterError).
 //
 // Not bounded are the calls the contract wants answered at once, without the platform:
 // Parts.SignIn and Parts.Page, SignIn.SignInURL, ChannelDirectory.CheckChannel and
@@ -89,7 +90,7 @@ func (g *guard) parts(p platform.Parts) platform.Parts {
 		p.SignIn = func(callback string) (platform.SignIn, error) {
 			s, err := signIn(callback)
 			if err != nil {
-				return nil, err
+				return nil, fitForLog(err)
 			}
 			return guardedSignIn{s, g}, nil
 		}
@@ -222,14 +223,34 @@ func shownFailure(failure any) string {
 	return untrusted.Clean(fmt.Sprint(failure), maxFailureShown)
 }
 
+// adapterError is an error of the adapter with a text fit for the log, so that nobody who
+// logs it has to think of where it came from.
+type adapterError struct {
+	shown string
+	err   error
+}
+
+func (e *adapterError) Error() string { return e.shown }
+func (e *adapterError) Unwrap() error { return e.err }
+
+// fitForLog returns err, which the adapter gave, as an adapterError; nil stays nil.
+func fitForLog(err error) error {
+	if err == nil {
+		return nil
+	}
+	return &adapterError{shown: shownFailure(err), err: err}
+}
+
+// take returns the answer to the caller; what the adapter says of a failure comes out fit
+// for the log, also in a panic.
 func (a answer[T]) take() (T, error) {
 	switch {
 	case a.panicked != nil:
-		panic(a.panicked)
+		panic(shownFailure(a.panicked))
 	case !a.returned:
 		return a.value, errNoReturn
 	}
-	return a.value, a.err
+	return a.value, fitForLog(a.err)
 }
 
 // withinErr is within for a call that returns only an error.
@@ -314,6 +335,11 @@ func (d guardedChannels) Channels(ctx context.Context, household []platform.Hous
 	return within(ctx, d.g, "channels", func(ctx context.Context) ([]platform.ChannelCandidate, error) {
 		return d.ChannelDirectory.Channels(ctx, household)
 	})
+}
+
+// CheckChannel is not bounded (guard); only its error is made fit for the log.
+func (d guardedChannels) CheckChannel(ch platform.Channel) error {
+	return fitForLog(d.ChannelDirectory.CheckChannel(ch))
 }
 
 func (d guardedChannels) Resolve(ctx context.Context, chs []platform.Channel) ([]platform.ChannelStatus, error) {

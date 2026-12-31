@@ -596,3 +596,38 @@ func TestNothingIsDecidedBeforeTheNewConnectionToldTheAccount(t *testing.T) {
 		})
 	}
 }
+
+// The gateway for agents asks the host, not the adapter, whether the platform is connected.
+func TestExecutionIsConnectedAsTheHostSays(t *testing.T) {
+	h, _ := watchedHost()
+	e := execution{fake.NewExecutor(), h.connected}
+	if e.Connected() {
+		t.Error("connected before the first connection")
+	}
+	tell(t, h, up())
+	if !e.Connected() {
+		t.Error("not connected on a connection")
+	}
+	tell(t, h, down())
+	if e.Connected() {
+		t.Error("connected after its end")
+	}
+}
+
+// A directory that comes while the gateway stops is left to the next start: nothing is
+// stored with a context that ended, and the log has no failure of it.
+func TestADirectoryAtTheStopIsLeftToTheNextStart(t *testing.T) {
+	f := newFakePlatform(t, nil)
+	f.connects()
+	stopped, cancel := context.WithCancel(t.Context())
+	cancel()
+	f.gateway.followDirectory(stopped)
+	house := f.house()
+	house.Resources[0].ID, house.States[0].ID = "light.corridor", "light.corridor"
+	f.send(fake.Step{Snapshot: &house})
+	waitUntil(t, func() bool { _, ok := f.gateway.catalog.Lookup("light.corridor"); return ok })
+	f.send(fake.Step{Snapshot: &house}) // the host takes one after the other: the first is done
+	if log := f.logs.String(); strings.Contains(log, "not stored") || strings.Contains(log, "entity renamed") {
+		t.Errorf("log: %s", log)
+	}
+}

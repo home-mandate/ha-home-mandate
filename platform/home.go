@@ -60,7 +60,8 @@ const (
 )
 
 // CheckHome returns the valid part of h and the fields it left out (Home…), in the order
-// above; what is left out is empty. A time zone must be one this process knows; a language
+// above; what is left out is empty. A time zone must be one this process knows: the program
+// brings the list along (time/tzdata), so that it does not depend on the system's. A language
 // has at most MaxZoneLength printable ASCII characters without space; a country two capital
 // letters; a version at most MaxVersionBytes. Of the units, each with an invalid quantity
 // or unit is left out on its own, all of them if there are more than MaxUnits. Only the time
