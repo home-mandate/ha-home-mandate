@@ -21,8 +21,9 @@ const adapterGrace = time.Second
 
 const (
 	// maxLeftBehind is how many calls the adapter may leave without an answer after the core
-	// stopped waiting for them, before the core starts no more. A home has a handful of
-	// calls under way at once.
+	// stopped waiting for them, before the core starts no more. Calls still waited for do
+	// not count: at most this many plus those under way at that moment are left behind. A
+	// home has a handful under way at once.
 	maxLeftBehind = 32
 	// clearReserve is how many more may be left behind by calls that take something away
 	// from people: buttons that no longer do anything should go also when nothing else does.
@@ -47,11 +48,15 @@ var (
 	errNoNotifier = fmt.Errorf("the platform has no notifications: %w", platform.ErrUnreachableChannel)
 )
 
-// guard bounds the calls of the core into one adapter: a call's context ends with the
+// guard bounds the calls of the core into one adapter that ask the platform: a call's context ends with the
 // caller's and with gone, and at most adapterGrace later the caller goes on without an
 // answer. So an adapter that hangs holds no goroutine that uses the database beyond the
-// stop. Once gone has ended, or while maxLeftBehind calls are still without an answer, no
-// call is made. An adapter that keeps to the contract is not changed by it.
+// stop. Once gone has ended, or while maxLeftBehind calls left behind have not returned, no
+// new call is made. An adapter that keeps to the contract is not changed by it.
+//
+// Not bounded are the calls the contract wants answered at once, without the platform:
+// Parts.SignIn and Parts.Page, SignIn.SignInURL, ChannelDirectory.CheckChannel and
+// Frontend.RequestUser.
 type guard struct {
 	gone   context.Context
 	logger *slog.Logger
@@ -67,7 +72,7 @@ func newGuard(gone context.Context, logger *slog.Logger) *guard {
 	return &guard{gone: gone, logger: logger}
 }
 
-// parts returns p with every call into the adapter bounded.
+// parts returns p with every call that asks the platform bounded.
 func (g *guard) parts(p platform.Parts) platform.Parts {
 	p.Executor = guardedExecutor{p.Executor, g}
 	p.Identity = guardedIdentity{p.Identity, g}
@@ -109,7 +114,7 @@ func (g *guard) admit(name string) error {
 	}
 	if !g.full {
 		g.full = true
-		g.logger.Error("the platform's adapter leaves calls without an answer; no more are made until some return", "left", g.left)
+		g.logger.Error("the platform's adapter leaves calls without an answer; those under way go on, new ones are refused until fewer are left", "left", g.left, "limit", maxLeftBehind)
 	}
 	return errNotCalled
 }

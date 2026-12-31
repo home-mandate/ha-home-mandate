@@ -39,7 +39,7 @@ type gateway struct {
 	people  *people.Directory
 	logger  *slog.Logger
 	catalog *catalog.Catalog
-	// adapter connects the platform, parts are what it offers, every call bounded (guard),
+	// adapter connects the platform, parts are what it offers, its calls bounded (guard),
 	// and host is the core as it sees it. notifier is parts.Notifier, never nil.
 	adapter  platform.Adapter
 	parts    platform.Parts

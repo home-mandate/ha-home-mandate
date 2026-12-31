@@ -344,3 +344,41 @@ func TestTheStackOfAPanicIsLogged(t *testing.T) {
 type panics struct{}
 
 func (panics) Execute(context.Context, platform.Command) platform.Result { panic("boom") }
+
+// The cap counts the calls left behind, not those under way: a burst gets through and is
+// left behind as a whole. After it the adapter gets no more calls, until enough returned.
+func TestABurstOfCallsIsLeftBehindAsAWhole(t *testing.T) {
+	const burst = 200
+	synctest.Test(t, func(t *testing.T) {
+		release := make(chan struct{})
+		g := unbounded()
+		persons := g.parts(hangingParts(release)).Identity.Persons
+		ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+		defer cancel()
+		errs := make(chan error, burst)
+		for range burst {
+			go func() { _, err := persons(ctx); errs <- err }()
+		}
+		for range burst {
+			if err := <-errs; !errors.Is(err, errAdapterGone) || errors.Is(err, errNotCalled) {
+				t.Fatalf("%v, want a call left behind", err)
+			}
+		}
+		if g.left != burst {
+			t.Errorf("%d left behind, want %d", g.left, burst)
+		}
+		for range 3 {
+			if _, err := persons(t.Context()); !errors.Is(err, errNotCalled) {
+				t.Errorf("after the burst: %v", err)
+			}
+		}
+		close(release)
+		synctest.Wait()
+		if g.left != 0 || g.full {
+			t.Errorf("%d left once all returned, full %v", g.left, g.full)
+		}
+		if _, err := persons(t.Context()); err != nil {
+			t.Errorf("afterwards: %v", err)
+		}
+	})
+}
