@@ -72,6 +72,8 @@ type Config struct {
 	ServiceUser func() string
 	// UserName is a user's display name for notifications; nil or "" means the ID.
 	UserName func(ctx context.Context, user string) string
+	// Notifier is nil on a platform without notifications: the log says then that nobody
+	// was told.
 	Notifier Notifier
 	Bell     Bell
 	// Language is the household's language, for the bell and approvers without one.
