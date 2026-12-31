@@ -13,6 +13,7 @@ import (
 	"github.com/home-mandate/ha-home-mandate/internal/approval"
 	"github.com/home-mandate/ha-home-mandate/internal/catalog"
 	"github.com/home-mandate/ha-home-mandate/internal/testwait"
+	"github.com/home-mandate/ha-home-mandate/platform/fake"
 )
 
 func TestNewFillsDefaults(t *testing.T) {
@@ -190,7 +191,7 @@ func TestReviewHardening(t *testing.T) {
 	slow := h.srv.wrap(noBody, func(*request) (any, error) { return nil, context.DeadlineExceeded })
 	rec := httptest.NewRecorder()
 	req := httptest.NewRequest(http.MethodGet, "/api/slow", nil)
-	req.Header.Set("X-Remote-User-Id", adminID)
+	req.Header.Set(fake.FrontendHeader, adminID)
 	slow.ServeHTTP(rec, req)
 	if rec.Code != http.StatusServiceUnavailable {
 		t.Errorf("deadline = %d %s", rec.Code, rec.Body)

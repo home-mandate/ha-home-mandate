@@ -9,7 +9,6 @@ import (
 
 	"github.com/home-mandate/ha-home-mandate/internal/approval"
 	"github.com/home-mandate/ha-home-mandate/internal/audit"
-	"github.com/home-mandate/ha-home-mandate/internal/hass"
 )
 
 // goldenKnown maps the client ID of every agent of the harness to a placeholder that
@@ -256,11 +255,11 @@ func goldenAuditCases() []goldenAuditCase {
 
 		// failed
 		{"failed/ha_unavailable_during_the_call", plainHarness(nil), func(_ *testing.T, h *harness) any {
-			h.ha.set(func(f *fakeHA) { f.err = hass.ErrDisconnected })
+			h.ha.set(func(f *fakeHA) { f.fails = notConnected })
 			return goldenPerform(h, lightOn)
 		}},
 		{"failed/ha_error", plainHarness(nil), func(_ *testing.T, h *harness) any {
-			h.ha.set(func(f *fakeHA) { f.err = &hass.CommandError{Code: "home_assistant_error", Message: "secret detail"} })
+			h.ha.set(func(f *fakeHA) { f.fails = refusedByPlatform })
 			return goldenPerform(h, lightOn)
 		}},
 		{"failed/ha_unavailable_before_the_decision", plainHarness(nil), func(_ *testing.T, h *harness) any {
@@ -268,7 +267,7 @@ func goldenAuditCases() []goldenAuditCase {
 			return goldenPerform(h, lightOn)
 		}},
 		{"failed/ha_error_after_approval", approvedWhile(func(h *harness) {
-			h.ha.set(func(f *fakeHA) { f.err = &hass.CommandError{Code: "home_assistant_error", Message: "secret detail"} })
+			h.ha.set(func(f *fakeHA) { f.fails = refusedByPlatform })
 		}), unlockF},
 		{"failed/timezone_unknown", plainHarness(nil), func(_ *testing.T, h *harness) any {
 			h.setHousehold("", "hm-service-user")
@@ -289,8 +288,8 @@ func goldenAuditCases() []goldenAuditCase {
 			return goldenPerform(h, map[string]any{"entity_id": "camera.porch", "action": "snapshot"})
 		}},
 		{"failed/not_supported_by_the_device", plainHarness(nil), func(_ *testing.T, h *harness) any {
-			h.catalog.put(haDevice{EntityID: "light.kitchen", Category: "light", Areas: []string{"kitchen", "floor:ground"}, State: "off",
-				Attributes: map[string]any{"friendly_name": "Kitchen", "supported_color_modes": []any{"onoff"}}})
+			h.catalog.put(testDevice{EntityID: "light.kitchen", Category: "light", Areas: []string{"kitchen", "floor:ground"}, State: "off",
+				Name: "Kitchen", Caps: can("read", "set:onoff", "turn_off", "turn_on")})
 			return goldenPerform(h, map[string]any{"entity_id": "light.kitchen", "action": "set", "params": map[string]any{"brightness": 40}})
 		}},
 		{"failed/already_in_state_before_asking", withApprover(approval.Result{Outcome: approval.OutcomeApproved, By: approverID, At: answeredAt}, nil),

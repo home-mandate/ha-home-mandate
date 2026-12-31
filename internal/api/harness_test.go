@@ -26,11 +26,11 @@ import (
 	"github.com/home-mandate/ha-home-mandate/internal/approval"
 	"github.com/home-mandate/ha-home-mandate/internal/audit"
 	"github.com/home-mandate/ha-home-mandate/internal/catalog"
-	"github.com/home-mandate/ha-home-mandate/internal/hass"
 	"github.com/home-mandate/ha-home-mandate/internal/mandate"
 	"github.com/home-mandate/ha-home-mandate/internal/people"
 	"github.com/home-mandate/ha-home-mandate/internal/store"
 	"github.com/home-mandate/ha-home-mandate/platform"
+	"github.com/home-mandate/ha-home-mandate/platform/fake"
 	"github.com/home-mandate/spec"
 )
 
@@ -62,192 +62,11 @@ func (b *lockedBuffer) String() string {
 	return b.buf.String()
 }
 
-// phone is the push channel of a device with Home Assistant's Companion App.
-func phone(service string) platform.Channel {
-	return platform.Channel{Adapter: hass.AdapterName, Kind: platform.ChannelPush, Address: service}
-}
-
-// boundPhone is the phone of service bound to the device registry's id.
-func boundPhone(service, id string) platform.Channel {
-	ch := phone(service)
-	ch.Binding = id
-	return ch
-}
-
-// appDevice makes d a device of the Companion App, as its registration does.
-func appDevice(d hass.Device) hass.Device {
-	d.Identifiers = hass.Identifiers{{"mobile_app", "app-" + d.ID}}
-	return d
-}
-
-// addPhone registers another Companion App device in the fake Home Assistant.
-func (f *fakeHA) addPhone(id, name string) {
-	f.devices = append(f.devices, appDevice(hass.Device{ID: id, Name: name}))
-}
-
-// replacePhone removes the phone old and registers a new one, id, under its name.
-func (f *fakeHA) replacePhone(old, id string) {
-	i := slices.IndexFunc(f.devices, func(d hass.Device) bool { return d.ID == old })
-	d := f.devices[i]
-	f.devices = slices.Delete(f.devices, i, i+1)
-	f.devices = append(f.devices, appDevice(hass.Device{ID: id, Name: d.Name, Manufacturer: d.Manufacturer, Model: d.Model}))
-}
-
-// removePhone removes the phone id from the registry.
-func (f *fakeHA) removePhone(id string) {
-	f.devices = slices.DeleteFunc(f.devices, func(d hass.Device) bool { return d.ID == id })
-}
-
-// renamePhone gives the phone id another name in the app.
-func (f *fakeHA) renamePhone(id, name string) {
-	f.devices[slices.IndexFunc(f.devices, func(d hass.Device) bool { return d.ID == id })].Name = name
-}
-
-// freshPhones gives the server and the approvers a fresh view of the registry, as after
-// its device_registry_updated event.
-func (h *harness) freshPhones() {
-	h.channels = hass.NewPhones(h.ha)
-	h.srv.cfg.Channels = h.channels
-	h.approvers.SetResolver(hass.AdapterName, h.channels.Resolve, slog.New(slog.NewTextHandler(h.logs, nil)))
-}
-
-// failResolve makes the approvers' view of the phones fail, as when the registry
-// cannot be read: nothing they show is stored.
-func (h *harness) failResolve() {
-	h.approvers.SetResolver(hass.AdapterName, func(context.Context, []platform.Channel) ([]platform.ChannelStatus, error) {
-		return nil, errHA
-	}, nil)
-}
-
 // The timings of the people's cache (internal/people), as the tests here wait for them.
 const (
 	usersTTL   = people.TTL
 	usersRetry = people.Retry
 )
-
-// fakeHA is a scriptable Home Assistant.
-type fakeHA struct {
-	mu        sync.Mutex
-	users     []hass.AuthUser
-	usersErr  error
-	states    []hass.State
-	entities  []hass.EntityEntry
-	devices   []hass.Device
-	services  []string
-	state     string // of get_config; "" counts as started
-	err       error  // for everything but the users
-	notified  []string
-	notifyErr map[string]error
-	userCalls int
-	// stateCalls counts get_states
-	stateCalls int
-}
-
-func (f *fakeHA) ListUsers(context.Context) ([]hass.AuthUser, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	f.userCalls++
-	return slices.Clone(f.users), f.usersErr
-}
-
-func (f *fakeHA) GetStates(context.Context) ([]hass.State, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	f.stateCalls++
-	return f.states, f.err
-}
-
-func (f *fakeHA) ListEntities(context.Context) ([]hass.EntityEntry, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	return f.entities, f.err
-}
-
-func (f *fakeHA) ListDevices(context.Context) ([]hass.Device, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	return f.devices, f.err
-}
-
-func (f *fakeHA) GetConfig(context.Context) (hass.HAConfig, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	return hass.HAConfig{State: f.state}, f.err
-}
-
-func (f *fakeHA) NotifyServices(context.Context) ([]string, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	return f.services, f.err
-}
-
-// Send records a message to a push channel of the approvers' adapter.
-func (f *fakeHA) Send(_ context.Context, ch platform.Channel, n platform.Message) error {
-	if err := errors.Join(platform.CheckChannel(ch), platform.CheckMessage(n)); err != nil {
-		return err // the real adapter refuses it too
-	}
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	service := ch.Address
-	if !platform.SameDevice(ch, phone(service)) {
-		return errors.New("not a push channel")
-	}
-	if err := f.notifyErr[service]; err != nil {
-		return err
-	}
-	f.notified = append(f.notified, service+"|"+n.Title+"|"+n.Body+"|"+strings.Repeat("A", len(n.Choices)))
-	return nil
-}
-
-// hassPerson is a person of Home Assistant with user and name.
-func hassPerson(entity, user, name string) hass.State {
-	return hass.State{EntityID: entity, State: "home", Attributes: map[string]any{"user_id": user, "friendly_name": name}}
-}
-
-func (f *fakeHA) set(fn func(*fakeHA)) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	fn(f)
-}
-
-func (f *fakeHA) sent() []string {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	return slices.Clone(f.notified)
-}
-
-func fakeHousehold() *fakeHA {
-	return &fakeHA{
-		users: []hass.AuthUser{
-			{ID: adminID, Name: "Markus", IsOwner: true, IsActive: true, GroupIDs: []string{"system-admin"}},
-			{ID: annaID, Name: "Anna", IsActive: true, GroupIDs: []string{"system-admin"}},
-			{ID: guestID, Name: "Gast", IsActive: true, GroupIDs: []string{"system-users"}},
-			{ID: serviceID, Name: "Home-Mandate", IsActive: true, GroupIDs: []string{"system-admin"}},
-			{ID: "supervisor00000000000000000000000", Name: "Supervisor", IsActive: true, SystemGenerated: true, GroupIDs: []string{"system-admin"}},
-		},
-		states: []hass.State{
-			{EntityID: "person.markus", State: "home", Attributes: map[string]any{"friendly_name": "Markus M.", "user_id": adminID,
-				"device_trackers": []any{"device_tracker.iphone_markus", "device_tracker.mac"}}},
-			{EntityID: "person.anna", State: "home", Attributes: map[string]any{"user_id": annaID, "device_trackers": []any{"device_tracker.pixel"}}},
-			{EntityID: "person.gast", State: "away", Attributes: map[string]any{"friendly_name": "Gast", "user_id": guestID}},
-			{EntityID: "person.hm", State: "home", Attributes: map[string]any{"friendly_name": "HM", "user_id": serviceID}},
-			{EntityID: "person.nobody", State: "home", Attributes: map[string]any{"friendly_name": "No user"}},
-			{EntityID: "light.kitchen", State: "on"},
-		},
-		entities: []hass.EntityEntry{
-			{EntityID: "device_tracker.iphone_markus", DeviceID: "dev-iphone"},
-			{EntityID: "device_tracker.mac", DeviceID: "dev-mac"},
-			{EntityID: "device_tracker.pixel", DeviceID: "dev-pixel"},
-		},
-		devices: []hass.Device{
-			appDevice(hass.Device{ID: "dev-iphone", Name: "iPhone von Markus", Manufacturer: "Apple", Model: "iPhone16,1"}),
-			appDevice(hass.Device{ID: "dev-mac", Name: "MacBook Pro", NameByUser: "Arbeits-Mac <b>", Manufacturer: "Apple", Model: "MacBookPro18,1"}),
-			appDevice(hass.Device{ID: "dev-pixel", Name: "Pixel 9", Manufacturer: "Google", Model: "Pixel 9"}),
-			appDevice(hass.Device{ID: "dev-ipad", Name: "Küchen-iPad", Manufacturer: "Apple", Model: "iPad13,1"}),
-		},
-		services: []string{"mobile_app_iphone_von_markus", "mobile_app_kuchen_ipad", "mobile_app_macbook_pro", "mobile_app_old_phone", "mobile_app_pixel_9"},
-	}
-}
 
 // fakeCatalog is the device catalog.
 type fakeCatalog struct {
@@ -293,8 +112,8 @@ type harness struct {
 	t         testing.TB
 	srv       *Server
 	h         http.Handler
-	ha        *fakeHA
-	channels  platform.ChannelDirectory // hass.Phones of ha unless a test sets another
+	home      *testHome
+	channels  platform.ChannelDirectory // home unless a test sets another
 	cat       *fakeCatalog
 	marks     *fakeMarks
 	renames   *catalog.Renames
@@ -365,7 +184,7 @@ type recordingNotifier struct {
 
 func (n *recordingNotifier) Send(_ context.Context, ch platform.Channel, msg platform.Message) error {
 	if err := errors.Join(platform.CheckChannel(ch), platform.CheckMessage(msg)); err != nil {
-		return err // the real adapter refuses it too
+		return err // every adapter refuses it
 	}
 	n.mu.Lock()
 	defer n.mu.Unlock()
@@ -402,7 +221,7 @@ func newHarness(t testing.TB) *harness {
 	agents := agent.New(st.DB(), log)
 	mandates := mandate.New(st.DB(), log, household, "urn:uuid:5b0c9f4e-8f1a-4c2e-9d3b-7a6e5f4d3c2b")
 	adm := admission.New(st.DB(), log, agents, mandates, household)
-	persons, err := people.NewStore(st.DB(), people.StoreConfig{SignInSource: hass.AdapterName, Now: func() time.Time { return testStart }})
+	persons, err := people.NewStore(st.DB(), people.StoreConfig{SignInSource: testAdapter, Now: func() time.Time { return testStart }})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -421,11 +240,12 @@ func newHarness(t testing.TB) *harness {
 	if err != nil {
 		t.Fatal(err)
 	}
-	h := &harness{t: t, ha: fakeHousehold(), cat: house(), marks: &fakeMarks{set: map[string]string{}}, renames: renames, moves: moves, st: st, log: log, agents: agents, mandates: mandates, adm: adm,
-		approvers: approval.NewApprovers(st.DB(), log, map[string]approval.ChannelCheck{hass.AdapterName: hass.CheckChannel}, persons), persons: persons, notifier: &recordingNotifier{}, closed: &fakeClosed{byID: map[string]approval.Closed{}}, now: &clock{t: testStart},
+	home := newTestHome()
+	h := &harness{t: t, home: home, cat: house(), marks: &fakeMarks{set: map[string]string{}}, renames: renames, moves: moves, st: st, log: log, agents: agents, mandates: mandates, adm: adm,
+		approvers: approval.NewApprovers(st.DB(), log, map[string]approval.ChannelCheck{testAdapter: home.CheckChannel}, persons), persons: persons, notifier: &recordingNotifier{}, closed: &fakeClosed{byID: map[string]approval.Closed{}}, now: &clock{t: testStart},
 		status: Status{HAConnected: true, HASince: testStart.Add(-time.Hour), HAVersion: "2026.9.4", ServiceUser: serviceID,
 			TimeZone: "Europe/Berlin", Language: "de", Country: "DE", Units: map[string]string{"temperature": "°C", "length": "km", "extra": "x"}}}
-	h.channels = hass.NewPhones(h.ha)
+	h.channels = h.home
 	h.logs = &lockedBuffer{}
 	h.build()
 	return h
@@ -434,7 +254,7 @@ func newHarness(t testing.TB) *harness {
 // build (re)creates the server, e.g. after a change of the pairing service.
 func (h *harness) build() {
 	if h.channels != nil { // as the gateway does: the approvers see the phones now
-		h.approvers.SetResolver(hass.AdapterName, h.channels.Resolve, slog.New(slog.NewTextHandler(h.logs, nil)))
+		h.approvers.SetResolver(testAdapter, h.channels.Resolve, slog.New(slog.NewTextHandler(h.logs, nil)))
 	}
 	var srv *Server
 	h.approvals = approval.New(approval.Config{Approvers: h.approvers, Notifier: h.notifier, MaxTimeout: time.Minute,
@@ -444,9 +264,9 @@ func (h *harness) build() {
 	srv = New(Config{Store: h.st, Log: h.log, Agents: h.agents, Mandates: h.mandates, Admission: h.adm, Approvers: h.approvers, Persons: h.persons,
 		Logger:    slog.New(slog.NewTextHandler(h.logs, nil)),
 		Approvals: h.approvals, Closed: h.closed, Pairing: h.pairing, Channels: h.channels,
-		People: people.New(people.Config{Identity: hass.NewIdentity(h.ha, nil), Service: func() string { return h.status.ServiceUser }, Now: h.now.Now,
+		People: people.New(people.Config{Identity: h.home, Service: func() string { return h.status.ServiceUser }, Now: h.now.Now,
 			Logger: slog.New(slog.NewTextHandler(h.logs, nil))}),
-		Frontend: hass.Ingress{}, Notifier: h.ha, Operations: hass.AllowedCommands(), Catalog: h.cat, Marks: h.marks, Renames: h.renames, AreaMoves: h.moves, Status: func() Status { return h.status },
+		Frontend: fake.Frontend{}, Notifier: h.home, Operations: []string{"home.read", "home.write"}, Catalog: h.cat, Marks: h.marks, Renames: h.renames, AreaMoves: h.moves, Status: func() Status { return h.status },
 		UI:    http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, "ui") }),
 		Proxy: netip.MustParseAddr(supervisorAddr), Principal: household, Mode: "app", Version: "0.1.0", Commit: "abc123", MCPURL: "https://hm.example.org:8765/mcp",
 		TLS: func() TLSStatus { return TLSStatus{Present: true, ValidUntil: testStart.Add(90 * 24 * time.Hour)} }, Retention: 30 * 24 * time.Hour, ApprovalTimeout: 5 * time.Minute,
@@ -459,7 +279,7 @@ func (h *harness) build() {
 
 type reqOpt func(*http.Request)
 
-func as(user string) reqOpt { return func(r *http.Request) { r.Header.Set("X-Remote-User-Id", user) } }
+func as(user string) reqOpt { return func(r *http.Request) { r.Header.Set(fake.FrontendHeader, user) } }
 func header(k, v string) reqOpt {
 	return func(r *http.Request) {
 		if v == "" {
@@ -529,7 +349,7 @@ func (h *harness) withApproversVersion(method, path string, body any) (any, stri
 	return body, path
 }
 
-// do sends a request as the Supervisor would, for the owner, with what a write needs.
+// do sends a request as the platform's proxy would, for the owner, with what a write needs.
 func (h *harness) do(method, path string, body any, opts ...reqOpt) result {
 	h.t.Helper()
 	body, path = h.withApproversVersion(method, path, body)
@@ -547,7 +367,7 @@ func (h *harness) do(method, path string, body any, opts ...reqOpt) result {
 	}
 	req := httptest.NewRequest(method, "http://ingress.local"+path, rd)
 	req.RemoteAddr = remote
-	req.Header.Set("X-Remote-User-Id", adminID)
+	req.Header.Set(fake.FrontendHeader, adminID)
 	if method != http.MethodGet {
 		req.Header.Set("Sec-Fetch-Site", "same-origin")
 		req.Header.Set("X-HM-CSRF", autoCSRF)
@@ -559,7 +379,7 @@ func (h *harness) do(method, path string, body any, opts ...reqOpt) result {
 		o(req)
 	}
 	if req.Header.Get("X-HM-CSRF") == autoCSRF { // the token of whoever the request is from
-		req.Header.Set("X-HM-CSRF", h.srv.csrfToken(req.Header.Get("X-Remote-User-Id"), h.now.Now()))
+		req.Header.Set("X-HM-CSRF", h.srv.csrfToken(req.Header.Get(fake.FrontendHeader), h.now.Now()))
 	}
 	rec := httptest.NewRecorder()
 	h.h.ServeHTTP(rec, req)
@@ -666,8 +486,6 @@ func lightRequest(approvers ...string) approval.Request {
 	return approval.Request{ClientID: "hm-client:voice-1", Agent: "Voice", EntityID: "light.kitchen", Area: "kitchen",
 		Device: "Küchenlicht", Action: "turn_on", Approvers: approvers}
 }
-
-var errHA = errors.New("home assistant unreachable")
 
 func context_(t *testing.T) (context.Context, context.CancelFunc) {
 	return context.WithCancel(t.Context())

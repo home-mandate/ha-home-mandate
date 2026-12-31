@@ -48,8 +48,7 @@ var newModes = []string{"emergency_heat", "precooling", "sleep"}
 // asNew is a request as an agent names it before, by the names and in the units agents
 // send now, on a thermostat with modes (nil: unknown); false if it has no counterpart: it
 // names a parameter that is new, or an HVAC mode whose meaning changed (S4-F2). A value
-// that is no whole number of the new steps stays as it is; both refuse it. A copy of
-// asNew in the package server, whose FuzzVocabularyParams holds it against the adapter.
+// that is no whole number of the new steps stays as it is; both refuse it.
 func asNew(category, action string, params map[string]any, unit string, modes []string) (map[string]any, bool) {
 	if params == nil {
 		return nil, true
@@ -84,7 +83,7 @@ func asNew(category, action string, params map[string]any, unit string, modes []
 // asNewMode is an HVAC mode of Home Assistant as the vocabulary's mode the adapter maps
 // back to it on a thermostat with modes. heat_cool is auto only where the adapter sends
 // heat_cool for auto; auto has no counterpart where it does (S4-F2, pinned in
-// TestAutoOnAThermostatWithHeatCool of the package server).
+// TestAutoOnAThermostatWithHeatCool).
 func asNewMode(value any, modes []string) (any, bool) {
 	s, ok := value.(string)
 	switch {

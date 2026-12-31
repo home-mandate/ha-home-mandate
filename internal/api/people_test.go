@@ -11,16 +11,17 @@ import (
 
 	"github.com/home-mandate/ha-home-mandate/internal/people"
 	"github.com/home-mandate/ha-home-mandate/platform"
+	"github.com/home-mandate/ha-home-mandate/platform/fake"
 )
 
 func TestUnavailableOr(t *testing.T) {
-	for _, err := range []error{people.ErrUnavailable, errors.Join(errHAUnavailable, errHA), context.DeadlineExceeded} {
+	for _, err := range []error{people.ErrUnavailable, errors.Join(errHAUnavailable, errPlatform), context.DeadlineExceeded} {
 		var e *apiError
 		if !errors.As(unavailableOr(err), &e) || e.code != codeUnavailable {
 			t.Errorf("unavailableOr(%v) = %v", err, unavailableOr(err))
 		}
 	}
-	if err := unavailableOr(errHA); err != errHA {
+	if err := unavailableOr(errPlatform); err != errPlatform {
 		t.Errorf("other error = %v", err)
 	}
 }
@@ -41,7 +42,7 @@ func TestTheFrontendsUserIsChecked(t *testing.T) {
 		}
 	}
 	h.srv.cfg.Frontend = lyingFrontend(adminID)
-	if r := h.do(http.MethodGet, "/api/session", nil, header("X-Remote-User-Id", "")); r.code != http.StatusOK {
+	if r := h.do(http.MethodGet, "/api/session", nil, header(fake.FrontendHeader, "")); r.code != http.StatusOK {
 		t.Errorf("valid user of the frontend: %d %s", r.code, r.body)
 	}
 }

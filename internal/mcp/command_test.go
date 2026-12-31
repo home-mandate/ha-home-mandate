@@ -133,7 +133,7 @@ func TestTheCoreSendsANeutralCommand(t *testing.T) {
 	for _, wire := range []string{"direct", "json"} {
 		t.Run(wire, func(t *testing.T) {
 			h := newHarness(t, nil)
-			h.changeDevice("light.kitchen", func(d *haDevice) { d.Identity = "reg-kitchen" })
+			h.changeDevice("light.kitchen", func(d *testDevice) { d.Identity = "reg-kitchen" })
 			e := fake.NewExecutor()
 			var ex platform.Executor = e
 			if wire == "json" {
@@ -305,7 +305,7 @@ func TestHostileExecutorsThroughTheCore(t *testing.T) {
 func TestAnotherDeviceUnderTheSameIDIsRefused(t *testing.T) {
 	t.Run("direct", func(t *testing.T) {
 		h := newHarness(t, nil)
-		h.changeDevice("light.kitchen", func(d *haDevice) { d.Identity = "reg-1" })
+		h.changeDevice("light.kitchen", func(d *testDevice) { d.Identity = "reg-1" })
 		h.setAdapterIdentity("light.kitchen", "reg-2")
 		if _, errText := keyedTurnOn(h, "light.kitchen", directKey); errText != codeFailed {
 			t.Errorf("perform_action = %q", errText)
@@ -326,11 +326,11 @@ func TestAnotherDeviceUnderTheSameIDIsRefused(t *testing.T) {
 	})
 	t.Run("confirmed", func(t *testing.T) {
 		h, f := heldHarness(t, nil)
-		h.changeDevice("lock.front_door", func(d *haDevice) { d.Identity = "reg-lock" })
+		h.changeDevice("lock.front_door", func(d *testDevice) { d.Identity = "reg-lock" })
 		ref, _ := pendingUnlock(t, h, f)
 		id := f.heldIDs()[0]
 		// Another lock under the same ID, in the catalog and the adapter alike.
-		h.changeDevice("lock.front_door", func(d *haDevice) { d.Identity = "reg-new-lock" })
+		h.changeDevice("lock.front_door", func(d *testDevice) { d.Identity = "reg-new-lock" })
 		f.end(id, approvedNow(h))
 		out, errText := settledStatus(t, h, ref)
 		if answer := statusText(out, errText); answer != codeFailed {
@@ -447,8 +447,9 @@ func TestTheCallTimeoutStaysWithinTheHorizon(t *testing.T) {
 	}
 }
 
-// The main paths through JSON to the Home Assistant adapter, as to an adapter in another
-// process: the service calls are those of the time before commands.
+// The main paths through JSON to an adapter, as to one in another process: it gets each
+// command once, as the agent asked for it. The service calls the Home Assistant adapter
+// makes of these commands are in its tests (TestTheExecutorMapsEveryAction).
 func TestTheCoreOverJSON(t *testing.T) {
 	h, f := heldHarness(t, nil)
 	h.useExecutor(fake.ExecutorJSON(t, h.adapter(h.ha)))
@@ -466,19 +467,23 @@ func TestTheCoreOverJSON(t *testing.T) {
 	if out, errText := settledStatus(t, h, ref); errText != "" || out["status"] != statusExecuted {
 		t.Fatalf("confirmed: %v, %q", out, errText)
 	}
-	none := map[string]any{}
+	number := func(n float64) platform.Value { return platform.Value{Kind: platform.KindNumber, Number: n} }
 	want := []any{
-		[4]any{"light", "turn_on", "light.kitchen", none},
-		[4]any{"light", "turn_on", "light.kitchen", map[string]any{"brightness_pct": 40}},
-		[4]any{"climate", "set_temperature", "climate.living_room", map[string]any{"target_temp_low": 18.0, "target_temp_high": 22.5}},
-		[4]any{"lock", "unlock", "lock.front_door", none},
+		[4]any{"light", "turn_on", "light.kitchen", 0},
+		[4]any{"light", "set", "light.kitchen", map[string]platform.Value{"brightness": number(40)}},
+		[4]any{"climate", "set_temperature", "climate.living_room", map[string]platform.Value{"temperature_low": number(1800), "temperature_high": number(2250)}},
+		[4]any{"lock", "unlock", "lock.front_door", 0},
 	}
 	calls := h.ha.recorded()
 	if len(calls) != len(want) {
 		t.Fatalf("calls %+v", calls)
 	}
 	for i, c := range calls {
-		if got := [4]any{c.Domain, c.Service, c.EntityID, c.Data}; !reflect.DeepEqual(got, want[i]) {
+		got := [4]any{c.Target.Category, c.Action, c.Target.ID, c.Params}
+		if len(c.Params) == 0 {
+			got[3] = 0
+		}
+		if !reflect.DeepEqual(got, want[i]) {
 			t.Errorf("call %d = %#v\nwant %#v", i, got, want[i])
 		}
 	}

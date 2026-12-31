@@ -164,13 +164,13 @@ func TestAuditModeAsksBeforeADenyThatAnAskRuleMatches(t *testing.T) {
 	if len(reqs) != 1 || reqs[0].WouldDenyRule != "r-no-kitchen" || reqs[0].Timeout != 2*time.Minute || reqs[0].Approvers[0] != approverID {
 		t.Errorf("asked = %+v", reqs)
 	}
-	if calls := h.ha.recorded(); len(calls) != 1 || calls[0].Service != "turn_on" {
+	if calls := h.ha.recorded(); len(calls) != 1 || calls[0].Action != "turn_on" {
 		t.Errorf("Home Assistant calls = %+v", calls)
 	}
 	checkConfirmEntry(t, h, "approved", map[string]any{"status": "executed"})
 
 	// Outside the kitchen no deny rule matches: a plain ask, unchanged.
-	h.addDevice(haDevice{EntityID: "light.hall", Category: "light", Areas: []string{"hallway"}, State: "off"})
+	h.addDevice(testDevice{EntityID: "light.hall", Category: "light", Areas: []string{"hallway"}, State: "off"})
 	if out, errText := h.call(s, "perform_action", map[string]any{"entity_id": "light.hall", "action": "turn_on"}); errText != "" || out["status"] != "executed" {
 		t.Fatalf("plain ask = %v %q", out, errText)
 	}
@@ -231,7 +231,7 @@ func TestAuditModeConfirmationWithoutApprovals(t *testing.T) {
 func TestAuditModeEvaluatedAgainAfterTheConfirmation(t *testing.T) {
 	approved := approval.Result{Outcome: approval.OutcomeApproved, By: approverID, At: answeredAt}
 	move := func(h *harness, entityID string, areas []string, critical bool) {
-		h.changeDevice(entityID, func(dev *haDevice) { dev.Areas, dev.Critical = areas, critical })
+		h.changeDevice(entityID, func(dev *testDevice) { dev.Areas, dev.Critical = areas, critical })
 	}
 	for name, tc := range map[string]struct {
 		entityID string
@@ -255,7 +255,7 @@ func TestAuditModeEvaluatedAgainAfterTheConfirmation(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			f := &fakeApprover{result: approved}
 			h := trialAskHarness(t, f)
-			h.addDevice(haDevice{EntityID: "light.hall", Category: "light", Areas: []string{"hallway"}, State: "off"})
+			h.addDevice(testDevice{EntityID: "light.hall", Category: "light", Areas: []string{"hallway"}, State: "off"})
 			f.during = func() { tc.during(h) }
 			_, errText := h.call(h.session(), "perform_action", map[string]any{"entity_id": tc.entityID, "action": "turn_on"})
 			if errText != tc.errText {

@@ -3,43 +3,43 @@
 package catalog
 
 import (
-	"context"
-	"encoding/json"
+	"cmp"
 	"fmt"
-	"maps"
 	"reflect"
 	"slices"
 	"strings"
 	"testing"
 
-	"github.com/home-mandate/ha-home-mandate/internal/hass"
+	"github.com/home-mandate/ha-home-mandate/platform"
 )
 
-// The entity IDs, areas, floors, devices and states the fuzz target draws from: few, so
-// that operations meet the same entities again. A rename keeps the domain, as in Home
-// Assistant.
+// The resource IDs, rooms, floors, groups and states the fuzz target draws from: few, so
+// that operations meet the same resources again. A rename keeps the domain, and the domain
+// decides the category.
 var (
 	fuzzDomains = []string{"light", "switch", "cover", "lock", "sensor", "climate"}
 	fuzzNames   = []string{"a", "b", "c", "d"}
 	fuzzAreas   = []string{"", "a0", "a1", "a2", "a3"}
-	fuzzFloors  = []string{"", "f0", strings.Repeat("f", 70)} // the long one is shortened
-	fuzzDevices = []string{"", "d0", "d1", "d2"}
+	fuzzFloors  = []string{"", "floor:f0", "floor:" + strings.Repeat("f", 58)} // the longest ID an area may have
+	fuzzGroups  = []string{"", "d0", "d1", "d2"}
 	fuzzValues  = []string{"on", "off", "unavailable", "21.5", ""}
+	fuzzCovers  = []string{"gate", "cover"} // the categories a cover may change between
 )
 
 // The operations of FuzzEvents; the first byte of each picks one, the bytes after it are
-// its parameters.
+// its parameters. They are those of the Home Assistant adapter's FuzzEvents, so that a seed
+// of one is a scenario of the other.
 const (
 	opSetState = iota
 	opRemoveState
-	opNewEntity
+	opNewThing
 	opRename
-	opMoveEntity
-	opMoveDevice
+	opMoveThing
+	opMoveGroup
 	opDisable
 	opFloor
 	opReconnect
-	opMalformed
+	opUnreadable
 	opMismatch
 	opDuringRefresh
 	fuzzOps
@@ -48,61 +48,72 @@ const (
 // maxFuzzOps bounds the operations of one input, so that every input runs quickly.
 const maxFuzzOps = 100
 
-// adapterKeeps is how many entities the adapter keeps the state events of during a
-// fetch (hass.maxPending).
-const adapterKeeps = 10000
-
 func fuzzID(b byte) string {
 	return fuzzDomains[int(b)%len(fuzzDomains)] + "." + fuzzNames[int(b)/len(fuzzDomains)%len(fuzzNames)]
 }
 
-// fuzzAttributes are attributes that make readings and caps of the state, or change the
-// name or the category.
-func fuzzAttributes(b byte) map[string]any {
-	switch b % 7 {
-	case 1:
-		return map[string]any{"friendly_name": fmt.Sprintf("Device %d", b)}
+// fuzzCategory is the category of a resource that no registration says another of.
+func fuzzCategory(id string) string {
+	domain, _, _ := strings.Cut(id, ".")
+	if domain == "cover" {
+		return "gate"
+	}
+	return domain
+}
+
+// fuzzState is a state of id: value, and with extra readings or caps, some of which its
+// category may not have.
+func fuzzState(id, value string, extra byte) platform.State {
+	st := on(id, value)
+	switch value {
+	case "unavailable":
+		st = platform.State{ID: id}
+	case "":
+		st.Readings["state"] = platform.Reading{Quality: platform.QualityUnknown}
+	}
+	set := func(name string, r platform.Reading) { st = with(st, name, r) }
+	switch extra % 7 {
 	case 2:
-		return map[string]any{"device_class": "garage"}
+		set("class", text("garage"))
 	case 3:
-		return map[string]any{"brightness": float64(b)} // a number decodes as float64
+		set("brightness", percent(float64(extra)/255*100))
 	case 4:
-		return map[string]any{"supported_features": float64(b % 16), "current_position": nil, "assumed_state": true}
+		set("position", platform.Reading{Quality: platform.QualityUnknown})
+		st.Caps = map[string]platform.ActionCap{}
+		for i, action := range []string{"open", "close", "stop", "set"} {
+			if extra>>i&1 != 0 {
+				st.Caps[action] = platform.ActionCap{}
+			}
+		}
 	case 5:
-		return map[string]any{"supported_color_modes": []any{"hs", "onoff"}, "hvac_modes": []any{}, "temperature": 21.5}
+		st.Caps = map[string]platform.ActionCap{"set": {Modes: []string{"hs", "onoff"}}, "turn_on": {}}
 	case 6:
-		return map[string]any{"unit_of_measurement": "W", "device_class": "window", "brightness": "high"}
+		set("class", text("window"))
+		set("brightness", platform.Reading{Quality: platform.QualityUnknown, Unit: "%"})
 	}
-	return nil
+	return st
 }
 
-// hookSource runs during once inside GetStates, after the states were read: what it does
-// happens while the refresh fetches, and the snapshot misses it.
-type hookSource struct {
-	*fakeSource
-	during func()
+// thing is a registered resource of the model: in room, or where its group is.
+type thing struct {
+	id, identity, room, group, category string
+	off                                 bool // switched off: not in the directory
 }
 
-func (h *hookSource) GetStates(ctx context.Context) ([]hass.State, error) {
-	states, err := h.fakeSource.GetStates(ctx)
-	if fn := h.during; fn != nil {
-		h.during = nil
-		fn()
-	}
-	return states, err
-}
-
-// fuzzHouse is a model Home Assistant and the catalog that follows it by its events, as
-// the running gateway does: after a registry event or a reconnect it refreshes.
+// fuzzHouse is a model platform and the catalog that follows it by the messages of its
+// adapter, as the running gateway does: after a change of the directory, a lost event or a
+// reconnect the adapter fetches.
 type fuzzHouse struct {
-	t       *testing.T
-	in      []byte
-	src     *fakeSource
-	hooked  *hookSource
-	r       *rig
-	c       *Catalog
-	nextReg int
-	burst   bool
+	t      *testing.T
+	in     []byte
+	src    *testPlatform
+	things []thing
+	groups map[string]string // the room of each group
+	names  map[string]string // the names of the resources
+	r      *rig
+	c      *Catalog
+	nextID int
+	burst  bool
 }
 
 func (h *fuzzHouse) next() byte {
@@ -115,29 +126,25 @@ func (h *fuzzHouse) next() byte {
 }
 
 func newFuzzHouse(t *testing.T, in []byte) *fuzzHouse {
-	src := &fakeSource{
-		states: []hass.State{
-			state("light.a", "on", map[string]any{"friendly_name": "A"}),
-			state("switch.a", "off", nil),
-			state("cover.a", "closed", map[string]any{"device_class": "garage"}),
-			state("lock.a", "locked", nil),
-			state("sensor.b", "21.5", map[string]any{"unit_of_measurement": "°C"}),
-			state("switch.b", "on", nil),
+	h := &fuzzHouse{t: t, in: in,
+		src: &testPlatform{
+			states: []platform.State{on("light.a", "on"), on("switch.a", "off"), with(on("cover.a", "closed"), "class", text("garage")),
+				on("lock.a", "locked"), on("sensor.b", "21.5"), on("switch.b", "on")},
+			areas: []platform.Area{{ID: "a0", Name: "Kitchen", Parent: fuzzFloors[1]}, {ID: "a1", Name: "Hall", Parent: fuzzFloors[2]},
+				{ID: "a2", Name: "Garden"}, {ID: fuzzFloors[1], Name: "Ground", Floor: true}, {ID: fuzzFloors[2], Name: "Long", Floor: true}},
 		},
-		entities: []hass.EntityEntry{
-			{ID: "r-light.a", EntityID: "light.a", AreaID: "a0"},
-			{ID: "r-lock.a", EntityID: "lock.a", DeviceID: "d0"},
-			{ID: "r-cover.a", EntityID: "cover.a", DeviceID: "d1", AreaID: "a1"},
-			{ID: "r-switch.b", EntityID: "switch.b", DisabledBy: "user"},
-			{ID: "r-sensor.b", EntityID: "sensor.b", DeviceID: "d2"},
+		things: []thing{
+			{id: "light.a", identity: "r-light.a", room: "a0", category: "light"},
+			{id: "lock.a", identity: "r-lock.a", group: "d0", category: "lock"},
+			{id: "cover.a", identity: "r-cover.a", group: "d1", room: "a1", category: "gate"},
+			{id: "switch.b", identity: "r-switch.b", category: "switch", off: true},
+			{id: "sensor.b", identity: "r-sensor.b", group: "d2", category: "sensor"},
 		},
-		devices: []hass.Device{{ID: "d0", AreaID: "a1"}, {ID: "d1", AreaID: "a2"}, {ID: "d2"}},
-		areas: []hass.Area{{AreaID: "a0", Name: "Kitchen", FloorID: fuzzFloors[1]}, {AreaID: "a1", Name: "Hall", FloorID: fuzzFloors[2]},
-			{AreaID: "a2", Name: "Garden"}},
-		floors: []hass.Floor{{FloorID: fuzzFloors[1], Name: "Ground"}, {FloorID: fuzzFloors[2], Name: "Long"}},
+		groups: map[string]string{"d0": "a1", "d1": "a2"},
+		names:  map[string]string{"light.a": "A"},
 	}
-	h := &fuzzHouse{t: t, in: in, src: src, hooked: &hookSource{fakeSource: src}}
-	h.r = connected(t, h.hooked)
+	h.publish()
+	h.r = connected(t, h.src)
 	h.c = h.r.c
 	h.c.SetAliases(newTestAliases())
 	h.c.SetMarks(holdingMarks{"lock.a": true})
@@ -145,7 +152,37 @@ func newFuzzHouse(t *testing.T, in []byte) *fuzzHouse {
 	return h
 }
 
-// refresh refreshes as Run does and expects it to succeed.
+// publish makes the model what the adapter's next read finds: the things that are not
+// switched off, and a resource without an identity for every other state.
+func (h *fuzzHouse) publish() {
+	var out []platform.Resource
+	known := map[string]bool{}
+	for _, th := range h.things {
+		known[th.id] = true
+		if th.off {
+			continue
+		}
+		r := platform.Resource{ID: th.id, Identity: th.identity, Name: h.names[th.id], Category: th.category}
+		if room := cmp.Or(th.room, h.groups[th.group]); room != "" {
+			r.Areas = []string{room}
+		}
+		out = append(out, r)
+	}
+	for _, s := range h.src.states {
+		if !known[s.ID] {
+			out = append(out, platform.Resource{ID: s.ID, Name: h.names[s.ID], Category: fuzzCategory(s.ID)})
+		}
+	}
+	h.src.resources = out
+}
+
+// The messages of the adapter, after publish.
+func (h *fuzzHouse) changed()                { h.publish(); h.r.dir.changed() }
+func (h *fuzzHouse) lost()                   { h.publish(); h.r.dir.lost() }
+func (h *fuzzHouse) state(st platform.State) { h.publish(); h.r.dir.state(st) }
+func (h *fuzzHouse) gone(id string)          { h.publish(); h.r.dir.gone(id) }
+
+// refresh fetches as the adapter does when asked to and expects it to succeed.
 func (h *fuzzHouse) refresh() {
 	h.t.Helper()
 	if err := h.r.refresh(); err != nil {
@@ -157,8 +194,8 @@ func (h *fuzzHouse) refresh() {
 	h.check()
 }
 
-// settle checks the catalog, then performs the fetch the adapter asked for, as Run
-// does, and checks that the catalog then offers exactly what a fresh sync offers.
+// settle checks the catalog, then performs the fetch the adapter asked for, and checks that
+// the catalog then offers exactly what a fresh sync offers.
 func (h *fuzzHouse) settle() {
 	h.t.Helper()
 	h.check()
@@ -170,7 +207,7 @@ func (h *fuzzHouse) settle() {
 }
 
 // check: whenever the catalog is ready, it offers what a fresh full sync of the model
-// offers, except devices whose entity the directory has not seen yet (the adapter asked
+// offers, except devices whose resource the directory has not seen yet (the adapter asked
 // for their fetch), and Lookup finds exactly the listed devices.
 func (h *fuzzHouse) check() {
 	h.t.Helper()
@@ -200,334 +237,280 @@ func (h *fuzzHouse) check() {
 	}
 }
 
-func (h *fuzzHouse) handle(events ...hass.Event) {
-	h.r.handle(events...)
-}
-
-// registryChange changes the registries as Home Assistant does: the registry and its
-// event first, then the states and their events. The gateway refreshes after the
-// registry event, before the states follow (early) or after.
-func (h *fuzzHouse) registryChange(early bool, registry func() []hass.Event, states func() []hass.Event) {
+// directoryChange changes the directory and tells of it, and then the states and their
+// events (nil if none follow). The adapter fetches before the states follow (early) or
+// after.
+func (h *fuzzHouse) directoryChange(early bool, change, states func()) {
 	h.t.Helper()
-	h.handle(registry()...)
+	change()
+	h.changed()
 	if h.c.Ready() {
-		h.t.Fatal("ready with a registry change pending")
+		h.t.Fatal("ready with a change of the directory pending")
 	}
 	if early {
 		h.refresh()
 	}
 	if states != nil {
-		// The model changed all states at once: the catalog matches it after the last event.
-		h.handle(states()...)
+		states()
 		h.check()
 	}
 	h.settle()
 }
 
-func (h *fuzzHouse) entryIndex(b byte) int {
-	if len(h.src.entities) == 0 {
+// pick is the index of a thing, -1 if there is none.
+func (h *fuzzHouse) pick(b byte) int {
+	if len(h.things) == 0 {
 		return -1
 	}
-	return int(b) % len(h.src.entities)
+	return int(b) % len(h.things)
+}
+
+func (h *fuzzHouse) registered(id string) bool {
+	return slices.ContainsFunc(h.things, func(th thing) bool { return th.id == id })
 }
 
 func (h *fuzzHouse) used(id string) bool {
 	_, has := stateOf(h.src.states, id)
-	return has || slices.ContainsFunc(h.src.entities, func(e hass.EntityEntry) bool { return e.EntityID == id })
+	return has || h.registered(id)
 }
 
+// setState also changes the name of the resource, which comes with the next fetch.
 func (h *fuzzHouse) setState() {
-	s := state(fuzzID(h.next()), fuzzValues[int(h.next())%len(fuzzValues)], fuzzAttributes(h.next()))
+	id, value, extra := fuzzID(h.next()), fuzzValues[int(h.next())%len(fuzzValues)], h.next()
+	h.names[id] = fuzzName(extra)
+	s := fuzzState(id, value, extra)
 	h.src.states = withState(h.src.states, s)
-	h.handle(stateChanged(h.t, s))
+	h.state(s)
+}
+
+func fuzzName(extra byte) string {
+	if extra%7 != 1 {
+		return ""
+	}
+	return fmt.Sprintf("Device %d", extra)
 }
 
 func (h *fuzzHouse) removeState() {
 	id := fuzzID(h.next())
 	h.src.states = withoutState(h.src.states, id)
-	h.handle(stateRemoved(h.t, id))
+	h.gone(id)
 }
 
-func (h *fuzzHouse) newEntity() {
+func (h *fuzzHouse) newThing() {
 	id, where, how := fuzzID(h.next()), h.next(), h.next()
-	if slices.ContainsFunc(h.src.entities, func(e hass.EntityEntry) bool { return e.EntityID == id }) {
+	if h.registered(id) {
 		return
 	}
-	h.nextReg++
-	entry := hass.EntityEntry{ID: fmt.Sprintf("r%d", h.nextReg), EntityID: id,
-		AreaID: fuzzAreas[int(where)%len(fuzzAreas)], DeviceID: fuzzDevices[int(where)/len(fuzzAreas)%len(fuzzDevices)]}
-	s := state(id, fuzzValues[int(how)%len(fuzzValues)], fuzzAttributes(how))
-	h.registryChange(how&0x80 != 0, func() []hass.Event {
-		h.src.entities = append(slices.Clone(h.src.entities), entry)
-		return []hass.Event{event(h.t, "entity_registry_updated", map[string]any{"action": "create", "entity_id": id})}
-	}, func() []hass.Event {
+	h.nextID++
+	s := fuzzState(id, fuzzValues[int(how)%len(fuzzValues)], how)
+	h.directoryChange(how&0x80 != 0, func() {
+		h.things = append(h.things, thing{id: id, identity: fmt.Sprintf("r%d", h.nextID), category: fuzzCategory(id),
+			room: fuzzAreas[int(where)%len(fuzzAreas)], group: fuzzGroups[int(where)/len(fuzzAreas)%len(fuzzGroups)]})
+	}, func() {
+		h.names[id] = fuzzName(how)
 		h.src.states = withState(h.src.states, s)
-		return []hass.Event{stateChanged(h.t, s)}
+		h.state(s)
 	})
+}
+
+// renamedID is the ID thing i gets with the name of b; false if another resource has it.
+func (h *fuzzHouse) renamedID(i int, b byte) (string, bool) {
+	domain, _, _ := strings.Cut(h.things[i].id, ".")
+	id := domain + "." + fuzzNames[int(b)%len(fuzzNames)]
+	return id, !h.used(id)
+}
+
+// moveState gives the state of old and its name the ID id.
+func (h *fuzzHouse) moveState(old, id string) (platform.State, bool) {
+	s, ok := stateOf(h.src.states, old)
+	if ok {
+		s.ID = id
+		h.src.states = withState(withoutState(h.src.states, old), s)
+		h.names[id], h.names[old] = h.names[old], ""
+	}
+	return s, ok
 }
 
 func (h *fuzzHouse) rename() {
-	i, name, how := h.entryIndex(h.next()), h.next(), h.next()
+	i, name, how := h.pick(h.next()), h.next(), h.next()
 	if i < 0 {
 		return
 	}
-	old := h.src.entities[i].EntityID
-	domain, _, _ := strings.Cut(old, ".")
-	renamed := domain + "." + fuzzNames[int(name)%len(fuzzNames)]
-	if h.used(renamed) {
+	old := h.things[i].id
+	id, free := h.renamedID(i, name)
+	if !free {
 		return
 	}
-	h.registryChange(how&0x80 != 0, func() []hass.Event {
-		h.src.entities = withEntry(h.src.entities, old, func(e *hass.EntityEntry) { e.EntityID = renamed })
-		return []hass.Event{event(h.t, "entity_registry_updated", map[string]any{"action": "update", "entity_id": renamed,
-			"old_entity_id": old, "changes": map[string]any{"entity_id": old}})}
-	}, func() []hass.Event {
-		s, ok := stateOf(h.src.states, old)
-		if !ok {
-			return nil
+	h.directoryChange(how&0x80 != 0, func() { h.things[i].id = id }, func() {
+		if s, ok := h.moveState(old, id); ok {
+			h.gone(old)
+			h.state(s)
 		}
-		s.EntityID = renamed
-		h.src.states = withState(withoutState(h.src.states, old), s)
-		return []hass.Event{stateRemoved(h.t, old), stateChanged(h.t, s)}
 	})
 }
 
-func (h *fuzzHouse) moveEntity() {
-	i, to := h.entryIndex(h.next()), h.next()
+func (h *fuzzHouse) moveThing() {
+	i, to := h.pick(h.next()), h.next()
 	if i < 0 {
 		return
 	}
-	id := h.src.entities[i].EntityID
-	h.registryChange(false, func() []hass.Event {
-		h.src.entities = withEntry(h.src.entities, id, func(e *hass.EntityEntry) {
-			if to&0x80 != 0 {
-				e.DeviceID = fuzzDevices[int(to)%len(fuzzDevices)]
-			} else {
-				e.AreaID = fuzzAreas[int(to)%len(fuzzAreas)]
-			}
-		})
-		if to&0x40 != 0 {
-			// The class of a cover lives in the registry entry as well (#276).
-			h.src.classes = withClass(h.src.classes, id, fuzzClasses[int(to)%len(fuzzClasses)])
+	th := &h.things[i]
+	h.directoryChange(false, func() {
+		if to&0x80 != 0 {
+			th.group = fuzzGroups[int(to)%len(fuzzGroups)]
+		} else {
+			th.room = fuzzAreas[int(to)%len(fuzzAreas)]
 		}
-		return []hass.Event{event(h.t, "entity_registry_updated", map[string]any{"action": "update", "entity_id": id})}
+		if to&0x40 != 0 && strings.HasPrefix(th.id, "cover.") {
+			th.category = fuzzCovers[int(to)%len(fuzzCovers)]
+		}
 	}, nil)
 }
 
-// fuzzClasses are registry classes: of a cover, of a gate, none, and one in another case.
-var fuzzClasses = []string{"", "blind", "garage", "Blind"}
-
-// withClass returns classes with the original class of id set to class, as a new map.
-func withClass(classes map[string]hass.RegistryClass, id, class string) map[string]hass.RegistryClass {
-	out := maps.Clone(classes)
-	if out == nil {
-		out = map[string]hass.RegistryClass{}
-	}
-	out[id] = hass.RegistryClass{EntityID: id, OriginalDeviceClass: class}
-	return out
+func (h *fuzzHouse) moveGroup() {
+	group, to := fuzzGroups[1+int(h.next())%(len(fuzzGroups)-1)], fuzzAreas[int(h.next())%len(fuzzAreas)]
+	h.directoryChange(false, func() { h.groups[group] = to }, nil)
 }
 
-func (h *fuzzHouse) moveDevice() {
-	device, to := fuzzDevices[1+int(h.next())%(len(fuzzDevices)-1)], fuzzAreas[int(h.next())%len(fuzzAreas)]
-	h.registryChange(false, func() []hass.Event {
-		h.src.devices = withDeviceArea(h.src.devices, device, to)
-		return []hass.Event{event(h.t, "device_registry_updated", map[string]any{"action": "update", "device_id": device})}
-	}, nil)
-}
-
+// disable switches a thing off or on again: it leaves the directory or comes back. Its
+// state goes and comes with it, or (how&1 clear) not yet.
 func (h *fuzzHouse) disable() {
-	i, how := h.entryIndex(h.next()), h.next()
+	i, how := h.pick(h.next()), h.next()
 	if i < 0 {
 		return
 	}
-	id := h.src.entities[i].EntityID
-	disabling := h.src.entities[i].DisabledBy == ""
-	h.registryChange(how&2 != 0, func() []hass.Event {
-		h.src.entities = withEntry(h.src.entities, id, func(e *hass.EntityEntry) {
-			e.DisabledBy = ""
-			if disabling {
-				e.DisabledBy = "user"
-			}
-		})
-		return []hass.Event{event(h.t, "entity_registry_updated", map[string]any{"action": "update", "entity_id": id})}
-	}, func() []hass.Event {
-		// Home Assistant removes the state of a disabled entity and adds it back once
-		// enabled, after reloading the integration; with how&1 clear, not yet.
+	id, off := h.things[i].id, !h.things[i].off
+	h.directoryChange(how&2 != 0, func() { h.things[i].off = off }, func() {
 		_, has := stateOf(h.src.states, id)
 		switch {
 		case how&1 == 0:
-			return nil
-		case disabling && has:
+		case off && has:
 			h.src.states = withoutState(h.src.states, id)
-			return []hass.Event{stateRemoved(h.t, id)}
-		case !disabling && !has:
-			s := state(id, "on", nil)
-			h.src.states = withState(h.src.states, s)
-			return []hass.Event{stateChanged(h.t, s)}
+			h.gone(id)
+		case !off && !has:
+			h.src.states = withState(h.src.states, on(id, "on"))
+			h.state(on(id, "on"))
 		}
-		return nil
 	})
+}
+
+// changeArea replaces the areas by a copy in which fn changed the area id.
+func (h *fuzzHouse) changeArea(id string, fn func(*platform.Area)) {
+	h.src.areas = slices.Clone(h.src.areas)
+	for i := range h.src.areas {
+		if h.src.areas[i].ID == id {
+			fn(&h.src.areas[i])
+		}
+	}
+}
+
+// removeArea reports whether there was one; resources and rooms may still name it.
+func (h *fuzzHouse) removeArea(id string) bool {
+	before := len(h.src.areas)
+	h.src.areas = slices.DeleteFunc(slices.Clone(h.src.areas), func(a platform.Area) bool { return a.ID == id })
+	return len(h.src.areas) < before
 }
 
 func (h *fuzzHouse) floor() {
 	kind, b := h.next(), h.next()
-	h.registryChange(false, func() []hass.Event {
-		area := fuzzAreas[1+int(b)%(len(fuzzAreas)-1)]
-		floor := fuzzFloors[1+int(b)%(len(fuzzFloors)-1)]
+	room := fuzzAreas[1+int(b)%(len(fuzzAreas)-1)]
+	floor := fuzzFloors[1+int(b)%(len(fuzzFloors)-1)]
+	h.directoryChange(false, func() {
 		switch kind % 5 {
-		case 0: // an area moves to another floor or none
-			h.src.areas = slices.Clone(h.src.areas)
-			for i := range h.src.areas {
-				if h.src.areas[i].AreaID == area {
-					h.src.areas[i].FloorID = fuzzFloors[int(b)/len(fuzzAreas)%len(fuzzFloors)]
-				}
-			}
-			return []hass.Event{event(h.t, "area_registry_updated", map[string]any{"action": "update", "area_id": area})}
+		case 0: // a room moves to another floor or none
+			h.changeArea(room, func(a *platform.Area) { a.Parent = fuzzFloors[int(b)/len(fuzzAreas)%len(fuzzFloors)] })
 		case 1: // a floor is renamed, or created
-			h.src.floors = slices.DeleteFunc(slices.Clone(h.src.floors), func(f hass.Floor) bool { return f.FloorID == floor })
-			h.src.floors = append(h.src.floors, hass.Floor{FloorID: floor, Name: fmt.Sprintf("Floor %d", b)})
-		case 2: // a floor is removed; areas may still name it
-			h.src.floors = slices.DeleteFunc(slices.Clone(h.src.floors), func(f hass.Floor) bool { return f.FloorID == floor })
-		case 3: // an area is renamed
-			h.src.areas = slices.Clone(h.src.areas)
-			for i := range h.src.areas {
-				if h.src.areas[i].AreaID == area {
-					h.src.areas[i].Name = fmt.Sprintf("Area %d", b)
-				}
+			h.removeArea(floor)
+			h.src.areas = append(h.src.areas, platform.Area{ID: floor, Name: fmt.Sprintf("Floor %d", b), Floor: true})
+		case 2:
+			h.removeArea(floor)
+		case 3: // a room is renamed
+			h.changeArea(room, func(a *platform.Area) { a.Name = fmt.Sprintf("Area %d", b) })
+		default: // a room is created or removed
+			if !h.removeArea(room) {
+				h.src.areas = append(h.src.areas, platform.Area{ID: room, Name: room, Parent: floor})
 			}
-			return []hass.Event{event(h.t, "area_registry_updated", map[string]any{"action": "update", "area_id": area})}
-		default: // an area is created or removed; entities may still name it
-			had := slices.ContainsFunc(h.src.areas, func(a hass.Area) bool { return a.AreaID == area })
-			h.src.areas = slices.DeleteFunc(slices.Clone(h.src.areas), func(a hass.Area) bool { return a.AreaID == area })
-			if !had {
-				h.src.areas = append(h.src.areas, hass.Area{AreaID: area, Name: area, FloorID: floor})
-			}
-			return []hass.Event{event(h.t, "area_registry_updated", map[string]any{"action": "update", "area_id": area})}
 		}
-		return []hass.Event{event(h.t, "floor_registry_updated", map[string]any{"action": "update", "floor_id": floor})}
 	}, nil)
 }
 
-// reconnect changes Home Assistant while the connection is lost, without events, then
-// reconnects as the gateway does: Disconnected, Reconnected, and a refresh on connect.
+// reconnect changes the platform while the connection is lost, without messages, then
+// reconnects as an adapter does, with a fetch.
 func (h *fuzzHouse) reconnect() {
-	h.r.dir.Disconnected()
+	h.r.dir.disconnected()
 	for range h.next() % 4 {
-		switch b := h.next(); b % 4 {
-		case 0:
-			h.src.states = withState(h.src.states, state(fuzzID(h.next()), fuzzValues[int(h.next())%len(fuzzValues)], nil))
-		case 1:
-			h.src.states = withoutState(h.src.states, fuzzID(h.next()))
-		case 2: // a rename that Renames.Observe finds by the registry ID
-			i, name := h.entryIndex(h.next()), h.next()
-			if i < 0 {
-				continue
-			}
-			entry := h.src.entities[i]
-			domain, _, _ := strings.Cut(entry.EntityID, ".")
-			renamed := domain + "." + fuzzNames[int(name)%len(fuzzNames)]
-			if h.used(renamed) {
-				continue
-			}
-			h.src.entities = withEntry(h.src.entities, entry.EntityID, func(e *hass.EntityEntry) { e.EntityID = renamed })
-			if s, ok := stateOf(h.src.states, entry.EntityID); ok {
-				s.EntityID = renamed
-				h.src.states = withState(withoutState(h.src.states, entry.EntityID), s)
-			}
-		default:
-			if i := h.entryIndex(h.next()); i >= 0 {
-				h.src.entities = withEntry(h.src.entities, h.src.entities[i].EntityID, func(e *hass.EntityEntry) {
-					e.AreaID = fuzzAreas[int(b)/4%len(fuzzAreas)]
-				})
-			}
-		}
+		h.changeUnseen()
 	}
-	h.r.dir.Reconnected(context.Background())
+	h.publish()
+	h.r.dir.reconnected()
 	if h.c.Ready() {
 		h.t.Fatal("ready after a reconnect")
 	}
 	h.refresh()
 }
 
-// malformed delivers an event of another type that must change nothing; a malformed
-// state event, one without new_state included, makes the catalog not ready until the
-// refresh it requests, and a registry event with any data still counts as a registry
-// change.
-func (h *fuzzHouse) malformed() {
-	kind, id := h.next(), fuzzID(h.next())
-	raw := func() json.RawMessage {
-		n := min(int(h.next())%48, len(h.in))
-		b := slices.Clone(h.in[:n])
-		h.in = h.in[n:]
-		return b
-	}
-	valid := fmt.Sprintf(`{"entity_id":%q,"new_state":{"entity_id":%q,"state":"x"}}`, id, id)
-	var e hass.Event
-	unknown := true // a malformed state event: the change is unknown
-	switch kind % 11 {
+func (h *fuzzHouse) changeUnseen() {
+	switch b := h.next(); b % 4 {
 	case 0:
-		e = hass.Event{EventType: hass.EventStateChanged, Data: json.RawMessage(`{`)}
+		id := fuzzID(h.next())
+		h.names[id] = ""
+		h.src.states = withState(h.src.states, fuzzState(id, fuzzValues[int(h.next())%len(fuzzValues)], 0))
 	case 1:
-		e = hass.Event{EventType: hass.EventStateChanged, Data: json.RawMessage(`{"entity_id":7,"new_state":null}`)}
-	case 2:
-		e = hass.Event{EventType: hass.EventStateChanged, Data: json.RawMessage(fmt.Sprintf(`{"entity_id":%q,"new_state":"on"}`, id))}
-	case 3:
-		e = hass.Event{EventType: hass.EventStateChanged, Data: json.RawMessage(fmt.Sprintf(`{"entity_id":%q,"new_state":{"entity_id":%q,"state":5}}`, id, id))}
-	case 4:
-		e = hass.Event{EventType: hass.EventStateChanged, Data: json.RawMessage(`[]`)}
-	case 5:
-		e = hass.Event{EventType: hass.EventStateChanged, Data: json.RawMessage(`null`)}
-	case 6:
-		e, unknown = hass.Event{EventType: "call_service", Data: json.RawMessage(valid)}, false
-	case 7:
-		e, unknown = hass.Event{EventType: "", Data: json.RawMessage(valid)}, false
-	case 8:
-		e, unknown = hass.Event{EventType: "automation_triggered", Data: raw()}, false
-	case 10:
-		e = event(h.t, hass.EventStateChanged, map[string]any{"entity_id": id})
+		h.src.states = withoutState(h.src.states, fuzzID(h.next()))
+	case 2: // a rename that Renames.Observe finds by the identity
+		i, name := h.pick(h.next()), h.next()
+		if i < 0 {
+			return
+		}
+		if id, free := h.renamedID(i, name); free {
+			h.moveState(h.things[i].id, id)
+			h.things[i].id = id
+		}
 	default:
-		typ := []string{"entity_registry_updated", "device_registry_updated", "area_registry_updated", "floor_registry_updated"}[int(h.next())%4]
-		data := raw()
-		h.registryChange(false, func() []hass.Event { return []hass.Event{{EventType: typ, Data: data}} }, nil)
-		return
+		if i := h.pick(h.next()); i >= 0 {
+			h.things[i].room = fuzzAreas[int(b)/4%len(fuzzAreas)]
+		}
 	}
-	h.handle(e)
-	if unknown {
-		h.refreshAfterUnknownChange()
-		return
-	}
-	h.check()
 }
 
-// refreshAfterUnknownChange follows a malformed state event: the catalog is not ready
-// until Run performs the refresh the adapter requested.
-func (h *fuzzHouse) refreshAfterUnknownChange() {
+// unreadable delivers a lost event: the catalog is not ready until the fetch it causes; or
+// a status that says nothing new, which changes nothing; or a change of the directory that
+// changed nothing.
+func (h *fuzzHouse) unreadable() {
+	kind := h.next() % 11
+	h.next()
+	switch kind {
+	case 6, 7, 8:
+		ready := h.c.Ready()
+		h.r.dir.tell(func() {})
+		if h.c.Ready() != ready {
+			h.t.Fatal("a status that says nothing new changed the catalog")
+		}
+		h.check()
+	case 9:
+		h.directoryChange(false, func() {}, nil)
+	default:
+		h.loseEvent()
+	}
+}
+
+func (h *fuzzHouse) loseEvent() {
+	h.lost()
 	if h.c.Ready() {
-		h.t.Fatal("ready after a malformed state event")
+		h.t.Fatal("ready after a lost event")
 	}
 	h.refresh()
 }
 
-// mismatch delivers a state event whose entity_id is not that of its new_state: malformed.
-func (h *fuzzHouse) mismatch() {
-	id, other := fuzzID(h.next()), fuzzID(h.next())
-	if id == other {
-		other += "_2"
-	}
-	h.handle(event(h.t, hass.EventStateChanged, map[string]any{"entity_id": id,
-		"new_state": state(other, fuzzValues[int(h.next())%len(fuzzValues)], nil)}))
-	h.refreshAfterUnknownChange()
-}
-
-// duringRefresh changes states, and maybe a registry, while a refresh fetches, and maybe
+// duringRefresh changes states, and maybe the directory, while a refresh reads, and maybe
 // loses the connection then: a state changes without its event. With flags 0xFF, once per
-// input, it delivers events of more entities than the adapter keeps in that time instead.
+// input, it delivers events of more resources than the adapter keeps in that time instead.
 func (h *fuzzHouse) duringRefresh() {
 	b, flags := h.next(), h.next()
 	count, invalidate := b%4, b&4 != 0
 	burst := flags == 0xFF && !h.burst
-	registry := !burst && flags&1 != 0
-	h.hooked.during = func() {
+	moved := !burst && flags&1 != 0
+	err := h.r.refreshDuring(func() {
 		for range count {
 			if h.next()&1 == 0 {
 				h.setState()
@@ -536,32 +519,30 @@ func (h *fuzzHouse) duringRefresh() {
 			}
 			h.check()
 		}
-		if registry {
-			if i := h.entryIndex(h.next()); i >= 0 {
-				id := h.src.entities[i].EntityID
-				h.src.entities = withEntry(h.src.entities, id, func(e *hass.EntityEntry) { e.AreaID = fuzzAreas[int(flags>>1)%len(fuzzAreas)] })
-				h.handle(event(h.t, "entity_registry_updated", map[string]any{"action": "update", "entity_id": id}))
-			}
+		if moved {
+			h.moveUnheard(h.pick(h.next()), fuzzAreas[int(flags>>1)%len(fuzzAreas)])
 		}
 		if invalidate { // the connection is lost: a change without its event
-			h.r.dir.Disconnected()
-			h.src.states = withState(h.src.states, state(fuzzID(h.next()), fuzzValues[int(h.next())%len(fuzzValues)], nil))
-			h.r.dir.Reconnected(context.Background())
+			h.r.dir.disconnected()
+			id := fuzzID(h.next())
+			h.names[id] = ""
+			h.src.states = withState(h.src.states, fuzzState(id, fuzzValues[int(h.next())%len(fuzzValues)], 0))
+			h.publish()
+			h.r.dir.reconnected()
 		}
 		if burst {
 			h.burst = true
-			// Entities that come and go again: Home Assistant has none of them afterwards.
-			for i := range adapterKeeps + 1 {
-				h.handle(stateChanged(h.t, state(fmt.Sprintf("sensor.burst_%d", i), "1", nil)))
+			// Resources that come and go again: the platform has none of them afterwards.
+			for i := range maxKept + 1 {
+				h.r.dir.state(on(fmt.Sprintf("sensor.burst_%d", i), "1"))
 			}
 		}
-	}
-	err := h.r.refresh()
+	})
 	switch {
 	case err != nil:
 		h.t.Fatalf("refresh: %v", err)
-	case registry && h.c.Ready():
-		h.t.Fatal("ready although a registry changed during the refresh")
+	case moved && h.c.Ready():
+		h.t.Fatal("ready although the directory changed during the refresh")
 	case invalidate && h.c.Ready():
 		h.t.Fatal("ready although the connection was lost during the refresh")
 	case invalidate && h.c.Readable():
@@ -569,36 +550,79 @@ func (h *fuzzHouse) duringRefresh() {
 	case h.c.Ready() && !h.c.Readable():
 		h.t.Fatal("ready but not readable")
 	case burst && h.c.Ready():
-		h.t.Fatal("ready although more entities changed during the refresh than the adapter keeps")
+		h.t.Fatal("ready although more resources changed during the refresh than the adapter keeps")
 	}
 	h.check()
 	if !h.c.Ready() || burst {
-		h.refresh() // Run retries, or performs the refresh the registry event or connect requested
+		h.refresh() // the fetch the adapter was asked for
 	}
 }
 
-// FuzzEvents: whatever sequence of state changes, new and deleted entities, renames,
-// area, device, floor and disable changes, reconnects, malformed events and events during
-// a refresh Home Assistant sends, the catalog never panics, and whenever it is ready it
-// offers what a fresh full sync of the same Home Assistant offers; Lookup finds exactly
-// the devices it lists. The model drives it as the gateway does: a refresh after every
-// registry event, reconnect and malformed state event.
+// moveUnheard puts thing i into room; the fetch that runs has not heard of it.
+func (h *fuzzHouse) moveUnheard(i int, room string) {
+	if i >= 0 {
+		h.things[i].room = room
+	}
+	h.changed()
+}
+
+// step runs the next operation.
+func (h *fuzzHouse) step() {
+	switch h.next() % fuzzOps {
+	case opSetState:
+		h.setState()
+		h.settle()
+	case opRemoveState:
+		h.removeState()
+		h.settle()
+	case opNewThing:
+		h.newThing()
+	case opRename:
+		h.rename()
+	case opMoveThing:
+		h.moveThing()
+	case opMoveGroup:
+		h.moveGroup()
+	case opDisable:
+		h.disable()
+	case opFloor:
+		h.floor()
+	case opReconnect:
+		h.reconnect()
+	case opUnreadable:
+		h.unreadable()
+	case opMismatch:
+		h.next()
+		h.next()
+		h.next()
+		h.loseEvent()
+	default:
+		h.duringRefresh()
+	}
+}
+
+// FuzzEvents: whatever sequence of state changes, new and deleted resources, renames, area
+// and floor changes, resources switched off and on, reconnects, lost events and events
+// during a refresh an adapter tells of, the catalog never panics, and whenever it is ready
+// it offers what a fresh full sync of the same platform offers; Lookup finds exactly the
+// devices it lists. The model drives it as an adapter does: a fetch after every change,
+// reconnect and lost event. The same operations on Home Assistant's own events run in
+// internal/hass (FuzzEvents).
 func FuzzEvents(f *testing.F) {
 	for _, seed := range [][]byte{
 		{},
 		{opSetState, 0, 1, 1, opSetState, 7, 3, 3, opRemoveState, 1, opRemoveState, 9},
-		{opNewEntity, 13, 7, 0, opNewEntity, 14, 2, 0x81, opSetState, 13, 0, 2},
+		{opNewThing, 13, 7, 0, opNewThing, 14, 2, 0x81, opSetState, 13, 0, 2},
 		{opRename, 0, 1, 0, opRename, 1, 2, 0x80, opRename, 0, 0, 0},
-		{opMoveEntity, 0, 3, opMoveEntity, 1, 0x82, opMoveDevice, 0, 4, opMoveDevice, 2, 1},
+		{opMoveThing, 0, 3, opMoveThing, 1, 0x82, opMoveGroup, 0, 4, opMoveGroup, 2, 1, opMoveThing, 2, 0x41},
 		{opDisable, 0, 1, opDisable, 3, 3, opDisable, 0, 2},
 		{opFloor, 0, 1, opFloor, 1, 2, opFloor, 2, 1, opFloor, 3, 0, opFloor, 4, 3},
 		{opReconnect, 3, 0, 1, 2, 2, 1, 1, 3, 2, opReconnect, 1, 1, 0},
-		{opMalformed, 0, 0, opMalformed, 2, 1, opMalformed, 5, 0, opMalformed, 8, 0, 3, '{', '"', 'x', opMalformed, 9, 0, 0, 20,
-			'{', '"', 'a', 'c', 't', 'i', 'o', 'n', '"', ':', '"', 'u', 'p', 'd', 'a', 't', 'e', '"', '}', ' '},
+		{opUnreadable, 0, 0, opUnreadable, 2, 1, opUnreadable, 5, 0, opUnreadable, 8, 0, opUnreadable, 9, 0},
 		{opMismatch, 0, 1, 1, opMismatch, 2, 2, 0},
 		{opDuringRefresh, 3, 0, 0, 0, 1, 1, 1, 2, 1, 3, opDuringRefresh, 1, 3, 0, 1, 2, 0},
 		{opDuringRefresh, 1, 0xFF, 0, 6, 0, 0},
-		{opDuringRefresh, 6, 0, 0, 0, 1, 1, opDuringRefresh, 5, 1, 1, 1, 0, 0, 2, opMalformed, 10, 3, opMalformed, 5, 0},
+		{opDuringRefresh, 6, 0, 0, 0, 1, 1, opDuringRefresh, 5, 1, 1, 1, 0, 0, 2, opUnreadable, 10, 3, opUnreadable, 5, 0},
 		{opRename, 3, 1, 0, opDuringRefresh, 2, 1, 1, 3, 0, 0, 0, 0, 0, opReconnect, 2, 2, 1, 2, 0, 3, 0},
 	} {
 		f.Add(seed)
@@ -606,34 +630,7 @@ func FuzzEvents(f *testing.F) {
 	f.Fuzz(func(t *testing.T, in []byte) {
 		h := newFuzzHouse(t, in)
 		for n := 0; len(h.in) > 0 && n < maxFuzzOps; n++ {
-			switch h.next() % fuzzOps {
-			case opSetState:
-				h.setState()
-				h.settle()
-			case opRemoveState:
-				h.removeState()
-				h.settle()
-			case opNewEntity:
-				h.newEntity()
-			case opRename:
-				h.rename()
-			case opMoveEntity:
-				h.moveEntity()
-			case opMoveDevice:
-				h.moveDevice()
-			case opDisable:
-				h.disable()
-			case opFloor:
-				h.floor()
-			case opReconnect:
-				h.reconnect()
-			case opMalformed:
-				h.malformed()
-			case opMismatch:
-				h.mismatch()
-			default:
-				h.duringRefresh()
-			}
+			h.step()
 		}
 	})
 }

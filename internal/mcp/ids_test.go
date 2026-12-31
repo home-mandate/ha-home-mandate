@@ -38,7 +38,7 @@ func TestEntityIDsOfTheSpecification(t *testing.T) {
 	h := newHarness(t, readAll)
 	s := h.session()
 	for _, id := range []string{"x", idOf("s", 64), idOf("s", 65), idOf("switch.", 255), "Kitchen_Light", "1/2/3", "0x00000000000004D2/1"} {
-		h.catalog.put(haDevice{EntityID: id, Category: "switch", State: "on"})
+		h.catalog.put(testDevice{EntityID: id, Category: "switch", State: "on"})
 		out, errText := h.call(s, "get_state", map[string]any{"entity_id": id})
 		if errText != "" || out["entity_id"] != id || out["state"] != "on" {
 			t.Errorf("get_state %q (%d): %v, %q", id, len(id), out, errText)
@@ -80,7 +80,7 @@ func TestEntityIDsOfTheSpecification(t *testing.T) {
 func TestWideEntityIDsKeepTheAuditLogIntact(t *testing.T) {
 	h := newHarness(t, readAll)
 	id := idOf(`switch."\n`, 255)
-	h.catalog.put(haDevice{EntityID: id, Category: "switch", State: "on"})
+	h.catalog.put(testDevice{EntityID: id, Category: "switch", State: "on"})
 	if _, errText := h.call(h.session(), "get_state", map[string]any{"entity_id": id}); errText != "" {
 		t.Fatal(errText)
 	}
@@ -98,7 +98,7 @@ func TestListFiltersByTheIDPatterns(t *testing.T) {
 	h := newHarness(t, readAll)
 	s := h.session()
 	area := idOf("a", 64)
-	h.catalog.put(haDevice{EntityID: "switch.wide", Category: "switch", State: "on", Areas: []string{area}})
+	h.catalog.put(testDevice{EntityID: "switch.wide", Category: "switch", State: "on", Areas: []string{area}})
 	for _, tool := range []string{"list_devices", "list_my_permissions"} {
 		for _, cursor := range []string{"x", idOf("switch.", 255)} {
 			if _, errText := h.call(s, tool, map[string]any{"cursor": cursor}); errText != "" {

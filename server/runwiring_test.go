@@ -73,7 +73,7 @@ func (r *running) asks(method, path string, body, out any) int {
 	if err != nil {
 		r.t.Fatal(err)
 	}
-	req.Header.Set("X-Remote-User-Id", ownerID)
+	req.Header.Set(fake.FrontendHeader, ownerID)
 	if method != http.MethodGet {
 		var session struct {
 			CSRFToken string `json:"csrf_token"`
@@ -297,7 +297,7 @@ func TestTheHintSaysWhereTheUIIs(t *testing.T) {
 	hint := func(inPlatform bool) string {
 		board := &fake.Board{}
 		f := newFakePlatform(t, func(f *fakePlatform) {
-			f.state.cfg.InPlatform, f.adapter.Offers.Board, f.adapter.Offers.Frontend = inPlatform, board, homeAssistantFrontend
+			f.state.cfg.InPlatform, f.adapter.Offers.Board, f.adapter.Offers.Frontend = inPlatform, board, fake.Frontend{}
 			if err := f.state.approvers.Put(t.Context(), approval.Approver{UserID: ownerID, UI: true, UICritical: true}, localAdmin); err != nil {
 				t.Fatal(err)
 			}

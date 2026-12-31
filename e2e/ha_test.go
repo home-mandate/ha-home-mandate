@@ -16,8 +16,6 @@ import (
 	"time"
 
 	"github.com/coder/websocket"
-
-	"github.com/home-mandate/ha-home-mandate/internal/testwait"
 )
 
 // haUser is a test user of Home Assistant (TESTING.md §3).
@@ -344,7 +342,7 @@ func nextCall(t *testing.T, ch <-chan string, what string) {
 	t.Helper()
 	select {
 	case <-ch:
-	case <-time.After(testwait.Long):
+	case <-time.After(waitLong):
 		t.Fatalf("no service call: %s", what)
 	}
 }

@@ -69,7 +69,7 @@ func TestTemplateApproversShowsWhoMayApprove(t *testing.T) {
 func TestTemplateApproversNamesAreText(t *testing.T) {
 	h := newHarness(t)
 	h.withPlaceholder()
-	h.ha.set(func(f *fakeHA) { f.users[1].Name = `<img src=x onerror=alert(1)>Anna` })
+	h.home.set(func(f *testHome) { f.persons[1].Name = `<img src=x onerror=alert(1)>Anna` })
 	h.putApproverDirect(approval.Approver{UserID: annaID, UI: true})
 	r := h.do(http.MethodGet, "/api/templates/hm-read-only/approvers", nil)
 	var got wireTemplateApprovers
@@ -114,7 +114,7 @@ func TestTemplateApproversWithoutHomeAssistantIsUnknown(t *testing.T) {
 	h.putApproverDirect(approval.Approver{UserID: annaID, Devices: []approval.Device{{Channel: phone("mobile_app_pixel_9"), Critical: true}}})
 	// Signed in while Home Assistant answered; then it stops answering.
 	h.ok(http.MethodGet, "/api/templates/hm-voice-cautious/approvers", nil, nil)
-	h.ha.set(func(f *fakeHA) { f.usersErr = errHA })
+	h.home.set(func(f *testHome) { f.personsErr = errPlatform })
 	h.now.Add(usersTTL + time.Second)
 	got, err := h.srv.ApproversPreview(context.Background(), "hm-voice-cautious", audit.Actor{Kind: audit.ActorUser, ID: adminID})
 	if err != nil {

@@ -324,8 +324,8 @@ func approverCommand(ctx context.Context, c CommandLine, args []string) int {
 		}
 		ap := approval.Approver{UserID: args[1], Devices: c.parseDevices(args[2])}
 		for _, d := range ap.Devices {
-			if c.CheckChannel(d.Channel) != nil {
-				return usageError(c, fmt.Sprintf("%q is no device of the Companion App: approver add needs notify services like mobile_app_pixel_9", d.Channel.Address))
+			if err := c.CheckChannel(d.Channel); err != nil {
+				return usageError(c, fmt.Sprintf("%q cannot be added: %s", d.Channel.Address, refusalOf(err)))
 			}
 		}
 		if len(args) == 4 {
@@ -354,6 +354,12 @@ func approverCommand(ctx context.Context, c CommandLine, args []string) int {
 	default:
 		return usageError(c, "approver needs add USER_ID NOTIFY_SERVICE[:no-critical][,…] [de|en], list or remove USER_ID")
 	}
+}
+
+// refusalOf is why the adapter refuses a channel, for the person at the terminal: only the
+// adapter knows what the platform's devices are called.
+func refusalOf(err error) string {
+	return strings.TrimPrefix(fitForLog(err).Error(), platform.ErrInvalidChannel.Error()+": ")
 }
 
 // noCritical marks a device without critical requests (Mac app, Android: no unlocking).

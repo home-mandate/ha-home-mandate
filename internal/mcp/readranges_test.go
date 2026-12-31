@@ -35,8 +35,7 @@ func sameFloat(a, b float64) bool {
 func TestTheStateOfAClimateDeviceIsAModeOfTheVocabulary(t *testing.T) {
 	for state, want := range map[string]string{"heat": "heat", "heat_cool": "auto", "auto": "auto", "off": "off", "dry": "dry",
 		"fan_only": "fan_only", "eco": "", "boost": "", "unknown": "unknown", "unavailable": "unavailable"} {
-		dev := deviceIn(haDevice{EntityID: "climate.x", Category: "climate", State: state, Attributes: map[string]any{
-			"hvac_modes": []any{"off", "heat", "heat_cool", "auto", "dry", "fan_only", "eco"}}}, celsius)
+		dev := deviceIn(testDevice{EntityID: "climate.x", Category: "climate", State: state, Caps: can("read", "set_mode:off,heat,heat_cool,auto,dry,fan_only,eco", "set_temperature")}, celsius)
 		got, attrs := readView(dev)
 		if got != want {
 			t.Errorf("state %q: read %q, want %q", state, got, want)
@@ -66,7 +65,7 @@ func TestAReadingOutOfRangeIsLoggedOnce(t *testing.T) {
 	h.url = h.serve(h.log)
 	s := h.session()
 	position := func(p float64) {
-		h.catalog.put(haDevice{EntityID: "cover.x", Category: "cover", State: "open", Attributes: map[string]any{"current_position": p}})
+		h.catalog.put(testDevice{EntityID: "cover.x", Category: "cover", State: "open", Readings: readings{"position": p}})
 	}
 	read := func() map[string]any {
 		out, errText := h.call(s, "get_state", map[string]any{"entity_id": "cover.x"})

@@ -33,6 +33,8 @@ import (
 	"github.com/home-mandate/ha-home-mandate/internal/pdp"
 	"github.com/home-mandate/ha-home-mandate/internal/store"
 	"github.com/home-mandate/ha-home-mandate/internal/tlscert"
+	"github.com/home-mandate/ha-home-mandate/platform"
+	"github.com/home-mandate/ha-home-mandate/platform/fake"
 )
 
 // selfSigned writes a certificate for 127.0.0.1 and hm.example.org and its key into dir.
@@ -244,8 +246,11 @@ func TestWithOAuth(t *testing.T) {
 	ui := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusAccepted) })
 	logger := slog.New(slog.DiscardHandler)
 
+	signIn := func(string) (platform.SignIn, error) { return &fake.SignIn{}, nil }
+	noSignIn := func(string) (platform.SignIn, error) { return nil, errors.New("no sign-in") }
+
 	// Without a public URL, only the MCP endpoint is served.
-	as, h, err := withOAuth(s, homeAssistantSignIn(t, s.cfg, homeAt("http://localhost:1")), mcpHandler, ui, "", dpop.NewVerifier(time.Now), nil, logger)
+	as, h, err := withOAuth(s, noSignIn, mcpHandler, ui, "", dpop.NewVerifier(time.Now), nil, logger)
 	if err != nil || as != nil {
 		t.Fatal(as, err)
 	}
@@ -256,7 +261,7 @@ func TestWithOAuth(t *testing.T) {
 	}
 
 	s.cfg = Config{PublicURL: "https://hm.example.org"}
-	as, h, err = withOAuth(s, homeAssistantSignIn(t, s.cfg, homeAt("https://ha.example.org", "https://ha.example.org")), mcpHandler, ui, "https://hm.example.org/mcp", dpop.NewVerifier(time.Now), nil, logger)
+	as, h, err = withOAuth(s, signIn, mcpHandler, ui, "https://hm.example.org/mcp", dpop.NewVerifier(time.Now), nil, logger)
 	if err != nil || as == nil {
 		t.Fatal(as, err)
 	}
@@ -269,8 +274,8 @@ func TestWithOAuth(t *testing.T) {
 		}
 	}
 
-	if _, _, err := withOAuth(s, homeAssistantSignIn(t, s.cfg, homeAt("https://ha.example.org", "http://ha.example.org")), mcpHandler, ui, "https://hm.example.org/mcp", dpop.NewVerifier(time.Now), nil, logger); err == nil {
-		t.Error("plaintext Home Assistant accepted")
+	if _, _, err := withOAuth(s, noSignIn, mcpHandler, ui, "https://hm.example.org/mcp", dpop.NewVerifier(time.Now), nil, logger); err == nil {
+		t.Error("a platform that cannot sign people in accepted")
 	}
 }
 
@@ -394,7 +399,7 @@ func TestTapTarget(t *testing.T) {
 			"https://hm.example.org/ui/requests/0123456789abcdef0123456789abcdef"},
 		{"container without direct mode", Config{Mode: "container", PublicURL: "https://hm.example.org"}, nil, "", ""},
 	} {
-		g := &gateway{state: &state{cfg: tc.cfg}, direct: tc.direct, page: homeAssistantPanel(tc.slug)}
+		g := &gateway{state: &state{cfg: tc.cfg}, direct: tc.direct, page: panelOf(tc.slug)}
 		if got := g.requestAddress("0123456789abcdef0123456789abcdef"); got != tc.want {
 			t.Errorf("%s: %q, want %q", tc.name, got, tc.want)
 		}
@@ -416,21 +421,10 @@ func TestWriteTimeoutCoversTheApprovalWait(t *testing.T) {
 // The gateway that serve starts serves the authorization server next to /mcp; checked on
 // newGateway itself, not only on withOAuth.
 func TestNewGatewayServesOAuth(t *testing.T) {
-	c := newCLI(t)
-	s, err := openTestStore(context.Background(), c.envVars["HM_DATA_DIR"])
+	g, err := bareGateway(t, Config{PublicURL: "http://localhost:8765", ApprovalTimeout: 2 * time.Minute, ApprovalWait: 45 * time.Second}, wholeAdapter())
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer s.store.Close()
-	s.cfg = Config{Mode: "container",
-		MCPAddr: "127.0.0.1:0", PublicURL: "http://localhost:8765", ApprovalTimeout: 2 * time.Minute, ApprovalWait: 45 * time.Second}
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	g, err := newGatewayForHomeAssistant(ctx, s, homeAt("http://localhost:1", "http://localhost:1"), slog.New(slog.DiscardHandler))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer g.listener.Close()
 	for path, want := range map[string]int{"/.well-known/oauth-authorization-server": http.StatusOK, "/mcp": http.StatusUnauthorized} {
 		rec := httptest.NewRecorder()
 		g.server.Handler.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path, nil))

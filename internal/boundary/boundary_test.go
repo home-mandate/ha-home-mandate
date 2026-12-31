@@ -13,7 +13,7 @@ import (
 const mod = "example.org/m"
 
 // rules are the rules of this repository, applied to a small tree.
-func rules(allowed ...string) Rules {
+func rules() Rules {
 	return Rules{
 		Module:       mod,
 		Adapter:      "internal/hass",
@@ -21,7 +21,6 @@ func rules(allowed ...string) Rules {
 		Leaf:         "platform",
 		Gateway:      "server",
 		Wiring:       []string{"cmd/home-mandate", "internal/hassconfig"},
-		Allowed:      allowed,
 	}
 }
 
@@ -72,32 +71,31 @@ func check(t *testing.T, root string, r Rules) []string {
 
 func TestCheckAcceptsTheIntendedLayout(t *testing.T) {
 	root := tree(t, map[string]string{
-		"internal/hass/client.go":      src("hass", "context", mod+"/platform"),
-		"internal/hass/client_test.go": src("hass", "testing", mod+"/internal/hass/sub"),
-		"internal/hass/sub/sub.go":     src("sub", mod+"/internal/hass"),
-		"platform/doc.go":              src("platform", "time"),
-		"platform/fake/fake.go":        src("fake", "context", mod+"/platform"),
-		"cmd/home-mandate/main.go":     src("main", "os", mod+"/internal/hass", mod+"/internal/hassconfig", mod+"/server"),
-		"cmd/home-mandate/a_test.go":   src("main", mod+"/internal/core", mod+"/internal/hass"),
-		"internal/hassconfig/a.go":     src("hassconfig", mod+"/internal/hass", mod+"/server", mod+"/platform"),
-		"server/server.go":             src("server", mod+"/internal/core", mod+"/platform", "github.com/other/lib"),
-		"e2e/env_test.go":              src("e2e", mod+"/internal/hass"),
-		"tools/x/main.go":              src("main", mod+"/internal/hass"),
-		"internal/core/core.go":        src("core", mod+"/platform", "github.com/other/lib"),
-		"internal/core/old.go":         src("core", mod+"/internal/hass"),
-		"internal/core/old_test.go":    src("core", mod+"/internal/hass/sub"),
+		"internal/hass/client.go":       src("hass", "context", mod+"/platform"),
+		"internal/hass/client_test.go":  src("hass", "testing", mod+"/internal/hass/sub", mod+"/platform/fake", mod+"/server"),
+		"internal/hass/sub/sub.go":      src("sub", mod+"/internal/hass"),
+		"platform/doc.go":               src("platform", "time"),
+		"platform/fake/fake.go":         src("fake", "context", mod+"/platform"),
+		"cmd/home-mandate/main.go":      src("main", "os", mod+"/internal/hass", mod+"/internal/hassconfig", mod+"/server"),
+		"cmd/home-mandate/a_test.go":    src("main", mod+"/platform/fake", mod+"/internal/hass"),
+		"internal/hassconfig/a_test.go": src("hassconfig", mod+"/server", "github.com/other/lib"),
+		"internal/hassconfig/a.go":      src("hassconfig", mod+"/internal/hass", mod+"/server", mod+"/platform"),
+		"server/server.go":              src("server", mod+"/internal/core", mod+"/platform", "github.com/other/lib"),
+		"e2e/env_test.go":               src("e2e", mod+"/internal/hass"),
+		"tools/x/main.go":               src("main", mod+"/internal/hass"),
+		"internal/core/core.go":         src("core", mod+"/platform", "github.com/other/lib"),
+		"internal/core/core_test.go":    src("core", mod+"/platform/fake", mod+"/server"),
 	})
-	if got := check(t, root, rules("internal/core/old.go", "internal/core/old_test.go")); len(got) != 0 {
+	if got := check(t, root, rules()); len(got) != 0 {
 		t.Fatalf("violations in the intended layout: %q", got)
 	}
 }
 
 func TestCheckFindsEachViolation(t *testing.T) {
 	for _, tc := range []struct {
-		name    string
-		files   map[string]string
-		allowed []string
-		want    []string
+		name  string
+		files map[string]string
+		want  []string
 	}{
 		{
 			name:  "R1 the core imports the adapter",
@@ -135,22 +133,15 @@ func TestCheckFindsEachViolation(t *testing.T) {
 			want:  []string{"R1 internal/core/a.go " + mod + "/internal/hassconfig", "R1 server/a_test.go " + mod + "/internal/hassconfig"},
 		},
 		{
-			name:    "R2 a listed file no longer imports the adapter",
-			files:   map[string]string{"internal/core/a.go": src("core", "fmt")},
-			allowed: []string{"internal/core/a.go"},
-			want:    []string{"R2 internal/core/a.go "},
+			name:  "R1 the core imports what may import the adapter",
+			files: map[string]string{"internal/core/a.go": src("core", mod+"/tools/x"), "server/a_test.go": src("server", mod+"/e2e")},
+			want:  []string{"R1 internal/core/a.go " + mod + "/tools/x", "R1 server/a_test.go " + mod + "/e2e"},
 		},
 		{
-			name:    "R2 a listed file is gone",
-			files:   map[string]string{"internal/core/a.go": src("core")},
-			allowed: []string{"internal/core/gone.go"},
-			want:    []string{"R2 internal/core/gone.go "},
-		},
-		{
-			name:    "R2 a listed file the rules allow anyway",
-			files:   map[string]string{"cmd/a.go": src("main", mod+"/internal/hass")},
-			allowed: []string{"cmd/a.go"},
-			want:    []string{"R2 cmd/a.go "},
+			name: "R6 a package the go tool ignores in patterns, from anywhere",
+			files: map[string]string{"internal/core/a.go": src("core", mod+"/internal/core/testdata/h"), "platform/a.go": src("platform", mod+"/platform/_x"),
+				"tools/x/a.go": src("main", mod+"/tools/.y")},
+			want: []string{"R6 internal/core/a.go " + mod + "/internal/core/testdata/h", "R6 platform/a.go " + mod + "/platform/_x", "R6 tools/x/a.go " + mod + "/tools/.y"},
 		},
 		{
 			name:  "R3 the platform package imports the adapter",
@@ -188,6 +179,19 @@ func TestCheckFindsEachViolation(t *testing.T) {
 			want:  []string{"R4 internal/hass/a.go " + mod + "/internal/hassconfig", "R4 internal/hass/a.go " + mod + "/server"},
 		},
 		{
+			name: "R4 a test of the adapter may import the gateway, and nothing else of the core",
+			files: map[string]string{"internal/hass/a_test.go": src("hass", mod+"/server", mod+"/server/sub", mod+"/internal/core"),
+				"internal/hass/b_testx.go": src("hass", mod+"/server")},
+			want: []string{"R4 internal/hass/a_test.go " + mod + "/server/sub", "R4 internal/hass/a_test.go " + mod + "/internal/core",
+				"R4 internal/hass/b_testx.go " + mod + "/server"},
+		},
+		{
+			name: "R5 a test file counts as well",
+			files: map[string]string{"cmd/home-mandate/a_test.go": src("main", mod+"/internal/core", mod+"/server"),
+				"internal/hassconfig/a_test.go": src("hassconfig", mod+"/internal/core")},
+			want: []string{"R5 cmd/home-mandate/a_test.go " + mod + "/internal/core", "R5 internal/hassconfig/a_test.go " + mod + "/internal/core"},
+		},
+		{
 			name: "R5 the program and the configuration import the core",
 			files: map[string]string{"cmd/home-mandate/a.go": src("main", mod+"/internal/core"), "internal/hassconfig/a.go": src("hassconfig", mod+"/internal/core"),
 				"internal/hassconfig/b.go": src("hassconfig", mod+"/server/sub", mod+"/serverx")},
@@ -196,7 +200,7 @@ func TestCheckFindsEachViolation(t *testing.T) {
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			got := check(t, tree(t, tc.files), rules(tc.allowed...))
+			got := check(t, tree(t, tc.files), rules())
 			if !slices.Equal(got, tc.want) {
 				t.Fatalf("violations\n got %q\nwant %q", got, tc.want)
 			}
@@ -325,9 +329,9 @@ func TestViolationSaysWhatToDo(t *testing.T) {
 		want string
 	}{
 		{Violation{Rule: "R1", File: "internal/a/a.go", Import: "m/internal/hass"}, "internal/a/a.go imports m/internal/hass"},
-		{Violation{Rule: "R2", File: "internal/a/a.go"}, "remove internal/a/a.go from the list"},
 		{Violation{Rule: "R3", File: "platform/a.go", Import: "m/internal/a"}, "platform/a.go imports m/internal/a"},
 		{Violation{Rule: "R4", File: "internal/hass/a.go", Import: "m/internal/a"}, "internal/hass/a.go imports m/internal/a"},
+		{Violation{Rule: "R6", File: "a/a.go", Import: "m/a/testdata/h"}, "a/a.go imports m/a/testdata/h"},
 		{Violation{Rule: "R5", File: "cmd/a.go", Import: "m/internal/a"}, "cmd/a.go imports m/internal/a"},
 	} {
 		got := tc.v.String()

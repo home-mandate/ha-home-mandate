@@ -184,7 +184,7 @@ func TestAScriptRunsOnceWithinTheWindow(t *testing.T) {
 		d["rules"] = append([]any{map[string]any{"id": "r-ask-script", "resource": map[string]any{"category": "script"},
 			"actions": []any{"run"}, "decision": "ask"}}, d["rules"].([]any)...)
 	})
-	h.catalog.devices["script.garage_pulse"] = haDevice{EntityID: "script.garage_pulse", Category: "script", State: "off"}
+	h.catalog.devices["script.garage_pulse"] = testDevice{EntityID: "script.garage_pulse", Category: "script", State: "off"}
 	f.journal, h.approver, h.approvalWait = h.journal, f, 2*time.Second
 	h.url = h.serve(h.log)
 	go func() {
@@ -213,8 +213,8 @@ func TestTwoAgentsOpenTheGarageOnce(t *testing.T) {
 			"actions": []any{"open", "close"}, "decision": "ask"}}, d["rules"].([]any)...)
 	}
 	h := newHarness(t, rule)
-	h.catalog.devices["cover.garage_door"] = haDevice{EntityID: "cover.garage_door", Category: "cover", State: "closed",
-		Attributes: map[string]any{"friendly_name": "Garage door"}}
+	h.catalog.devices["cover.garage_door"] = testDevice{EntityID: "cover.garage_door", Category: "cover", State: "closed",
+		Name: "Garage door"}
 	f.journal, h.approver, h.approvalWait = h.journal, f, 50*time.Millisecond
 	h.url = h.serve(h.log)
 	other, err := h.agents.Register(context.Background(), "Second assistant", admin)

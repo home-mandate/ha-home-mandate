@@ -185,10 +185,10 @@ func TestCheckPhoneChannel(t *testing.T) {
 		if (err == nil) != tc.valid || err != nil && !errors.Is(err, platform.ErrInvalidChannel) {
 			t.Errorf("CheckChannel(%+v) = %v, want valid %v", tc.ch, err, tc.valid)
 		}
-		// An address of the contract's form that is no notify service of the app says so.
-		if err != nil && platform.CheckChannel(tc.ch) == nil && tc.ch.Adapter == AdapterName && tc.ch.Kind == platform.ChannelPush && tc.ch.Binding == "" &&
-			!strings.Contains(err.Error(), "mobile_app_") {
-			t.Errorf("CheckChannel(%+v) = %v, does not name mobile_app_", tc.ch, err)
+		// An address that is no notify service of the app says so, an empty one too.
+		if err != nil && tc.ch.Adapter == AdapterName && tc.ch.Kind == platform.ChannelPush && tc.ch.Binding == "" &&
+			!strings.HasSuffix(err.Error(), ": not a notify service of the Companion App like mobile_app_pixel_9") {
+			t.Errorf("CheckChannel(%+v) = %v, does not say what is needed", tc.ch, err)
 		}
 	}
 }

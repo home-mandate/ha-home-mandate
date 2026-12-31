@@ -107,7 +107,7 @@ func oldClimateMode(hvacMode string) string {
 // vocabulary, each once, and only those the vocabulary has; read shows them where the
 // adapter makes caps of them, also where oldReadView left out the whole list for an entry
 // that is no mode.
-func oldReadInVocabulary(dev haDevice, unit string) (string, map[string]any) {
+func oldReadInVocabulary(dev oldDevice, unit string) (string, map[string]any) {
 	state, attrs := oldReadView(dev)
 	if dev.Category == "climate" && state != "unknown" && state != "unavailable" {
 		state = oldClimateMode(state)
@@ -161,9 +161,7 @@ func oldReadInVocabulary(dev haDevice, unit string) (string, map[string]any) {
 // the names of set_temperature: the _f names in a °F household, none while the unit is
 // unknown. Its mode and modes are the vocabulary's, heat_cool and auto once as auto.
 func TestReadShowsTemperaturesInTheHouseholdsUnit(t *testing.T) {
-	thermostat := haDevice{EntityID: "climate.hall", Category: "climate", State: "heat_cool", Attributes: map[string]any{
-		"hvac_action": "idle", "current_temperature": 70.25, "temperature": nil, "target_temp_low": 68.0, "target_temp_high": 75.555,
-		"min_temp": 45.0, "max_temp": 95.0, "hvac_modes": []any{"off", "heat_cool", "heat", "auto", "cool"}}}
+	thermostat := testDevice{EntityID: "climate.hall", Category: "climate", State: "heat_cool", Readings: readings{"action": "idle", "current_temperature": 70.25, "max_setpoint": 95, "min_setpoint": 45, "setpoint": nil, "setpoint_high": 75.555, "setpoint_low": 68}, Caps: can("read", "set_mode:off,heat_cool,heat,auto,cool", "set_temperature")}
 	modes := []any{"off", "auto", "heat", "cool"}
 	for _, tc := range []struct {
 		unit string
@@ -187,49 +185,49 @@ func TestReadShowsTemperaturesInTheHouseholdsUnit(t *testing.T) {
 // its unit is null, as one nobody knows; a light that is on never has a brightness of 0.
 func TestReadShowsWholeNumbersInRange(t *testing.T) {
 	for _, tc := range []struct {
-		dev  haDevice
+		dev  testDevice
 		name string
 		want any // nil: null; absent: left out
 	}{
-		{haDevice{EntityID: "light.x", Category: "light", State: "on", Attributes: map[string]any{"brightness": 1.0}}, "brightness", int64(1)},
-		{haDevice{EntityID: "light.x", Category: "light", State: "on", Attributes: map[string]any{"brightness": 2.0}}, "brightness", int64(1)},
-		{haDevice{EntityID: "light.x", Category: "light", State: "on", Attributes: map[string]any{"brightness": 0.0}}, "brightness", int64(0)},
-		{haDevice{EntityID: "light.x", Category: "light", State: "on", Attributes: map[string]any{"brightness": 3.0}}, "brightness", int64(1)},
-		{haDevice{EntityID: "light.x", Category: "light", State: "on", Attributes: map[string]any{"brightness": 0.1}}, "brightness", int64(1)},
-		{haDevice{EntityID: "light.x", Category: "light", State: "on", Attributes: map[string]any{"brightness": 254.0}}, "brightness", int64(100)},
-		{haDevice{EntityID: "light.x", Category: "light", State: "on", Attributes: map[string]any{"brightness": 256.0}}, "brightness", int64(100)},
-		{haDevice{EntityID: "light.x", Category: "light", State: "on", Attributes: map[string]any{"brightness": 257.3}}, "brightness", nil},
-		{haDevice{EntityID: "light.x", Category: "light", State: "on", Attributes: map[string]any{"brightness": -1.0}}, "brightness", int64(0)},
-		{haDevice{EntityID: "light.x", Category: "light", State: "on", Attributes: map[string]any{"brightness": -1.3}}, "brightness", nil},
-		{haDevice{EntityID: "light.x", Category: "light", State: "off", Attributes: map[string]any{"brightness": nil}}, "brightness", nil},
-		{haDevice{EntityID: "light.x", Category: "light", State: "on", Attributes: map[string]any{"color_temp_kelvin": 2702.5}}, "color_temp_kelvin", int64(2703)},
-		{haDevice{EntityID: "light.x", Category: "light", State: "on", Attributes: map[string]any{"color_temp_kelvin": 100_000.4}}, "color_temp_kelvin", int64(100_000)},
-		{haDevice{EntityID: "light.x", Category: "light", State: "on", Attributes: map[string]any{"color_temp_kelvin": 100_000.5}}, "color_temp_kelvin", nil},
-		{haDevice{EntityID: "light.x", Category: "light", State: "on", Attributes: map[string]any{"color_temp_kelvin": 200_000.0}}, "color_temp_kelvin", nil},
-		{haDevice{EntityID: "cover.x", Category: "cover", State: "open", Attributes: map[string]any{"current_position": 99.5}}, "position", int64(100)},
-		{haDevice{EntityID: "cover.x", Category: "cover", State: "open", Attributes: map[string]any{"current_position": 100.5}}, "position", nil},
-		{haDevice{EntityID: "cover.x", Category: "cover", State: "open", Attributes: map[string]any{"current_position": 150.0}}, "position", nil},
-		{haDevice{EntityID: "cover.x", Category: "cover", State: "open", Attributes: map[string]any{"current_position": -0.4}}, "position", int64(0)},
-		{haDevice{EntityID: "cover.x", Category: "cover", State: "open", Attributes: map[string]any{"current_position": -0.5}}, "position", nil},
-		{haDevice{EntityID: "cover.x", Category: "gate", State: "open", Attributes: map[string]any{"current_position": 42.0}}, "position", int64(42)},
-		{haDevice{EntityID: "media_player.x", Category: "media", State: "on", Attributes: map[string]any{"volume_level": 0.335}}, "volume", int64(34)},
-		{haDevice{EntityID: "media_player.x", Category: "media", State: "on", Attributes: map[string]any{"volume_level": 1.01}}, "volume", nil},
-		{haDevice{EntityID: "media_player.x", Category: "media", State: "on", Attributes: map[string]any{"volume_level": nil}}, "volume", nil},
+		{testDevice{EntityID: "light.x", Category: "light", State: "on", Readings: readings{"brightness": 0.39215686274509803}}, "brightness", int64(1)},
+		{testDevice{EntityID: "light.x", Category: "light", State: "on", Readings: readings{"brightness": 0.7843137254901961}}, "brightness", int64(1)},
+		{testDevice{EntityID: "light.x", Category: "light", State: "on", Readings: readings{"brightness": 0}}, "brightness", int64(0)},
+		{testDevice{EntityID: "light.x", Category: "light", State: "on", Readings: readings{"brightness": 1.1764705882352942}}, "brightness", int64(1)},
+		{testDevice{EntityID: "light.x", Category: "light", State: "on", Readings: readings{"brightness": 0.0392156862745098}}, "brightness", int64(1)},
+		{testDevice{EntityID: "light.x", Category: "light", State: "on", Readings: readings{"brightness": 99.6078431372549}}, "brightness", int64(100)},
+		{testDevice{EntityID: "light.x", Category: "light", State: "on", Readings: readings{"brightness": 100.3921568627451}}, "brightness", int64(100)},
+		{testDevice{EntityID: "light.x", Category: "light", State: "on", Readings: readings{"brightness": 100.90196078431373}}, "brightness", nil},
+		{testDevice{EntityID: "light.x", Category: "light", State: "on", Readings: readings{"brightness": -0.39215686274509803}}, "brightness", int64(0)},
+		{testDevice{EntityID: "light.x", Category: "light", State: "on", Readings: readings{"brightness": -0.5098039215686274}}, "brightness", nil},
+		{testDevice{EntityID: "light.x", Category: "light", State: "off", Readings: readings{"brightness": nil}}, "brightness", nil},
+		{testDevice{EntityID: "light.x", Category: "light", State: "on", Readings: readings{"color_temp_kelvin": 2702.5}}, "color_temp_kelvin", int64(2703)},
+		{testDevice{EntityID: "light.x", Category: "light", State: "on", Readings: readings{"color_temp_kelvin": 100000.4}}, "color_temp_kelvin", int64(100_000)},
+		{testDevice{EntityID: "light.x", Category: "light", State: "on", Readings: readings{"color_temp_kelvin": 100000.5}}, "color_temp_kelvin", nil},
+		{testDevice{EntityID: "light.x", Category: "light", State: "on", Readings: readings{"color_temp_kelvin": 200000}}, "color_temp_kelvin", nil},
+		{testDevice{EntityID: "cover.x", Category: "cover", State: "open", Readings: readings{"position": 99.5}}, "position", int64(100)},
+		{testDevice{EntityID: "cover.x", Category: "cover", State: "open", Readings: readings{"position": 100.5}}, "position", nil},
+		{testDevice{EntityID: "cover.x", Category: "cover", State: "open", Readings: readings{"position": 150}}, "position", nil},
+		{testDevice{EntityID: "cover.x", Category: "cover", State: "open", Readings: readings{"position": -0.4}}, "position", int64(0)},
+		{testDevice{EntityID: "cover.x", Category: "cover", State: "open", Readings: readings{"position": -0.5}}, "position", nil},
+		{testDevice{EntityID: "cover.x", Category: "gate", State: "open", Readings: readings{"position": 42}}, "position", int64(42)},
+		{testDevice{EntityID: "media_player.x", Category: "media", State: "on", Readings: readings{"volume": 33.5}}, "volume", int64(34)},
+		{testDevice{EntityID: "media_player.x", Category: "media", State: "on", Readings: readings{"volume": 101}}, "volume", nil},
+		{testDevice{EntityID: "media_player.x", Category: "media", State: "on", Readings: readings{"volume": nil}}, "volume", nil},
 		// Beyond what a float64 holds once in percent: the adapter sends no reading.
-		{haDevice{EntityID: "media_player.x", Category: "media", State: "on", Attributes: map[string]any{"volume_level": 1e307}}, "volume", absent},
-		{haDevice{EntityID: "light.x", Category: "light", State: "on", Attributes: map[string]any{"brightness": 1e307}}, "brightness", absent},
-		{haDevice{EntityID: "climate.x", Category: "climate", State: "heat", Attributes: map[string]any{"temperature": -21.555}}, "temperature", int64(-2156)},
-		{haDevice{EntityID: "climate.x", Category: "climate", State: "heat", Attributes: map[string]any{"temperature": 10_000.0}}, "temperature", int64(1_000_000)},
-		{haDevice{EntityID: "climate.x", Category: "climate", State: "heat", Attributes: map[string]any{"temperature": -10_000.01}}, "temperature", nil},
-		{haDevice{EntityID: "climate.x", Category: "climate", State: "heat", Attributes: map[string]any{"temperature": 1e300}}, "temperature", nil},
+		{testDevice{EntityID: "media_player.x", Category: "media", State: "on"}, "volume", absent},
+		{testDevice{EntityID: "light.x", Category: "light", State: "on"}, "brightness", absent},
+		{testDevice{EntityID: "climate.x", Category: "climate", State: "heat", Readings: readings{"setpoint": -21.555}}, "temperature", int64(-2156)},
+		{testDevice{EntityID: "climate.x", Category: "climate", State: "heat", Readings: readings{"setpoint": 10000}}, "temperature", int64(1_000_000)},
+		{testDevice{EntityID: "climate.x", Category: "climate", State: "heat", Readings: readings{"setpoint": -10000.01}}, "temperature", nil},
+		{testDevice{EntityID: "climate.x", Category: "climate", State: "heat", Readings: readings{"setpoint": 1e+300}}, "temperature", nil},
 	} {
 		_, attrs := readView(deviceIn(tc.dev, celsius))
 		got, ok := attrs[tc.name]
 		switch {
 		case tc.want == absent && ok:
-			t.Errorf("%s %v: %s = %v, want it left out", tc.dev.EntityID, tc.dev.Attributes, tc.name, got)
+			t.Errorf("%s %v: %s = %v, want it left out", tc.dev.EntityID, tc.dev.Readings, tc.name, got)
 		case tc.want != absent && (!ok || got != tc.want):
-			t.Errorf("%s %v: %s = %v (%v), want %v", tc.dev.EntityID, tc.dev.Attributes, tc.name, got, ok, tc.want)
+			t.Errorf("%s %v: %s = %v (%v), want %v", tc.dev.EntityID, tc.dev.Readings, tc.name, got, ok, tc.want)
 		}
 	}
 }

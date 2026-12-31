@@ -31,7 +31,7 @@ func (h *harness) removeDevice(entityID string) {
 }
 
 // changeDevice edits the device entityID in the directory.
-func (h *harness) changeDevice(entityID string, edit func(*haDevice)) {
+func (h *harness) changeDevice(entityID string, edit func(*testDevice)) {
 	h.catalog.mu.Lock()
 	defer h.catalog.mu.Unlock()
 	dev := h.catalog.devices[entityID]
@@ -74,20 +74,19 @@ func kitchenLightAsk(d map[string]any) {
 }
 
 // criticalKitchenLight is the kitchen light, marked critical by the household.
-var criticalKitchenLight = haDevice{EntityID: "light.kitchen", Category: "light", Areas: []string{"kitchen", "floor:ground"},
-	State: "off", Critical: true, Attributes: map[string]any{"friendly_name": "Kitchen"}}
+var criticalKitchenLight = testDevice{EntityID: "light.kitchen", Category: "light", Areas: []string{"kitchen", "floor:ground"},
+	State: "off", Critical: true, Name: "Kitchen"}
 
 // porchShutter is a cover whose device class makes it the category cover, not gate.
-var porchShutter = haDevice{EntityID: "cover.porch", Category: "cover", Areas: []string{"porch"}, State: "closed",
-	Attributes: map[string]any{"device_class": "shutter", "supported_features": 15}}
+var porchShutter = testDevice{EntityID: "cover.porch", Category: "cover", Areas: []string{"porch"}, State: "closed",
+	Readings: readings{"class": "shutter"}, Caps: can("close", "open", "read", "set_position", "stop")}
 
 // becomesGarageDoor is what the directory makes of porchShutter once the entity registry
-// gives it the device class garage and the fetch after entity_registry_updated brought it
-// (hass.Category): the critical category gate.
+// gives it the device class garage and the fetch after entity_registry_updated brought it: the critical category gate.
 func becomesGarageDoor(h *harness) {
-	h.changeDevice("cover.porch", func(d *haDevice) {
+	h.changeDevice("cover.porch", func(d *testDevice) {
 		d.Category = "gate"
-		d.Attributes = map[string]any{"device_class": "garage", "supported_features": 15}
+		d.Readings, d.Caps = readings{"class": "garage"}, can("close", "open", "read")
 	})
 }
 
@@ -97,7 +96,7 @@ func becomesGarageDoor(h *harness) {
 func TestDeviceChangesWhileTheHumanDecides(t *testing.T) {
 	for name, tc := range map[string]struct {
 		edit     func(map[string]any) // the mandate
-		device   *haDevice            // added before the request
+		device   *testDevice          // added before the request
 		entityID string
 		action   string
 		during   func(h *harness)
@@ -148,13 +147,13 @@ func TestDeviceChangesWhileTheHumanDecides(t *testing.T) {
 		// A device the household marks critical while the human decides: the request went
 		// out as non-critical, to devices without critical requests too.
 		"device becomes critical while the rule stays ask": {edit: kitchenLightAsk, entityID: "light.kitchen", action: "turn_on",
-			during: func(h *harness) { h.changeDevice("light.kitchen", func(d *haDevice) { d.Critical = true }) },
+			during: func(h *harness) { h.changeDevice("light.kitchen", func(d *testDevice) { d.Critical = true }) },
 			agent:  "denied: approval_stale", journal: "denied: approval_stale",
 			status: "denied", deniedBy: "approval", errCode: "approval_stale"},
 		// The mark removed while the human decides: the request was critical, more than
 		// needed now; executed.
 		"device becomes less critical": {edit: kitchenLightAsk, device: &criticalKitchenLight, entityID: "light.kitchen", action: "turn_on",
-			during: func(h *harness) { h.changeDevice("light.kitchen", func(d *haDevice) { d.Critical = false }) },
+			during: func(h *harness) { h.changeDevice("light.kitchen", func(d *testDevice) { d.Critical = false }) },
 			calls:  1, agent: "executed", journal: "executed", status: "executed", critical: true},
 		// A registry change is pending: the directory is not current, nothing is executed.
 		"catalog not ready": {entityID: "lock.front_door", action: "unlock",
@@ -167,7 +166,7 @@ func TestDeviceChangesWhileTheHumanDecides(t *testing.T) {
 				"actions": []any{"unlock"}, "decision": "deny"}}, d["rules"].([]any)...)
 		}, entityID: "lock.front_door", action: "unlock",
 			during: func(h *harness) {
-				h.changeDevice("lock.front_door", func(d *haDevice) { d.Areas = []string{"garden"} })
+				h.changeDevice("lock.front_door", func(d *testDevice) { d.Areas = []string{"garden"} })
 			},
 			agent: "denied: mandate_changed", journal: "denied: mandate_changed",
 			status: "denied", deniedBy: "mandate", critical: true},
@@ -215,7 +214,7 @@ func TestDeviceChangesWhileTheHumanDecides(t *testing.T) {
 
 // markOf is the critical member of an entry's resource for dev: true if marked, else
 // absent.
-func markOf(dev haDevice) any {
+func markOf(dev testDevice) any {
 	if dev.Critical {
 		return true
 	}
@@ -235,7 +234,7 @@ func statusText(out map[string]any, errText string) string {
 // what the device is now, a critical request.
 func TestAStaleRequestAskedAgainIsCritical(t *testing.T) {
 	h, f := heldHarness(t, kitchenLightAsk)
-	f.during = func() { h.changeDevice("light.kitchen", func(d *haDevice) { d.Critical = true }) }
+	f.during = func() { h.changeDevice("light.kitchen", func(d *testDevice) { d.Critical = true }) }
 	args := map[string]any{"entity_id": "light.kitchen", "action": "turn_on"}
 	first, errText := h.call(h.session(), "perform_action", args)
 	if errText != "" || first["status"] != statusPending {

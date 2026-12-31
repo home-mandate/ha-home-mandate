@@ -20,7 +20,6 @@ import (
 
 	"github.com/home-mandate/ha-home-mandate/internal/approval"
 	"github.com/home-mandate/ha-home-mandate/internal/audit"
-	"github.com/home-mandate/ha-home-mandate/internal/hass"
 	"github.com/home-mandate/ha-home-mandate/internal/pdp"
 	"github.com/home-mandate/ha-home-mandate/internal/testwait"
 )
@@ -166,7 +165,7 @@ func TestApprovedActionIsExecuted(t *testing.T) {
 		t.Fatalf("perform_action = %q", errText)
 	}
 	calls := h.ha.recorded()
-	if len(calls) != 1 || calls[0].Domain != "lock" || calls[0].Service != "unlock" {
+	if !sentOnly(calls, "lock", "unlock", "lock.front_door") {
 		t.Errorf("calls = %+v", calls)
 	}
 	reqs := f.requests()
@@ -273,7 +272,7 @@ func TestChecksAfterApproval(t *testing.T) {
 
 func TestFailedCallAfterApprovalIsLogged(t *testing.T) {
 	h := approvalHarness(t, &fakeApprover{result: approval.Result{Outcome: approval.OutcomeApproved, By: approverID, At: answeredAt}})
-	h.ha.set(func(f *fakeHA) { f.err = hass.ErrDisconnected })
+	h.ha.set(func(f *fakeHA) { f.fails = notConnected })
 	if errText := unlock(h, nil); errText != "failed" {
 		t.Errorf("perform_action = %q", errText)
 	}
@@ -480,7 +479,7 @@ func TestApprovedFractionalTemperatureIsExecuted(t *testing.T) {
 	if reqs := f.requests(); len(reqs) != 1 || reqs[0].Params["temperature"] != "21.5 °C" {
 		t.Errorf("asked = %+v", reqs)
 	}
-	if calls := h.ha.recorded(); len(calls) != 1 || calls[0].Service != "set_temperature" || calls[0].Data["temperature"] != 21.5 {
+	if calls := h.ha.recorded(); len(calls) != 1 || calls[0].Action != "set_temperature" || sentParam(calls[0], "temperature") != 2150.0 {
 		t.Errorf("calls = %+v", calls)
 	}
 	if e := h.lastEntry(); path(e, "evaluation", "decision") != "ask" || path(e, "approval", "outcome") != "approved" ||
@@ -869,7 +868,7 @@ func TestApprovalShowsTheAlarmMode(t *testing.T) {
 		if reqs := f.requests(); len(reqs) != 1 || len(reqs[0].Params) != 1 || reqs[0].Params["mode"] != want {
 			t.Errorf("%q: asked = %+v", mode, reqs)
 		}
-		if calls := h.ha.recorded(); len(calls) != 1 || calls[0].Service != "alarm_arm_"+want || calls[0].Data != nil {
+		if calls := h.ha.recorded(); len(calls) != 1 || calls[0].Action != "arm" || sentParam(calls[0], "mode") != want {
 			t.Errorf("%q: calls = %+v", mode, calls)
 		}
 	}

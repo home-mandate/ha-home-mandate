@@ -234,7 +234,7 @@ err|   home-mandate audit verify | export | key | accept-clock
 
 $ approver add u1 telegram_family
 exit 2
-err| home-mandate: "telegram_family" is no device of the Companion App: approver add needs notify services like mobile_app_pixel_9
+err| home-mandate: "telegram_family" cannot be added: no phone of the test platform
 err| Usage:
 err|   home-mandate [-version] [serve]
 err|   home-mandate household
@@ -247,7 +247,7 @@ err|   home-mandate audit verify | export | key | accept-clock
 
 $ approver add u1 mobile_app_a:critical
 exit 2
-err| home-mandate: "mobile_app_a:critical" is no device of the Companion App: approver add needs notify services like mobile_app_pixel_9
+err| home-mandate: "mobile_app_a:critical" cannot be added: no phone of the test platform
 err| Usage:
 err|   home-mandate [-version] [serve]
 err|   home-mandate household
@@ -260,7 +260,7 @@ err|   home-mandate audit verify | export | key | accept-clock
 
 $ approver add u1 ,
 exit 2
-err| home-mandate: "" is no device of the Companion App: approver add needs notify services like mobile_app_pixel_9
+err| home-mandate: "" cannot be added: no phone of the test platform
 err| Usage:
 err|   home-mandate [-version] [serve]
 err|   home-mandate household
@@ -273,7 +273,7 @@ err|   home-mandate audit verify | export | key | accept-clock
 
 $ approver add u1 mobile_app_a, de
 exit 2
-err| home-mandate: "" is no device of the Companion App: approver add needs notify services like mobile_app_pixel_9
+err| home-mandate: "" cannot be added: no phone of the test platform
 err| Usage:
 err|   home-mandate [-version] [serve]
 err|   home-mandate household
@@ -741,7 +741,7 @@ err|   home-mandate audit verify | export | key | accept-clock
 
 $ approver add u1 telegram_family
 exit 2
-err| home-mandate: "telegram_family" is no device of the Companion App: approver add needs notify services like mobile_app_pixel_9
+err| home-mandate: "telegram_family" cannot be added: no phone of the test platform
 err| Usage:
 err|   home-mandate [-version] [serve]
 err|   home-mandate household
@@ -771,7 +771,7 @@ err|   home-mandate audit verify | export | key | accept-clock
 
 $ approver add u1 telegram_family
 exit 2
-err| home-mandate: "telegram_family" is no device of the Companion App: approver add needs notify services like mobile_app_pixel_9
+err| home-mandate: "telegram_family" cannot be added: no phone of the test platform
 err| Usage:
 err|   home-mandate [-version] [serve]
 err|   home-mandate household

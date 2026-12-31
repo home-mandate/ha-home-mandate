@@ -1,0 +1,722 @@
+{
+ "rev": 0,
+ "started": "0001-01-01T00:00:00Z",
+ "areas": [
+  {
+   "id": "floor:ground",
+   "name": "Ground floor",
+   "floor": true,
+   "parent": ""
+  },
+  {
+   "id": "garden",
+   "name": "Garden",
+   "floor": false,
+   "parent": ""
+  },
+  {
+   "id": "hallway",
+   "name": "Hallway",
+   "floor": false,
+   "parent": "floor:ground"
+  },
+  {
+   "id": "kitchen",
+   "name": "Kitchen",
+   "floor": false,
+   "parent": "floor:ground"
+  },
+  {
+   "id": "porch",
+   "name": "Porch",
+   "floor": false,
+   "parent": ""
+  }
+ ],
+ "resources": [
+  {
+   "id": "alarm_control_panel.home",
+   "identity": "",
+   "name": "",
+   "category": "alarm",
+   "areas": null
+  },
+  {
+   "id": "camera.porch",
+   "identity": "",
+   "name": "",
+   "category": "camera",
+   "areas": [
+    "porch"
+   ]
+  },
+  {
+   "id": "climate.living_room",
+   "identity": "",
+   "name": "Living room",
+   "category": "climate",
+   "areas": null
+  },
+  {
+   "id": "cover.blinds",
+   "identity": "",
+   "name": "Blinds",
+   "category": "cover",
+   "areas": [
+    "kitchen",
+    "floor:ground"
+   ]
+  },
+  {
+   "id": "cover.garage",
+   "identity": "",
+   "name": "Garage door",
+   "category": "gate",
+   "areas": null
+  },
+  {
+   "id": "light.kitchen",
+   "identity": "",
+   "name": "Kitchen",
+   "category": "light",
+   "areas": [
+    "kitchen",
+    "floor:ground"
+   ]
+  },
+  {
+   "id": "lock.back_door",
+   "identity": "",
+   "name": "",
+   "category": "lock",
+   "areas": [
+    "garden"
+   ]
+  },
+  {
+   "id": "lock.cellar",
+   "identity": "",
+   "name": "",
+   "category": "lock",
+   "areas": null
+  },
+  {
+   "id": "lock.front_door",
+   "identity": "",
+   "name": "Front door",
+   "category": "lock",
+   "areas": [
+    "hallway",
+    "floor:ground"
+   ]
+  },
+  {
+   "id": "lock.garden_gate",
+   "identity": "",
+   "name": "",
+   "category": "lock",
+   "areas": [
+    "garden"
+   ]
+  },
+  {
+   "id": "media_player.tv",
+   "identity": "",
+   "name": "TV",
+   "category": "media",
+   "areas": null
+  },
+  {
+   "id": "number.wallbox",
+   "identity": "",
+   "name": "",
+   "category": "other",
+   "areas": null
+  },
+  {
+   "id": "scene.evening",
+   "identity": "",
+   "name": "Evening",
+   "category": "scene",
+   "areas": null
+  },
+  {
+   "id": "script.goodnight",
+   "identity": "",
+   "name": "Good night",
+   "category": "script",
+   "areas": null
+  },
+  {
+   "id": "sensor.temperature",
+   "identity": "",
+   "name": "Temperature",
+   "category": "sensor",
+   "areas": null
+  },
+  {
+   "id": "switch.pump",
+   "identity": "",
+   "name": "Pump",
+   "category": "switch",
+   "areas": [
+    "garden"
+   ]
+  },
+  {
+   "id": "switch.secret",
+   "identity": "",
+   "name": "Secret",
+   "category": "switch",
+   "areas": null
+  }
+ ],
+ "states": [
+  {
+   "id": "alarm_control_panel.home",
+   "available": true,
+   "readings": {
+    "state": {
+     "value": {
+      "kind": "text",
+      "bool": false,
+      "number": 0,
+      "text": "disarmed"
+     },
+     "quality": "reported",
+     "unit": ""
+    }
+   },
+   "caps": {
+    "arm": {
+     "modes": [
+      "home",
+      "away"
+     ],
+     "params": null
+    },
+    "disarm": {
+     "modes": null,
+     "params": null
+    },
+    "read": {
+     "modes": null,
+     "params": null
+    }
+   }
+  },
+  {
+   "id": "camera.porch",
+   "available": true,
+   "readings": {
+    "state": {
+     "value": {
+      "kind": "text",
+      "bool": false,
+      "number": 0,
+      "text": "idle"
+     },
+     "quality": "reported",
+     "unit": ""
+    }
+   },
+   "caps": null
+  },
+  {
+   "id": "climate.living_room",
+   "available": true,
+   "readings": {
+    "action": {
+     "value": {
+      "kind": "text",
+      "bool": false,
+      "number": 0,
+      "text": "heating"
+     },
+     "quality": "reported",
+     "unit": ""
+    },
+    "current_temperature": {
+     "value": {
+      "kind": "number",
+      "bool": false,
+      "number": 20.5,
+      "text": ""
+     },
+     "quality": "reported",
+     "unit": "°C"
+    },
+    "max_setpoint": {
+     "value": {
+      "kind": "number",
+      "bool": false,
+      "number": 35,
+      "text": ""
+     },
+     "quality": "reported",
+     "unit": "°C"
+    },
+    "min_setpoint": {
+     "value": {
+      "kind": "number",
+      "bool": false,
+      "number": 7,
+      "text": ""
+     },
+     "quality": "reported",
+     "unit": "°C"
+    },
+    "setpoint": {
+     "value": {
+      "kind": "number",
+      "bool": false,
+      "number": 21,
+      "text": ""
+     },
+     "quality": "reported",
+     "unit": "°C"
+    },
+    "state": {
+     "value": {
+      "kind": "text",
+      "bool": false,
+      "number": 0,
+      "text": "heat"
+     },
+     "quality": "reported",
+     "unit": ""
+    }
+   },
+   "caps": {
+    "read": {
+     "modes": null,
+     "params": null
+    },
+    "set_mode": {
+     "modes": [
+      "off",
+      "heat"
+     ],
+     "params": null
+    },
+    "set_temperature": {
+     "modes": [
+      "setpoint"
+     ],
+     "params": null
+    }
+   }
+  },
+  {
+   "id": "cover.blinds",
+   "available": true,
+   "readings": {
+    "class": {
+     "value": {
+      "kind": "text",
+      "bool": false,
+      "number": 0,
+      "text": "blind"
+     },
+     "quality": "reported",
+     "unit": ""
+    },
+    "position": {
+     "value": {
+      "kind": "number",
+      "bool": false,
+      "number": 60,
+      "text": ""
+     },
+     "quality": "reported",
+     "unit": ""
+    },
+    "state": {
+     "value": {
+      "kind": "text",
+      "bool": false,
+      "number": 0,
+      "text": "open"
+     },
+     "quality": "reported",
+     "unit": ""
+    }
+   },
+   "caps": {
+    "close": {
+     "modes": null,
+     "params": null
+    },
+    "open": {
+     "modes": null,
+     "params": null
+    },
+    "read": {
+     "modes": null,
+     "params": null
+    },
+    "set_position": {
+     "modes": null,
+     "params": null
+    },
+    "stop": {
+     "modes": null,
+     "params": null
+    }
+   }
+  },
+  {
+   "id": "cover.garage",
+   "available": true,
+   "readings": {
+    "class": {
+     "value": {
+      "kind": "text",
+      "bool": false,
+      "number": 0,
+      "text": "garage"
+     },
+     "quality": "reported",
+     "unit": ""
+    },
+    "position": {
+     "value": {
+      "kind": "number",
+      "bool": false,
+      "number": 0,
+      "text": ""
+     },
+     "quality": "reported",
+     "unit": ""
+    },
+    "state": {
+     "value": {
+      "kind": "text",
+      "bool": false,
+      "number": 0,
+      "text": "closed"
+     },
+     "quality": "reported",
+     "unit": ""
+    }
+   },
+   "caps": {
+    "close": {
+     "modes": null,
+     "params": null
+    },
+    "open": {
+     "modes": null,
+     "params": null
+    },
+    "read": {
+     "modes": null,
+     "params": null
+    }
+   }
+  },
+  {
+   "id": "light.kitchen",
+   "available": true,
+   "readings": {
+    "brightness": {
+     "value": {
+      "kind": "number",
+      "bool": false,
+      "number": 70.58823529411765,
+      "text": ""
+     },
+     "quality": "reported",
+     "unit": ""
+    },
+    "color_mode": {
+     "value": {
+      "kind": "text",
+      "bool": false,
+      "number": 0,
+      "text": "brightness"
+     },
+     "quality": "reported",
+     "unit": ""
+    },
+    "state": {
+     "value": {
+      "kind": "text",
+      "bool": false,
+      "number": 0,
+      "text": "on"
+     },
+     "quality": "reported",
+     "unit": ""
+    }
+   },
+   "caps": {
+    "read": {
+     "modes": null,
+     "params": null
+    },
+    "set": {
+     "modes": [
+      "brightness"
+     ],
+     "params": null
+    },
+    "turn_off": {
+     "modes": null,
+     "params": null
+    },
+    "turn_on": {
+     "modes": null,
+     "params": null
+    }
+   }
+  },
+  {
+   "id": "lock.back_door",
+   "available": true,
+   "readings": {
+    "state": {
+     "value": {
+      "kind": "text",
+      "bool": false,
+      "number": 0,
+      "text": "locked"
+     },
+     "quality": "reported",
+     "unit": ""
+    }
+   },
+   "caps": null
+  },
+  {
+   "id": "lock.cellar",
+   "available": true,
+   "readings": {
+    "state": {
+     "value": {
+      "kind": "text",
+      "bool": false,
+      "number": 0,
+      "text": "locked"
+     },
+     "quality": "reported",
+     "unit": ""
+    }
+   },
+   "caps": null
+  },
+  {
+   "id": "lock.front_door",
+   "available": true,
+   "readings": {
+    "state": {
+     "value": {
+      "kind": "text",
+      "bool": false,
+      "number": 0,
+      "text": "locked"
+     },
+     "quality": "reported",
+     "unit": ""
+    }
+   },
+   "caps": {
+    "lock": {
+     "modes": null,
+     "params": null
+    },
+    "read": {
+     "modes": null,
+     "params": null
+    },
+    "unlock": {
+     "modes": null,
+     "params": null
+    }
+   }
+  },
+  {
+   "id": "lock.garden_gate",
+   "available": true,
+   "readings": {
+    "state": {
+     "value": {
+      "kind": "text",
+      "bool": false,
+      "number": 0,
+      "text": "locked"
+     },
+     "quality": "reported",
+     "unit": ""
+    }
+   },
+   "caps": null
+  },
+  {
+   "id": "media_player.tv",
+   "available": true,
+   "readings": {
+    "muted": {
+     "value": {
+      "kind": "bool",
+      "bool": false,
+      "number": 0,
+      "text": ""
+     },
+     "quality": "reported",
+     "unit": ""
+    },
+    "state": {
+     "value": {
+      "kind": "text",
+      "bool": false,
+      "number": 0,
+      "text": "playing"
+     },
+     "quality": "reported",
+     "unit": ""
+    },
+    "volume": {
+     "value": {
+      "kind": "number",
+      "bool": false,
+      "number": 40,
+      "text": ""
+     },
+     "quality": "reported",
+     "unit": ""
+    }
+   },
+   "caps": {
+    "pause": {
+     "modes": null,
+     "params": null
+    },
+    "play": {
+     "modes": null,
+     "params": null
+    },
+    "read": {
+     "modes": null,
+     "params": null
+    },
+    "set_volume": {
+     "modes": null,
+     "params": null
+    }
+   }
+  },
+  {
+   "id": "number.wallbox",
+   "available": true,
+   "readings": {
+    "state": {
+     "value": {
+      "kind": "text",
+      "bool": false,
+      "number": 0,
+      "text": "16"
+     },
+     "quality": "reported",
+     "unit": ""
+    }
+   },
+   "caps": null
+  },
+  {
+   "id": "scene.evening",
+   "available": true,
+   "readings": {
+    "state": {
+     "value": {
+      "kind": "",
+      "bool": false,
+      "number": 0,
+      "text": ""
+     },
+     "quality": "unknown",
+     "unit": ""
+    }
+   },
+   "caps": null
+  },
+  {
+   "id": "script.goodnight",
+   "available": true,
+   "readings": {
+    "state": {
+     "value": {
+      "kind": "text",
+      "bool": false,
+      "number": 0,
+      "text": "off"
+     },
+     "quality": "reported",
+     "unit": ""
+    }
+   },
+   "caps": null
+  },
+  {
+   "id": "sensor.temperature",
+   "available": true,
+   "readings": {
+    "class": {
+     "value": {
+      "kind": "text",
+      "bool": false,
+      "number": 0,
+      "text": "temperature"
+     },
+     "quality": "reported",
+     "unit": ""
+    },
+    "state": {
+     "value": {
+      "kind": "text",
+      "bool": false,
+      "number": 0,
+      "text": "21.5"
+     },
+     "quality": "reported",
+     "unit": "°C"
+    }
+   },
+   "caps": null
+  },
+  {
+   "id": "switch.pump",
+   "available": true,
+   "readings": {
+    "state": {
+     "value": {
+      "kind": "text",
+      "bool": false,
+      "number": 0,
+      "text": "off"
+     },
+     "quality": "reported",
+     "unit": ""
+    }
+   },
+   "caps": null
+  },
+  {
+   "id": "switch.secret",
+   "available": true,
+   "readings": {
+    "state": {
+     "value": {
+      "kind": "text",
+      "bool": false,
+      "number": 0,
+      "text": "on"
+     },
+     "quality": "reported",
+     "unit": ""
+    }
+   },
+   "caps": null
+  }
+ ]
+}

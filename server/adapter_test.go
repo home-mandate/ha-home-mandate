@@ -45,6 +45,8 @@ type fakePlatform struct {
 	done     chan int
 	rev      uint64
 	over     atomic.Bool // the adapter's Run has returned
+	// before, if set, changes the gateway before it runs.
+	before func(*gateway)
 }
 
 // watchedRun is the adapter of f; it tells f when Run returns.
@@ -79,7 +81,7 @@ func newFakePlatform(t *testing.T, edit func(*fakePlatform)) *fakePlatform {
 	}
 	t.Cleanup(func() { _ = s.store.Close() })
 	s.cfg = Config{Mode: "container", MCPAddr: "127.0.0.1:0", PublicURL: "https://hm.example.org",
-		UIProxy: supervisorAddr, ApprovalTimeout: 2 * time.Minute, ApprovalWait: agentWait}
+		UIProxy: uiProxy, ApprovalTimeout: 2 * time.Minute, ApprovalWait: agentWait}
 	if err := s.approvers.Put(t.Context(), approval.Approver{UserID: ownerID,
 		Devices: []approval.Device{{Channel: ownersPhone, Critical: true}}}, localAdmin); err != nil {
 		t.Fatal(err)
@@ -100,6 +102,9 @@ func newFakePlatform(t *testing.T, edit func(*fakePlatform)) *fakePlatform {
 	if f.gateway, err = newCheckedGateway(ctx, s, watchedRun{fake.AdapterJSON(t, f.adapter), &f.over}, jsonLogger(f.logs)); err != nil {
 		cancel()
 		t.Fatal(err)
+	}
+	if f.before != nil {
+		f.before(f.gateway)
 	}
 	go func() { f.done <- f.gateway.run(ctx) }()
 	t.Cleanup(func() { cancel(); f.ended() })

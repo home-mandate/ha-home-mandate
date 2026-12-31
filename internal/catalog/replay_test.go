@@ -3,8 +3,6 @@
 package catalog
 
 import (
-	"context"
-	"encoding/json"
 	"fmt"
 	"maps"
 	"reflect"
@@ -12,15 +10,15 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/home-mandate/ha-home-mandate/internal/hass"
+	"github.com/home-mandate/ha-home-mandate/platform"
 )
 
 // freshSyncDiff describes how r's catalog differs from a catalog that loads src in one
 // full sync through the adapter; empty if not at all. Critical marks and unresolved
-// renames are not in Home Assistant, so a fresh catalog could not know them: it reads
+// renames are not on the platform, so a fresh catalog could not know them: it reads
 // them from the catalog's marks and aliases, and the rest of every device is compared as
 // well.
-func freshSyncDiff(tb testing.TB, r *rig, src hass.DirectorySource) (string, error) {
+func freshSyncDiff(tb testing.TB, r *rig, src *testPlatform) (string, error) {
 	r.c.mu.RLock()
 	marks, aliases := r.c.marks, r.c.aliases
 	r.c.mu.RUnlock()
@@ -32,12 +30,12 @@ func freshSyncDiff(tb testing.TB, r *rig, src hass.DirectorySource) (string, err
 	return catalogDiff(r.c, fresh.c), nil
 }
 
-// unseenDiff is freshSyncDiff, except that a device may be missing whose entity is not
+// unseenDiff is freshSyncDiff, except that a device may be missing whose resource is not
 // in the catalog's directory yet: the adapter has asked for the fetch that brings it,
 // and until then it is denied; and the names may differ: a new name comes with the fetch
 // the adapter asked for, and decides nothing. Everything else the catalog offers must
 // match.
-func unseenDiff(tb testing.TB, r *rig, src hass.DirectorySource) (string, error) {
+func unseenDiff(tb testing.TB, r *rig, src *testPlatform) (string, error) {
 	r.c.mu.RLock()
 	marks, aliases := r.c.marks, r.c.aliases
 	seen := make(map[string]bool, len(r.c.dir))
@@ -72,7 +70,7 @@ func devicesDiff(got, want *Catalog, mayMiss func(id string) bool) string {
 	}
 	slices.Sort(ids)
 	var diffs []string
-	// Areas that only missed devices are in (an area the registry does not list exists
+	// Areas that only missed devices are in (an area only a resource names exists
 	// through its devices) may be missing as well.
 	onlyMissed := map[string]bool{}
 	for id, w := range wantDevices {
@@ -134,237 +132,164 @@ func devicesByID(devices []Device) map[string]Device {
 	return out
 }
 
-// withState returns a copy of states in which s replaces the state of its entity or is
-// added. Copies, never changes in place: a refresh may still hold the old slice.
-func withState(states []hass.State, s hass.State) []hass.State {
-	out := slices.Clone(states)
-	for i := range out {
-		if out[i].EntityID == s.EntityID {
-			out[i] = s
-			return out
-		}
-	}
-	return append(out, s)
-}
-
-// withoutState returns a copy of states without the state of id.
-func withoutState(states []hass.State, id string) []hass.State {
-	return slices.DeleteFunc(slices.Clone(states), func(s hass.State) bool { return s.EntityID == id })
-}
-
-// stateOf returns the state of id in states.
-func stateOf(states []hass.State, id string) (hass.State, bool) {
-	i := slices.IndexFunc(states, func(s hass.State) bool { return s.EntityID == id })
-	if i < 0 {
-		return hass.State{}, false
-	}
-	return states[i], true
-}
-
-// withEntry returns a copy of entries in which fn changed the entry of id.
-func withEntry(entries []hass.EntityEntry, id string, fn func(*hass.EntityEntry)) []hass.EntityEntry {
-	out := slices.Clone(entries)
-	for i := range out {
-		if out[i].EntityID == id {
-			fn(&out[i])
-		}
-	}
-	return out
-}
-
-// withDeviceArea returns a copy of devices in which device id is in area.
-func withDeviceArea(devices []hass.Device, id, area string) []hass.Device {
-	out := slices.Clone(devices)
-	for i := range out {
-		if out[i].ID == id {
-			out[i].AreaID = area
-		}
-	}
-	return out
-}
-
-func stateChanged(t testing.TB, s hass.State) hass.Event {
-	t.Helper()
-	return event(t, "state_changed", map[string]any{"entity_id": s.EntityID, "new_state": s})
-}
-
-func stateRemoved(t testing.TB, id string) hass.Event {
-	t.Helper()
-	return event(t, "state_changed", map[string]any{"entity_id": id, "new_state": nil})
-}
-
-// registeredHouse is house() with registry IDs, so that renames keep them, and with
-// areas on floors.
-func registeredHouse() *fakeSource {
+// houseWithFloors is house() with two rooms on a floor.
+func houseWithFloors() *testPlatform {
 	src := house()
-	for i := range src.entities {
-		src.entities[i].ID = "reg-" + src.entities[i].EntityID
-	}
-	src.areas = []hass.Area{{AreaID: "kitchen", Name: "Küche", FloorID: "ground"}, {AreaID: "hallway", Name: "Flur", FloorID: "ground"},
-		{AreaID: "porch", Name: "Veranda"}, {AreaID: "garden", Name: "Garten"}}
-	src.floors = []hass.Floor{{FloorID: "ground", Name: "Erdgeschoss"}}
+	src.areas = []platform.Area{{ID: "kitchen", Name: "Küche", Parent: "floor:ground"}, {ID: "hallway", Name: "Flur", Parent: "floor:ground"},
+		{ID: "porch", Name: "Veranda"}, {ID: "garden", Name: "Garten"}, {ID: "floor:ground", Name: "Erdgeschoss", Floor: true}}
 	return src
 }
 
-// How the gateway brings the catalog up to date after a step of Home Assistant.
+// moveTo puts the resource id of p into room.
+func moveTo(p *testPlatform, id, room string) {
+	p.resources = withResource(p.resources, id, func(r *platform.Resource) { r.Areas = []string{room} })
+}
+
+// renamed gives the resource old of p the ID id; its identity and its state stay.
+func renamed(p *testPlatform, old, id string) {
+	p.resources = withResource(p.resources, old, func(r *platform.Resource) { r.ID = id })
+	if s, ok := stateOf(p.states, old); ok {
+		s.ID = id
+		p.states = withState(withoutState(p.states, old), s)
+	}
+}
+
+// How the gateway brings the catalog up to date after a step of the platform.
 const (
-	eventsOnly       = iota // the events apply; a change of the directory among them is fetched
-	refreshAfterward        // a registry event requests a fetch, Run performs it
+	eventsOnly       = iota // the state events apply
+	refreshAfterward        // the directory changed: the adapter fetches it
 	reconnect               // the connection was lost and made again: a fetch on connect
 )
 
-// A catalog kept current by events must offer what a fresh full sync of the same Home
-// Assistant offers, at every point it is ready: otherwise a decision depends on the
+// replayStep is one change of the platform and the messages an adapter sends for it.
+type replayStep struct {
+	name   string
+	change func(*testPlatform)
+	events func(*testAdapter)
+	sync   int
+}
+
+func replaySteps() []replayStep {
+	kitchen := with(on("light.kitchen", "on"), "brightness", percent(78))
+	return []replayStep{{
+		name: "states change",
+		change: func(p *testPlatform) {
+			p.states = withState(withState(p.states, kitchen), on("sensor.temperature", "22.0"))
+		},
+		events: func(a *testAdapter) {
+			a.state(kitchen)
+			a.state(on("sensor.temperature", "22.0"))
+		},
+	}, {
+		name: "a new resource appears",
+		change: func(p *testPlatform) {
+			p.resources = append(slices.Clone(p.resources), platform.Resource{ID: "light.hallway", Identity: "reg-light.hallway", Category: "light", Areas: []string{"hallway"}})
+			p.states = withState(p.states, on("light.hallway", "off"))
+		},
+		events: func(a *testAdapter) {
+			a.changed()
+			a.state(on("light.hallway", "off"))
+		},
+		sync: refreshAfterward,
+	}, {
+		name:   "the state of a resource is gone",
+		change: func(p *testPlatform) { p.states = withoutState(p.states, "switch.pool_pump") },
+		events: func(a *testAdapter) { a.gone("switch.pool_pump") },
+	}, {
+		name: "a resource is deleted",
+		change: func(p *testPlatform) {
+			p.resources = withoutResource(p.resources, "camera.porch")
+			p.states = withoutState(p.states, "camera.porch")
+		},
+		events: func(a *testAdapter) {
+			a.changed()
+			a.gone("camera.porch")
+		},
+		sync: refreshAfterward,
+	}, {
+		name: "two resources are renamed, their identities kept",
+		change: func(p *testPlatform) {
+			renamed(p, "light.kitchen", "light.kitchen_ceiling")
+			renamed(p, "lock.front_door", "lock.front_door_main")
+		},
+		events: func(a *testAdapter) {
+			for old, s := range map[string]platform.State{
+				"light.kitchen":   with(on("light.kitchen_ceiling", "on"), "brightness", percent(78)),
+				"lock.front_door": on("lock.front_door_main", "locked"),
+			} {
+				a.changed()
+				a.gone(old)
+				a.state(s)
+			}
+		},
+		sync: refreshAfterward,
+	}, {
+		name:   "a resource moves to another area",
+		change: func(p *testPlatform) { moveTo(p, "light.hallway", "kitchen") },
+		events: (*testAdapter).changed,
+		sync:   refreshAfterward,
+	}, {
+		name:   "the lock moves to another area",
+		change: func(p *testPlatform) { moveTo(p, "lock.front_door_main", "garden") },
+		events: (*testAdapter).changed,
+		sync:   refreshAfterward,
+	}, {
+		name: "an area moves to a new floor",
+		change: func(p *testPlatform) {
+			p.areas = append(slices.Clone(p.areas), platform.Area{ID: "floor:upstairs", Name: "Obergeschoss", Floor: true})
+			p.areas[3].Parent = "floor:upstairs"
+		},
+		events: func(a *testAdapter) {
+			a.changed()
+			a.changed()
+		},
+		sync: refreshAfterward,
+	}, {
+		name: "a resource is switched off: it leaves the directory",
+		change: func(p *testPlatform) {
+			p.resources = withoutResource(p.resources, "light.kitchen_ceiling")
+			p.states = withoutState(p.states, "light.kitchen_ceiling")
+		},
+		events: func(a *testAdapter) {
+			a.changed()
+			a.gone("light.kitchen_ceiling")
+		},
+		sync: refreshAfterward,
+	}, {
+		name: "states change and a resource is renamed while disconnected",
+		change: func(p *testPlatform) {
+			p.states = withoutState(withState(p.states, on("climate.living_room", "off")), "media_player.tv")
+			renamed(p, "lock.front_door_main", "lock.entrance")
+		},
+		events: func(*testAdapter) {},
+		sync:   reconnect,
+	}}
+}
+
+// A catalog kept current by events must offer what a fresh full sync of the same platform
+// offers, at every point it is ready: otherwise a decision depends on the
 // history of events instead of on the household as it is.
 func TestReplayedEventsMatchAFreshSync(t *testing.T) {
-	src := registeredHouse()
+	src := houseWithFloors()
 	r := connected(t, src)
 	r.c.SetAliases(newTestAliases())
 	r.c.SetMarks(holdingMarks{"lock.front_door": true})
 	if err := r.refresh(); err != nil {
 		t.Fatal(err)
 	}
-	steps := []struct {
-		name   string
-		change func(*fakeSource)
-		events func(*testing.T) []hass.Event
-		sync   int
-	}{{
-		name: "states change",
-		change: func(f *fakeSource) {
-			f.states = withState(f.states, state("light.kitchen", "on", map[string]any{"friendly_name": "Kitchen", "brightness": 200.0}))
-			f.states = withState(f.states, state("sensor.temperature", "22.0", map[string]any{"unit_of_measurement": "°C"}))
-		},
-		events: func(t *testing.T) []hass.Event {
-			return []hass.Event{
-				stateChanged(t, state("light.kitchen", "on", map[string]any{"friendly_name": "Kitchen", "brightness": 200.0})),
-				stateChanged(t, state("sensor.temperature", "22.0", map[string]any{"unit_of_measurement": "°C"})),
-			}
-		},
-	}, {
-		name: "a new entity appears on a device",
-		change: func(f *fakeSource) {
-			f.entities = append(slices.Clone(f.entities), hass.EntityEntry{ID: "reg-light.hallway", EntityID: "light.hallway", DeviceID: "d-lock"})
-			f.states = withState(f.states, state("light.hallway", "off", nil))
-		},
-		events: func(t *testing.T) []hass.Event {
-			return []hass.Event{
-				event(t, "entity_registry_updated", map[string]any{"action": "create", "entity_id": "light.hallway"}),
-				stateChanged(t, state("light.hallway", "off", nil)),
-			}
-		},
-		sync: refreshAfterward,
-	}, {
-		name:   "an entity without a registry entry is removed",
-		change: func(f *fakeSource) { f.states = withoutState(f.states, "switch.pool_pump") },
-		events: func(t *testing.T) []hass.Event { return []hass.Event{stateRemoved(t, "switch.pool_pump")} },
-	}, {
-		name: "a registered entity is deleted",
-		change: func(f *fakeSource) {
-			f.entities = slices.DeleteFunc(slices.Clone(f.entities), func(e hass.EntityEntry) bool { return e.EntityID == "camera.porch" })
-			f.states = withoutState(f.states, "camera.porch")
-		},
-		events: func(t *testing.T) []hass.Event {
-			return []hass.Event{
-				event(t, "entity_registry_updated", map[string]any{"action": "remove", "entity_id": "camera.porch"}),
-				stateRemoved(t, "camera.porch"),
-			}
-		},
-		sync: refreshAfterward,
-	}, {
-		name: "two entities are renamed, their registry IDs kept",
-		change: func(f *fakeSource) {
-			for old, renamed := range map[string]string{"light.kitchen": "light.kitchen_ceiling", "lock.front_door": "lock.front_door_main"} {
-				f.entities = withEntry(f.entities, old, func(e *hass.EntityEntry) { e.EntityID = renamed })
-				s, _ := stateOf(f.states, old)
-				s.EntityID = renamed
-				f.states = withState(withoutState(f.states, old), s)
-			}
-		},
-		events: func(t *testing.T) []hass.Event {
-			var events []hass.Event
-			for _, rename := range []Rename{{Old: "light.kitchen", New: "light.kitchen_ceiling"}, {Old: "lock.front_door", New: "lock.front_door_main"}} {
-				s, _ := stateOf(src.states, rename.New)
-				events = append(events,
-					event(t, "entity_registry_updated", map[string]any{"action": "update", "entity_id": rename.New,
-						"old_entity_id": rename.Old, "changes": map[string]any{"entity_id": rename.Old}}),
-					stateRemoved(t, rename.Old), stateChanged(t, s))
-			}
-			return events
-		},
-		sync: refreshAfterward,
-	}, {
-		name: "an entity moves to another area",
-		change: func(f *fakeSource) {
-			f.entities = withEntry(f.entities, "light.hallway", func(e *hass.EntityEntry) { e.AreaID = "kitchen" })
-		},
-		events: func(t *testing.T) []hass.Event {
-			return []hass.Event{event(t, "entity_registry_updated", map[string]any{"action": "update", "entity_id": "light.hallway",
-				"changes": map[string]any{"area_id": nil}})}
-		},
-		sync: refreshAfterward,
-	}, {
-		name:   "a device moves to another area",
-		change: func(f *fakeSource) { f.devices = withDeviceArea(f.devices, "d-lock", "garden") },
-		events: func(t *testing.T) []hass.Event {
-			return []hass.Event{event(t, "device_registry_updated", map[string]any{"action": "update", "device_id": "d-lock",
-				"changes": map[string]any{"area_id": "hallway"}})}
-		},
-		sync: refreshAfterward,
-	}, {
-		name: "an area moves to a new floor",
-		change: func(f *fakeSource) {
-			f.floors = append(slices.Clone(f.floors), hass.Floor{FloorID: "upstairs", Name: "Obergeschoss"})
-			f.areas = slices.Clone(f.areas)
-			f.areas[3].FloorID = "upstairs"
-		},
-		events: func(t *testing.T) []hass.Event {
-			return []hass.Event{
-				event(t, "floor_registry_updated", map[string]any{"action": "create", "floor_id": "upstairs"}),
-				event(t, "area_registry_updated", map[string]any{"action": "update", "area_id": "garden"}),
-			}
-		},
-		sync: refreshAfterward,
-	}, {
-		name: "an entity is disabled",
-		change: func(f *fakeSource) {
-			f.entities = withEntry(f.entities, "light.kitchen_ceiling", func(e *hass.EntityEntry) { e.DisabledBy = "user" })
-			f.states = withoutState(f.states, "light.kitchen_ceiling")
-		},
-		events: func(t *testing.T) []hass.Event {
-			return []hass.Event{
-				event(t, "entity_registry_updated", map[string]any{"action": "update", "entity_id": "light.kitchen_ceiling",
-					"changes": map[string]any{"disabled_by": nil}}),
-				stateRemoved(t, "light.kitchen_ceiling"),
-			}
-		},
-		sync: refreshAfterward,
-	}, {
-		name: "states change and an entity is renamed while disconnected",
-		change: func(f *fakeSource) {
-			f.states = withState(f.states, state("climate.living_room", "off", nil))
-			f.states = withoutState(f.states, "media_player.tv")
-			f.entities = withEntry(f.entities, "lock.front_door_main", func(e *hass.EntityEntry) { e.EntityID = "lock.entrance" })
-			s, _ := stateOf(f.states, "lock.front_door_main")
-			s.EntityID = "lock.entrance"
-			f.states = withState(withoutState(f.states, "lock.front_door_main"), s)
-		},
-		events: func(*testing.T) []hass.Event { return nil },
-		sync:   reconnect,
-	}}
-	for _, step := range steps {
+	for _, step := range replaySteps() {
 		if step.sync == reconnect {
-			r.dir.Disconnected()
+			r.dir.disconnected()
 		}
 		src.set(step.change)
-		r.handle(step.events(t)...)
+		step.events(r.dir)
 		switch step.sync {
 		case refreshAfterward:
 			if r.c.Ready() {
-				t.Fatalf("%s: ready before the refresh of a registry change", step.name)
+				t.Fatalf("%s: ready before the refresh of a change", step.name)
 			}
 		case reconnect:
-			r.dir.Reconnected(context.Background())
+			r.dir.reconnected()
 			if r.c.Ready() {
 				t.Fatalf("%s: ready after a reconnect", step.name)
 			}
@@ -405,114 +330,74 @@ func TestReplayedEventsMatchAFreshSync(t *testing.T) {
 	}
 }
 
-// refreshDuring runs a refresh of r on src and calls during while it fetches: the states
-// are read, the registries are not yet.
-func refreshDuring(r *rig, src blockingSource, during func()) error {
-	done := make(chan error, 1)
-	go func() { done <- r.refresh() }()
-	<-src.entered
-	during()
-	src.release <- struct{}{}
-	return <-done
-}
+// Events that arrive while the refresh of a change reads must not be lost or overwritten
+// by the older snapshot, and a change among them needs one more refresh: afterwards the
+// catalog is what a fresh sync gives.
+func TestEventsDuringARefreshMatchAFreshSync(t *testing.T) {
+	src := houseWithFloors()
+	r := loaded(t, src)
 
-// Events that arrive while the refresh of a registry change fetches must not be lost or
-// overwritten by the older snapshot, and a registry change among them needs one more
-// refresh: afterwards the catalog is what a fresh sync gives.
-func TestEventsDuringARegistryRefreshMatchAFreshSync(t *testing.T) {
-	src := blockingSource{fakeSource: registeredHouse(), entered: make(chan struct{}), release: make(chan struct{})}
-	r := connected(t, src)
-	if err := refreshDuring(r, src, func() {}); err != nil {
-		t.Fatal(err)
-	}
-
-	src.set(func(f *fakeSource) { f.devices = withDeviceArea(f.devices, "d-lock", "garden") })
-	r.handle(event(t, "device_registry_updated", map[string]any{"action": "update", "device_id": "d-lock"}))
-	err := refreshDuring(r, src, func() {
-		on := state("light.kitchen", "on", map[string]any{"friendly_name": "Kitchen"})
-		fan := state("fan.attic", "on", nil)
-		src.set(func(f *fakeSource) {
-			f.states = withoutState(withState(withState(f.states, on), fan), "switch.pool_pump")
-			f.entities = withEntry(f.entities, "light.kitchen", func(e *hass.EntityEntry) { e.AreaID = "hallway" })
+	src.set(func(p *testPlatform) { moveTo(p, "lock.front_door", "garden") })
+	r.dir.changed()
+	err := r.refreshDuring(func() {
+		kitchen, fan := on("light.kitchen", "on"), on("switch.no_state", "on")
+		src.set(func(p *testPlatform) {
+			p.states = withoutState(withState(withState(p.states, kitchen), fan), "switch.pool_pump")
+			moveTo(p, "light.kitchen", "hallway")
 		})
-		r.handle(stateChanged(t, on), stateChanged(t, fan), stateRemoved(t, "switch.pool_pump"),
-			event(t, "entity_registry_updated", map[string]any{"action": "update", "entity_id": "light.kitchen"}))
+		r.dir.state(kitchen)
+		r.dir.state(fan)
+		r.dir.gone("switch.pool_pump")
+		r.dir.changed()
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if r.c.Ready() {
-		t.Fatal("ready although the registry changed during the refresh")
+		t.Fatal("ready although the directory changed during the refresh")
 	}
 	if d, _ := r.c.Lookup("light.kitchen"); stateText(d) != "on" {
 		t.Errorf("light.kitchen = %+v; want the event on top of the older read", d)
 	}
-	if err := refreshDuring(r, src, func() {}); err != nil || !r.c.Ready() {
+	if err := r.refresh(); err != nil || !r.c.Ready() {
 		t.Fatalf("after the next refresh: err %v, ready %v", err, r.c.Ready())
 	}
-	diff, err := freshSyncDiff(t, r, src.fakeSource)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if diff != "" {
-		t.Errorf("catalog differs from a fresh sync:\n%s", diff)
+	if diff, err := freshSyncDiff(t, r, src); err != nil || diff != "" {
+		t.Errorf("catalog differs from a fresh sync: diff %q, err %v", diff, err)
 	}
 	if d, _ := r.c.Lookup("light.kitchen"); stateText(d) != "on" || !slices.Equal(d.Areas, []string{"hallway", "floor:ground"}) {
 		t.Errorf("light.kitchen = %+v; want on, in the hallway", d)
 	}
 }
 
-// A state_changed event that does not decode, even if its new_state does, whose
-// new_state is missing or for another entity, is malformed and may stand for a change the
-// catalog missed: it is dropped, and the catalog is not ready until a refresh has read
-// Home Assistant again.
-func TestAMalformedStateEventInvalidatesTheCatalog(t *testing.T) {
-	for name, data := range map[string]string{
-		"no new_state":        `{"entity_id":"light.kitchen"}`,
-		"unparseable":         `{`,
-		"not an object":       `[]`,
-		"entity_id no string": `{"entity_id":7,"new_state":null}`,
-		"decodable new_state": `{"entity_id":7,"new_state":{"entity_id":"","state":"on"}}`,
-		"new_state no object": `{"entity_id":"light.kitchen","new_state":"on"}`,
-		"state no string":     `{"entity_id":"light.kitchen","new_state":{"entity_id":"light.kitchen","state":5}}`,
-		"other entity":        `{"entity_id":"light.kitchen","new_state":{"entity_id":"light.hallway","state":"on"}}`,
-	} {
-		t.Run(name, func(t *testing.T) {
-			src := house()
-			r := loaded(t, src)
-			if !r.c.Ready() {
-				t.Fatal("not ready after loading")
-			}
-			r.handle(hass.Event{EventType: hass.EventStateChanged, Data: json.RawMessage(data)})
-			if d, ok := r.c.Lookup("light.kitchen"); !ok || stateText(d) != "off" {
-				t.Errorf("light.kitchen = %+v, %v; want it unchanged", d, ok)
-			}
-			if _, ok := r.c.Lookup("light.hallway"); ok {
-				t.Error("the event for another entity was applied")
-			}
-			if _, ok := r.c.Lookup(""); ok {
-				t.Error("the new_state of an event that does not decode was applied")
-			}
-			if r.c.Ready() {
-				t.Error("ready after a malformed state event")
-			}
-			if err := r.refresh(); err != nil || !r.c.Ready() {
-				t.Fatalf("after the refresh: err %v, ready %v", err, r.c.Ready())
-			}
-			if diff, err := freshSyncDiff(t, r, src); err != nil || diff != "" {
-				t.Errorf("catalog differs from a fresh sync: diff %q, err %v", diff, err)
-			}
-		})
+// An event the adapter could not read may stand for a change the catalog missed: the
+// states stay, and the catalog is not ready until a refresh has read the platform again.
+func TestALostEventInvalidatesTheCatalog(t *testing.T) {
+	src := house()
+	r := loaded(t, src)
+	src.set(func(p *testPlatform) { p.states = withState(p.states, on("light.kitchen", "on")) })
+	r.dir.lost()
+	if d, ok := r.c.Lookup("light.kitchen"); !ok || stateText(d) != "off" {
+		t.Errorf("light.kitchen = %+v, %v; want it unchanged", d, ok)
+	}
+	if r.c.Ready() {
+		t.Error("ready after a lost event")
+	}
+	if err := r.refresh(); err != nil || !r.c.Ready() {
+		t.Fatalf("after the refresh: err %v, ready %v", err, r.c.Ready())
+	}
+	if diff, err := freshSyncDiff(t, r, src); err != nil || diff != "" {
+		t.Errorf("catalog differs from a fresh sync: diff %q, err %v", diff, err)
 	}
 }
 
-// new_state null removes the entity at once; the directory follows with the next
-// snapshot. The removal changes no decision (an entity without a state is denied), so
+// A state that is gone removes the device at once; the directory follows with the next
+// snapshot. The removal changes no decision (a resource without a state is denied), so
 // the catalog stays ready.
-func TestAStateEventWithNullNewStateRemovesTheEntity(t *testing.T) {
+func TestAGoneStateRemovesTheDevice(t *testing.T) {
 	src := house()
 	r := loaded(t, src)
-	r.handle(stateRemoved(t, "light.kitchen"))
+	r.dir.gone("light.kitchen")
 	if d, ok := r.c.Lookup("light.kitchen"); ok || !r.c.Ready() {
 		t.Errorf("light.kitchen = %+v, %v, ready %v; want removed, ready", d, ok, r.c.Ready())
 	}
@@ -526,17 +411,16 @@ func TestAStateEventWithNullNewStateRemovesTheEntity(t *testing.T) {
 }
 
 // A removed garage door that comes back with the class of a blind in its state stays a
-// gate, before and after the next snapshot: the class comes from the registry (#276).
-func TestARemovedEntityBackWithAnotherClass(t *testing.T) {
+// gate, before and after the next snapshot: the directory says the category (#276).
+func TestARemovedResourceBackWithAnotherClass(t *testing.T) {
 	src := house()
 	r := loaded(t, src)
-	r.handle(stateRemoved(t, "cover.garage_door"))
-	r.handle(stateChanged(t, state("cover.garage_door", "closed", map[string]any{"device_class": "blind"})))
+	r.dir.gone("cover.garage_door")
+	r.dir.state(with(on("cover.garage_door", "closed"), "class", text("blind")))
 	if d, _ := r.c.Lookup("cover.garage_door"); !r.c.Ready() || d.Category != "gate" {
 		t.Errorf("back as %+v, ready %v; want the gate", d, r.c.Ready())
 	}
-	src.states = withState(withoutState(src.states, "cover.garage_door"),
-		state("cover.garage_door", "closed", map[string]any{"device_class": "blind"}))
+	src.states = withState(src.states, with(on("cover.garage_door", "closed"), "class", text("blind")))
 	if err := r.refresh(); err != nil || !r.c.Ready() {
 		t.Fatalf("refresh: %v, ready %v", err, r.c.Ready())
 	}
@@ -546,17 +430,17 @@ func TestARemovedEntityBackWithAnotherClass(t *testing.T) {
 }
 
 // After a lost connection, events may be missing: the catalog must not be ready until a
-// refresh has read Home Assistant after it. A connection lost while a refresh fetches
-// counts like a registry change: that refresh no longer makes the catalog ready, the next
+// refresh has read the platform after it. A connection lost while a refresh fetches
+// counts like a change: that refresh no longer makes the catalog ready, the next
 // one after the reconnect does.
 func TestADisconnectDuringARefreshKeepsTheCatalogNotReady(t *testing.T) {
-	src := blockingSource{fakeSource: house(), entered: make(chan struct{}), release: make(chan struct{})}
+	src := house()
 	r := connected(t, src)
-	err := refreshDuring(r, src, func() {
-		r.dir.Disconnected()
+	err := r.refreshDuring(func() {
+		r.dir.disconnected()
 		// While disconnected the light turns on; the event is lost.
-		src.set(func(f *fakeSource) { f.states = withState(f.states, state("light.kitchen", "on", nil)) })
-		r.dir.Reconnected(context.Background())
+		src.set(func(p *testPlatform) { p.states = withState(p.states, on("light.kitchen", "on")) })
+		r.dir.reconnected()
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -564,7 +448,7 @@ func TestADisconnectDuringARefreshKeepsTheCatalogNotReady(t *testing.T) {
 	if r.c.Ready() {
 		t.Error("ready on the states fetched before the disconnect")
 	}
-	if err := refreshDuring(r, src, func() {}); err != nil {
+	if err := r.refresh(); err != nil {
 		t.Fatal(err)
 	}
 	if d, _ := r.c.Lookup("light.kitchen"); !r.c.Ready() || stateText(d) != "on" {
@@ -572,14 +456,14 @@ func TestADisconnectDuringARefreshKeepsTheCatalogNotReady(t *testing.T) {
 	}
 }
 
-// Reconnected runs once the subscriptions of a new connection are confirmed. A refresh
+// reconnected runs once the subscriptions of a new connection are confirmed. A refresh
 // that started before that (a retry or the periodic one, right after the connection came
 // up) may have fetched states without the events that follow: it must not make the
 // catalog ready.
 func TestReconnectedDuringARefreshKeepsTheCatalogNotReady(t *testing.T) {
-	src := blockingSource{fakeSource: house(), entered: make(chan struct{}), release: make(chan struct{})}
+	src := house()
 	r := connected(t, src)
-	if err := refreshDuring(r, src, func() { r.dir.Reconnected(context.Background()) }); err != nil {
+	if err := r.refreshDuring(func() { r.dir.reconnected() }); err != nil {
 		t.Fatal(err)
 	}
 	if r.c.Ready() {
@@ -589,33 +473,33 @@ func TestReconnectedDuringARefreshKeepsTheCatalogNotReady(t *testing.T) {
 
 // From a lost connection until the next one's subscriptions are confirmed, no refresh
 // makes the catalog ready: a retry or the periodic refresh that starts in between reads
-// Home Assistant while events are still missing. After Reconnected the next refresh does.
+// the platform while events are still missing. After reconnected the next refresh does.
 func TestNoRefreshBetweenDisconnectedAndReconnectedMakesTheCatalogReady(t *testing.T) {
 	r := loaded(t, house())
 	if !r.c.Ready() {
 		t.Fatal("not ready")
 	}
-	r.dir.Disconnected()
+	r.dir.disconnected()
 	if r.c.Ready() {
-		t.Error("ready after Disconnected")
+		t.Error("ready after disconnected")
 	}
 	if err := r.refresh(); err != nil {
 		t.Fatal(err)
 	}
 	if r.c.Ready() {
-		t.Error("a refresh between Disconnected and Reconnected made the catalog ready")
+		t.Error("a refresh between disconnected and reconnected made the catalog ready")
 	}
-	r.dir.Reconnected(context.Background())
+	r.dir.reconnected()
 	if r.c.Ready() {
-		t.Error("ready after Reconnected before a refresh")
+		t.Error("ready after reconnected before a refresh")
 	}
 	if err := r.refresh(); err != nil || !r.c.Ready() {
-		t.Errorf("refresh after Reconnected: ready %v, %v", r.c.Ready(), err)
+		t.Errorf("refresh after reconnected: ready %v, %v", r.c.Ready(), err)
 	}
 }
 
 // A new catalog has no connection yet whose subscriptions are confirmed: a refresh before
-// the first Reconnected (one triggered by an early registry event, say) does not make it
+// the first reconnected (one triggered by an early change, say) does not make it
 // ready, the first refresh after it does.
 func TestANewCatalogIsNotReadyBeforeItsFirstConnection(t *testing.T) {
 	r := newRig(t, house())
@@ -625,12 +509,39 @@ func TestANewCatalogIsNotReadyBeforeItsFirstConnection(t *testing.T) {
 	if r.c.Ready() {
 		t.Error("ready before the first connection's subscriptions were confirmed")
 	}
-	r.dir.Reconnected(context.Background())
+	r.dir.reconnected()
 	if r.c.Ready() {
-		t.Error("ready after Reconnected before a refresh")
+		t.Error("ready after reconnected before a refresh")
 	}
 	if err := r.refresh(); err != nil || !r.c.Ready() {
-		t.Errorf("refresh after Reconnected: ready %v, %v", r.c.Ready(), err)
+		t.Errorf("refresh after reconnected: ready %v, %v", r.c.Ready(), err)
+	}
+}
+
+// The first status of a new connection carries what the ended one may have missed, also from
+// an adapter that says nothing of lost events (Status.Missed): a snapshot from before it is
+// neither read nor decided on.
+func TestTheFirstStatusOfAConnectionCountsAsMissed(t *testing.T) {
+	c, h := hostCatalog(t)
+	from := func(rev uint64) platform.Snapshot {
+		s := hostHouse()
+		s.Rev = rev
+		return s
+	}
+	if ack := h.Directory(from(1)); ack.NeedFull || !c.Ready() {
+		t.Fatalf("first snapshot: %+v, ready %v", ack, c.Ready())
+	}
+	h.Status(platform.Status{Connected: false})
+	h.Status(platform.Status{Connected: true, Behind: 5})
+	if ack := h.Directory(from(4)); ack.NeedFull {
+		t.Fatalf("snapshot refused: %+v", ack)
+	}
+	if c.Readable() || c.Ready() {
+		t.Errorf("readable %v, ready %v on a snapshot from before the connection", c.Readable(), c.Ready())
+	}
+	h.Status(platform.Status{Connected: true, Behind: 6})
+	if ack := h.Directory(from(5)); ack.NeedFull || !c.Readable() || c.Ready() {
+		t.Errorf("a snapshot of the connection, one change behind: %+v, readable %v, ready %v", ack, c.Readable(), c.Ready())
 	}
 }
 
@@ -638,12 +549,12 @@ func TestANewCatalogIsNotReadyBeforeItsFirstConnection(t *testing.T) {
 // ready: events may be missing from the snapshot read before the loss.
 func TestAReconnectRightAfterADisconnectNeedsARefresh(t *testing.T) {
 	r := loaded(t, house())
-	r.dir.Disconnected()
-	r.dir.Reconnected(context.Background())
+	r.dir.disconnected()
+	r.dir.reconnected()
 	if r.c.Ready() {
 		t.Error("ready on the snapshot read before the connection was lost")
 	}
 	if err := r.refresh(); err != nil || !r.c.Ready() {
-		t.Errorf("refresh after Reconnected: ready %v, %v", r.c.Ready(), err)
+		t.Errorf("refresh after reconnected: ready %v, %v", r.c.Ready(), err)
 	}
 }

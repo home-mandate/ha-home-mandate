@@ -5,6 +5,7 @@ package server
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"math"
 	"net/netip"
@@ -106,7 +107,7 @@ func TestTheCheckKeepsWhatLoadConfigReturns(t *testing.T) {
 		if err != nil {
 			t.Fatalf("%s: %v", name, err)
 		}
-		cfg.Mode, cfg.InPlatform, cfg.UIAddr, cfg.UIProxy = "app", true, ":8099", supervisorAddr
+		cfg.Mode, cfg.InPlatform, cfg.UIAddr, cfg.UIProxy = "app", true, ":8099", uiProxy
 		if got, err := cfg.checked(); err != nil || got != cfg {
 			t.Errorf("%s:\n%+v, want\n%+v; %v", name, got, cfg, err)
 		}
@@ -179,6 +180,24 @@ func TestACommandLineWithoutAPartSaysSo(t *testing.T) {
 		}
 		if code := line.Run(t.Context(), []string{"approver", "list"}); code != ExitOK {
 			t.Errorf("without %s, approver list: exit %d, %q", want, code, stderr)
+		}
+	}
+}
+
+// Why a device is refused is the adapter's text, without the contract's words before it and
+// fit for a terminal; an error of any other form is shown as it is.
+func TestApproverAddShowsTheReasonOfTheAdapter(t *testing.T) {
+	for want, refusal := range map[string]error{
+		`"desk" cannot be added: no phone of this house`: fmt.Errorf("%w: no phone of this house", platform.ErrInvalidChannel),
+		`"desk" cannot be added: no phone`:               errors.New("no \x1bphone"),
+	} {
+		c := newCLI(t)
+		e, _, stderr := c.env("")
+		line := commandLine(e)
+		line.CheckChannel = func(platform.Channel) error { return refusal }
+		code := line.Run(t.Context(), []string{"approver", "add", "u1", "desk"})
+		if first, _, _ := strings.Cut(stderr.String(), "\n"); code != ExitUsage || first != "home-mandate: "+want {
+			t.Errorf("%v: exit %d, %q, want %q", refusal, code, first, want)
 		}
 	}
 }

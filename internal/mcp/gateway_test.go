@@ -31,11 +31,11 @@ import (
 	"github.com/home-mandate/ha-home-mandate/internal/audit"
 	"github.com/home-mandate/ha-home-mandate/internal/catalog"
 	"github.com/home-mandate/ha-home-mandate/internal/dpop"
-	"github.com/home-mandate/ha-home-mandate/internal/hass"
 	"github.com/home-mandate/ha-home-mandate/internal/intent"
 	"github.com/home-mandate/ha-home-mandate/internal/mandate"
 	"github.com/home-mandate/ha-home-mandate/internal/pdp"
 	"github.com/home-mandate/ha-home-mandate/internal/store"
+	"github.com/home-mandate/ha-home-mandate/platform"
 	"github.com/home-mandate/spec/ratelimit"
 )
 
@@ -49,7 +49,7 @@ var admin = audit.Actor{Kind: audit.ActorUser, ID: "user-1"}
 
 type fakeCatalog struct {
 	mu      sync.Mutex
-	devices map[string]haDevice
+	devices map[string]testDevice
 	areas   []catalog.Area
 	ready   bool
 	behind  bool
@@ -57,8 +57,8 @@ type fakeCatalog struct {
 	afterLookup func()
 }
 
-// Lookup returns the device as the catalog would hold it: its state of Home Assistant
-// as the adapter maps it, checked by the platform.
+// Lookup returns the device as the catalog would hold it: its state as the platform's
+// checks leave it.
 func (f *fakeCatalog) Lookup(id string) (catalog.Device, bool) {
 	f.mu.Lock()
 	d, ok := f.devices[id]
@@ -83,7 +83,7 @@ func (f *fakeCatalog) onNextLookup(fn func()) {
 }
 
 // resource returns the device id as the test gave it, and whether there is one.
-func (f *fakeCatalog) resource(id string) (haDevice, bool) {
+func (f *fakeCatalog) resource(id string) (testDevice, bool) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	d, ok := f.devices[id]
@@ -91,7 +91,7 @@ func (f *fakeCatalog) resource(id string) (haDevice, bool) {
 }
 
 // raw returns the device id as the test gave it.
-func (f *fakeCatalog) raw(id string) haDevice {
+func (f *fakeCatalog) raw(id string) testDevice {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return f.devices[id]
@@ -153,93 +153,6 @@ func (f *fakeCatalog) setBehind() {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.ready, f.behind = false, true
-}
-
-type fakeHA struct {
-	mu        sync.Mutex
-	connected bool
-	err       error
-	calls     []hass.ServiceCall
-	// onCall runs before each call, outside the lock.
-	onCall func()
-}
-
-func (f *fakeHA) CallService(_ context.Context, call hass.ServiceCall) error {
-	f.mu.Lock()
-	onCall := f.onCall
-	f.mu.Unlock()
-	if onCall != nil {
-		onCall()
-	}
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	if f.err != nil {
-		return f.err
-	}
-	f.calls = append(f.calls, call)
-	return nil
-}
-
-func (f *fakeHA) Connected() bool {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	return f.connected
-}
-
-func (f *fakeHA) set(fn func(*fakeHA)) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	fn(f)
-}
-
-// adapter is Home Assistant's executor (hass.Executor) on calls, with the catalog of the
-// harness as its directory and the household's unit: the gateway's commands reach the
-// fake Home Assistant as service calls, exactly as in the gateway (#238 step 3).
-func (h *harness) adapter(calls hass.Caller) Executor {
-	return hass.NewExecutor(hass.ExecutorConfig{Calls: calls, Resources: adapterDirectory{h}, TemperatureUnit: h.temperatureUnit})
-}
-
-// adapterDirectory is the directory as the adapter has it: the catalog's devices, with
-// the identity a test set for the adapter alone (harness.identities).
-type adapterDirectory struct{ h *harness }
-
-func (a adapterDirectory) Resource(id string) (category, identity string, ok bool) {
-	a.h.mu.Lock()
-	identity, changed := a.h.identities[id]
-	a.h.mu.Unlock()
-	d, ok := a.h.catalog.resource(id)
-	if !changed {
-		identity = d.Identity
-	}
-	return d.Category, identity, ok
-}
-
-// Modes are the modes of action in the caps of the catalog's device, as the adapter has
-// them.
-func (a adapterDirectory) Modes(id, action string) []string {
-	d, ok := a.h.catalog.resource(id)
-	if !ok {
-		return nil
-	}
-	return d.device().Caps[action].Modes
-}
-
-// setAdapterIdentity makes the adapter know id under identity from now on, while the
-// catalog keeps what it had: another device under the same ID, as the adapter sees it
-// before the core does.
-func (h *harness) setAdapterIdentity(id, identity string) {
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	if h.identities == nil {
-		h.identities = map[string]string{}
-	}
-	h.identities[id] = identity
-}
-
-func (f *fakeHA) recorded() []hass.ServiceCall {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	return append([]hass.ServiceCall(nil), f.calls...)
 }
 
 // fakeClock answers whether the clock is behind the audit log.
@@ -378,12 +291,12 @@ func newHarness(t testing.TB, edit func(map[string]any)) *harness {
 		ha: &fakeHA{connected: true}, journal: approval.NewJournal(st.DB(), nil), intents: intent.New(st.DB(), nil),
 		catalog: &fakeCatalog{ready: true, areas: []catalog.Area{{ID: "garden", Name: "Garden"}, {ID: "hallway", Name: "Hallway"}, {ID: "kitchen", Name: "Kitchen", FloorID: "floor:ground"}, {ID: "porch", Name: "Porch"},
 			{ID: "floor:ground", Name: "Ground floor", Floor: true}},
-			devices: map[string]haDevice{
-				"light.kitchen":            {EntityID: "light.kitchen", Category: "light", Areas: []string{"kitchen", "floor:ground"}, State: "off", Attributes: map[string]any{"friendly_name": "Kitchen"}},
+			devices: map[string]testDevice{
+				"light.kitchen":            {EntityID: "light.kitchen", Category: "light", Areas: []string{"kitchen", "floor:ground"}, State: "off", Name: "Kitchen"},
 				"lock.front_door":          {EntityID: "lock.front_door", Category: "lock", Areas: []string{"hallway", "floor:ground"}, State: "locked"},
 				"lock.back_door":           {EntityID: "lock.back_door", Category: "lock", Areas: []string{"garden"}, State: "locked"},
 				"lock.garden_gate":         {EntityID: "lock.garden_gate", Category: "lock", Areas: []string{"garden"}, State: "locked"},
-				"camera.porch":             {EntityID: "camera.porch", Category: "camera", Areas: []string{"porch"}, State: "idle", Attributes: map[string]any{"entity_picture": "/api/camera_proxy/camera.porch?token=secret"}},
+				"camera.porch":             {EntityID: "camera.porch", Category: "camera", Areas: []string{"porch"}, State: "idle", Readings: readings{"entity_picture": "/api/camera_proxy/camera.porch?token=secret"}},
 				"alarm_control_panel.home": {EntityID: "alarm_control_panel.home", Category: "alarm", State: "armed_away"},
 				"climate.living_room":      {EntityID: "climate.living_room", Category: "climate", State: "heat"},
 				"number.wallbox":           {EntityID: "number.wallbox", Category: "other", State: "16"},
@@ -549,7 +462,7 @@ func TestAllowedActionIsExecutedAndLogged(t *testing.T) {
 		t.Fatalf("perform_action = %v, %q", out, errText)
 	}
 	calls := h.ha.recorded()
-	if len(calls) != 1 || calls[0].Domain != "light" || calls[0].Service != "turn_on" || calls[0].EntityID != "light.kitchen" {
+	if !sentOnly(calls, "light", "turn_on", "light.kitchen") {
 		t.Errorf("HA calls = %+v", calls)
 	}
 	e := h.lastEntry()
@@ -728,11 +641,11 @@ func TestCatalogNotLoadedOrTimeZoneUnknown(t *testing.T) {
 func TestExecutionFailures(t *testing.T) {
 	h := newHarness(t, nil)
 	s := h.session()
-	for code, err := range map[string]error{
-		"ha_unavailable": hass.ErrDisconnected,
-		"ha_error":       &hass.CommandError{Code: "home_assistant_error", Message: "secret detail"},
+	for code, failure := range map[string]platform.Result{
+		"ha_unavailable": notConnected,
+		"ha_error":       refusedByPlatform,
 	} {
-		h.ha.set(func(f *fakeHA) { f.err = err })
+		h.ha.set(func(f *fakeHA) { f.fails = failure })
 		_, errText := h.call(s, "perform_action", map[string]any{"entity_id": "light.kitchen", "action": "turn_off"})
 		if errText != "failed" {
 			t.Errorf("%s: %q, want failed without details", code, errText)
@@ -785,12 +698,11 @@ func TestParametersAreChecked(t *testing.T) {
 		}
 	}
 	calls := h.ha.recorded()
-	if len(calls) != 5 || calls[0].Data["brightness_pct"] != 40 || calls[1].Data["brightness_pct"] != 20 ||
-		calls[2].Data["temperature"] != 21.5 || calls[3].Data["hvac_mode"] != "auto" || calls[4].Service != "alarm_arm_night" {
+	if len(calls) != 5 || sentParam(calls[0], "brightness") != 40.0 || sentParam(calls[1], "brightness") != 20.0 ||
+		sentParam(calls[2], "temperature") != 2150.0 || sentParam(calls[3], "mode") != "auto" || calls[4].Action != "arm" || sentParam(calls[4], "mode") != "night" {
 		t.Errorf("HA calls = %+v", calls)
 	}
-	// The mode is evaluated and logged as the agent gave it; Home Assistant got its own
-	// (auto: the thermostat reports no modes).
+	// The mode is evaluated, sent and logged as the agent gave it.
 	entries := h.entries()
 	var logged []any
 	for _, e := range entries {
@@ -976,7 +888,7 @@ func TestNothingIsExecutedOrReadWithoutAnAuditEntry(t *testing.T) {
 
 func TestFailedActionLeavesOnlyAFailedEntry(t *testing.T) {
 	h := newHarness(t, nil)
-	h.ha.set(func(f *fakeHA) { f.err = hass.ErrDisconnected })
+	h.ha.set(func(f *fakeHA) { f.fails = notConnected })
 	if _, errText := h.call(h.session(), "perform_action", map[string]any{"entity_id": "light.kitchen", "action": "turn_on"}); errText != "failed" {
 		t.Fatalf("perform_action: %q", errText)
 	}
@@ -1143,7 +1055,7 @@ func (h *harness) setUnit(unit string) {
 	h.unit = unit
 }
 
-func (h *harness) addDevice(d haDevice) {
+func (h *harness) addDevice(d testDevice) {
 	h.catalog.mu.Lock()
 	defer h.catalog.mu.Unlock()
 	h.catalog.devices[d.EntityID] = d
@@ -1163,8 +1075,8 @@ func TestParameterValuesTheUnitCannotExpress(t *testing.T) {
 			map[string]any{"id": "r-heating", "resource": map[string]any{"category": "climate"}, "actions": []any{"set_temperature"}, "decision": "allow"},
 		}
 	})
-	h.addDevice(haDevice{EntityID: "media_player.kitchen", Category: "media", State: "playing"})
-	h.addDevice(haDevice{EntityID: "media_player.bedroom", Category: "media", State: "idle"})
+	h.addDevice(testDevice{EntityID: "media_player.kitchen", Category: "media", State: "playing"})
+	h.addDevice(testDevice{EntityID: "media_player.bedroom", Category: "media", State: "idle"})
 	s := h.session()
 	tests := []struct {
 		name     string
@@ -1172,26 +1084,26 @@ func TestParameterValuesTheUnitCannotExpress(t *testing.T) {
 		params   map[string]any
 		unit     string
 		wantErr  string  // exact error text; empty: executed
-		wantSent float64 // the value Home Assistant receives when executed
+		wantSent float64 // the value of the command when executed
 		unknown  bool    // the device does not exist: denied by the mandate as always
 	}{
 		{name: "a level, readable", entity: "media_player.kitchen", params: map[string]any{"volume": 0.335}, wantErr: volumeRule},
 		{name: "a level, not readable", entity: "media_player.bedroom", params: map[string]any{"volume": 0.335}, wantErr: "not_found"},
 		{name: "a level, missing device", entity: "media_player.nowhere", params: map[string]any{"volume": 0.335}, wantErr: "not_found", unknown: true},
-		{name: "a percent", entity: "media_player.kitchen", params: map[string]any{"volume": 29}, wantSent: 0.29},
-		{name: "full volume", entity: "media_player.kitchen", params: map[string]any{"volume": 100}, wantSent: 1.0},
-		{name: "silence", entity: "media_player.kitchen", params: map[string]any{"volume": 0}, wantSent: 0.0},
+		{name: "a percent", entity: "media_player.kitchen", params: map[string]any{"volume": 29}, wantSent: 29},
+		{name: "full volume", entity: "media_player.kitchen", params: map[string]any{"volume": 100}, wantSent: 100},
+		{name: "silence", entity: "media_player.kitchen", params: map[string]any{"volume": 0}, wantSent: 0},
 		{name: "temperature finer than the unit", entity: "climate.living_room", params: map[string]any{"temperature": 2155.5},
 			wantErr: "invalid_params: temperature is in hundredths of a degree Celsius: 21.5 °C is 2150"},
 		// Spec #21 part B: executed in the household's unit, evaluated as temperature_f.
-		{name: "temperature in a Fahrenheit household", entity: "climate.living_room", params: map[string]any{"temperature_f": 7000}, unit: "°F", wantSent: 70.0},
-		{name: "Fahrenheit above the Celsius range", entity: "climate.living_room", params: map[string]any{"temperature_f": 10100}, unit: "°F", wantSent: 101.0},
+		{name: "temperature in a Fahrenheit household", entity: "climate.living_room", params: map[string]any{"temperature_f": 7000}, unit: "°F", wantSent: 7000},
+		{name: "Fahrenheit above the Celsius range", entity: "climate.living_room", params: map[string]any{"temperature_f": 10100}, unit: "°F", wantSent: 10100},
 		{name: "Fahrenheit finer than the unit", entity: "climate.living_room", params: map[string]any{"temperature_f": 7000.5}, unit: "°F",
 			wantErr: "invalid_params: temperature_f is in hundredths of a degree Fahrenheit: 70.5 °F is 7050"},
 		{name: "Celsius in a Fahrenheit household", entity: "climate.living_room", params: map[string]any{"temperature": 2100}, unit: "°F",
 			wantErr: "invalid_params: temperature is in hundredths of a degree Celsius, and this household uses °F: use temperature_f"},
-		{name: "temperature in °C", entity: "climate.living_room", params: map[string]any{"temperature": 2150}, wantSent: 21.5},
-		{name: "hundredths in °C", entity: "climate.living_room", params: map[string]any{"temperature": 1999}, wantSent: 19.99},
+		{name: "temperature in °C", entity: "climate.living_room", params: map[string]any{"temperature": 2150}, wantSent: 2150},
+		{name: "hundredths in °C", entity: "climate.living_room", params: map[string]any{"temperature": 1999}, wantSent: 1999},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -1223,9 +1135,9 @@ func TestParameterValuesTheUnitCannotExpress(t *testing.T) {
 			if len(calls) != 1 {
 				t.Fatalf("HA calls = %+v", calls)
 			}
-			for name, value := range calls[0].Data {
-				if v, _ := value.(float64); math.Float64bits(v) != math.Float64bits(tt.wantSent) {
-					t.Errorf("sent %s = %v, want %v", name, value, tt.wantSent)
+			for name := range tt.params {
+				if v, _ := sentParam(calls[0], name).(float64); len(calls[0].Params) != 1 || math.Float64bits(v) != math.Float64bits(tt.wantSent) {
+					t.Errorf("sent %v, want %s %v", calls[0].Params, name, tt.wantSent)
 				}
 			}
 			if path(e, "result", "status") != "executed" {
@@ -1239,7 +1151,7 @@ func TestParameterValuesTheUnitCannotExpress(t *testing.T) {
 }
 
 // A limit on the volume admits a whole percent within it; the evaluated percent is in the
-// audit log and goes to Home Assistant as its level.
+// audit log and in the command.
 func TestConstraintsLimitTheVolume(t *testing.T) {
 	h := newHarness(t, func(d map[string]any) {
 		d["rules"] = []any{
@@ -1248,7 +1160,7 @@ func TestConstraintsLimitTheVolume(t *testing.T) {
 			map[string]any{"id": "r-read", "resource": map[string]any{"any": true}, "actions": []any{"read"}, "decision": "allow"},
 		}
 	})
-	h.addDevice(haDevice{EntityID: "media_player.kitchen", Category: "media", State: "playing"})
+	h.addDevice(testDevice{EntityID: "media_player.kitchen", Category: "media", State: "playing"})
 	s := h.session()
 	set := func(value float64) string {
 		_, errText := h.call(s, "perform_action", map[string]any{"entity_id": "media_player.kitchen", "action": "set_volume",
@@ -1261,7 +1173,7 @@ func TestConstraintsLimitTheVolume(t *testing.T) {
 	if e := h.lastEntry(); path(e, "request", "parameters", "volume") != float64(33) || path(e, "evaluation", "rule_id") != "r-media" {
 		t.Errorf("audit entry = %v", e)
 	}
-	if calls := h.ha.recorded(); len(calls) != 1 || calls[0].Data["volume_level"] != 0.33 {
+	if calls := h.ha.recorded(); len(calls) != 1 || sentParam(calls[0], "volume") != 33.0 {
 		t.Errorf("HA calls = %+v", calls)
 	}
 	if errText := set(60); !strings.HasPrefix(errText, "denied") {
@@ -1292,7 +1204,7 @@ func TestConstraintsLimitParameters(t *testing.T) {
 	if path(e, "request", "parameters", "temperature") != float64(2150) || path(e, "evaluation", "rule_id") != "r-heating" {
 		t.Errorf("audit entry = %v", e)
 	}
-	if calls := h.ha.recorded(); len(calls) != 1 || calls[0].Data["temperature"] != 21.5 {
+	if calls := h.ha.recorded(); len(calls) != 1 || sentParam(calls[0], "temperature") != 2150.0 {
 		t.Errorf("HA calls = %+v", calls)
 	}
 	for _, value := range []any{2350, 1500} {

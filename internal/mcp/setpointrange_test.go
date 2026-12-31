@@ -168,7 +168,7 @@ func TestWholeDegreesAreRefusedOnTheThermostat(t *testing.T) {
 					map[string]any{"id": "r-read", "resource": map[string]any{"any": true}, "actions": []any{"read"}, "decision": "allow"},
 				}
 			})
-			h.addDevice(haDevice{EntityID: "climate.hall", Category: "climate", State: "heat", Attributes: map[string]any{"min_temp": 7.0, "max_temp": 35.0}})
+			h.addDevice(testDevice{EntityID: "climate.hall", Category: "climate", State: "heat", Readings: readings{"max_setpoint": 35, "min_setpoint": 7}})
 			s := h.session()
 			_, errText := h.call(s, "perform_action", map[string]any{"entity_id": "climate.hall", "action": "set_temperature",
 				"params": map[string]any{"temperature": 21}})

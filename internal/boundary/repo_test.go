@@ -4,41 +4,11 @@ package boundary
 
 import (
 	"path/filepath"
-	"slices"
 	"testing"
 )
 
-// stillImportTheAdapter are the files of the core that import internal/hass today. Each
-// step of moving the core away from Home Assistant removes entries; the list is empty when
-// the core no longer needs the adapter (docs/ARCHITECTURE.md, "Boundaries"). Adding a file
-// is not the way to fix R1: use the platform package.
-var stillImportTheAdapter = []string{
-	"internal/api/harness_test.go",     // the API's tests run on the real adapter (hass.Identity, Phones, Ingress) over a fake Home Assistant
-	"internal/catalog/catalog_test.go", // directory tests on hass.Directory: not people (step 6)
-	"internal/catalog/fuzz_test.go",
-	"internal/catalog/replay_test.go",
-	"internal/mcp/approve_test.go", // the MCP tests run the executor and directory of the adapter: not people (step 6)
-	"internal/mcp/directkey_fail_test.go",
-	"internal/mcp/directkey_test.go",
-	"internal/mcp/gateway_test.go",
-	"internal/mcp/golden_audit_test.go",
-	"internal/mcp/golden_tools_test.go",
-	"internal/mcp/intent_test.go",
-	"internal/mcp/journal_test.go",
-	"internal/mcp/lateanswer_test.go",
-	"internal/mcp/lostanswer_test.go",
-	"internal/mcp/pending_test.go",
-	"internal/mcp/support_test.go",
-	"internal/mcp/turnkey_test.go",
-	"server/command_test.go",       // the core's commands run on the adapter's executor (FuzzVocabularyParams)
-	"server/homeassistant_test.go", // the gateway's tests run on the real adapter over a fake Home Assistant
-}
-
 // TestRepository applies the boundaries to this repository.
 func TestRepository(t *testing.T) {
-	if !slices.IsSorted(stillImportTheAdapter) || len(slices.Compact(slices.Clone(stillImportTheAdapter))) != len(stillImportTheAdapter) {
-		t.Fatal("stillImportTheAdapter: keep it sorted, every file once")
-	}
 	root := filepath.Join("..", "..")
 	module, err := ModulePath(root)
 	if err != nil {
@@ -51,7 +21,6 @@ func TestRepository(t *testing.T) {
 		Gateway:      "server",
 		Wiring:       []string{"cmd/home-mandate", "internal/hassconfig"},
 		Leaf:         "platform",
-		Allowed:      stillImportTheAdapter,
 	})
 	if err != nil {
 		t.Fatal(err)

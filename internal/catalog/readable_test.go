@@ -1,23 +1,22 @@
 package catalog
 
 import (
-	"context"
 	"testing"
 	"time"
 
 	"github.com/home-mandate/ha-home-mandate/platform"
 )
 
-// While a registry change is fetched, the last directory can still be read, but nothing
+// While a change of the directory is fetched, the last directory can still be read, but nothing
 // is decided on it (#285).
-func TestReadableWhileARegistryChangeIsFetched(t *testing.T) {
+func TestReadableWhileAChangeOfTheDirectoryIsFetched(t *testing.T) {
 	r := loaded(t, house())
-	r.handle(event(t, "area_registry_updated", map[string]any{"action": "update"}))
+	r.dir.changed()
 	if r.c.Ready() {
-		t.Fatal("ready with a pending registry change")
+		t.Fatal("ready with a pending change of the directory")
 	}
 	if !r.c.Readable() {
-		t.Fatal("not readable with a pending registry change")
+		t.Fatal("not readable with a pending change of the directory")
 	}
 	if err := r.refresh(); err != nil || !r.c.Ready() || !r.c.Readable() {
 		t.Errorf("after the refresh: err %v, ready %v, readable %v", err, r.c.Ready(), r.c.Readable())
@@ -33,9 +32,9 @@ func TestNotReadableOnceTheDirectoryIsBehindTooLong(t *testing.T) {
 	r.c.now = func() time.Time { return now }
 	r.c.loaded = start
 	r.c.mu.Unlock()
-	r.handle(event(t, "entity_registry_updated", map[string]any{"action": "update"}))
+	r.dir.changed()
 	now = start.Add(StaleReadMax / 2)
-	r.handle(event(t, "entity_registry_updated", map[string]any{"action": "update"}))
+	r.dir.changed()
 	now = start.Add(StaleReadMax)
 	if !r.c.Readable() {
 		t.Error("not readable at StaleReadMax")
@@ -56,7 +55,7 @@ func TestNotReadableOnceTheDirectoryIsBehindTooLong(t *testing.T) {
 	now = start
 	r.c.now = func() time.Time { return now }
 	r.c.mu.Unlock()
-	r.handle(event(t, "entity_registry_updated", map[string]any{"action": "update"}))
+	r.dir.changed()
 	now = start.Add(StaleReadMax)
 	if !r.c.Readable() {
 		t.Error("the limit of an earlier change still counts")
@@ -67,24 +66,24 @@ func TestNotReadableOnceTheDirectoryIsBehindTooLong(t *testing.T) {
 // may be old, and nothing is read until a directory of the new connection is taken.
 func TestNotReadableAfterTheConnectionWasLost(t *testing.T) {
 	r := loaded(t, house())
-	r.dir.Disconnected()
+	r.dir.disconnected()
 	if r.c.Readable() {
 		t.Error("readable while disconnected")
 	}
-	r.dir.Reconnected(context.Background())
+	r.dir.reconnected()
 	if r.c.Readable() {
 		t.Error("readable after a reconnect, before a directory of the new connection")
 	}
-	r.handle(event(t, "entity_registry_updated", map[string]any{"action": "update"}))
+	r.dir.changed()
 	if r.c.Readable() {
-		t.Error("readable after a reconnect and a registry change")
+		t.Error("readable after a reconnect and a change of the directory")
 	}
 	if err := r.refresh(); err != nil || !r.c.Readable() || !r.c.Ready() {
 		t.Errorf("after the refresh: err %v, ready %v, readable %v", err, r.c.Ready(), r.c.Readable())
 	}
 }
 
-// Readable is never looser than Ready on anything but a fetched registry change.
+// Readable is never looser than Ready on anything but a fetched change of the directory.
 func TestNotReadableWhereNotReady(t *testing.T) {
 	t.Run("before the first directory", func(t *testing.T) {
 		if connected(t, house()).c.Readable() {
@@ -118,15 +117,15 @@ func TestNotReadableWhereNotReady(t *testing.T) {
 	})
 }
 
-// A removed entity's ID may be taken by another one (a rename onto it): its states would
+// A removed resource's ID may be taken by another one (a rename onto it): its states would
 // go to the old resource, under the old name and areas. Nothing is read until the next
 // snapshot.
-func TestNotReadableAfterAnEntityWasRemoved(t *testing.T) {
+func TestNotReadableAfterAResourceWasRemoved(t *testing.T) {
 	src := house()
 	r := loaded(t, src)
-	r.handle(stateRemoved(t, "light.kitchen"))
-	r.handle(event(t, "entity_registry_updated", map[string]any{"action": "update", "entity_id": "light.kitchen"}))
-	r.handle(stateChanged(t, state("light.kitchen", "on", map[string]any{"friendly_name": "Bedroom"})))
+	r.dir.gone("light.kitchen")
+	r.dir.changed()
+	r.dir.state(on("light.kitchen", "on"))
 	if r.c.Readable() {
 		d, _ := r.c.Lookup("light.kitchen")
 		t.Fatalf("readable after a removal, light.kitchen = %+v", d)
@@ -139,11 +138,11 @@ func TestNotReadableAfterAnEntityWasRemoved(t *testing.T) {
 // A removal alone changes no decision: while the catalog is ready, it stays readable.
 func TestAReadyCatalogStaysReadableAfterARemoval(t *testing.T) {
 	r := loaded(t, house())
-	r.handle(stateRemoved(t, "light.kitchen"))
+	r.dir.gone("light.kitchen")
 	if !r.c.Ready() || !r.c.Readable() {
 		t.Errorf("ready %v, readable %v", r.c.Ready(), r.c.Readable())
 	}
-	r.handle(event(t, "entity_registry_updated", map[string]any{"action": "update"}))
+	r.dir.changed()
 	if r.c.Readable() {
 		t.Error("readable behind a change after a removal")
 	}
@@ -153,9 +152,9 @@ func TestAReadyCatalogStaysReadableAfterARemoval(t *testing.T) {
 // so it is not read until a snapshot taken after them (platform.Status.Missed).
 func TestNotReadableAfterAnEventWasLost(t *testing.T) {
 	r := loaded(t, house())
-	r.handle(event(t, "state_changed", map[string]any{"entity_id": 7}))
+	r.dir.lost()
 	if r.c.Readable() {
-		t.Error("readable after a malformed state event")
+		t.Error("readable after a lost event")
 	}
 	if err := r.refresh(); err != nil || !r.c.Readable() {
 		t.Errorf("after the refresh: err %v, readable %v", err, r.c.Readable())

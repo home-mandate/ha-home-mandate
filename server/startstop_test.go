@@ -84,17 +84,24 @@ func TestAStopDuringTheStartIsNoFailure(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			const least, most = 50, 5000                            // places a start asks its context at once the database is open
+			const over = 10                                         // starts in a row that get through at the end
 			opened := asksToOpen(t, cfg) - 20                       // the last may still ask while the next step begins
 			for asked := 0; asked < opened; asked += opened/5 + 1 { // one step for all of them
 				stopAfter(t, cfg, asked)
 			}
-			places := 0
-			for started := false; !started && places < most && !t.Failed(); places++ {
-				started = stopAfter(t, cfg, opened+places)
+			// How often opening the database asks differs, so one start may get through early.
+			// The places are over once enough starts in a row get through.
+			stopped, through, places := 0, 0, 0
+			for ; through < over && places < most && !t.Failed(); places++ {
+				if stopAfter(t, cfg, opened+places) {
+					through++
+				} else {
+					stopped, through = stopped+1, 0
+				}
 			}
-			t.Logf("%d places after %d", places, opened)
-			if !t.Failed() && (places < least || places == most) {
-				t.Errorf("%d places: the start does not run on the context it gets", places)
+			t.Logf("stopped at %d of %d places after %d", stopped, places, opened)
+			if !t.Failed() && (stopped < least || places == most) {
+				t.Errorf("stopped at %d of %d places: the start does not run on the context it gets", stopped, places)
 			}
 		})
 	}

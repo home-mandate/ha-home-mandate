@@ -4,6 +4,7 @@ package api
 
 import (
 	"errors"
+	"github.com/home-mandate/ha-home-mandate/platform/fake"
 	"io"
 	"net/http"
 	"net/netip"
@@ -50,7 +51,7 @@ func TestAPINeedsAnAdministrator(t *testing.T) {
 		opts []reqOpt
 		code string
 	}{
-		{"no user", []reqOpt{header("X-Remote-User-Id", "")}, codeUnauthenticated},
+		{"no user", []reqOpt{header(fake.FrontendHeader, "")}, codeUnauthenticated},
 		{"malformed user", []reqOpt{as("u1; DROP")}, codeUnauthenticated},
 		{"long user", []reqOpt{as(strings.Repeat("a", 65))}, codeUnauthenticated},
 		{"unknown user", []reqOpt{as("ffffffffffffffffffffffffffffffff")}, codeForbidden},
@@ -64,7 +65,7 @@ func TestAPINeedsAnAdministrator(t *testing.T) {
 		}
 	}
 	// Two user headers: the Supervisor sets exactly one.
-	req := func(r *http.Request) { r.Header.Add("X-Remote-User-Id", guestID) }
+	req := func(r *http.Request) { r.Header.Add(fake.FrontendHeader, guestID) }
 	if r := h.do(http.MethodGet, "/api/session", nil, req); r.errCode() != codeUnauthenticated {
 		t.Errorf("two users = %d", r.code)
 	}
@@ -75,7 +76,7 @@ func TestAPINeedsAnAdministrator(t *testing.T) {
 func TestAdministratorCheckFailsClosed(t *testing.T) {
 	h := newHarness(t)
 	h.ok(http.MethodGet, "/api/session", nil, nil)
-	h.ha.set(func(f *fakeHA) { f.usersErr = errHA })
+	h.home.set(func(f *testHome) { f.personsErr = errPlatform })
 	h.now.Add(usersTTL)
 	if r := h.do(http.MethodGet, "/api/session", nil); r.code != http.StatusServiceUnavailable || r.errCode() != codeUnavailable {
 		t.Errorf("Home Assistant down = %d %s", r.code, r.body)
@@ -85,10 +86,10 @@ func TestAdministratorCheckFailsClosed(t *testing.T) {
 	}
 	// After a failure Home Assistant is asked again only after usersRetry: requests do
 	// not queue up behind one slow call each, and nobody is let in meanwhile.
-	calls := h.ha.userCalls
-	h.ha.set(func(f *fakeHA) { f.usersErr = nil })
-	if r := h.do(http.MethodGet, "/api/session", nil); r.errCode() != codeUnavailable || h.ha.userCalls != calls {
-		t.Errorf("within the retry time = %d, %d calls", r.code, h.ha.userCalls-calls)
+	calls := h.home.personsCalls
+	h.home.set(func(f *testHome) { f.personsErr = nil })
+	if r := h.do(http.MethodGet, "/api/session", nil); r.errCode() != codeUnavailable || h.home.personsCalls != calls {
+		t.Errorf("within the retry time = %d, %d calls", r.code, h.home.personsCalls-calls)
 	}
 	h.now.Add(usersRetry)
 	h.ok(http.MethodGet, "/api/session", nil, nil)
@@ -98,12 +99,12 @@ func TestAdministratorCheckFailsClosed(t *testing.T) {
 func TestWithdrawnAdministratorRights(t *testing.T) {
 	h := newHarness(t)
 	h.ok(http.MethodGet, "/api/agents", nil, nil, as(annaID))
-	calls := h.ha.userCalls
+	calls := h.home.personsCalls
 	h.ok(http.MethodGet, "/api/agents", nil, nil, as(annaID))
-	if h.ha.userCalls != calls {
+	if h.home.personsCalls != calls {
 		t.Error("users asked again within the cache time")
 	}
-	h.ha.set(func(f *fakeHA) { f.users[1].GroupIDs = []string{"system-users"} })
+	h.home.set(func(f *testHome) { f.persons[1].Admin = false })
 	h.now.Add(usersTTL)
 	if r := h.do(http.MethodGet, "/api/agents", nil, as(annaID)); r.errCode() != codeForbidden {
 		t.Errorf("after the rights were withdrawn = %d", r.code)

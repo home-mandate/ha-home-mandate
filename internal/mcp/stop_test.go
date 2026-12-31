@@ -293,7 +293,7 @@ func TestAnAbandonedRequestIsNoEmergencyStop(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	h.gw.cfg.Intents = hookedIntents{h.intents, cancel}
-	h.ha.set(func(f *fakeHA) { f.err = context.Canceled }) // as the client does with a cancelled request
+	h.ha.set(func(f *fakeHA) { f.fails = notSent(context.Canceled) }) // as an adapter answers for a cancelled request
 	dev, _ := h.catalog.Lookup("light.kitchen")
 	d, err := h.gw.enforce(ctx, h.agent, h.gw.lookUp(dev.EntityID), "turn_on", nil, nil)
 	if err != nil {

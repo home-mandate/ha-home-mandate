@@ -24,7 +24,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/home-mandate/ha-home-mandate/internal/testwait"
 	"github.com/home-mandate/ha-home-mandate/server"
 )
 
@@ -83,7 +82,7 @@ func startLog(t *testing.T, vars map[string]string) string {
 	done := make(chan int, 1)
 	go func() { done <- run(ctx, []string{"serve"}, e) }()
 	code := -1
-	deadline := time.After(testwait.Long)
+	deadline := time.After(waitLong)
 	for code == -1 && !strings.Contains(logs.String(), startedLine) && !runs(c.envVars, logs.String()) {
 		select {
 		case code = <-done:

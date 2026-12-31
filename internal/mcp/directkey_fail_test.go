@@ -11,8 +11,6 @@ import (
 	"sync"
 	"testing"
 	"time"
-
-	"github.com/home-mandate/ha-home-mandate/internal/hass"
 )
 
 // unsettledKeys stores keys but never their outcome, as a database that fails after the
@@ -153,7 +151,7 @@ func TestKeyWritesAreBounded(t *testing.T) {
 	if out, errText := keyedTurnOn(h, "light.kitchen", directKey); out["status"] != statusExecuted {
 		t.Fatalf("executed call = %v, %q", out, errText)
 	}
-	h.ha.set(func(f *fakeHA) { f.err = hass.ErrDisconnected })
+	h.ha.set(func(f *fakeHA) { f.fails = notConnected })
 	if _, errText := keyedTurnOn(h, "light.kitchen", "lights-0002"); errText != codeFailed {
 		t.Fatalf("call not sent = %q", errText)
 	}
@@ -164,17 +162,6 @@ func TestKeyWritesAreBounded(t *testing.T) {
 	}
 }
 
-// ctxHA sends nothing once the call's context has ended, as hass.Client does before it
-// writes: the context's error alone, without hass.ErrOutcomeUnknown.
-type ctxHA struct{ *fakeHA }
-
-func (c ctxHA) CallService(ctx context.Context, call hass.ServiceCall) error {
-	if err := ctx.Err(); err != nil {
-		return err
-	}
-	return c.fakeHA.CallService(ctx, call)
-}
-
 // A claim committed just as the agent gives up is no claim left running: the request goes
 // on as one given up, nothing is sent, and the key is free again; a repeat executes
 // instead of answering outcome_unknown.
@@ -183,7 +170,7 @@ func TestAKeyClaimedAsTheAgentGivesUpIsNotLeftRunning(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	h.gw.mu.Lock()
 	h.gw.cfg.Keys = &boundedKeys{Keys: h.intents, giveUp: cancel}
-	h.gw.cfg.HA = h.adapter(ctxHA{h.ha})
+	h.gw.cfg.HA = h.adapter(h.ha)
 	h.gw.mu.Unlock()
 	d, err := h.gw.enforce(context.Background(), h.agent, h.gw.lookUp("light.kitchen"), "turn_on", nil, nil)
 	if err != nil {

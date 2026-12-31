@@ -146,7 +146,7 @@ func TestListDefaultPageSize(t *testing.T) {
 	h.catalog.mu.Lock()
 	for i := range 520 {
 		id := fmt.Sprintf("light.bulb_%03d", i)
-		h.catalog.devices[id] = haDevice{EntityID: id, Category: "light", Areas: []string{"kitchen"}, State: "off"}
+		h.catalog.devices[id] = testDevice{EntityID: id, Category: "light", Areas: []string{"kitchen"}, State: "off"}
 	}
 	h.catalog.mu.Unlock()
 	s := h.session()

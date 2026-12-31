@@ -18,9 +18,12 @@ import (
 	"time"
 
 	"github.com/home-mandate/ha-home-mandate/internal/hass"
-	"github.com/home-mandate/ha-home-mandate/internal/testwait"
 	"github.com/home-mandate/ha-home-mandate/server"
 )
+
+// waitLong bounds the wait for something that must happen; a passing test never waits that
+// long.
+const waitLong = 30 * time.Second
 
 // lockedBuffer is a buffer the server may write while the test reads it.
 type lockedBuffer struct {
@@ -236,6 +239,16 @@ func TestTheCommandsUseTheDataDirectoryOfTheApp(t *testing.T) {
 	}
 }
 
+// The administration commands work without anything of Home Assistant in the environment.
+func TestTheCommandsNeedNoHomeAssistant(t *testing.T) {
+	c := newCLI(t)
+	c.envVars = map[string]string{"HM_DATA_DIR": c.envVars["HM_DATA_DIR"]}
+	e, _, stderr := c.env("")
+	if code := run(t.Context(), []string{"agent", "list"}, e); code != server.ExitOK {
+		t.Errorf("agent list without credentials: exit %d, %s", code, stderr)
+	}
+}
+
 // The commands get what is Home Assistant's: the check of its phones, the name of its
 // adapter, which a phone is listed without, and the version of the program.
 func TestTheCommandsKnowHomeAssistant(t *testing.T) {
@@ -247,14 +260,19 @@ func TestTheCommandsKnowHomeAssistant(t *testing.T) {
 		args   []string
 		code   int
 		stdout string
+		stderr string // its first line
 	}{
-		{[]string{"-version"}, server.ExitOK, "home-mandate 1.2.3-test\n"},
-		{[]string{"approver", "add", "u1", "persistent_notification"}, server.ExitUsage, ""},
-		{[]string{"approver", "add", "u1", "mobile_app_pixel_9"}, server.ExitOK, ""},
-		{[]string{"approver", "list"}, server.ExitOK, "u1\tnotify.mobile_app_pixel_9\thousehold\t-\n"},
+		{[]string{"-version"}, server.ExitOK, "home-mandate 1.2.3-test\n", ""},
+		{[]string{"approver", "add", "u1", "persistent_notification"}, server.ExitUsage, "",
+			`home-mandate: "persistent_notification" cannot be added: not a notify service of the Companion App like mobile_app_pixel_9`},
+		{[]string{"approver", "add", "u1", ""}, server.ExitUsage, "",
+			`home-mandate: "" cannot be added: not a notify service of the Companion App like mobile_app_pixel_9`},
+		{[]string{"approver", "add", "u1", "mobile_app_pixel_9"}, server.ExitOK, "", ""},
+		{[]string{"approver", "list"}, server.ExitOK, "u1\tnotify.mobile_app_pixel_9\thousehold\t-\n", ""},
 	} {
 		e, stdout, stderr := c.env("")
-		if code := commandLine(e).Run(t.Context(), tc.args); code != tc.code || stdout.String() != tc.stdout {
+		code := commandLine(e).Run(t.Context(), tc.args)
+		if first, _, _ := strings.Cut(stderr.String(), "\n"); code != tc.code || stdout.String() != tc.stdout || first != tc.stderr {
 			t.Errorf("%v: exit %d, %q, %s", tc.args, code, stdout, stderr)
 		}
 	}
@@ -306,7 +324,7 @@ func TestRunUntilSignalStopsOnSIGTERM(t *testing.T) {
 	// runUntilSignal installs its handler asynchronously, so repeat the signal until it returns.
 	ticker := time.NewTicker(20 * time.Millisecond)
 	defer ticker.Stop()
-	timeout := time.After(testwait.Long)
+	timeout := time.After(waitLong)
 	for {
 		select {
 		case code := <-done:

@@ -56,8 +56,8 @@ func TestGetStateNamesTheTemperatureUnit(t *testing.T) {
 	}
 	// The household's unit, also while the readings still carry the one before a switch
 	// (they come in °C here): agents are told the unit the gateway executes in.
-	h.catalog.put(haDevice{EntityID: "climate.living_room", Category: "climate", State: "heat",
-		Attributes: map[string]any{"current_temperature": 20.5, "temperature": 21.0}})
+	h.catalog.put(testDevice{EntityID: "climate.living_room", Category: "climate", State: "heat",
+		Readings: readings{"current_temperature": 20.5, "setpoint": 21}})
 	h.setUnit("°F")
 	if climate, _ := h.call(s, "get_state", map[string]any{"entity_id": "climate.living_room"}); climate["temperature_unit"] != "°F" {
 		t.Errorf("after the switch to °F: climate %v", climate)

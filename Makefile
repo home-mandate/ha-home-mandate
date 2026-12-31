@@ -25,6 +25,9 @@ FUZZ_TARGETS := \
 	internal/hass:FuzzIngressUser \
 	internal/hass:FuzzServiceOfName \
 	internal/hass:FuzzPhoneView \
+	internal/hass:FuzzStateOf \
+	internal/hass:FuzzEvents \
+	internal/hass:FuzzCommandCalls \
 	platform:FuzzSnapshot \
 	platform:FuzzApply \
 	platform:FuzzStates \
@@ -37,7 +40,7 @@ FUZZ_TARGETS := \
 	internal/mcp:FuzzAgentName \
 	internal/mcp:FuzzAgentNameOracle \
 	internal/mcp:FuzzReadView \
-	server:FuzzVocabularyParams \
+	internal/mcp:FuzzVocabularyParams \
 	internal/api:FuzzWriteRequests \
 	internal/pdp:FuzzEvaluationEndpoint \
 	internal/oauth:FuzzEndpoints \
@@ -175,9 +178,10 @@ conformance:
 # tests; a mutant no test notices "lived". Each package must kill at least its minimum share of
 # the covered mutants: at least 90 % per package (MUTATION_PKGS=pkg:min picks some). They run
 # every Sunday (scheduled.yml) and for a release candidate (release.yml), one job per package,
-# not in pull requests.
+# not in pull requests. The package server is left out: its tests start whole gateways, and a
+# run (score 92 %) takes nearly the hour a job has.
 MUTATION_PKGS ?= intent:90 audit:90 mandate:90 dpop:90 pdp:90 untrusted:90 approval:90 \
-	agent:90 admission:90 catalog:90 oauth:90 api:90 mcp:90 hass:90 platform:90 people:90
+	agent:90 admission:90 catalog:90 oauth:90 api:90 mcp:90 hass:90 hassconfig:90 platform:90 people:90
 
 ## mutation: the mutation tests of MUTATION_PKGS. Gremlins does not reliably enforce a threshold
 ## with its exit code, so awk checks the score; without a higher timeout coefficient, mutants

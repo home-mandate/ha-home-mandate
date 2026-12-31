@@ -168,7 +168,12 @@ func TestSlugTable(t *testing.T) {
 		t.Fatalf("first range %U with %d", ranges[0].lo, len(ranges[0].parts))
 	}
 	inParts := 0
-	for _, r := range ranges {
+	for i, r := range ranges {
+		// The first code point after a range is none of it.
+		after := r.lo + rune(len(r.parts))
+		if got := transliterate(after); got != "" && (i+1 == len(ranges) || ranges[i+1].lo != after) {
+			t.Errorf("%U after a range: %q", after, got)
+		}
 		for j, p := range r.parts {
 			if strings.HasPrefix(p, slugPart) {
 				inParts++

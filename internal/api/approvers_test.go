@@ -49,7 +49,7 @@ func TestApproverCandidates(t *testing.T) {
 	if len(list.Approvers) != 0 {
 		t.Errorf("approvers = %+v", list.Approvers)
 	}
-	h.ha.set(func(f *fakeHA) { f.err = errHA })
+	h.home.set(func(f *testHome) { f.err = errPlatform })
 	if r := h.do(http.MethodGet, "/api/approvers", nil); r.errCode() != codeUnavailable {
 		t.Errorf("Home Assistant down = %d", r.code)
 	}
@@ -115,7 +115,7 @@ func TestPutApprover(t *testing.T) {
 		}
 	}
 	// The administrator check fails: fail closed.
-	h.ha.set(func(f *fakeHA) { f.usersErr = errHA })
+	h.home.set(func(f *testHome) { f.personsErr = errPlatform })
 	h.now.Add(usersTTL)
 	if r := h.do(http.MethodPut, "/api/approvers/"+annaID, putBody(nil, true, false, nil), as(annaID)); r.code != http.StatusServiceUnavailable {
 		t.Errorf("check failed = %d %s", r.code, r.body)
@@ -150,7 +150,7 @@ func TestTestApprover(t *testing.T) {
 		{Channel: phone("mobile_app_macbook_pro")}}})
 	h.putApprover(approval.Approver{UserID: annaID, UI: true})
 	h.ok(http.MethodPost, "/api/approvers/"+adminID+"/test", nil, nil)
-	sent := h.ha.sent()
+	sent := h.home.sent()
 	if len(sent) != 2 || !strings.HasPrefix(sent[0], "mobile_app_iphone_von_markus|Home-Mandate: Test|") || strings.HasSuffix(sent[0], "A") ||
 		!strings.HasPrefix(sent[1], "mobile_app_macbook_pro|") {
 		t.Errorf("sent = %q", sent)
@@ -161,8 +161,8 @@ func TestTestApprover(t *testing.T) {
 	// UI only: nothing to send, nothing failed.
 	h.ok(http.MethodPost, "/api/approvers/"+annaID+"/test", nil, nil)
 	h.now.Add(testPeriodApprover)
-	h.ha.set(func(f *fakeHA) {
-		f.notifyErr = map[string]error{"mobile_app_iphone_von_markus": errHA, "mobile_app_macbook_pro": errHA}
+	h.home.set(func(f *testHome) {
+		f.notifyErr = map[string]error{"mobile_app_iphone_von_markus": errPlatform, "mobile_app_macbook_pro": errPlatform}
 	})
 	if r := h.do(http.MethodPost, "/api/approvers/"+adminID+"/test", nil); r.errCode() != codeUnavailable {
 		t.Errorf("nothing delivered = %d", r.code)
@@ -179,7 +179,7 @@ func TestTestApprover(t *testing.T) {
 		t.Errorf("malformed = %d", r.code)
 	}
 	// Overall limit.
-	h.ha.set(func(f *fakeHA) { f.notifyErr = nil })
+	h.home.set(func(f *testHome) { f.notifyErr = nil })
 	limited := false
 	for i := range testLimitOverall + 2 {
 		h.now.Add(testPeriodApprover)

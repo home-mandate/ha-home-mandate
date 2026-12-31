@@ -589,7 +589,7 @@ func TestRangeSetpointEndToEnd(t *testing.T) {
 	if reqs := f.requests(); len(reqs) != 1 || reqs[0].Params["temperature_low"] != "18 °C" || reqs[0].Params["temperature_high"] != "22.5 °C" {
 		t.Errorf("shown = %v", reqs)
 	}
-	if calls := h.ha.recorded(); len(calls) != 1 || calls[0].Service != "set_temperature" || calls[0].Data["target_temp_low"] != 18.0 || calls[0].Data["target_temp_high"] != 22.5 {
+	if calls := h.ha.recorded(); len(calls) != 1 || calls[0].Action != "set_temperature" || sentParam(calls[0], "temperature_low") != 1800.0 || sentParam(calls[0], "temperature_high") != 2250.0 {
 		t.Errorf("calls = %+v", calls)
 	}
 	if e := h.lastEntry(); path(e, "request", "parameters", "temperature_low") != float64(1800) || path(e, "request", "parameters", "temperature_high") != float64(2250) {

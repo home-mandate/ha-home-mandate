@@ -67,23 +67,22 @@ without restructuring.
 
 ### Boundaries
 
-The gateway becomes a platform-neutral core with adapters (#238). Until it is, a test
+The gateway becomes a platform-neutral core with adapters (#238), later two modules. A test
 (`internal/boundary`, part of `go test ./...`) reads the imports of every Go file, test files
 and every build tag included, and holds these rules:
 
-- **R1:** only `internal/hass` itself, `cmd/`, `e2e/` and `tools/` import `internal/hass`. The
-  files of the core that still do are listed one by one in `internal/boundary/repo_test.go`.
-  `server` belongs to the core. The same holds for `internal/hassconfig`, which no package of
-  the core imports.
-  A new import of the adapter is not added to that list: the core uses `platform` instead.
-- **R2:** a listed file that no longer imports the adapter, or no longer exists, fails the test
-  until its entry is removed. The list only shrinks; it is empty once the core no longer needs
-  the adapter.
+- **R1:** only `internal/hass` itself, `cmd/`, `e2e/` and `tools/` import `internal/hass`, and
+  no package of the core does, tests included, nor does one import `cmd/`, `e2e/` or `tools/`. `server` belongs to the core. The same holds for
+  `internal/hassconfig`. The core uses `platform` instead, and its tests `platform/fake`.
 - **R3:** `platform` and the packages below it import only the standard library and each other.
-- **R4:** `internal/hass` imports no package of the core, only `platform`.
+- **R4:** `internal/hass` imports no package of the core, only `platform`; its tests may also
+  run it under `server`.
 - **R5:** `cmd/home-mandate` and `internal/hassconfig` use the core through `server` and
-  `platform` alone, as they will have to once the core is another module; their test files
-  may use the core's test helpers.
+  `platform` alone, tests included, as they will have to once the core is another module.
+- **R6:** nothing imports a package below `testdata` or a directory that begins with `_` or `.`:
+  Go builds it, but the test does not read its imports.
+
+R2 watched over a list of files excepted from R1; it went with the list in step 7c.
 
 Since step 5a no sender of notifications and no answer path of the core imports the adapter:
 the approvals, the certificate monitoring and the API's notices go through the notification
@@ -217,9 +216,38 @@ address, so the UI is locked otherwise. The adapter is made before the database 
 and connects only in `Run`, which a gateway does once. A stop during the start is no
 failure: every step looks at the context before it looks at its error. The administration
 commands get the adapter's name and its check of a channel, not the adapter; their data
-directory and the key of the audit log must be the gateway's (`CommandLine.DataDir`);
-`approver add` still names Home Assistant's phones. What is left of the ties are the tests
-listed in `internal/boundary/repo_test.go`, which run on the real adapter.
+directory and the key of the audit log must be the gateway's (`CommandLine.DataDir`). Why
+`approver add` refuses a device is the text of that check: the core does not know what the
+platform's devices are called.
+
+Since step 7c no test of the core runs on the adapter of Home Assistant. A test has its place
+by what it proves:
+
+- What the core does with what a platform reports is tested on `platform/fake`, or on a small
+  adapter of the package's own tests, in the terms of `platform`.
+- What Home Assistant's data means in these terms, and which service call a command becomes,
+  is tested in `internal/hass` against `platform` types.
+- What only both together show, such as a start against a Home Assistant that is not ready, runs
+  `server.New` with the adapter over a replica of Home Assistant in `internal/hassconfig`, seen
+  from outside through the UI's API and the log.
+
+Two records tie the first two together. `platform/fake/recorded` holds a household and the
+service calls of commands: `internal/hass` proves that the adapter reports and makes them, the
+tests of `internal/mcp` start from them. The core's behaviour of before the commands is frozen
+in `oldcall_test.go`: `mcp.FuzzVocabularyParams` proves which command stands for an old call,
+`hass.FuzzCommandCalls` that the adapter makes that call of it.
+
+The end-to-end tests and the tools stay where they are until the core is a module of its own.
+What they import of the core, and the side they then belong to:
+
+| Files | Imports of the core | Side |
+|---|---|---|
+| `e2e/ct_test.go` | `internal/ctwatch` (`ParseCert`, `Digest`: the digest of a certificate as the gateway shows it) | Adapter: the tests run the released program against a real Home Assistant. They need a digest of their own, computed from the certificate |
+| `e2e/dpop_test.go` | `internal/dpop/dpoptest` (keys, proofs, the client's transport) | Adapter; `dpoptest` has to become a package both sides can import, or be copied |
+| `e2e/ha_test.go`, `e2e/resend_test.go` | none (time limits of their own since 7c) | Adapter |
+| `tools/conformance` | `internal/pdp`, `internal/catalog`, `internal/mandate`; its test lists the dependencies of `cmd/home-mandate` | Core: it is the test interface of the decision point. The check that the released program does not contain it goes to the adapter's side |
+| `tools/ctserver` | `internal/ctwatch` (`ParseCert`, `Covers`, in its test the two sources) | Core: a stand-in for the CT log services `internal/ctwatch` asks. The end-to-end tests build and run it, as a program |
+| `tools/cimdserver` | none (time limit of its own since 7c) | Adapter: only the end-to-end tests run it |
 
 ## 4. MCP tools in v0.1
 

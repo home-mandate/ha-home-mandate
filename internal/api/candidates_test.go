@@ -19,19 +19,13 @@ import (
 // their discovery into the adapter, but for the fields state and ambiguous that step 6c-1
 // added at the end of each device (#297): people, devices with names, owners and the
 // suggestion for critical requests, also when a person whose user is no candidate (Home-Mandate's own)
-// tracks a device of someone else, when two people track one device (the later one counts),
-// and with trackers that are no device or no string.
+// has a device of someone else, and with a reference to no device. The owner is the one the
+// adapter names; who that is of two people with one device is tested in internal/hass.
 func TestApproverCandidatesUnchanged(t *testing.T) {
 	h := newHarness(t)
-	h.ha.set(func(f *fakeHA) {
-		for i, st := range f.states {
-			if st.EntityID == "person.hm" {
-				f.states[i].Attributes["device_trackers"] = []any{"device_tracker.pixel", "device_tracker.gone", 7}
-			}
-			if st.EntityID == "person.gast" { // a later person tracking the Mac too: the last one counts
-				f.states[i].Attributes["device_trackers"] = []any{"device_tracker.mac"}
-			}
-		}
+	h.home.set(func(f *testHome) {
+		f.household[3].Devices = []string{"pixel", "gone"}
+		f.household[2].Devices = []string{"mac"} // a later person has the Mac too
 	})
 	var list wireApproverList
 	h.ok(http.MethodGet, "/api/approvers", nil, &list)
@@ -152,7 +146,7 @@ func TestApproverCandidatesFromTheDirectory(t *testing.T) {
 	h.ok(http.MethodGet, "/api/approvers", nil, &list)
 	h.ok(http.MethodPut, "/api/approvers/"+annaID, map[string]any{"devices": []map[string]any{dev("double", false)}, "ui": false,
 		"ui_critical": false, "language": nil, "base_version": list.Version}, &list)
-	dir.err = errHA
+	dir.err = errPlatform
 	if r := h.do(http.MethodGet, "/api/approvers", nil); r.errCode() != codeUnavailable {
 		t.Errorf("directory down = %d", r.code)
 	}
@@ -172,16 +166,16 @@ func TestDeviceOfAnAddressOfTwoChannels(t *testing.T) {
 }
 
 // One list of candidates reads the household once (gateway step 6a): the people and the
-// owners of the devices come from one get_states.
-func TestCandidatesReadTheStatesOnce(t *testing.T) {
+// owners of the devices come from one read.
+func TestCandidatesReadTheHouseholdOnce(t *testing.T) {
 	h := newHarness(t)
 	var list wireApproverList
 	h.ok(http.MethodGet, "/api/approvers", nil, &list)
-	h.ha.set(func(f *fakeHA) { f.stateCalls = 0 })
+	h.home.set(func(f *testHome) { f.householdCalls = 0 })
 	h.ok(http.MethodGet, "/api/approvers", nil, &list)
-	h.ha.set(func(f *fakeHA) {
-		if f.stateCalls != 1 {
-			t.Errorf("get_states %d times for one list of candidates", f.stateCalls)
+	h.home.set(func(f *testHome) {
+		if f.householdCalls != 1 {
+			t.Errorf("the household read %d times for one list of candidates", f.householdCalls)
 		}
 	})
 	if len(list.Candidates.People) != 3 || list.Candidates.Devices[0].OwnerUserID == nil {
@@ -195,13 +189,11 @@ func TestCandidatesReadTheStatesOnce(t *testing.T) {
 func TestInvalidPeopleOfTheAdapterAreLeftOut(t *testing.T) {
 	h := newHarness(t)
 	long := strings.Repeat("n", platform.MaxNameBytes+1)
-	h.ha.set(func(f *fakeHA) {
-		bad := f.users[1] // an active administrator, as Anna
-		bad.ID = "an na"
-		f.users = append(f.users, bad)
-		f.states = append(f.states,
-			hassPerson("person.bad", "an na", "Bad"),
-			hassPerson("person.long", guestID, long))
+	h.home.set(func(f *testHome) {
+		bad := f.persons[1] // an active administrator, as Anna
+		bad.Subject = "an na"
+		f.persons = append(f.persons, bad)
+		f.household = append(f.household, platform.HouseholdPerson{Subject: "an na", Name: "Bad"}, platform.HouseholdPerson{Subject: guestID, Name: long})
 	})
 	var list wireApproverList
 	h.ok(http.MethodGet, "/api/approvers", nil, &list)
@@ -235,15 +227,15 @@ func TestCandidatesFailClosed(t *testing.T) {
 	var list wireApproverList
 	h.ok(http.MethodGet, "/api/approvers", nil, &list)
 	var users int
-	h.ha.set(func(f *fakeHA) { f.err = errHA; users = f.userCalls })
+	h.home.set(func(f *testHome) { f.err = errPlatform; users = f.personsCalls })
 	if r := h.do(http.MethodGet, "/api/approvers", nil); r.errCode() != codeUnavailable {
 		t.Errorf("household down = %d %s", r.code, r.body)
 	}
 	// What failed is the household, not the administrator check: the list of people was
 	// not read again, and an administrator's endpoint that needs no household answers.
-	h.ha.set(func(f *fakeHA) {
-		if f.userCalls != users {
-			t.Errorf("config/auth/list read %d times more", f.userCalls-users)
+	h.home.set(func(f *testHome) {
+		if f.personsCalls != users {
+			t.Errorf("the persons read %d times more", f.personsCalls-users)
 		}
 	})
 	if r := h.do(http.MethodGet, "/api/settings", nil); r.code != http.StatusOK {
