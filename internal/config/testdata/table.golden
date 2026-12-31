@@ -1,0 +1,1758 @@
+## the least
+mode=container data=/data ha=ws://127.0.0.1:8123/api/websocket token=[redacted] tls=false mcp=127.0.0.1:8765 proxy= ingress= public= approval=2m0s wait=45s log=INFO dpop=off ct=true ct_key=false
+mode=container data=/data cert= key= mcp=127.0.0.1:8765 proxy=invalid IP pdp= public=
+ui= ui_proxy=invalid IP timeout=2m0s wait=45s log=INFO dpop=off ct=true ct_key=
+ha=ws://127.0.0.1:8123/api/websocket token="t0ken" (5) plaintext=[] invalid Prefix roots=false
+ha_browser=http://127.0.0.1:8123 ha_http=http://127.0.0.1:8123 ha_user=ws://127.0.0.1:8123/api/websocket ha_name=
+unset=[HM_HA_TOKEN]
+
+## nothing
+error config: invalid configuration: HM_HA_URL must be a ws:// or wss:// URL
+reason HM_HA_URL must be a ws:// or wss:// URL
+
+## HM_HA_URL="-" 
+error config: invalid configuration: HM_HA_URL must be a ws:// or wss:// URL
+reason HM_HA_URL must be a ws:// or wss:// URL
+
+## HM_HA_URL="wss://ha.example.org/api/websocket" 
+mode=container data=/data ha=wss://ha.example.org/api/websocket token=[redacted] tls=false mcp=127.0.0.1:8765 proxy= ingress= public= approval=2m0s wait=45s log=INFO dpop=off ct=true ct_key=false
+mode=container data=/data cert= key= mcp=127.0.0.1:8765 proxy=invalid IP pdp= public=
+ui= ui_proxy=invalid IP timeout=2m0s wait=45s log=INFO dpop=off ct=true ct_key=
+ha=wss://ha.example.org/api/websocket token="t0ken" (5) plaintext=[] invalid Prefix roots=false
+ha_browser=https://ha.example.org ha_http=https://ha.example.org ha_user=wss://ha.example.org/api/websocket ha_name=
+unset=[HM_HA_TOKEN]
+
+## HM_HA_URL="wss://HA.example.org:8123/x" 
+mode=container data=/data ha=wss://HA.example.org:8123/x token=[redacted] tls=false mcp=127.0.0.1:8765 proxy= ingress= public= approval=2m0s wait=45s log=INFO dpop=off ct=true ct_key=false
+mode=container data=/data cert= key= mcp=127.0.0.1:8765 proxy=invalid IP pdp= public=
+ui= ui_proxy=invalid IP timeout=2m0s wait=45s log=INFO dpop=off ct=true ct_key=
+ha=wss://HA.example.org:8123/x token="t0ken" (5) plaintext=[] invalid Prefix roots=false
+ha_browser=https://ha.example.org:8123 ha_http=https://ha.example.org:8123 ha_user=wss://HA.example.org:8123/x ha_name=
+unset=[HM_HA_TOKEN]
+
+## HM_HA_URL="http://127.0.0.1:8123" 
+error config: invalid configuration: HM_HA_URL must be a ws:// or wss:// URL
+reason HM_HA_URL must be a ws:// or wss:// URL
+
+## HM_HA_URL="ws://" 
+mode=container data=/data ha=ws:// token=[redacted] tls=false mcp=127.0.0.1:8765 proxy= ingress= public= approval=2m0s wait=45s log=INFO dpop=off ct=true ct_key=false
+mode=container data=/data cert= key= mcp=127.0.0.1:8765 proxy=invalid IP pdp= public=
+ui= ui_proxy=invalid IP timeout=2m0s wait=45s log=INFO dpop=off ct=true ct_key=
+ha=ws:// token="t0ken" (5) plaintext=[] invalid Prefix roots=false
+ha_browser= ha_http= ha_user=ws:// ha_name=
+unset=[HM_HA_TOKEN]
+
+## HM_HA_URL="ws://%zz" 
+mode=container data=/data ha=ws://%zz token=[redacted] tls=false mcp=127.0.0.1:8765 proxy= ingress= public= approval=2m0s wait=45s log=INFO dpop=off ct=true ct_key=false
+mode=container data=/data cert= key= mcp=127.0.0.1:8765 proxy=invalid IP pdp= public=
+ui= ui_proxy=invalid IP timeout=2m0s wait=45s log=INFO dpop=off ct=true ct_key=
+ha=ws://%zz token="t0ken" (5) plaintext=[] invalid Prefix roots=false
+ha_browser= ha_http= ha_user=ws://%zz ha_name=
+unset=[HM_HA_TOKEN]
+
+## HM_HA_URL="WS://x" 
+error config: invalid configuration: HM_HA_URL must be a ws:// or wss:// URL
+reason HM_HA_URL must be a ws:// or wss:// URL
+
+## HM_HA_TOKEN="-" 
+error config: invalid configuration: HM_HA_TOKEN or HM_HA_TOKEN_FILE is required
+reason HM_HA_TOKEN or HM_HA_TOKEN_FILE is required
+
+## HM_HA_TOKEN="xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+mode=container data=/data ha=ws://127.0.0.1:8123/api/websocket token=[redacted] tls=false mcp=127.0.0.1:8765 proxy= ingress= public= approval=2m0s wait=45s log=INFO dpop=off ct=true ct_key=false
+mode=container data=/data cert= key= mcp=127.0.0.1:8765 proxy=invalid IP pdp= public=
+ui= ui_proxy=invalid IP timeout=2m0s wait=45s log=INFO dpop=off ct=true ct_key=
+ha=ws://127.0.0.1:8123/api/websocket token="xxxxxxxxxxxxxxxxxxxx" (4096) plaintext=[] invalid Prefix roots=false
+ha_browser=http://127.0.0.1:8123 ha_http=http://127.0.0.1:8123 ha_user=ws://127.0.0.1:8123/api/websocket ha_name=
+unset=[HM_HA_TOKEN]
+
+## HM_HA_TOKEN="xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+error config: invalid configuration: HM_HA_TOKEN or HM_HA_TOKEN_FILE is required
+reason HM_HA_TOKEN or HM_HA_TOKEN_FILE is required
+
+## HM_HA_TOKEN=" spaces kept " 
+mode=container data=/data ha=ws://127.0.0.1:8123/api/websocket token=[redacted] tls=false mcp=127.0.0.1:8765 proxy= ingress= public= approval=2m0s wait=45s log=INFO dpop=off ct=true ct_key=false
+mode=container data=/data cert= key= mcp=127.0.0.1:8765 proxy=invalid IP pdp= public=
+ui= ui_proxy=invalid IP timeout=2m0s wait=45s log=INFO dpop=off ct=true ct_key=
+ha=ws://127.0.0.1:8123/api/websocket token=" spaces kept " (13) plaintext=[] invalid Prefix roots=false
+ha_browser=http://127.0.0.1:8123 ha_http=http://127.0.0.1:8123 ha_user=ws://127.0.0.1:8123/api/websocket ha_name=
+unset=[HM_HA_TOKEN]
+
+## HM_HA_TOKEN_FILE="/f/token" HM_HA_TOKEN -
+mode=container data=/data ha=ws://127.0.0.1:8123/api/websocket token=[redacted] tls=false mcp=127.0.0.1:8765 proxy= ingress= public= approval=2m0s wait=45s log=INFO dpop=off ct=true ct_key=false
+mode=container data=/data cert= key= mcp=127.0.0.1:8765 proxy=invalid IP pdp= public=
+ui= ui_proxy=invalid IP timeout=2m0s wait=45s log=INFO dpop=off ct=true ct_key=
+ha=ws://127.0.0.1:8123/api/websocket token="from-file" (9) plaintext=[] invalid Prefix roots=false
+ha_browser=http://127.0.0.1:8123 ha_http=http://127.0.0.1:8123 ha_user=ws://127.0.0.1:8123/api/websocket ha_name=
+unset=[]
+
+## HM_HA_TOKEN_FILE="/f/token-group" HM_HA_TOKEN -
+error config: invalid configuration: HM_HA_TOKEN_FILE is readable by group or others; make it readable by its owner only (chmod 600)
+reason HM_HA_TOKEN_FILE is readable by group or others; make it readable by its owner only (chmod 600)
+
+## HM_HA_TOKEN_FILE="/f/token-write" HM_HA_TOKEN -
+mode=container data=/data ha=ws://127.0.0.1:8123/api/websocket token=[redacted] tls=false mcp=127.0.0.1:8765 proxy= ingress= public= approval=2m0s wait=45s log=INFO dpop=off ct=true ct_key=false
+mode=container data=/data cert= key= mcp=127.0.0.1:8765 proxy=invalid IP pdp= public=
+ui= ui_proxy=invalid IP timeout=2m0s wait=45s log=INFO dpop=off ct=true ct_key=
+ha=ws://127.0.0.1:8123/api/websocket token="from-file" (9) plaintext=[] invalid Prefix roots=false
+ha_browser=http://127.0.0.1:8123 ha_http=http://127.0.0.1:8123 ha_user=ws://127.0.0.1:8123/api/websocket ha_name=
+unset=[]
+
+## HM_HA_TOKEN_FILE="/f/empty" HM_HA_TOKEN -
+error config: invalid configuration: HM_HA_TOKEN or HM_HA_TOKEN_FILE is required
+reason HM_HA_TOKEN or HM_HA_TOKEN_FILE is required
+
+## HM_HA_TOKEN_FILE="/f/dir" HM_HA_TOKEN -
+error config: invalid configuration: HM_HA_TOKEN_FILE is not a regular file
+reason HM_HA_TOKEN_FILE is not a regular file
+
+## HM_HA_TOKEN_FILE="/f/long" HM_HA_TOKEN -
+error config: invalid configuration: HM_HA_TOKEN or HM_HA_TOKEN_FILE is required
+reason HM_HA_TOKEN or HM_HA_TOKEN_FILE is required
+
+## HM_HA_TOKEN_FILE="/f/missing" HM_HA_TOKEN -
+error config: invalid configuration: HM_HA_TOKEN_FILE: stat /f/missing: file does not exist
+reason HM_HA_TOKEN_FILE: stat /f/missing: file does not exist
+
+## HM_HA_TOKEN_FILE="/f/token" 
+error config: invalid configuration: set HM_HA_TOKEN or HM_HA_TOKEN_FILE, not both
+reason set HM_HA_TOKEN or HM_HA_TOKEN_FILE, not both
+
+## HM_DATA_DIR="/d" 
+mode=container data=/d ha=ws://127.0.0.1:8123/api/websocket token=[redacted] tls=false mcp=127.0.0.1:8765 proxy= ingress= public= approval=2m0s wait=45s log=INFO dpop=off ct=true ct_key=false
+mode=container data=/d cert= key= mcp=127.0.0.1:8765 proxy=invalid IP pdp= public=
+ui= ui_proxy=invalid IP timeout=2m0s wait=45s log=INFO dpop=off ct=true ct_key=
+ha=ws://127.0.0.1:8123/api/websocket token="t0ken" (5) plaintext=[] invalid Prefix roots=false
+ha_browser=http://127.0.0.1:8123 ha_http=http://127.0.0.1:8123 ha_user=ws://127.0.0.1:8123/api/websocket ha_name=
+unset=[HM_HA_TOKEN]
+
+## HM_DATA_DIR="d" 
+error config: invalid configuration: HM_DATA_DIR must be absolute
+reason HM_DATA_DIR must be absolute
+
+## HM_DATA_DIR="./d" 
+error config: invalid configuration: HM_DATA_DIR must be absolute
+reason HM_DATA_DIR must be absolute
+
+## HM_DATA_DIR="/d/../e" 
+mode=container data=/d/../e ha=ws://127.0.0.1:8123/api/websocket token=[redacted] tls=false mcp=127.0.0.1:8765 proxy= ingress= public= approval=2m0s wait=45s log=INFO dpop=off ct=true ct_key=false
+mode=container data=/d/../e cert= key= mcp=127.0.0.1:8765 proxy=invalid IP pdp= public=
+ui= ui_proxy=invalid IP timeout=2m0s wait=45s log=INFO dpop=off ct=true ct_key=
+ha=ws://127.0.0.1:8123/api/websocket token="t0ken" (5) plaintext=[] invalid Prefix roots=false
+ha_browser=http://127.0.0.1:8123 ha_http=http://127.0.0.1:8123 ha_user=ws://127.0.0.1:8123/api/websocket ha_name=
+unset=[HM_HA_TOKEN]
+
+## HM_HA_CA_FILE="/f/ca" 
+mode=container data=/data ha=ws://127.0.0.1:8123/api/websocket token=[redacted] tls=false mcp=127.0.0.1:8765 proxy= ingress= public= approval=2m0s wait=45s log=INFO dpop=off ct=true ct_key=false
+mode=container data=/data cert= key= mcp=127.0.0.1:8765 proxy=invalid IP pdp= public=
+ui= ui_proxy=invalid IP timeout=2m0s wait=45s log=INFO dpop=off ct=true ct_key=
+ha=ws://127.0.0.1:8123/api/websocket token="t0ken" (5) plaintext=[] invalid Prefix roots=true
+ha_browser=http://127.0.0.1:8123 ha_http=http://127.0.0.1:8123 ha_user=ws://127.0.0.1:8123/api/websocket ha_name=
+unset=[HM_HA_TOKEN]
+
+## HM_HA_CA_FILE="/f/no-pem" 
+error config: invalid configuration: HM_HA_CA_FILE contains no PEM certificate
+reason HM_HA_CA_FILE contains no PEM certificate
+
+## HM_HA_CA_FILE="/f/missing" 
+error config: invalid configuration: HM_HA_CA_FILE: open /f/missing: file does not exist
+reason HM_HA_CA_FILE: open /f/missing: file does not exist
+
+## HM_HA_CA_FILE="ca" 
+error config: invalid configuration: HM_HA_CA_FILE must be absolute
+reason HM_HA_CA_FILE must be absolute
+
+## HM_TLS_CERT="/c/a.pem" 
+error config: invalid configuration: HM_TLS_CERT and HM_TLS_KEY must both be absolute paths or both be unset
+reason HM_TLS_CERT and HM_TLS_KEY must both be absolute paths or both be unset
+
+## HM_TLS_CERT="a.pem" 
+error config: invalid configuration: HM_TLS_CERT and HM_TLS_KEY must both be absolute paths or both be unset
+reason HM_TLS_CERT and HM_TLS_KEY must both be absolute paths or both be unset
+
+## HM_TLS_KEY="/c/a.pem" 
+error config: invalid configuration: HM_TLS_CERT and HM_TLS_KEY must both be absolute paths or both be unset
+reason HM_TLS_CERT and HM_TLS_KEY must both be absolute paths or both be unset
+
+## HM_TLS_CERT="/c/a.pem" HM_TLS_KEY /c/k.pem
+mode=container data=/data ha=ws://127.0.0.1:8123/api/websocket token=[redacted] tls=true mcp=:8765 proxy= ingress= public= approval=2m0s wait=45s log=INFO dpop=off ct=true ct_key=false
+mode=container data=/data cert=/c/a.pem key=/c/k.pem mcp=:8765 proxy=invalid IP pdp= public=
+ui= ui_proxy=invalid IP timeout=2m0s wait=45s log=INFO dpop=off ct=true ct_key=
+ha=ws://127.0.0.1:8123/api/websocket token="t0ken" (5) plaintext=[] invalid Prefix roots=false
+ha_browser=http://127.0.0.1:8123 ha_http=http://127.0.0.1:8123 ha_user=ws://127.0.0.1:8123/api/websocket ha_name=
+unset=[HM_HA_TOKEN]
+
+## HM_TLS_CERT="a.pem" HM_TLS_KEY /c/k.pem
+error config: invalid configuration: HM_TLS_CERT and HM_TLS_KEY must both be absolute paths or both be unset
+reason HM_TLS_CERT and HM_TLS_KEY must both be absolute paths or both be unset
+
+## HM_TLS_KEY="k.pem" HM_TLS_CERT /c/a.pem
+error config: invalid configuration: HM_TLS_CERT and HM_TLS_KEY must both be absolute paths or both be unset
+reason HM_TLS_CERT and HM_TLS_KEY must both be absolute paths or both be unset
+
+## HM_PROXY="192.0.2.1" HM_PUBLIC_URL https://hm.example.org
+mode=container data=/data ha=ws://127.0.0.1:8123/api/websocket token=[redacted] tls=false mcp=:8765 proxy=192.0.2.1 ingress= public=https://hm.example.org approval=2m0s wait=45s log=INFO dpop=off ct=true ct_key=false
+mode=container data=/data cert= key= mcp=:8765 proxy=192.0.2.1 pdp= public=https://hm.example.org
+ui= ui_proxy=invalid IP timeout=2m0s wait=45s log=INFO dpop=off ct=true ct_key=
+ha=ws://127.0.0.1:8123/api/websocket token="t0ken" (5) plaintext=[] invalid Prefix roots=false
+ha_browser=http://127.0.0.1:8123 ha_http=http://127.0.0.1:8123 ha_user=ws://127.0.0.1:8123/api/websocket ha_name=
+unset=[HM_HA_TOKEN]
+
+## HM_PROXY="::ffff:192.0.2.1" HM_PUBLIC_URL https://hm.example.org
+mode=container data=/data ha=ws://127.0.0.1:8123/api/websocket token=[redacted] tls=false mcp=:8765 proxy=192.0.2.1 ingress= public=https://hm.example.org approval=2m0s wait=45s log=INFO dpop=off ct=true ct_key=false
+mode=container data=/data cert= key= mcp=:8765 proxy=192.0.2.1 pdp= public=https://hm.example.org
+ui= ui_proxy=invalid IP timeout=2m0s wait=45s log=INFO dpop=off ct=true ct_key=
+ha=ws://127.0.0.1:8123/api/websocket token="t0ken" (5) plaintext=[] invalid Prefix roots=false
+ha_browser=http://127.0.0.1:8123 ha_http=http://127.0.0.1:8123 ha_user=ws://127.0.0.1:8123/api/websocket ha_name=
+unset=[HM_HA_TOKEN]
+
+## HM_PROXY="192.0.2.0/24" HM_PUBLIC_URL https://hm.example.org
+error config: invalid configuration: HM_PROXY must be one IP address
+reason HM_PROXY must be one IP address
+
+## HM_PROXY="0.0.0.0" HM_PUBLIC_URL https://hm.example.org
+error config: invalid configuration: HM_PROXY must be one IP address
+reason HM_PROXY must be one IP address
+
+## HM_PROXY="::ffff:0.0.0.0" HM_PUBLIC_URL https://hm.example.org
+error config: invalid configuration: HM_PROXY must be one IP address
+reason HM_PROXY must be one IP address
+
+## HM_PROXY="224.0.0.1" HM_PUBLIC_URL https://hm.example.org
+error config: invalid configuration: HM_PROXY must be one IP address
+reason HM_PROXY must be one IP address
+
+## HM_PROXY="fe80::1%eth0" HM_PUBLIC_URL https://hm.example.org
+error config: invalid configuration: HM_PROXY must be one IP address
+reason HM_PROXY must be one IP address
+
+## HM_PROXY="proxy" HM_PUBLIC_URL https://hm.example.org
+error config: invalid configuration: HM_PROXY must be one IP address
+reason HM_PROXY must be one IP address
+
+## HM_PROXY="192.0.2.1,192.0.2.2" HM_PUBLIC_URL https://hm.example.org
+error config: invalid configuration: HM_PROXY must be one IP address
+reason HM_PROXY must be one IP address
+
+## HM_PROXY="192.0.2.1" 
+error config: invalid configuration: HM_PROXY needs an https HM_PUBLIC_URL, the address the proxy serves
+reason HM_PROXY needs an https HM_PUBLIC_URL, the address the proxy serves
+
+## HM_PROXY="192.0.2.1" HM_PUBLIC_URL http://localhost
+error config: invalid configuration: HM_PROXY needs an https HM_PUBLIC_URL, the address the proxy serves
+reason HM_PROXY needs an https HM_PUBLIC_URL, the address the proxy serves
+
+## HM_MCP_ADDR="127.0.0.1:1" 
+mode=container data=/data ha=ws://127.0.0.1:8123/api/websocket token=[redacted] tls=false mcp=127.0.0.1:1 proxy= ingress= public= approval=2m0s wait=45s log=INFO dpop=off ct=true ct_key=false
+mode=container data=/data cert= key= mcp=127.0.0.1:1 proxy=invalid IP pdp= public=
+ui= ui_proxy=invalid IP timeout=2m0s wait=45s log=INFO dpop=off ct=true ct_key=
+ha=ws://127.0.0.1:8123/api/websocket token="t0ken" (5) plaintext=[] invalid Prefix roots=false
+ha_browser=http://127.0.0.1:8123 ha_http=http://127.0.0.1:8123 ha_user=ws://127.0.0.1:8123/api/websocket ha_name=
+unset=[HM_HA_TOKEN]
+
+## HM_MCP_ADDR="localhost:1" 
+mode=container data=/data ha=ws://127.0.0.1:8123/api/websocket token=[redacted] tls=false mcp=localhost:1 proxy= ingress= public= approval=2m0s wait=45s log=INFO dpop=off ct=true ct_key=false
+mode=container data=/data cert= key= mcp=localhost:1 proxy=invalid IP pdp= public=
+ui= ui_proxy=invalid IP timeout=2m0s wait=45s log=INFO dpop=off ct=true ct_key=
+ha=ws://127.0.0.1:8123/api/websocket token="t0ken" (5) plaintext=[] invalid Prefix roots=false
+ha_browser=http://127.0.0.1:8123 ha_http=http://127.0.0.1:8123 ha_user=ws://127.0.0.1:8123/api/websocket ha_name=
+unset=[HM_HA_TOKEN]
+
+## HM_MCP_ADDR="[::1]:1" 
+mode=container data=/data ha=ws://127.0.0.1:8123/api/websocket token=[redacted] tls=false mcp=[::1]:1 proxy= ingress= public= approval=2m0s wait=45s log=INFO dpop=off ct=true ct_key=false
+mode=container data=/data cert= key= mcp=[::1]:1 proxy=invalid IP pdp= public=
+ui= ui_proxy=invalid IP timeout=2m0s wait=45s log=INFO dpop=off ct=true ct_key=
+ha=ws://127.0.0.1:8123/api/websocket token="t0ken" (5) plaintext=[] invalid Prefix roots=false
+ha_browser=http://127.0.0.1:8123 ha_http=http://127.0.0.1:8123 ha_user=ws://127.0.0.1:8123/api/websocket ha_name=
+unset=[HM_HA_TOKEN]
+
+## HM_MCP_ADDR=":1" 
+error config: invalid configuration: without TLS or HM_PROXY the MCP endpoint may only listen on loopback
+reason without TLS or HM_PROXY the MCP endpoint may only listen on loopback
+
+## HM_MCP_ADDR="0.0.0.0:1" 
+error config: invalid configuration: without TLS or HM_PROXY the MCP endpoint may only listen on loopback
+reason without TLS or HM_PROXY the MCP endpoint may only listen on loopback
+
+## HM_MCP_ADDR="192.0.2.9:1" 
+error config: invalid configuration: without TLS or HM_PROXY the MCP endpoint may only listen on loopback
+reason without TLS or HM_PROXY the MCP endpoint may only listen on loopback
+
+## HM_MCP_ADDR="hm:1" 
+error config: invalid configuration: without TLS or HM_PROXY the MCP endpoint may only listen on loopback
+reason without TLS or HM_PROXY the MCP endpoint may only listen on loopback
+
+## HM_MCP_ADDR="x" 
+error config: invalid configuration: HM_MCP_ADDR: address x: missing port in address
+reason HM_MCP_ADDR: address x: missing port in address
+
+## HM_MCP_ADDR=":1" HM_TLS_CERT /c/fullchain.pem HM_TLS_KEY /c/privkey.pem
+mode=container data=/data ha=ws://127.0.0.1:8123/api/websocket token=[redacted] tls=true mcp=:1 proxy= ingress= public= approval=2m0s wait=45s log=INFO dpop=off ct=true ct_key=false
+mode=container data=/data cert=/c/fullchain.pem key=/c/privkey.pem mcp=:1 proxy=invalid IP pdp= public=
+ui= ui_proxy=invalid IP timeout=2m0s wait=45s log=INFO dpop=off ct=true ct_key=
+ha=ws://127.0.0.1:8123/api/websocket token="t0ken" (5) plaintext=[] invalid Prefix roots=false
+ha_browser=http://127.0.0.1:8123 ha_http=http://127.0.0.1:8123 ha_user=ws://127.0.0.1:8123/api/websocket ha_name=
+unset=[HM_HA_TOKEN]
+
+## HM_MCP_ADDR="192.0.2.9:1" HM_TLS_CERT /c/fullchain.pem HM_TLS_KEY /c/privkey.pem
+mode=container data=/data ha=ws://127.0.0.1:8123/api/websocket token=[redacted] tls=true mcp=192.0.2.9:1 proxy= ingress= public= approval=2m0s wait=45s log=INFO dpop=off ct=true ct_key=false
+mode=container data=/data cert=/c/fullchain.pem key=/c/privkey.pem mcp=192.0.2.9:1 proxy=invalid IP pdp= public=
+ui= ui_proxy=invalid IP timeout=2m0s wait=45s log=INFO dpop=off ct=true ct_key=
+ha=ws://127.0.0.1:8123/api/websocket token="t0ken" (5) plaintext=[] invalid Prefix roots=false
+ha_browser=http://127.0.0.1:8123 ha_http=http://127.0.0.1:8123 ha_user=ws://127.0.0.1:8123/api/websocket ha_name=
+unset=[HM_HA_TOKEN]
+
+## HM_MCP_ADDR="x" HM_TLS_CERT /c/fullchain.pem HM_TLS_KEY /c/privkey.pem
+error config: invalid configuration: HM_MCP_ADDR: address x: missing port in address
+reason HM_MCP_ADDR: address x: missing port in address
+
+## HM_PUBLIC_URL="-" HM_TLS_CERT /c/fullchain.pem HM_TLS_KEY /c/privkey.pem
+mode=container data=/data ha=ws://127.0.0.1:8123/api/websocket token=[redacted] tls=true mcp=:8765 proxy= ingress= public= approval=2m0s wait=45s log=INFO dpop=off ct=true ct_key=false
+mode=container data=/data cert=/c/fullchain.pem key=/c/privkey.pem mcp=:8765 proxy=invalid IP pdp= public=
+ui= ui_proxy=invalid IP timeout=2m0s wait=45s log=INFO dpop=off ct=true ct_key=
+ha=ws://127.0.0.1:8123/api/websocket token="t0ken" (5) plaintext=[] invalid Prefix roots=false
+ha_browser=http://127.0.0.1:8123 ha_http=http://127.0.0.1:8123 ha_user=ws://127.0.0.1:8123/api/websocket ha_name=
+unset=[HM_HA_TOKEN]
+
+## HM_PUBLIC_URL="https://hm.example.org" HM_TLS_CERT /c/fullchain.pem HM_TLS_KEY /c/privkey.pem
+mode=container data=/data ha=ws://127.0.0.1:8123/api/websocket token=[redacted] tls=true mcp=:8765 proxy= ingress= public=https://hm.example.org approval=2m0s wait=45s log=INFO dpop=off ct=true ct_key=false
+mode=container data=/data cert=/c/fullchain.pem key=/c/privkey.pem mcp=:8765 proxy=invalid IP pdp= public=https://hm.example.org
+ui= ui_proxy=invalid IP timeout=2m0s wait=45s log=INFO dpop=off ct=true ct_key=
+ha=ws://127.0.0.1:8123/api/websocket token="t0ken" (5) plaintext=[] invalid Prefix roots=false
+ha_browser=http://127.0.0.1:8123 ha_http=http://127.0.0.1:8123 ha_user=ws://127.0.0.1:8123/api/websocket ha_name=
+unset=[HM_HA_TOKEN]
+
+## HM_MCP_ADDR=":1" HM_PROXY 192.0.2.1 HM_PUBLIC_URL https://hm.example.org
+mode=container data=/data ha=ws://127.0.0.1:8123/api/websocket token=[redacted] tls=false mcp=:1 proxy=192.0.2.1 ingress= public=https://hm.example.org approval=2m0s wait=45s log=INFO dpop=off ct=true ct_key=false
+mode=container data=/data cert= key= mcp=:1 proxy=192.0.2.1 pdp= public=https://hm.example.org
+ui= ui_proxy=invalid IP timeout=2m0s wait=45s log=INFO dpop=off ct=true ct_key=
+ha=ws://127.0.0.1:8123/api/websocket token="t0ken" (5) plaintext=[] invalid Prefix roots=false
+ha_browser=http://127.0.0.1:8123 ha_http=http://127.0.0.1:8123 ha_user=ws://127.0.0.1:8123/api/websocket ha_name=
+unset=[HM_HA_TOKEN]
+
+## HM_MCP_ADDR="x" HM_PROXY 192.0.2.1 HM_PUBLIC_URL https://hm.example.org
+error config: invalid configuration: HM_MCP_ADDR: address x: missing port in address
+reason HM_MCP_ADDR: address x: missing port in address
+
+## HM_PDP_ADDR="127.0.0.1:2" 
+mode=container data=/data ha=ws://127.0.0.1:8123/api/websocket token=[redacted] tls=false mcp=127.0.0.1:8765 proxy= ingress= public= approval=2m0s wait=45s log=INFO dpop=off ct=true ct_key=false
+mode=container data=/data cert= key= mcp=127.0.0.1:8765 proxy=invalid IP pdp=127.0.0.1:2 public=
+ui= ui_proxy=invalid IP timeout=2m0s wait=45s log=INFO dpop=off ct=true ct_key=
+ha=ws://127.0.0.1:8123/api/websocket token="t0ken" (5) plaintext=[] invalid Prefix roots=false
+ha_browser=http://127.0.0.1:8123 ha_http=http://127.0.0.1:8123 ha_user=ws://127.0.0.1:8123/api/websocket ha_name=
+unset=[HM_HA_TOKEN]
+
+## HM_PDP_ADDR=":2" 
+error config: invalid configuration: HM_PDP_ADDR must be a loopback address
+reason HM_PDP_ADDR must be a loopback address
+
+## HM_PDP_ADDR="0.0.0.0:2" 
+error config: invalid configuration: HM_PDP_ADDR must be a loopback address
+reason HM_PDP_ADDR must be a loopback address
+
+## HM_PDP_ADDR="x" 
+error config: invalid configuration: HM_PDP_ADDR must be a loopback address
+reason HM_PDP_ADDR must be a loopback address
+
+## HM_PDP_ADDR=":2" HM_TLS_CERT /c/fullchain.pem HM_TLS_KEY /c/privkey.pem
+error config: invalid configuration: HM_PDP_ADDR must be a loopback address
+reason HM_PDP_ADDR must be a loopback address
+
+## HM_INGRESS_ADDR="127.0.0.1:3" HM_INGRESS_PROXY 192.0.2.3
+mode=container data=/data ha=ws://127.0.0.1:8123/api/websocket token=[redacted] tls=false mcp=127.0.0.1:8765 proxy= ingress=127.0.0.1:3 public= approval=2m0s wait=45s log=INFO dpop=off ct=true ct_key=false
+mode=container data=/data cert= key= mcp=127.0.0.1:8765 proxy=invalid IP pdp= public=
+ui=127.0.0.1:3 ui_proxy=192.0.2.3 timeout=2m0s wait=45s log=INFO dpop=off ct=true ct_key=
+ha=ws://127.0.0.1:8123/api/websocket token="t0ken" (5) plaintext=[] invalid Prefix roots=false
+ha_browser=http://127.0.0.1:8123 ha_http=http://127.0.0.1:8123 ha_user=ws://127.0.0.1:8123/api/websocket ha_name=
+unset=[HM_HA_TOKEN]
+
+## HM_INGRESS_ADDR=":3" HM_INGRESS_PROXY 192.0.2.3
+mode=container data=/data ha=ws://127.0.0.1:8123/api/websocket token=[redacted] tls=false mcp=127.0.0.1:8765 proxy= ingress=:3 public= approval=2m0s wait=45s log=INFO dpop=off ct=true ct_key=false
+mode=container data=/data cert= key= mcp=127.0.0.1:8765 proxy=invalid IP pdp= public=
+ui=:3 ui_proxy=192.0.2.3 timeout=2m0s wait=45s log=INFO dpop=off ct=true ct_key=
+ha=ws://127.0.0.1:8123/api/websocket token="t0ken" (5) plaintext=[] invalid Prefix roots=false
+ha_browser=http://127.0.0.1:8123 ha_http=http://127.0.0.1:8123 ha_user=ws://127.0.0.1:8123/api/websocket ha_name=
+unset=[HM_HA_TOKEN]
+
+## HM_INGRESS_ADDR=":0" HM_INGRESS_PROXY 192.0.2.3
+error config: invalid configuration: HM_INGRESS_ADDR needs a port between 1 and 65535
+reason HM_INGRESS_ADDR needs a port between 1 and 65535
+
+## HM_INGRESS_ADDR=":65536" HM_INGRESS_PROXY 192.0.2.3
+error config: invalid configuration: HM_INGRESS_ADDR needs a port between 1 and 65535
+reason HM_INGRESS_ADDR needs a port between 1 and 65535
+
+## HM_INGRESS_ADDR=":x" HM_INGRESS_PROXY 192.0.2.3
+error config: invalid configuration: HM_INGRESS_ADDR needs a port between 1 and 65535
+reason HM_INGRESS_ADDR needs a port between 1 and 65535
+
+## HM_INGRESS_ADDR="x" HM_INGRESS_PROXY 192.0.2.3
+error config: invalid configuration: HM_INGRESS_ADDR: address x: missing port in address
+reason HM_INGRESS_ADDR: address x: missing port in address
+
+## HM_INGRESS_ADDR=":3" 
+error config: invalid configuration: HM_INGRESS_ADDR needs HM_INGRESS_PROXY, the address of the proxy in front of it
+reason HM_INGRESS_ADDR needs HM_INGRESS_PROXY, the address of the proxy in front of it
+
+## HM_INGRESS_PROXY="192.0.2.3" 
+error config: invalid configuration: HM_INGRESS_PROXY without HM_INGRESS_ADDR
+reason HM_INGRESS_PROXY without HM_INGRESS_ADDR
+
+## HM_INGRESS_PROXY="192.0.2.0/24" HM_INGRESS_ADDR :3
+error config: invalid configuration: HM_INGRESS_PROXY must be one IP address
+reason HM_INGRESS_PROXY must be one IP address
+
+## HM_INGRESS_PROXY="0.0.0.0" HM_INGRESS_ADDR :3
+error config: invalid configuration: HM_INGRESS_PROXY must be one IP address
+reason HM_INGRESS_PROXY must be one IP address
+
+## HM_INGRESS_PROXY="::" HM_INGRESS_ADDR :3
+error config: invalid configuration: HM_INGRESS_PROXY must be one IP address
+reason HM_INGRESS_PROXY must be one IP address
+
+## HM_INGRESS_PROXY="ff02::1" HM_INGRESS_ADDR :3
+error config: invalid configuration: HM_INGRESS_PROXY must be one IP address
+reason HM_INGRESS_PROXY must be one IP address
+
+## HM_INGRESS_PROXY="fe80::1%eth0" HM_INGRESS_ADDR :3
+error config: invalid configuration: HM_INGRESS_PROXY must be one IP address
+reason HM_INGRESS_PROXY must be one IP address
+
+## HM_INGRESS_PROXY="ha" HM_INGRESS_ADDR :3
+error config: invalid configuration: HM_INGRESS_PROXY must be one IP address
+reason HM_INGRESS_PROXY must be one IP address
+
+## HM_INGRESS_PROXY="::ffff:192.0.2.3" HM_INGRESS_ADDR :3
+mode=container data=/data ha=ws://127.0.0.1:8123/api/websocket token=[redacted] tls=false mcp=127.0.0.1:8765 proxy= ingress=:3 public= approval=2m0s wait=45s log=INFO dpop=off ct=true ct_key=false
+mode=container data=/data cert= key= mcp=127.0.0.1:8765 proxy=invalid IP pdp= public=
+ui=:3 ui_proxy=192.0.2.3 timeout=2m0s wait=45s log=INFO dpop=off ct=true ct_key=
+ha=ws://127.0.0.1:8123/api/websocket token="t0ken" (5) plaintext=[] invalid Prefix roots=false
+ha_browser=http://127.0.0.1:8123 ha_http=http://127.0.0.1:8123 ha_user=ws://127.0.0.1:8123/api/websocket ha_name=
+unset=[HM_HA_TOKEN]
+
+## HM_APPROVAL_TIMEOUT="30" 
+mode=container data=/data ha=ws://127.0.0.1:8123/api/websocket token=[redacted] tls=false mcp=127.0.0.1:8765 proxy= ingress= public= approval=30s wait=45s log=INFO dpop=off ct=true ct_key=false
+mode=container data=/data cert= key= mcp=127.0.0.1:8765 proxy=invalid IP pdp= public=
+ui= ui_proxy=invalid IP timeout=30s wait=45s log=INFO dpop=off ct=true ct_key=
+ha=ws://127.0.0.1:8123/api/websocket token="t0ken" (5) plaintext=[] invalid Prefix roots=false
+ha_browser=http://127.0.0.1:8123 ha_http=http://127.0.0.1:8123 ha_user=ws://127.0.0.1:8123/api/websocket ha_name=
+unset=[HM_HA_TOKEN]
+
+## HM_APPROVAL_TIMEOUT="600" 
+mode=container data=/data ha=ws://127.0.0.1:8123/api/websocket token=[redacted] tls=false mcp=127.0.0.1:8765 proxy= ingress= public= approval=10m0s wait=45s log=INFO dpop=off ct=true ct_key=false
+mode=container data=/data cert= key= mcp=127.0.0.1:8765 proxy=invalid IP pdp= public=
+ui= ui_proxy=invalid IP timeout=10m0s wait=45s log=INFO dpop=off ct=true ct_key=
+ha=ws://127.0.0.1:8123/api/websocket token="t0ken" (5) plaintext=[] invalid Prefix roots=false
+ha_browser=http://127.0.0.1:8123 ha_http=http://127.0.0.1:8123 ha_user=ws://127.0.0.1:8123/api/websocket ha_name=
+unset=[HM_HA_TOKEN]
+
+## HM_APPROVAL_TIMEOUT="29" 
+error config: invalid configuration: approval timeout must be between 30s and 10m0s
+reason approval timeout must be between 30s and 10m0s
+
+## HM_APPROVAL_TIMEOUT="601" 
+error config: invalid configuration: approval timeout must be between 30s and 10m0s
+reason approval timeout must be between 30s and 10m0s
+
+## HM_APPROVAL_TIMEOUT="0" 
+error config: invalid configuration: approval timeout must be between 30s and 10m0s
+reason approval timeout must be between 30s and 10m0s
+
+## HM_APPROVAL_TIMEOUT="-1" 
+error config: invalid configuration: approval timeout must be between 30s and 10m0s
+reason approval timeout must be between 30s and 10m0s
+
+## HM_APPROVAL_TIMEOUT="x" 
+error config: invalid configuration: HM_APPROVAL_TIMEOUT must be a number of seconds
+reason HM_APPROVAL_TIMEOUT must be a number of seconds
+
+## HM_APPROVAL_TIMEOUT="1.5" 
+error config: invalid configuration: HM_APPROVAL_TIMEOUT must be a number of seconds
+reason HM_APPROVAL_TIMEOUT must be a number of seconds
+
+## HM_APPROVAL_TIMEOUT=" 60" 
+error config: invalid configuration: HM_APPROVAL_TIMEOUT must be a number of seconds
+reason HM_APPROVAL_TIMEOUT must be a number of seconds
+
+## HM_APPROVAL_TIMEOUT="99999999999999999999" 
+error config: invalid configuration: HM_APPROVAL_TIMEOUT must be a number of seconds
+reason HM_APPROVAL_TIMEOUT must be a number of seconds
+
+## HM_APPROVAL_TIMEOUT="9223372036854775807" 
+error config: invalid configuration: approval timeout must be between 30s and 10m0s
+reason approval timeout must be between 30s and 10m0s
+
+## HM_APPROVAL_WAIT="5" 
+mode=container data=/data ha=ws://127.0.0.1:8123/api/websocket token=[redacted] tls=false mcp=127.0.0.1:8765 proxy= ingress= public= approval=2m0s wait=5s log=INFO dpop=off ct=true ct_key=false
+mode=container data=/data cert= key= mcp=127.0.0.1:8765 proxy=invalid IP pdp= public=
+ui= ui_proxy=invalid IP timeout=2m0s wait=5s log=INFO dpop=off ct=true ct_key=
+ha=ws://127.0.0.1:8123/api/websocket token="t0ken" (5) plaintext=[] invalid Prefix roots=false
+ha_browser=http://127.0.0.1:8123 ha_http=http://127.0.0.1:8123 ha_user=ws://127.0.0.1:8123/api/websocket ha_name=
+unset=[HM_HA_TOKEN]
+
+## HM_APPROVAL_WAIT="55" 
+mode=container data=/data ha=ws://127.0.0.1:8123/api/websocket token=[redacted] tls=false mcp=127.0.0.1:8765 proxy= ingress= public= approval=2m0s wait=55s log=INFO dpop=off ct=true ct_key=false
+mode=container data=/data cert= key= mcp=127.0.0.1:8765 proxy=invalid IP pdp= public=
+ui= ui_proxy=invalid IP timeout=2m0s wait=55s log=INFO dpop=off ct=true ct_key=
+ha=ws://127.0.0.1:8123/api/websocket token="t0ken" (5) plaintext=[] invalid Prefix roots=false
+ha_browser=http://127.0.0.1:8123 ha_http=http://127.0.0.1:8123 ha_user=ws://127.0.0.1:8123/api/websocket ha_name=
+unset=[HM_HA_TOKEN]
+
+## HM_APPROVAL_WAIT="4" 
+error config: invalid configuration: approval wait must be between 5s and 55s
+reason approval wait must be between 5s and 55s
+
+## HM_APPROVAL_WAIT="56" 
+error config: invalid configuration: approval wait must be between 5s and 55s
+reason approval wait must be between 5s and 55s
+
+## HM_APPROVAL_WAIT="0" 
+error config: invalid configuration: approval wait must be between 5s and 55s
+reason approval wait must be between 5s and 55s
+
+## HM_APPROVAL_WAIT="x" 
+error config: invalid configuration: HM_APPROVAL_WAIT must be a number of seconds
+reason HM_APPROVAL_WAIT must be a number of seconds
+
+## HM_APPROVAL_WAIT="50s" 
+error config: invalid configuration: HM_APPROVAL_WAIT must be a number of seconds
+reason HM_APPROVAL_WAIT must be a number of seconds
+
+## HM_DPOP="off" 
+mode=container data=/data ha=ws://127.0.0.1:8123/api/websocket token=[redacted] tls=false mcp=127.0.0.1:8765 proxy= ingress= public= approval=2m0s wait=45s log=INFO dpop=off ct=true ct_key=false
+mode=container data=/data cert= key= mcp=127.0.0.1:8765 proxy=invalid IP pdp= public=
+ui= ui_proxy=invalid IP timeout=2m0s wait=45s log=INFO dpop=off ct=true ct_key=
+ha=ws://127.0.0.1:8123/api/websocket token="t0ken" (5) plaintext=[] invalid Prefix roots=false
+ha_browser=http://127.0.0.1:8123 ha_http=http://127.0.0.1:8123 ha_user=ws://127.0.0.1:8123/api/websocket ha_name=
+unset=[HM_HA_TOKEN]
+
+## HM_DPOP="optional" 
+mode=container data=/data ha=ws://127.0.0.1:8123/api/websocket token=[redacted] tls=false mcp=127.0.0.1:8765 proxy= ingress= public= approval=2m0s wait=45s log=INFO dpop=optional ct=true ct_key=false
+mode=container data=/data cert= key= mcp=127.0.0.1:8765 proxy=invalid IP pdp= public=
+ui= ui_proxy=invalid IP timeout=2m0s wait=45s log=INFO dpop=optional ct=true ct_key=
+ha=ws://127.0.0.1:8123/api/websocket token="t0ken" (5) plaintext=[] invalid Prefix roots=false
+ha_browser=http://127.0.0.1:8123 ha_http=http://127.0.0.1:8123 ha_user=ws://127.0.0.1:8123/api/websocket ha_name=
+unset=[HM_HA_TOKEN]
+
+## HM_DPOP="required" 
+mode=container data=/data ha=ws://127.0.0.1:8123/api/websocket token=[redacted] tls=false mcp=127.0.0.1:8765 proxy= ingress= public= approval=2m0s wait=45s log=INFO dpop=required ct=true ct_key=false
+mode=container data=/data cert= key= mcp=127.0.0.1:8765 proxy=invalid IP pdp= public=
+ui= ui_proxy=invalid IP timeout=2m0s wait=45s log=INFO dpop=required ct=true ct_key=
+ha=ws://127.0.0.1:8123/api/websocket token="t0ken" (5) plaintext=[] invalid Prefix roots=false
+ha_browser=http://127.0.0.1:8123 ha_http=http://127.0.0.1:8123 ha_user=ws://127.0.0.1:8123/api/websocket ha_name=
+unset=[HM_HA_TOKEN]
+
+## HM_DPOP="Required" 
+error config: invalid configuration: HM_DPOP must be off, optional or required
+reason HM_DPOP must be off, optional or required
+
+## HM_DPOP="x" 
+error config: invalid configuration: HM_DPOP must be off, optional or required
+reason HM_DPOP must be off, optional or required
+
+## HM_CT_WATCH="on" 
+mode=container data=/data ha=ws://127.0.0.1:8123/api/websocket token=[redacted] tls=false mcp=127.0.0.1:8765 proxy= ingress= public= approval=2m0s wait=45s log=INFO dpop=off ct=true ct_key=false
+mode=container data=/data cert= key= mcp=127.0.0.1:8765 proxy=invalid IP pdp= public=
+ui= ui_proxy=invalid IP timeout=2m0s wait=45s log=INFO dpop=off ct=true ct_key=
+ha=ws://127.0.0.1:8123/api/websocket token="t0ken" (5) plaintext=[] invalid Prefix roots=false
+ha_browser=http://127.0.0.1:8123 ha_http=http://127.0.0.1:8123 ha_user=ws://127.0.0.1:8123/api/websocket ha_name=
+unset=[HM_HA_TOKEN]
+
+## HM_CT_WATCH="off" 
+mode=container data=/data ha=ws://127.0.0.1:8123/api/websocket token=[redacted] tls=false mcp=127.0.0.1:8765 proxy= ingress= public= approval=2m0s wait=45s log=INFO dpop=off ct=false ct_key=false
+mode=container data=/data cert= key= mcp=127.0.0.1:8765 proxy=invalid IP pdp= public=
+ui= ui_proxy=invalid IP timeout=2m0s wait=45s log=INFO dpop=off ct=false ct_key=
+ha=ws://127.0.0.1:8123/api/websocket token="t0ken" (5) plaintext=[] invalid Prefix roots=false
+ha_browser=http://127.0.0.1:8123 ha_http=http://127.0.0.1:8123 ha_user=ws://127.0.0.1:8123/api/websocket ha_name=
+unset=[HM_HA_TOKEN]
+
+## HM_CT_WATCH="ON" 
+error config: invalid configuration: HM_CT_WATCH must be on or off
+reason HM_CT_WATCH must be on or off
+
+## HM_CT_WATCH="true" 
+error config: invalid configuration: HM_CT_WATCH must be on or off
+reason HM_CT_WATCH must be on or off
+
+## HM_CT_SSLMATE_KEY="k3y" 
+mode=container data=/data ha=ws://127.0.0.1:8123/api/websocket token=[redacted] tls=false mcp=127.0.0.1:8765 proxy= ingress= public= approval=2m0s wait=45s log=INFO dpop=off ct=true ct_key=true
+mode=container data=/data cert= key= mcp=127.0.0.1:8765 proxy=invalid IP pdp= public=
+ui= ui_proxy=invalid IP timeout=2m0s wait=45s log=INFO dpop=off ct=true ct_key=k3y
+ha=ws://127.0.0.1:8123/api/websocket token="t0ken" (5) plaintext=[] invalid Prefix roots=false
+ha_browser=http://127.0.0.1:8123 ha_http=http://127.0.0.1:8123 ha_user=ws://127.0.0.1:8123/api/websocket ha_name=
+unset=[HM_HA_TOKEN HM_CT_SSLMATE_KEY]
+
+## HM_CT_SSLMATE_KEY="a b" 
+error config: invalid configuration: HM_CT_SSLMATE_KEY is not a valid API key
+reason HM_CT_SSLMATE_KEY is not a valid API key
+
+## HM_CT_SSLMATE_KEY="kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk" 
+error config: invalid configuration: HM_CT_SSLMATE_KEY is not a valid API key
+reason HM_CT_SSLMATE_KEY is not a valid API key
+
+## HM_CT_SSLMATE_KEY_FILE="/f/key" 
+mode=container data=/data ha=ws://127.0.0.1:8123/api/websocket token=[redacted] tls=false mcp=127.0.0.1:8765 proxy= ingress= public= approval=2m0s wait=45s log=INFO dpop=off ct=true ct_key=true
+mode=container data=/data cert= key= mcp=127.0.0.1:8765 proxy=invalid IP pdp= public=
+ui= ui_proxy=invalid IP timeout=2m0s wait=45s log=INFO dpop=off ct=true ct_key=k3y
+ha=ws://127.0.0.1:8123/api/websocket token="t0ken" (5) plaintext=[] invalid Prefix roots=false
+ha_browser=http://127.0.0.1:8123 ha_http=http://127.0.0.1:8123 ha_user=ws://127.0.0.1:8123/api/websocket ha_name=
+unset=[HM_HA_TOKEN]
+
+## HM_CT_SSLMATE_KEY_FILE="/f/key-bad" 
+error config: invalid configuration: HM_CT_SSLMATE_KEY is not a valid API key
+reason HM_CT_SSLMATE_KEY is not a valid API key
+
+## HM_CT_SSLMATE_KEY_FILE="/f/empty" 
+error config: invalid configuration: HM_CT_SSLMATE_KEY_FILE is empty
+reason HM_CT_SSLMATE_KEY_FILE is empty
+
+## HM_CT_SSLMATE_KEY_FILE="/f/token-group" 
+error config: invalid configuration: HM_CT_SSLMATE_KEY_FILE is readable by group or others; make it readable by its owner only (chmod 600)
+reason HM_CT_SSLMATE_KEY_FILE is readable by group or others; make it readable by its owner only (chmod 600)
+
+## HM_CT_SSLMATE_KEY_FILE="/f/dir" 
+error config: invalid configuration: HM_CT_SSLMATE_KEY_FILE is not a regular file
+reason HM_CT_SSLMATE_KEY_FILE is not a regular file
+
+## HM_CT_SSLMATE_KEY_FILE="/f/missing" 
+error config: invalid configuration: HM_CT_SSLMATE_KEY_FILE: stat /f/missing: file does not exist
+reason HM_CT_SSLMATE_KEY_FILE: stat /f/missing: file does not exist
+
+## HM_CT_SSLMATE_KEY_FILE="/f/key" HM_CT_SSLMATE_KEY k3y
+error config: invalid configuration: set HM_CT_SSLMATE_KEY or HM_CT_SSLMATE_KEY_FILE, not both
+reason set HM_CT_SSLMATE_KEY or HM_CT_SSLMATE_KEY_FILE, not both
+
+## HM_LOG_LEVEL="debug" 
+mode=container data=/data ha=ws://127.0.0.1:8123/api/websocket token=[redacted] tls=false mcp=127.0.0.1:8765 proxy= ingress= public= approval=2m0s wait=45s log=DEBUG dpop=off ct=true ct_key=false
+mode=container data=/data cert= key= mcp=127.0.0.1:8765 proxy=invalid IP pdp= public=
+ui= ui_proxy=invalid IP timeout=2m0s wait=45s log=DEBUG dpop=off ct=true ct_key=
+ha=ws://127.0.0.1:8123/api/websocket token="t0ken" (5) plaintext=[] invalid Prefix roots=false
+ha_browser=http://127.0.0.1:8123 ha_http=http://127.0.0.1:8123 ha_user=ws://127.0.0.1:8123/api/websocket ha_name=
+unset=[HM_HA_TOKEN]
+
+## HM_LOG_LEVEL="info" 
+mode=container data=/data ha=ws://127.0.0.1:8123/api/websocket token=[redacted] tls=false mcp=127.0.0.1:8765 proxy= ingress= public= approval=2m0s wait=45s log=INFO dpop=off ct=true ct_key=false
+mode=container data=/data cert= key= mcp=127.0.0.1:8765 proxy=invalid IP pdp= public=
+ui= ui_proxy=invalid IP timeout=2m0s wait=45s log=INFO dpop=off ct=true ct_key=
+ha=ws://127.0.0.1:8123/api/websocket token="t0ken" (5) plaintext=[] invalid Prefix roots=false
+ha_browser=http://127.0.0.1:8123 ha_http=http://127.0.0.1:8123 ha_user=ws://127.0.0.1:8123/api/websocket ha_name=
+unset=[HM_HA_TOKEN]
+
+## HM_LOG_LEVEL="warning" 
+mode=container data=/data ha=ws://127.0.0.1:8123/api/websocket token=[redacted] tls=false mcp=127.0.0.1:8765 proxy= ingress= public= approval=2m0s wait=45s log=WARN dpop=off ct=true ct_key=false
+mode=container data=/data cert= key= mcp=127.0.0.1:8765 proxy=invalid IP pdp= public=
+ui= ui_proxy=invalid IP timeout=2m0s wait=45s log=WARN dpop=off ct=true ct_key=
+ha=ws://127.0.0.1:8123/api/websocket token="t0ken" (5) plaintext=[] invalid Prefix roots=false
+ha_browser=http://127.0.0.1:8123 ha_http=http://127.0.0.1:8123 ha_user=ws://127.0.0.1:8123/api/websocket ha_name=
+unset=[HM_HA_TOKEN]
+
+## HM_LOG_LEVEL="error" 
+mode=container data=/data ha=ws://127.0.0.1:8123/api/websocket token=[redacted] tls=false mcp=127.0.0.1:8765 proxy= ingress= public= approval=2m0s wait=45s log=ERROR dpop=off ct=true ct_key=false
+mode=container data=/data cert= key= mcp=127.0.0.1:8765 proxy=invalid IP pdp= public=
+ui= ui_proxy=invalid IP timeout=2m0s wait=45s log=ERROR dpop=off ct=true ct_key=
+ha=ws://127.0.0.1:8123/api/websocket token="t0ken" (5) plaintext=[] invalid Prefix roots=false
+ha_browser=http://127.0.0.1:8123 ha_http=http://127.0.0.1:8123 ha_user=ws://127.0.0.1:8123/api/websocket ha_name=
+unset=[HM_HA_TOKEN]
+
+## HM_LOG_LEVEL="warn" 
+error config: invalid configuration: log level must be debug, info, warning or error
+reason log level must be debug, info, warning or error
+
+## HM_LOG_LEVEL="INFO" 
+error config: invalid configuration: log level must be debug, info, warning or error
+reason log level must be debug, info, warning or error
+
+## HM_PUBLIC_URL="https://hm.example.org" 
+mode=container data=/data ha=ws://127.0.0.1:8123/api/websocket token=[redacted] tls=false mcp=127.0.0.1:8765 proxy= ingress= public=https://hm.example.org approval=2m0s wait=45s log=INFO dpop=off ct=true ct_key=false
+mode=container data=/data cert= key= mcp=127.0.0.1:8765 proxy=invalid IP pdp= public=https://hm.example.org
+ui= ui_proxy=invalid IP timeout=2m0s wait=45s log=INFO dpop=off ct=true ct_key=
+ha=ws://127.0.0.1:8123/api/websocket token="t0ken" (5) plaintext=[] invalid Prefix roots=false
+ha_browser=http://127.0.0.1:8123 ha_http=http://127.0.0.1:8123 ha_user=ws://127.0.0.1:8123/api/websocket ha_name=
+unset=[HM_HA_TOKEN]
+
+## HM_PUBLIC_URL="https://HM.example.org:8765/" 
+mode=container data=/data ha=ws://127.0.0.1:8123/api/websocket token=[redacted] tls=false mcp=127.0.0.1:8765 proxy= ingress= public=https://hm.example.org:8765 approval=2m0s wait=45s log=INFO dpop=off ct=true ct_key=false
+mode=container data=/data cert= key= mcp=127.0.0.1:8765 proxy=invalid IP pdp= public=https://hm.example.org:8765
+ui= ui_proxy=invalid IP timeout=2m0s wait=45s log=INFO dpop=off ct=true ct_key=
+ha=ws://127.0.0.1:8123/api/websocket token="t0ken" (5) plaintext=[] invalid Prefix roots=false
+ha_browser=http://127.0.0.1:8123 ha_http=http://127.0.0.1:8123 ha_user=ws://127.0.0.1:8123/api/websocket ha_name=
+unset=[HM_HA_TOKEN]
+
+## HM_PUBLIC_URL="http://hm.example.org" 
+error config: invalid configuration: public URL: plaintext http only for localhost; use https
+reason public URL: plaintext http only for localhost; use https
+
+## HM_PUBLIC_URL="ftp://x" 
+error config: invalid configuration: public URL: scheme must be http or https
+reason public URL: scheme must be http or https
+
+## HM_PUBLIC_URL="hm.example.org" 
+error config: invalid configuration: public URL: scheme must be http or https
+reason public URL: scheme must be http or https
+
+## HM_PUBLIC_URL="https://" 
+error config: invalid configuration: public URL: host missing
+reason public URL: host missing
+
+## HM_PUBLIC_URL="https://u@x" 
+error config: invalid configuration: public URL: user info not allowed
+reason public URL: user info not allowed
+
+## HM_PUBLIC_URL="https://x/p" 
+error config: invalid configuration: public URL: path not allowed
+reason public URL: path not allowed
+
+## HM_PUBLIC_URL="https://x?q" 
+error config: invalid configuration: public URL: query or fragment not allowed
+reason public URL: query or fragment not allowed
+
+## HM_PUBLIC_URL="https://x/?" 
+error config: invalid configuration: public URL: query or fragment not allowed
+reason public URL: query or fragment not allowed
+
+## HM_PUBLIC_URL="https://x#" 
+error config: invalid configuration: public URL: query or fragment not allowed
+reason public URL: query or fragment not allowed
+
+## HM_PUBLIC_URL="https://%zz" 
+error config: invalid configuration: public URL: parse "https://%zz": invalid URL escape "%zz"
+reason public URL: parse "https://%zz": invalid URL escape "%zz"
+
+## HM_PUBLIC_URL="http://localhost:8765" 
+mode=container data=/data ha=ws://127.0.0.1:8123/api/websocket token=[redacted] tls=false mcp=127.0.0.1:8765 proxy= ingress= public=http://localhost:8765 approval=2m0s wait=45s log=INFO dpop=off ct=true ct_key=false
+mode=container data=/data cert= key= mcp=127.0.0.1:8765 proxy=invalid IP pdp= public=http://localhost:8765
+ui= ui_proxy=invalid IP timeout=2m0s wait=45s log=INFO dpop=off ct=true ct_key=
+ha=ws://127.0.0.1:8123/api/websocket token="t0ken" (5) plaintext=[] invalid Prefix roots=false
+ha_browser=http://127.0.0.1:8123 ha_http=http://127.0.0.1:8123 ha_user=ws://127.0.0.1:8123/api/websocket ha_name=
+unset=[HM_HA_TOKEN]
+
+## HM_PUBLIC_URL="http://127.0.0.1" 
+mode=container data=/data ha=ws://127.0.0.1:8123/api/websocket token=[redacted] tls=false mcp=127.0.0.1:8765 proxy= ingress= public=http://127.0.0.1 approval=2m0s wait=45s log=INFO dpop=off ct=true ct_key=false
+mode=container data=/data cert= key= mcp=127.0.0.1:8765 proxy=invalid IP pdp= public=http://127.0.0.1
+ui= ui_proxy=invalid IP timeout=2m0s wait=45s log=INFO dpop=off ct=true ct_key=
+ha=ws://127.0.0.1:8123/api/websocket token="t0ken" (5) plaintext=[] invalid Prefix roots=false
+ha_browser=http://127.0.0.1:8123 ha_http=http://127.0.0.1:8123 ha_user=ws://127.0.0.1:8123/api/websocket ha_name=
+unset=[HM_HA_TOKEN]
+
+## HM_PUBLIC_URL="http://[::1]:1" 
+mode=container data=/data ha=ws://127.0.0.1:8123/api/websocket token=[redacted] tls=false mcp=127.0.0.1:8765 proxy= ingress= public=http://[::1]:1 approval=2m0s wait=45s log=INFO dpop=off ct=true ct_key=false
+mode=container data=/data cert= key= mcp=127.0.0.1:8765 proxy=invalid IP pdp= public=http://[::1]:1
+ui= ui_proxy=invalid IP timeout=2m0s wait=45s log=INFO dpop=off ct=true ct_key=
+ha=ws://127.0.0.1:8123/api/websocket token="t0ken" (5) plaintext=[] invalid Prefix roots=false
+ha_browser=http://127.0.0.1:8123 ha_http=http://127.0.0.1:8123 ha_user=ws://127.0.0.1:8123/api/websocket ha_name=
+unset=[HM_HA_TOKEN]
+
+## HM_HA_BROWSER_URL="https://hm.example.org" 
+mode=container data=/data ha=ws://127.0.0.1:8123/api/websocket token=[redacted] tls=false mcp=127.0.0.1:8765 proxy= ingress= public= approval=2m0s wait=45s log=INFO dpop=off ct=true ct_key=false
+mode=container data=/data cert= key= mcp=127.0.0.1:8765 proxy=invalid IP pdp= public=
+ui= ui_proxy=invalid IP timeout=2m0s wait=45s log=INFO dpop=off ct=true ct_key=
+ha=ws://127.0.0.1:8123/api/websocket token="t0ken" (5) plaintext=[] invalid Prefix roots=false
+ha_browser=https://hm.example.org ha_http=http://127.0.0.1:8123 ha_user=ws://127.0.0.1:8123/api/websocket ha_name=
+unset=[HM_HA_TOKEN]
+
+## HM_HA_BROWSER_URL="https://HM.example.org:8765/" 
+mode=container data=/data ha=ws://127.0.0.1:8123/api/websocket token=[redacted] tls=false mcp=127.0.0.1:8765 proxy= ingress= public= approval=2m0s wait=45s log=INFO dpop=off ct=true ct_key=false
+mode=container data=/data cert= key= mcp=127.0.0.1:8765 proxy=invalid IP pdp= public=
+ui= ui_proxy=invalid IP timeout=2m0s wait=45s log=INFO dpop=off ct=true ct_key=
+ha=ws://127.0.0.1:8123/api/websocket token="t0ken" (5) plaintext=[] invalid Prefix roots=false
+ha_browser=https://hm.example.org:8765 ha_http=http://127.0.0.1:8123 ha_user=ws://127.0.0.1:8123/api/websocket ha_name=
+unset=[HM_HA_TOKEN]
+
+## HM_HA_BROWSER_URL="http://hm.example.org" 
+mode=container data=/data ha=ws://127.0.0.1:8123/api/websocket token=[redacted] tls=false mcp=127.0.0.1:8765 proxy= ingress= public= approval=2m0s wait=45s log=INFO dpop=off ct=true ct_key=false
+mode=container data=/data cert= key= mcp=127.0.0.1:8765 proxy=invalid IP pdp= public=
+ui= ui_proxy=invalid IP timeout=2m0s wait=45s log=INFO dpop=off ct=true ct_key=
+ha=ws://127.0.0.1:8123/api/websocket token="t0ken" (5) plaintext=[] invalid Prefix roots=false
+ha_browser=http://hm.example.org ha_http=http://127.0.0.1:8123 ha_user=ws://127.0.0.1:8123/api/websocket ha_name=
+unset=[HM_HA_TOKEN]
+
+## HM_HA_BROWSER_URL="ftp://x" 
+error config: invalid configuration: Home Assistant browser URL: scheme must be http or https
+reason Home Assistant browser URL: scheme must be http or https
+
+## HM_HA_BROWSER_URL="hm.example.org" 
+error config: invalid configuration: Home Assistant browser URL: scheme must be http or https
+reason Home Assistant browser URL: scheme must be http or https
+
+## HM_HA_BROWSER_URL="https://" 
+error config: invalid configuration: Home Assistant browser URL: host missing
+reason Home Assistant browser URL: host missing
+
+## HM_HA_BROWSER_URL="https://u@x" 
+error config: invalid configuration: Home Assistant browser URL: user info not allowed
+reason Home Assistant browser URL: user info not allowed
+
+## HM_HA_BROWSER_URL="https://x/p" 
+error config: invalid configuration: Home Assistant browser URL: path not allowed
+reason Home Assistant browser URL: path not allowed
+
+## HM_HA_BROWSER_URL="https://x?q" 
+error config: invalid configuration: Home Assistant browser URL: query or fragment not allowed
+reason Home Assistant browser URL: query or fragment not allowed
+
+## HM_HA_BROWSER_URL="https://x/?" 
+error config: invalid configuration: Home Assistant browser URL: query or fragment not allowed
+reason Home Assistant browser URL: query or fragment not allowed
+
+## HM_HA_BROWSER_URL="https://x#" 
+error config: invalid configuration: Home Assistant browser URL: query or fragment not allowed
+reason Home Assistant browser URL: query or fragment not allowed
+
+## HM_HA_BROWSER_URL="https://%zz" 
+error config: invalid configuration: Home Assistant browser URL: parse "https://%zz": invalid URL escape "%zz"
+reason Home Assistant browser URL: parse "https://%zz": invalid URL escape "%zz"
+
+## everything
+mode=container data=/d ha=wss://ha.example.org token=[redacted] tls=true mcp=:1 proxy=192.0.2.1 ingress=:3 public=https://hm.example.org approval=1m0s wait=10s log=DEBUG dpop=required ct=false ct_key=true
+mode=container data=/d cert=/c/a key=/c/k mcp=:1 proxy=192.0.2.1 pdp=[::1]:2 public=https://hm.example.org
+ui=:3 ui_proxy=192.0.2.3 timeout=1m0s wait=10s log=DEBUG dpop=required ct=false ct_key=k3y
+ha=wss://ha.example.org token="from-file" (9) plaintext=[] invalid Prefix roots=true
+ha_browser=https://ha.example.net ha_http=https://ha.example.org ha_user=wss://ha.example.org ha_name=
+unset=[HM_CT_SSLMATE_KEY]
+
+## options {}
+error config: invalid configuration: approval timeout must be between 30s and 10m0s
+reason approval timeout must be between 30s and 10m0s
+
+## options {"approval_timeout_seconds":120}
+mode=app data=/data ha=ws://supervisor/core/websocket token=[redacted] tls=false mcp=127.0.0.1:8765 proxy= ingress=:8099 public= approval=2m0s wait=45s log=INFO dpop=off ct=true ct_key=false
+mode=app data=/data cert= key= mcp=127.0.0.1:8765 proxy=invalid IP pdp= public=
+ui=:8099 ui_proxy=172.30.32.2 timeout=2m0s wait=45s log=INFO dpop=off ct=true ct_key=
+ha=ws://supervisor/core/websocket token="sup3rvisor" (10) plaintext=[supervisor homeassistant] 172.30.32.0/23 roots=false
+ha_browser= ha_http=http://homeassistant:8123 ha_user=ws://homeassistant:8123/api/websocket ha_name=
+unset=[]
+
+## options 
+error config: invalid configuration: /data/options.json: EOF
+reason /data/options.json: EOF
+
+## options [
+error config: invalid configuration: /data/options.json: unexpected EOF
+reason /data/options.json: unexpected EOF
+
+## options {"unknown":1}
+error config: invalid configuration: /data/options.json: json: unknown field "unknown"
+reason /data/options.json: json: unknown field "unknown"
+
+## options {"approval_timeout_seconds":120} {}
+mode=app data=/data ha=ws://supervisor/core/websocket token=[redacted] tls=false mcp=127.0.0.1:8765 proxy= ingress=:8099 public= approval=2m0s wait=45s log=INFO dpop=off ct=true ct_key=false
+mode=app data=/data cert= key= mcp=127.0.0.1:8765 proxy=invalid IP pdp= public=
+ui=:8099 ui_proxy=172.30.32.2 timeout=2m0s wait=45s log=INFO dpop=off ct=true ct_key=
+ha=ws://supervisor/core/websocket token="sup3rvisor" (10) plaintext=[supervisor homeassistant] 172.30.32.0/23 roots=false
+ha_browser= ha_http=http://homeassistant:8123 ha_user=ws://homeassistant:8123/api/websocket ha_name=
+unset=[]
+
+## options {"approval_timeout_seconds":"120"}
+error config: invalid configuration: /data/options.json: json: cannot unmarshal string into Go struct field appOptionsFile.approval_timeout_seconds of type int
+reason /data/options.json: json: cannot unmarshal string into Go struct field appOptionsFile.approval_timeout_seconds of type int
+
+## options {"approval_timeout_seconds":1.5}
+error config: invalid configuration: /data/options.json: json: cannot unmarshal number 1.5 into Go struct field appOptionsFile.approval_timeout_seconds of type int
+reason /data/options.json: json: cannot unmarshal number 1.5 into Go struct field appOptionsFile.approval_timeout_seconds of type int
+
+## options {"approval_timeout_seconds":1e99}
+error config: invalid configuration: /data/options.json: json: cannot unmarshal number 1e99 into Go struct field appOptionsFile.approval_timeout_seconds of type int
+reason /data/options.json: json: cannot unmarshal number 1e99 into Go struct field appOptionsFile.approval_timeout_seconds of type int
+
+## options null
+error config: invalid configuration: approval timeout must be between 30s and 10m0s
+reason approval timeout must be between 30s and 10m0s
+
+## options {"approval_timeout_seconds":29}
+error config: invalid configuration: approval timeout must be between 30s and 10m0s
+reason approval timeout must be between 30s and 10m0s
+
+## options {"approval_timeout_seconds":601}
+error config: invalid configuration: approval timeout must be between 30s and 10m0s
+reason approval timeout must be between 30s and 10m0s
+
+## options {"approval_timeout_seconds":-1}
+error config: invalid configuration: approval timeout must be between 30s and 10m0s
+reason approval timeout must be between 30s and 10m0s
+
+## options {"Approval_Timeout_Seconds":60}
+mode=app data=/data ha=ws://supervisor/core/websocket token=[redacted] tls=false mcp=127.0.0.1:8765 proxy= ingress=:8099 public= approval=1m0s wait=45s log=INFO dpop=off ct=true ct_key=false
+mode=app data=/data cert= key= mcp=127.0.0.1:8765 proxy=invalid IP pdp= public=
+ui=:8099 ui_proxy=172.30.32.2 timeout=1m0s wait=45s log=INFO dpop=off ct=true ct_key=
+ha=ws://supervisor/core/websocket token="sup3rvisor" (10) plaintext=[supervisor homeassistant] 172.30.32.0/23 roots=false
+ha_browser= ha_http=http://homeassistant:8123 ha_user=ws://homeassistant:8123/api/websocket ha_name=
+unset=[]
+
+## options "tls_certfile":"fullchain.pem","tls_keyfile":"privkey.pem"
+mode=app data=/data ha=ws://supervisor/core/websocket token=[redacted] tls=true mcp=:8765 proxy= ingress=:8099 public= approval=2m0s wait=45s log=INFO dpop=off ct=true ct_key=false
+mode=app data=/data cert=/ssl/fullchain.pem key=/ssl/privkey.pem mcp=:8765 proxy=invalid IP pdp= public=
+ui=:8099 ui_proxy=172.30.32.2 timeout=2m0s wait=45s log=INFO dpop=off ct=true ct_key=
+ha=ws://supervisor/core/websocket token="sup3rvisor" (10) plaintext=[supervisor homeassistant] 172.30.32.0/23 roots=false
+ha_browser= ha_http=http://homeassistant:8123 ha_user=ws://homeassistant:8123/api/websocket ha_name=
+unset=[]
+
+## options "tls_certfile":"a.pem"
+error config: invalid configuration: tls_keyfile is empty but tls_certfile is set; set both to file names in /ssl (e.g. fullchain.pem, privkey.pem) or leave both empty to serve the MCP endpoint on localhost only
+reason tls_keyfile is empty but tls_certfile is set; set both to file names in /ssl (e.g. fullchain.pem, privkey.pem) or leave both empty to serve the MCP endpoint on localhost only
+
+## options "tls_keyfile":"a.pem"
+error config: invalid configuration: tls_certfile is empty but tls_keyfile is set; set both to file names in /ssl (e.g. fullchain.pem, privkey.pem) or leave both empty to serve the MCP endpoint on localhost only
+reason tls_certfile is empty but tls_keyfile is set; set both to file names in /ssl (e.g. fullchain.pem, privkey.pem) or leave both empty to serve the MCP endpoint on localhost only
+
+## options "tls_certfile":"../a","tls_keyfile":"k"
+error config: invalid configuration: tls_certfile "../a" must be a plain file name in /ssl without a path, e.g. fullchain.pem
+reason tls_certfile "../a" must be a plain file name in /ssl without a path, e.g. fullchain.pem
+
+## options "tls_certfile":"a","tls_keyfile":"x/k"
+error config: invalid configuration: tls_keyfile "x/k" must be a plain file name in /ssl without a path, e.g. privkey.pem
+reason tls_keyfile "x/k" must be a plain file name in /ssl without a path, e.g. privkey.pem
+
+## options "tls_certfile":"a b","tls_keyfile":"k"
+error config: invalid configuration: tls_certfile "a b" contains a space or control character; remove it and enter the plain file name in /ssl, e.g. fullchain.pem
+reason tls_certfile "a b" contains a space or control character; remove it and enter the plain file name in /ssl, e.g. fullchain.pem
+
+## options "tls_certfile":"a","tls_keyfile":"k\n"
+error config: invalid configuration: tls_keyfile "k\n" contains a space or control character; remove it and enter the plain file name in /ssl, e.g. privkey.pem
+reason tls_keyfile "k\n" contains a space or control character; remove it and enter the plain file name in /ssl, e.g. privkey.pem
+
+## options "tls_certfile":".a","tls_keyfile":"k"
+error config: invalid configuration: tls_certfile ".a" must be a plain file name in /ssl without a path, e.g. fullchain.pem
+reason tls_certfile ".a" must be a plain file name in /ssl without a path, e.g. fullchain.pem
+
+## options "tls_certfile":"a\\b","tls_keyfile":"k"
+error config: invalid configuration: tls_certfile "a\\b" must be a plain file name in /ssl without a path, e.g. fullchain.pem
+reason tls_certfile "a\\b" must be a plain file name in /ssl without a path, e.g. fullchain.pem
+
+## options "approval_wait_seconds":0
+mode=app data=/data ha=ws://supervisor/core/websocket token=[redacted] tls=false mcp=127.0.0.1:8765 proxy= ingress=:8099 public= approval=2m0s wait=45s log=INFO dpop=off ct=true ct_key=false
+mode=app data=/data cert= key= mcp=127.0.0.1:8765 proxy=invalid IP pdp= public=
+ui=:8099 ui_proxy=172.30.32.2 timeout=2m0s wait=45s log=INFO dpop=off ct=true ct_key=
+ha=ws://supervisor/core/websocket token="sup3rvisor" (10) plaintext=[supervisor homeassistant] 172.30.32.0/23 roots=false
+ha_browser= ha_http=http://homeassistant:8123 ha_user=ws://homeassistant:8123/api/websocket ha_name=
+unset=[]
+
+## options "approval_wait_seconds":5
+mode=app data=/data ha=ws://supervisor/core/websocket token=[redacted] tls=false mcp=127.0.0.1:8765 proxy= ingress=:8099 public= approval=2m0s wait=5s log=INFO dpop=off ct=true ct_key=false
+mode=app data=/data cert= key= mcp=127.0.0.1:8765 proxy=invalid IP pdp= public=
+ui=:8099 ui_proxy=172.30.32.2 timeout=2m0s wait=5s log=INFO dpop=off ct=true ct_key=
+ha=ws://supervisor/core/websocket token="sup3rvisor" (10) plaintext=[supervisor homeassistant] 172.30.32.0/23 roots=false
+ha_browser= ha_http=http://homeassistant:8123 ha_user=ws://homeassistant:8123/api/websocket ha_name=
+unset=[]
+
+## options "approval_wait_seconds":4
+error config: invalid configuration: approval wait must be between 5s and 55s
+reason approval wait must be between 5s and 55s
+
+## options "approval_wait_seconds":56
+error config: invalid configuration: approval wait must be between 5s and 55s
+reason approval wait must be between 5s and 55s
+
+## options "approval_wait_seconds":-1
+error config: invalid configuration: approval wait must be between 5s and 55s
+reason approval wait must be between 5s and 55s
+
+## options "log_level":"debug"
+mode=app data=/data ha=ws://supervisor/core/websocket token=[redacted] tls=false mcp=127.0.0.1:8765 proxy= ingress=:8099 public= approval=2m0s wait=45s log=DEBUG dpop=off ct=true ct_key=false
+mode=app data=/data cert= key= mcp=127.0.0.1:8765 proxy=invalid IP pdp= public=
+ui=:8099 ui_proxy=172.30.32.2 timeout=2m0s wait=45s log=DEBUG dpop=off ct=true ct_key=
+ha=ws://supervisor/core/websocket token="sup3rvisor" (10) plaintext=[supervisor homeassistant] 172.30.32.0/23 roots=false
+ha_browser= ha_http=http://homeassistant:8123 ha_user=ws://homeassistant:8123/api/websocket ha_name=
+unset=[]
+
+## options "log_level":"warning"
+mode=app data=/data ha=ws://supervisor/core/websocket token=[redacted] tls=false mcp=127.0.0.1:8765 proxy= ingress=:8099 public= approval=2m0s wait=45s log=WARN dpop=off ct=true ct_key=false
+mode=app data=/data cert= key= mcp=127.0.0.1:8765 proxy=invalid IP pdp= public=
+ui=:8099 ui_proxy=172.30.32.2 timeout=2m0s wait=45s log=WARN dpop=off ct=true ct_key=
+ha=ws://supervisor/core/websocket token="sup3rvisor" (10) plaintext=[supervisor homeassistant] 172.30.32.0/23 roots=false
+ha_browser= ha_http=http://homeassistant:8123 ha_user=ws://homeassistant:8123/api/websocket ha_name=
+unset=[]
+
+## options "log_level":"warn"
+error config: invalid configuration: log level must be debug, info, warning or error
+reason log level must be debug, info, warning or error
+
+## options "dpop":"optional"
+mode=app data=/data ha=ws://supervisor/core/websocket token=[redacted] tls=false mcp=127.0.0.1:8765 proxy= ingress=:8099 public= approval=2m0s wait=45s log=INFO dpop=optional ct=true ct_key=false
+mode=app data=/data cert= key= mcp=127.0.0.1:8765 proxy=invalid IP pdp= public=
+ui=:8099 ui_proxy=172.30.32.2 timeout=2m0s wait=45s log=INFO dpop=optional ct=true ct_key=
+ha=ws://supervisor/core/websocket token="sup3rvisor" (10) plaintext=[supervisor homeassistant] 172.30.32.0/23 roots=false
+ha_browser= ha_http=http://homeassistant:8123 ha_user=ws://homeassistant:8123/api/websocket ha_name=
+unset=[]
+
+## options "dpop":"required"
+mode=app data=/data ha=ws://supervisor/core/websocket token=[redacted] tls=false mcp=127.0.0.1:8765 proxy= ingress=:8099 public= approval=2m0s wait=45s log=INFO dpop=required ct=true ct_key=false
+mode=app data=/data cert= key= mcp=127.0.0.1:8765 proxy=invalid IP pdp= public=
+ui=:8099 ui_proxy=172.30.32.2 timeout=2m0s wait=45s log=INFO dpop=required ct=true ct_key=
+ha=ws://supervisor/core/websocket token="sup3rvisor" (10) plaintext=[supervisor homeassistant] 172.30.32.0/23 roots=false
+ha_browser= ha_http=http://homeassistant:8123 ha_user=ws://homeassistant:8123/api/websocket ha_name=
+unset=[]
+
+## options "dpop":"x"
+error config: invalid configuration: dpop must be off, optional or required
+reason dpop must be off, optional or required
+
+## options "ct_watch":"on"
+mode=app data=/data ha=ws://supervisor/core/websocket token=[redacted] tls=false mcp=127.0.0.1:8765 proxy= ingress=:8099 public= approval=2m0s wait=45s log=INFO dpop=off ct=true ct_key=false
+mode=app data=/data cert= key= mcp=127.0.0.1:8765 proxy=invalid IP pdp= public=
+ui=:8099 ui_proxy=172.30.32.2 timeout=2m0s wait=45s log=INFO dpop=off ct=true ct_key=
+ha=ws://supervisor/core/websocket token="sup3rvisor" (10) plaintext=[supervisor homeassistant] 172.30.32.0/23 roots=false
+ha_browser= ha_http=http://homeassistant:8123 ha_user=ws://homeassistant:8123/api/websocket ha_name=
+unset=[]
+
+## options "ct_watch":"off"
+mode=app data=/data ha=ws://supervisor/core/websocket token=[redacted] tls=false mcp=127.0.0.1:8765 proxy= ingress=:8099 public= approval=2m0s wait=45s log=INFO dpop=off ct=false ct_key=false
+mode=app data=/data cert= key= mcp=127.0.0.1:8765 proxy=invalid IP pdp= public=
+ui=:8099 ui_proxy=172.30.32.2 timeout=2m0s wait=45s log=INFO dpop=off ct=false ct_key=
+ha=ws://supervisor/core/websocket token="sup3rvisor" (10) plaintext=[supervisor homeassistant] 172.30.32.0/23 roots=false
+ha_browser= ha_http=http://homeassistant:8123 ha_user=ws://homeassistant:8123/api/websocket ha_name=
+unset=[]
+
+## options "ct_watch":"x"
+error config: invalid configuration: ct_watch must be on or off
+reason ct_watch must be on or off
+
+## options "ct_sslmate_key":"k3y"
+mode=app data=/data ha=ws://supervisor/core/websocket token=[redacted] tls=false mcp=127.0.0.1:8765 proxy= ingress=:8099 public= approval=2m0s wait=45s log=INFO dpop=off ct=true ct_key=true
+mode=app data=/data cert= key= mcp=127.0.0.1:8765 proxy=invalid IP pdp= public=
+ui=:8099 ui_proxy=172.30.32.2 timeout=2m0s wait=45s log=INFO dpop=off ct=true ct_key=k3y
+ha=ws://supervisor/core/websocket token="sup3rvisor" (10) plaintext=[supervisor homeassistant] 172.30.32.0/23 roots=false
+ha_browser= ha_http=http://homeassistant:8123 ha_user=ws://homeassistant:8123/api/websocket ha_name=
+unset=[]
+
+## options "ct_sslmate_key":"a b"
+error config: invalid configuration: ct_sslmate_key is not a valid API key
+reason ct_sslmate_key is not a valid API key
+
+## options "public_url":"https://hm.example.org","ha_browser_url":"https://ha.example.org"
+mode=app data=/data ha=ws://supervisor/core/websocket token=[redacted] tls=false mcp=127.0.0.1:8765 proxy= ingress=:8099 public=https://hm.example.org approval=2m0s wait=45s log=INFO dpop=off ct=true ct_key=false
+mode=app data=/data cert= key= mcp=127.0.0.1:8765 proxy=invalid IP pdp= public=https://hm.example.org
+ui=:8099 ui_proxy=172.30.32.2 timeout=2m0s wait=45s log=INFO dpop=off ct=true ct_key=
+ha=ws://supervisor/core/websocket token="sup3rvisor" (10) plaintext=[supervisor homeassistant] 172.30.32.0/23 roots=false
+ha_browser=https://ha.example.org ha_http=http://homeassistant:8123 ha_user=ws://homeassistant:8123/api/websocket ha_name=
+unset=[]
+
+## options "public_url":"https://hm.example.org"
+error config: invalid configuration: public_url needs ha_browser_url for the sign-in of humans
+reason public_url needs ha_browser_url for the sign-in of humans
+
+## options "ha_browser_url":"https://ha.example.org"
+mode=app data=/data ha=ws://supervisor/core/websocket token=[redacted] tls=false mcp=127.0.0.1:8765 proxy= ingress=:8099 public= approval=2m0s wait=45s log=INFO dpop=off ct=true ct_key=false
+mode=app data=/data cert= key= mcp=127.0.0.1:8765 proxy=invalid IP pdp= public=
+ui=:8099 ui_proxy=172.30.32.2 timeout=2m0s wait=45s log=INFO dpop=off ct=true ct_key=
+ha=ws://supervisor/core/websocket token="sup3rvisor" (10) plaintext=[supervisor homeassistant] 172.30.32.0/23 roots=false
+ha_browser=https://ha.example.org ha_http=http://homeassistant:8123 ha_user=ws://homeassistant:8123/api/websocket ha_name=
+unset=[]
+
+## options "public_url":"http://hm.example.org"
+error config: invalid configuration: public URL: plaintext http only for localhost; use https
+reason public URL: plaintext http only for localhost; use https
+
+## options "public_url":"http://localhost","ha_browser_url":"http://ha.example.org"
+mode=app data=/data ha=ws://supervisor/core/websocket token=[redacted] tls=false mcp=127.0.0.1:8765 proxy= ingress=:8099 public=http://localhost approval=2m0s wait=45s log=INFO dpop=off ct=true ct_key=false
+mode=app data=/data cert= key= mcp=127.0.0.1:8765 proxy=invalid IP pdp= public=http://localhost
+ui=:8099 ui_proxy=172.30.32.2 timeout=2m0s wait=45s log=INFO dpop=off ct=true ct_key=
+ha=ws://supervisor/core/websocket token="sup3rvisor" (10) plaintext=[supervisor homeassistant] 172.30.32.0/23 roots=false
+ha_browser=http://ha.example.org ha_http=http://homeassistant:8123 ha_user=ws://homeassistant:8123/api/websocket ha_name=
+unset=[]
+
+## options "public_url":"https://x/p"
+error config: invalid configuration: public URL: path not allowed
+reason public URL: path not allowed
+
+## options "ha_browser_url":"x"
+error config: invalid configuration: Home Assistant browser URL: scheme must be http or https
+reason Home Assistant browser URL: scheme must be http or https
+
+## options "public_url":"https://hm.example.org","ha_browser_url":"https://ha.example.org","tls_certfile":"a","tls_keyfile":"k","dpop":"required","ct_watch":"off","ct_sslmate_key":"k3y","log_level":"error","approval_wait_seconds":30
+mode=app data=/data ha=ws://supervisor/core/websocket token=[redacted] tls=true mcp=:8765 proxy= ingress=:8099 public=https://hm.example.org approval=2m0s wait=30s log=ERROR dpop=required ct=false ct_key=true
+mode=app data=/data cert=/ssl/a key=/ssl/k mcp=:8765 proxy=invalid IP pdp= public=https://hm.example.org
+ui=:8099 ui_proxy=172.30.32.2 timeout=2m0s wait=30s log=ERROR dpop=required ct=false ct_key=k3y
+ha=ws://supervisor/core/websocket token="sup3rvisor" (10) plaintext=[supervisor homeassistant] 172.30.32.0/23 roots=false
+ha_browser=https://ha.example.org ha_http=http://homeassistant:8123 ha_user=ws://homeassistant:8123/api/websocket ha_name=
+unset=[]
+
+## variables of the container mode are ignored
+mode=app data=/data ha=ws://supervisor/core/websocket token=[redacted] tls=false mcp=127.0.0.1:8765 proxy= ingress=:8099 public= approval=2m0s wait=45s log=INFO dpop=off ct=true ct_key=false
+mode=app data=/data cert= key= mcp=127.0.0.1:8765 proxy=invalid IP pdp= public=
+ui=:8099 ui_proxy=172.30.32.2 timeout=2m0s wait=45s log=INFO dpop=off ct=true ct_key=
+ha=ws://supervisor/core/websocket token="sup3rvisor" (10) plaintext=[supervisor homeassistant] 172.30.32.0/23 roots=false
+ha_browser= ha_http=http://homeassistant:8123 ha_user=ws://homeassistant:8123/api/websocket ha_name=
+unset=[]
+
+## HM_PROXY in app mode
+error config: invalid configuration: HM_PROXY is not available in app mode
+reason HM_PROXY is not available in app mode
+
+## wrong: HM_APPROVAL_TIMEOUT HM_APPROVAL_WAIT HM_CT_SSLMATE_KEY HM_CT_WATCH HM_DATA_DIR HM_DPOP HM_HA_BROWSER_URL HM_HA_CA_FILE HM_HA_TOKEN_FILE HM_HA_URL HM_INGRESS_ADDR HM_INGRESS_PROXY HM_LOG_LEVEL HM_MCP_ADDR HM_PDP_ADDR HM_PROXY HM_PUBLIC_URL HM_TLS_CERT
+reason HM_HA_URL must be a ws:// or wss:// URL
+
+## wrong: HM_HA_TOKEN_FILE HM_HA_URL
+reason HM_HA_URL must be a ws:// or wss:// URL
+
+## wrong: HM_DATA_DIR HM_HA_URL
+reason HM_HA_URL must be a ws:// or wss:// URL
+
+## wrong: HM_HA_CA_FILE HM_HA_URL
+reason HM_HA_URL must be a ws:// or wss:// URL
+
+## wrong: HM_HA_URL HM_TLS_CERT
+reason HM_HA_URL must be a ws:// or wss:// URL
+
+## wrong: HM_HA_URL HM_PROXY
+reason HM_HA_URL must be a ws:// or wss:// URL
+
+## wrong: HM_HA_URL HM_MCP_ADDR
+reason HM_HA_URL must be a ws:// or wss:// URL
+
+## wrong: HM_HA_URL HM_PDP_ADDR
+reason HM_HA_URL must be a ws:// or wss:// URL
+
+## wrong: HM_HA_URL HM_INGRESS_ADDR
+reason HM_HA_URL must be a ws:// or wss:// URL
+
+## wrong: HM_HA_URL HM_INGRESS_PROXY
+reason HM_HA_URL must be a ws:// or wss:// URL
+
+## wrong: HM_APPROVAL_TIMEOUT HM_HA_URL
+reason HM_HA_URL must be a ws:// or wss:// URL
+
+## wrong: HM_APPROVAL_WAIT HM_HA_URL
+reason HM_HA_URL must be a ws:// or wss:// URL
+
+## wrong: HM_DPOP HM_HA_URL
+reason HM_HA_URL must be a ws:// or wss:// URL
+
+## wrong: HM_CT_WATCH HM_HA_URL
+reason HM_HA_URL must be a ws:// or wss:// URL
+
+## wrong: HM_CT_SSLMATE_KEY HM_HA_URL
+reason HM_HA_URL must be a ws:// or wss:// URL
+
+## wrong: HM_HA_URL HM_LOG_LEVEL
+reason HM_HA_URL must be a ws:// or wss:// URL
+
+## wrong: HM_HA_URL HM_PUBLIC_URL
+reason HM_HA_URL must be a ws:// or wss:// URL
+
+## wrong: HM_HA_BROWSER_URL HM_HA_URL
+reason HM_HA_URL must be a ws:// or wss:// URL
+
+## wrong: HM_APPROVAL_TIMEOUT HM_APPROVAL_WAIT HM_CT_SSLMATE_KEY HM_CT_WATCH HM_DATA_DIR HM_DPOP HM_HA_BROWSER_URL HM_HA_CA_FILE HM_HA_TOKEN_FILE HM_INGRESS_ADDR HM_INGRESS_PROXY HM_LOG_LEVEL HM_MCP_ADDR HM_PDP_ADDR HM_PROXY HM_PUBLIC_URL HM_TLS_CERT
+reason set HM_HA_TOKEN or HM_HA_TOKEN_FILE, not both
+
+## wrong: HM_DATA_DIR HM_HA_TOKEN_FILE
+reason set HM_HA_TOKEN or HM_HA_TOKEN_FILE, not both
+
+## wrong: HM_HA_CA_FILE HM_HA_TOKEN_FILE
+reason set HM_HA_TOKEN or HM_HA_TOKEN_FILE, not both
+
+## wrong: HM_HA_TOKEN_FILE HM_TLS_CERT
+reason set HM_HA_TOKEN or HM_HA_TOKEN_FILE, not both
+
+## wrong: HM_HA_TOKEN_FILE HM_PROXY
+reason set HM_HA_TOKEN or HM_HA_TOKEN_FILE, not both
+
+## wrong: HM_HA_TOKEN_FILE HM_MCP_ADDR
+reason set HM_HA_TOKEN or HM_HA_TOKEN_FILE, not both
+
+## wrong: HM_HA_TOKEN_FILE HM_PDP_ADDR
+reason set HM_HA_TOKEN or HM_HA_TOKEN_FILE, not both
+
+## wrong: HM_HA_TOKEN_FILE HM_INGRESS_ADDR
+reason set HM_HA_TOKEN or HM_HA_TOKEN_FILE, not both
+
+## wrong: HM_HA_TOKEN_FILE HM_INGRESS_PROXY
+reason set HM_HA_TOKEN or HM_HA_TOKEN_FILE, not both
+
+## wrong: HM_APPROVAL_TIMEOUT HM_HA_TOKEN_FILE
+reason set HM_HA_TOKEN or HM_HA_TOKEN_FILE, not both
+
+## wrong: HM_APPROVAL_WAIT HM_HA_TOKEN_FILE
+reason set HM_HA_TOKEN or HM_HA_TOKEN_FILE, not both
+
+## wrong: HM_DPOP HM_HA_TOKEN_FILE
+reason set HM_HA_TOKEN or HM_HA_TOKEN_FILE, not both
+
+## wrong: HM_CT_WATCH HM_HA_TOKEN_FILE
+reason set HM_HA_TOKEN or HM_HA_TOKEN_FILE, not both
+
+## wrong: HM_CT_SSLMATE_KEY HM_HA_TOKEN_FILE
+reason set HM_HA_TOKEN or HM_HA_TOKEN_FILE, not both
+
+## wrong: HM_HA_TOKEN_FILE HM_LOG_LEVEL
+reason set HM_HA_TOKEN or HM_HA_TOKEN_FILE, not both
+
+## wrong: HM_HA_TOKEN_FILE HM_PUBLIC_URL
+reason set HM_HA_TOKEN or HM_HA_TOKEN_FILE, not both
+
+## wrong: HM_HA_BROWSER_URL HM_HA_TOKEN_FILE
+reason set HM_HA_TOKEN or HM_HA_TOKEN_FILE, not both
+
+## wrong: HM_APPROVAL_TIMEOUT HM_APPROVAL_WAIT HM_CT_SSLMATE_KEY HM_CT_WATCH HM_DATA_DIR HM_DPOP HM_HA_BROWSER_URL HM_HA_CA_FILE HM_INGRESS_ADDR HM_INGRESS_PROXY HM_LOG_LEVEL HM_MCP_ADDR HM_PDP_ADDR HM_PROXY HM_PUBLIC_URL HM_TLS_CERT
+reason HM_DATA_DIR must be absolute
+
+## wrong: HM_DATA_DIR HM_HA_CA_FILE
+reason HM_DATA_DIR must be absolute
+
+## wrong: HM_DATA_DIR HM_TLS_CERT
+reason HM_DATA_DIR must be absolute
+
+## wrong: HM_DATA_DIR HM_PROXY
+reason HM_DATA_DIR must be absolute
+
+## wrong: HM_DATA_DIR HM_MCP_ADDR
+reason HM_DATA_DIR must be absolute
+
+## wrong: HM_DATA_DIR HM_PDP_ADDR
+reason HM_DATA_DIR must be absolute
+
+## wrong: HM_DATA_DIR HM_INGRESS_ADDR
+reason HM_DATA_DIR must be absolute
+
+## wrong: HM_DATA_DIR HM_INGRESS_PROXY
+reason HM_DATA_DIR must be absolute
+
+## wrong: HM_APPROVAL_TIMEOUT HM_DATA_DIR
+reason HM_DATA_DIR must be absolute
+
+## wrong: HM_APPROVAL_WAIT HM_DATA_DIR
+reason HM_DATA_DIR must be absolute
+
+## wrong: HM_DATA_DIR HM_DPOP
+reason HM_DATA_DIR must be absolute
+
+## wrong: HM_CT_WATCH HM_DATA_DIR
+reason HM_DATA_DIR must be absolute
+
+## wrong: HM_CT_SSLMATE_KEY HM_DATA_DIR
+reason HM_DATA_DIR must be absolute
+
+## wrong: HM_DATA_DIR HM_LOG_LEVEL
+reason HM_DATA_DIR must be absolute
+
+## wrong: HM_DATA_DIR HM_PUBLIC_URL
+reason HM_DATA_DIR must be absolute
+
+## wrong: HM_DATA_DIR HM_HA_BROWSER_URL
+reason HM_DATA_DIR must be absolute
+
+## wrong: HM_APPROVAL_TIMEOUT HM_APPROVAL_WAIT HM_CT_SSLMATE_KEY HM_CT_WATCH HM_DPOP HM_HA_BROWSER_URL HM_HA_CA_FILE HM_INGRESS_ADDR HM_INGRESS_PROXY HM_LOG_LEVEL HM_MCP_ADDR HM_PDP_ADDR HM_PROXY HM_PUBLIC_URL HM_TLS_CERT
+reason HM_HA_CA_FILE must be absolute
+
+## wrong: HM_HA_CA_FILE HM_TLS_CERT
+reason HM_HA_CA_FILE must be absolute
+
+## wrong: HM_HA_CA_FILE HM_PROXY
+reason HM_HA_CA_FILE must be absolute
+
+## wrong: HM_HA_CA_FILE HM_MCP_ADDR
+reason HM_HA_CA_FILE must be absolute
+
+## wrong: HM_HA_CA_FILE HM_PDP_ADDR
+reason HM_HA_CA_FILE must be absolute
+
+## wrong: HM_HA_CA_FILE HM_INGRESS_ADDR
+reason HM_HA_CA_FILE must be absolute
+
+## wrong: HM_HA_CA_FILE HM_INGRESS_PROXY
+reason HM_HA_CA_FILE must be absolute
+
+## wrong: HM_APPROVAL_TIMEOUT HM_HA_CA_FILE
+reason HM_HA_CA_FILE must be absolute
+
+## wrong: HM_APPROVAL_WAIT HM_HA_CA_FILE
+reason HM_HA_CA_FILE must be absolute
+
+## wrong: HM_DPOP HM_HA_CA_FILE
+reason HM_HA_CA_FILE must be absolute
+
+## wrong: HM_CT_WATCH HM_HA_CA_FILE
+reason HM_HA_CA_FILE must be absolute
+
+## wrong: HM_CT_SSLMATE_KEY HM_HA_CA_FILE
+reason HM_HA_CA_FILE must be absolute
+
+## wrong: HM_HA_CA_FILE HM_LOG_LEVEL
+reason HM_HA_CA_FILE must be absolute
+
+## wrong: HM_HA_CA_FILE HM_PUBLIC_URL
+reason HM_HA_CA_FILE must be absolute
+
+## wrong: HM_HA_BROWSER_URL HM_HA_CA_FILE
+reason HM_HA_CA_FILE must be absolute
+
+## wrong: HM_APPROVAL_TIMEOUT HM_APPROVAL_WAIT HM_CT_SSLMATE_KEY HM_CT_WATCH HM_DPOP HM_HA_BROWSER_URL HM_INGRESS_ADDR HM_INGRESS_PROXY HM_LOG_LEVEL HM_MCP_ADDR HM_PDP_ADDR HM_PROXY HM_PUBLIC_URL HM_TLS_CERT
+reason HM_TLS_CERT and HM_TLS_KEY must both be absolute paths or both be unset
+
+## wrong: HM_PROXY HM_TLS_CERT
+reason HM_TLS_CERT and HM_TLS_KEY must both be absolute paths or both be unset
+
+## wrong: HM_MCP_ADDR HM_TLS_CERT
+reason HM_TLS_CERT and HM_TLS_KEY must both be absolute paths or both be unset
+
+## wrong: HM_PDP_ADDR HM_TLS_CERT
+reason HM_TLS_CERT and HM_TLS_KEY must both be absolute paths or both be unset
+
+## wrong: HM_INGRESS_ADDR HM_TLS_CERT
+reason HM_TLS_CERT and HM_TLS_KEY must both be absolute paths or both be unset
+
+## wrong: HM_INGRESS_PROXY HM_TLS_CERT
+reason HM_TLS_CERT and HM_TLS_KEY must both be absolute paths or both be unset
+
+## wrong: HM_APPROVAL_TIMEOUT HM_TLS_CERT
+reason HM_TLS_CERT and HM_TLS_KEY must both be absolute paths or both be unset
+
+## wrong: HM_APPROVAL_WAIT HM_TLS_CERT
+reason HM_TLS_CERT and HM_TLS_KEY must both be absolute paths or both be unset
+
+## wrong: HM_DPOP HM_TLS_CERT
+reason HM_TLS_CERT and HM_TLS_KEY must both be absolute paths or both be unset
+
+## wrong: HM_CT_WATCH HM_TLS_CERT
+reason HM_TLS_CERT and HM_TLS_KEY must both be absolute paths or both be unset
+
+## wrong: HM_CT_SSLMATE_KEY HM_TLS_CERT
+reason HM_TLS_CERT and HM_TLS_KEY must both be absolute paths or both be unset
+
+## wrong: HM_LOG_LEVEL HM_TLS_CERT
+reason HM_TLS_CERT and HM_TLS_KEY must both be absolute paths or both be unset
+
+## wrong: HM_PUBLIC_URL HM_TLS_CERT
+reason HM_TLS_CERT and HM_TLS_KEY must both be absolute paths or both be unset
+
+## wrong: HM_HA_BROWSER_URL HM_TLS_CERT
+reason HM_TLS_CERT and HM_TLS_KEY must both be absolute paths or both be unset
+
+## wrong: HM_APPROVAL_TIMEOUT HM_APPROVAL_WAIT HM_CT_SSLMATE_KEY HM_CT_WATCH HM_DPOP HM_HA_BROWSER_URL HM_INGRESS_ADDR HM_INGRESS_PROXY HM_LOG_LEVEL HM_MCP_ADDR HM_PDP_ADDR HM_PROXY HM_PUBLIC_URL
+reason HM_PROXY must be one IP address
+
+## wrong: HM_MCP_ADDR HM_PROXY
+reason HM_PROXY must be one IP address
+
+## wrong: HM_PDP_ADDR HM_PROXY
+reason HM_PROXY must be one IP address
+
+## wrong: HM_INGRESS_ADDR HM_PROXY
+reason HM_PROXY must be one IP address
+
+## wrong: HM_INGRESS_PROXY HM_PROXY
+reason HM_PROXY must be one IP address
+
+## wrong: HM_APPROVAL_TIMEOUT HM_PROXY
+reason HM_PROXY must be one IP address
+
+## wrong: HM_APPROVAL_WAIT HM_PROXY
+reason HM_PROXY must be one IP address
+
+## wrong: HM_DPOP HM_PROXY
+reason HM_PROXY must be one IP address
+
+## wrong: HM_CT_WATCH HM_PROXY
+reason HM_PROXY must be one IP address
+
+## wrong: HM_CT_SSLMATE_KEY HM_PROXY
+reason HM_PROXY must be one IP address
+
+## wrong: HM_LOG_LEVEL HM_PROXY
+reason HM_PROXY must be one IP address
+
+## wrong: HM_PROXY HM_PUBLIC_URL
+reason HM_PROXY must be one IP address
+
+## wrong: HM_HA_BROWSER_URL HM_PROXY
+reason HM_PROXY must be one IP address
+
+## wrong: HM_APPROVAL_TIMEOUT HM_APPROVAL_WAIT HM_CT_SSLMATE_KEY HM_CT_WATCH HM_DPOP HM_HA_BROWSER_URL HM_INGRESS_ADDR HM_INGRESS_PROXY HM_LOG_LEVEL HM_MCP_ADDR HM_PDP_ADDR HM_PUBLIC_URL
+reason HM_MCP_ADDR: address x: missing port in address
+
+## wrong: HM_MCP_ADDR HM_PDP_ADDR
+reason HM_MCP_ADDR: address x: missing port in address
+
+## wrong: HM_INGRESS_ADDR HM_MCP_ADDR
+reason HM_MCP_ADDR: address x: missing port in address
+
+## wrong: HM_INGRESS_PROXY HM_MCP_ADDR
+reason HM_MCP_ADDR: address x: missing port in address
+
+## wrong: HM_APPROVAL_TIMEOUT HM_MCP_ADDR
+reason HM_MCP_ADDR: address x: missing port in address
+
+## wrong: HM_APPROVAL_WAIT HM_MCP_ADDR
+reason HM_MCP_ADDR: address x: missing port in address
+
+## wrong: HM_DPOP HM_MCP_ADDR
+reason HM_MCP_ADDR: address x: missing port in address
+
+## wrong: HM_CT_WATCH HM_MCP_ADDR
+reason HM_MCP_ADDR: address x: missing port in address
+
+## wrong: HM_CT_SSLMATE_KEY HM_MCP_ADDR
+reason HM_MCP_ADDR: address x: missing port in address
+
+## wrong: HM_LOG_LEVEL HM_MCP_ADDR
+reason HM_MCP_ADDR: address x: missing port in address
+
+## wrong: HM_MCP_ADDR HM_PUBLIC_URL
+reason HM_MCP_ADDR: address x: missing port in address
+
+## wrong: HM_HA_BROWSER_URL HM_MCP_ADDR
+reason HM_MCP_ADDR: address x: missing port in address
+
+## wrong: HM_APPROVAL_TIMEOUT HM_APPROVAL_WAIT HM_CT_SSLMATE_KEY HM_CT_WATCH HM_DPOP HM_HA_BROWSER_URL HM_INGRESS_ADDR HM_INGRESS_PROXY HM_LOG_LEVEL HM_PDP_ADDR HM_PUBLIC_URL
+reason HM_PDP_ADDR must be a loopback address
+
+## wrong: HM_INGRESS_ADDR HM_PDP_ADDR
+reason HM_PDP_ADDR must be a loopback address
+
+## wrong: HM_INGRESS_PROXY HM_PDP_ADDR
+reason HM_PDP_ADDR must be a loopback address
+
+## wrong: HM_APPROVAL_TIMEOUT HM_PDP_ADDR
+reason HM_PDP_ADDR must be a loopback address
+
+## wrong: HM_APPROVAL_WAIT HM_PDP_ADDR
+reason HM_PDP_ADDR must be a loopback address
+
+## wrong: HM_DPOP HM_PDP_ADDR
+reason HM_PDP_ADDR must be a loopback address
+
+## wrong: HM_CT_WATCH HM_PDP_ADDR
+reason HM_PDP_ADDR must be a loopback address
+
+## wrong: HM_CT_SSLMATE_KEY HM_PDP_ADDR
+reason HM_PDP_ADDR must be a loopback address
+
+## wrong: HM_LOG_LEVEL HM_PDP_ADDR
+reason HM_PDP_ADDR must be a loopback address
+
+## wrong: HM_PDP_ADDR HM_PUBLIC_URL
+reason HM_PDP_ADDR must be a loopback address
+
+## wrong: HM_HA_BROWSER_URL HM_PDP_ADDR
+reason HM_PDP_ADDR must be a loopback address
+
+## wrong: HM_APPROVAL_TIMEOUT HM_APPROVAL_WAIT HM_CT_SSLMATE_KEY HM_CT_WATCH HM_DPOP HM_HA_BROWSER_URL HM_INGRESS_ADDR HM_INGRESS_PROXY HM_LOG_LEVEL HM_PUBLIC_URL
+reason HM_INGRESS_ADDR: address x: missing port in address
+
+## wrong: HM_INGRESS_ADDR HM_INGRESS_PROXY
+reason HM_INGRESS_ADDR: address x: missing port in address
+
+## wrong: HM_APPROVAL_TIMEOUT HM_INGRESS_ADDR
+reason HM_INGRESS_ADDR: address x: missing port in address
+
+## wrong: HM_APPROVAL_WAIT HM_INGRESS_ADDR
+reason HM_INGRESS_ADDR: address x: missing port in address
+
+## wrong: HM_DPOP HM_INGRESS_ADDR
+reason HM_INGRESS_ADDR: address x: missing port in address
+
+## wrong: HM_CT_WATCH HM_INGRESS_ADDR
+reason HM_INGRESS_ADDR: address x: missing port in address
+
+## wrong: HM_CT_SSLMATE_KEY HM_INGRESS_ADDR
+reason HM_INGRESS_ADDR: address x: missing port in address
+
+## wrong: HM_INGRESS_ADDR HM_LOG_LEVEL
+reason HM_INGRESS_ADDR: address x: missing port in address
+
+## wrong: HM_INGRESS_ADDR HM_PUBLIC_URL
+reason HM_INGRESS_ADDR: address x: missing port in address
+
+## wrong: HM_HA_BROWSER_URL HM_INGRESS_ADDR
+reason HM_INGRESS_ADDR: address x: missing port in address
+
+## wrong: HM_APPROVAL_TIMEOUT HM_APPROVAL_WAIT HM_CT_SSLMATE_KEY HM_CT_WATCH HM_DPOP HM_HA_BROWSER_URL HM_INGRESS_PROXY HM_LOG_LEVEL HM_PUBLIC_URL
+reason HM_INGRESS_PROXY without HM_INGRESS_ADDR
+
+## wrong: HM_APPROVAL_TIMEOUT HM_INGRESS_PROXY
+reason HM_INGRESS_PROXY without HM_INGRESS_ADDR
+
+## wrong: HM_APPROVAL_WAIT HM_INGRESS_PROXY
+reason HM_INGRESS_PROXY without HM_INGRESS_ADDR
+
+## wrong: HM_DPOP HM_INGRESS_PROXY
+reason HM_INGRESS_PROXY without HM_INGRESS_ADDR
+
+## wrong: HM_CT_WATCH HM_INGRESS_PROXY
+reason HM_INGRESS_PROXY without HM_INGRESS_ADDR
+
+## wrong: HM_CT_SSLMATE_KEY HM_INGRESS_PROXY
+reason HM_INGRESS_PROXY without HM_INGRESS_ADDR
+
+## wrong: HM_INGRESS_PROXY HM_LOG_LEVEL
+reason HM_INGRESS_PROXY without HM_INGRESS_ADDR
+
+## wrong: HM_INGRESS_PROXY HM_PUBLIC_URL
+reason HM_INGRESS_PROXY without HM_INGRESS_ADDR
+
+## wrong: HM_HA_BROWSER_URL HM_INGRESS_PROXY
+reason HM_INGRESS_PROXY without HM_INGRESS_ADDR
+
+## wrong: HM_APPROVAL_TIMEOUT HM_APPROVAL_WAIT HM_CT_SSLMATE_KEY HM_CT_WATCH HM_DPOP HM_HA_BROWSER_URL HM_LOG_LEVEL HM_PUBLIC_URL
+reason HM_APPROVAL_TIMEOUT must be a number of seconds
+
+## wrong: HM_APPROVAL_TIMEOUT HM_APPROVAL_WAIT
+reason HM_APPROVAL_TIMEOUT must be a number of seconds
+
+## wrong: HM_APPROVAL_TIMEOUT HM_DPOP
+reason HM_APPROVAL_TIMEOUT must be a number of seconds
+
+## wrong: HM_APPROVAL_TIMEOUT HM_CT_WATCH
+reason HM_APPROVAL_TIMEOUT must be a number of seconds
+
+## wrong: HM_APPROVAL_TIMEOUT HM_CT_SSLMATE_KEY
+reason HM_APPROVAL_TIMEOUT must be a number of seconds
+
+## wrong: HM_APPROVAL_TIMEOUT HM_LOG_LEVEL
+reason HM_APPROVAL_TIMEOUT must be a number of seconds
+
+## wrong: HM_APPROVAL_TIMEOUT HM_PUBLIC_URL
+reason HM_APPROVAL_TIMEOUT must be a number of seconds
+
+## wrong: HM_APPROVAL_TIMEOUT HM_HA_BROWSER_URL
+reason HM_APPROVAL_TIMEOUT must be a number of seconds
+
+## wrong: HM_APPROVAL_WAIT HM_CT_SSLMATE_KEY HM_CT_WATCH HM_DPOP HM_HA_BROWSER_URL HM_LOG_LEVEL HM_PUBLIC_URL
+reason HM_APPROVAL_WAIT must be a number of seconds
+
+## wrong: HM_APPROVAL_WAIT HM_DPOP
+reason HM_APPROVAL_WAIT must be a number of seconds
+
+## wrong: HM_APPROVAL_WAIT HM_CT_WATCH
+reason HM_APPROVAL_WAIT must be a number of seconds
+
+## wrong: HM_APPROVAL_WAIT HM_CT_SSLMATE_KEY
+reason HM_APPROVAL_WAIT must be a number of seconds
+
+## wrong: HM_APPROVAL_WAIT HM_LOG_LEVEL
+reason HM_APPROVAL_WAIT must be a number of seconds
+
+## wrong: HM_APPROVAL_WAIT HM_PUBLIC_URL
+reason HM_APPROVAL_WAIT must be a number of seconds
+
+## wrong: HM_APPROVAL_WAIT HM_HA_BROWSER_URL
+reason HM_APPROVAL_WAIT must be a number of seconds
+
+## wrong: HM_CT_SSLMATE_KEY HM_CT_WATCH HM_DPOP HM_HA_BROWSER_URL HM_LOG_LEVEL HM_PUBLIC_URL
+reason HM_DPOP must be off, optional or required
+
+## wrong: HM_CT_WATCH HM_DPOP
+reason HM_DPOP must be off, optional or required
+
+## wrong: HM_CT_SSLMATE_KEY HM_DPOP
+reason HM_DPOP must be off, optional or required
+
+## wrong: HM_DPOP HM_LOG_LEVEL
+reason HM_DPOP must be off, optional or required
+
+## wrong: HM_DPOP HM_PUBLIC_URL
+reason HM_DPOP must be off, optional or required
+
+## wrong: HM_DPOP HM_HA_BROWSER_URL
+reason HM_DPOP must be off, optional or required
+
+## wrong: HM_CT_SSLMATE_KEY HM_CT_WATCH HM_HA_BROWSER_URL HM_LOG_LEVEL HM_PUBLIC_URL
+reason HM_CT_WATCH must be on or off
+
+## wrong: HM_CT_SSLMATE_KEY HM_CT_WATCH
+reason HM_CT_WATCH must be on or off
+
+## wrong: HM_CT_WATCH HM_LOG_LEVEL
+reason HM_CT_WATCH must be on or off
+
+## wrong: HM_CT_WATCH HM_PUBLIC_URL
+reason HM_CT_WATCH must be on or off
+
+## wrong: HM_CT_WATCH HM_HA_BROWSER_URL
+reason HM_CT_WATCH must be on or off
+
+## wrong: HM_CT_SSLMATE_KEY HM_HA_BROWSER_URL HM_LOG_LEVEL HM_PUBLIC_URL
+reason HM_CT_SSLMATE_KEY is not a valid API key
+
+## wrong: HM_CT_SSLMATE_KEY HM_LOG_LEVEL
+reason HM_CT_SSLMATE_KEY is not a valid API key
+
+## wrong: HM_CT_SSLMATE_KEY HM_PUBLIC_URL
+reason HM_CT_SSLMATE_KEY is not a valid API key
+
+## wrong: HM_CT_SSLMATE_KEY HM_HA_BROWSER_URL
+reason HM_CT_SSLMATE_KEY is not a valid API key
+
+## wrong: HM_HA_BROWSER_URL HM_LOG_LEVEL HM_PUBLIC_URL
+reason log level must be debug, info, warning or error
+
+## wrong: HM_LOG_LEVEL HM_PUBLIC_URL
+reason log level must be debug, info, warning or error
+
+## wrong: HM_HA_BROWSER_URL HM_LOG_LEVEL
+reason log level must be debug, info, warning or error
+
+## wrong: HM_HA_BROWSER_URL HM_PUBLIC_URL
+reason public URL: scheme must be http or https
+
+## wrong: HM_HA_BROWSER_URL HM_PUBLIC_URL
+reason public URL: scheme must be http or https
+
+## wrong: HM_HA_BROWSER_URL
+reason Home Assistant browser URL: scheme must be http or https
+
+## wrong: {"approval_timeout_seconds":1,"approval_wait_seconds":1,"ct_sslmate_key":"a b","ct_watch":"x","dpop":"x","ha_browser_url":"x","log_level":"x","public_url":"x","tls_certfile":"a","unknown":1}
+reason /data/options.json: json: unknown field "unknown"
+
+## wrong: {"approval_timeout_seconds":120,"tls_certfile":"a","unknown":1}
+reason /data/options.json: json: unknown field "unknown"
+
+## wrong: {"approval_timeout_seconds":1,"unknown":1}
+reason /data/options.json: json: unknown field "unknown"
+
+## wrong: {"approval_timeout_seconds":120,"approval_wait_seconds":1,"unknown":1}
+reason /data/options.json: json: unknown field "unknown"
+
+## wrong: {"approval_timeout_seconds":120,"log_level":"x","unknown":1}
+reason /data/options.json: json: unknown field "unknown"
+
+## wrong: {"approval_timeout_seconds":120,"dpop":"x","unknown":1}
+reason /data/options.json: json: unknown field "unknown"
+
+## wrong: {"approval_timeout_seconds":120,"ct_watch":"x","unknown":1}
+reason /data/options.json: json: unknown field "unknown"
+
+## wrong: {"approval_timeout_seconds":120,"ct_sslmate_key":"a b","unknown":1}
+reason /data/options.json: json: unknown field "unknown"
+
+## wrong: {"approval_timeout_seconds":120,"public_url":"x","unknown":1}
+reason /data/options.json: json: unknown field "unknown"
+
+## wrong: {"approval_timeout_seconds":120,"ha_browser_url":"x","unknown":1}
+reason /data/options.json: json: unknown field "unknown"
+
+## wrong: {"approval_timeout_seconds":1,"approval_wait_seconds":1,"ct_sslmate_key":"a b","ct_watch":"x","dpop":"x","ha_browser_url":"x","log_level":"x","public_url":"x","tls_certfile":"a"}
+reason tls_keyfile is empty but tls_certfile is set; set both to file names in /ssl (e.g. fullchain.pem, privkey.pem) or leave both empty to serve the MCP endpoint on localhost only
+
+## wrong: {"approval_timeout_seconds":1,"tls_certfile":"a"}
+reason tls_keyfile is empty but tls_certfile is set; set both to file names in /ssl (e.g. fullchain.pem, privkey.pem) or leave both empty to serve the MCP endpoint on localhost only
+
+## wrong: {"approval_timeout_seconds":120,"approval_wait_seconds":1,"tls_certfile":"a"}
+reason tls_keyfile is empty but tls_certfile is set; set both to file names in /ssl (e.g. fullchain.pem, privkey.pem) or leave both empty to serve the MCP endpoint on localhost only
+
+## wrong: {"approval_timeout_seconds":120,"log_level":"x","tls_certfile":"a"}
+reason tls_keyfile is empty but tls_certfile is set; set both to file names in /ssl (e.g. fullchain.pem, privkey.pem) or leave both empty to serve the MCP endpoint on localhost only
+
+## wrong: {"approval_timeout_seconds":120,"dpop":"x","tls_certfile":"a"}
+reason tls_keyfile is empty but tls_certfile is set; set both to file names in /ssl (e.g. fullchain.pem, privkey.pem) or leave both empty to serve the MCP endpoint on localhost only
+
+## wrong: {"approval_timeout_seconds":120,"ct_watch":"x","tls_certfile":"a"}
+reason tls_keyfile is empty but tls_certfile is set; set both to file names in /ssl (e.g. fullchain.pem, privkey.pem) or leave both empty to serve the MCP endpoint on localhost only
+
+## wrong: {"approval_timeout_seconds":120,"ct_sslmate_key":"a b","tls_certfile":"a"}
+reason tls_keyfile is empty but tls_certfile is set; set both to file names in /ssl (e.g. fullchain.pem, privkey.pem) or leave both empty to serve the MCP endpoint on localhost only
+
+## wrong: {"approval_timeout_seconds":120,"public_url":"x","tls_certfile":"a"}
+reason tls_keyfile is empty but tls_certfile is set; set both to file names in /ssl (e.g. fullchain.pem, privkey.pem) or leave both empty to serve the MCP endpoint on localhost only
+
+## wrong: {"approval_timeout_seconds":120,"ha_browser_url":"x","tls_certfile":"a"}
+reason tls_keyfile is empty but tls_certfile is set; set both to file names in /ssl (e.g. fullchain.pem, privkey.pem) or leave both empty to serve the MCP endpoint on localhost only
+
+## wrong: {"approval_timeout_seconds":1,"approval_wait_seconds":1,"ct_sslmate_key":"a b","ct_watch":"x","dpop":"x","ha_browser_url":"x","log_level":"x","public_url":"x"}
+reason approval timeout must be between 30s and 10m0s
+
+## wrong: {"approval_timeout_seconds":1,"approval_wait_seconds":1}
+reason approval timeout must be between 30s and 10m0s
+
+## wrong: {"approval_timeout_seconds":1,"log_level":"x"}
+reason approval timeout must be between 30s and 10m0s
+
+## wrong: {"approval_timeout_seconds":1,"dpop":"x"}
+reason approval timeout must be between 30s and 10m0s
+
+## wrong: {"approval_timeout_seconds":1,"ct_watch":"x"}
+reason approval timeout must be between 30s and 10m0s
+
+## wrong: {"approval_timeout_seconds":1,"ct_sslmate_key":"a b"}
+reason approval timeout must be between 30s and 10m0s
+
+## wrong: {"approval_timeout_seconds":1,"public_url":"x"}
+reason approval timeout must be between 30s and 10m0s
+
+## wrong: {"approval_timeout_seconds":1,"ha_browser_url":"x"}
+reason approval timeout must be between 30s and 10m0s
+
+## wrong: {"approval_timeout_seconds":120,"approval_wait_seconds":1,"ct_sslmate_key":"a b","ct_watch":"x","dpop":"x","ha_browser_url":"x","log_level":"x","public_url":"x"}
+reason approval wait must be between 5s and 55s
+
+## wrong: {"approval_timeout_seconds":120,"approval_wait_seconds":1,"log_level":"x"}
+reason approval wait must be between 5s and 55s
+
+## wrong: {"approval_timeout_seconds":120,"approval_wait_seconds":1,"dpop":"x"}
+reason approval wait must be between 5s and 55s
+
+## wrong: {"approval_timeout_seconds":120,"approval_wait_seconds":1,"ct_watch":"x"}
+reason approval wait must be between 5s and 55s
+
+## wrong: {"approval_timeout_seconds":120,"approval_wait_seconds":1,"ct_sslmate_key":"a b"}
+reason approval wait must be between 5s and 55s
+
+## wrong: {"approval_timeout_seconds":120,"approval_wait_seconds":1,"public_url":"x"}
+reason approval wait must be between 5s and 55s
+
+## wrong: {"approval_timeout_seconds":120,"approval_wait_seconds":1,"ha_browser_url":"x"}
+reason approval wait must be between 5s and 55s
+
+## wrong: {"approval_timeout_seconds":120,"ct_sslmate_key":"a b","ct_watch":"x","dpop":"x","ha_browser_url":"x","log_level":"x","public_url":"x"}
+reason log level must be debug, info, warning or error
+
+## wrong: {"approval_timeout_seconds":120,"dpop":"x","log_level":"x"}
+reason log level must be debug, info, warning or error
+
+## wrong: {"approval_timeout_seconds":120,"ct_watch":"x","log_level":"x"}
+reason log level must be debug, info, warning or error
+
+## wrong: {"approval_timeout_seconds":120,"ct_sslmate_key":"a b","log_level":"x"}
+reason log level must be debug, info, warning or error
+
+## wrong: {"approval_timeout_seconds":120,"log_level":"x","public_url":"x"}
+reason log level must be debug, info, warning or error
+
+## wrong: {"approval_timeout_seconds":120,"ha_browser_url":"x","log_level":"x"}
+reason log level must be debug, info, warning or error
+
+## wrong: {"approval_timeout_seconds":120,"ct_sslmate_key":"a b","ct_watch":"x","dpop":"x","ha_browser_url":"x","public_url":"x"}
+reason dpop must be off, optional or required
+
+## wrong: {"approval_timeout_seconds":120,"ct_watch":"x","dpop":"x"}
+reason dpop must be off, optional or required
+
+## wrong: {"approval_timeout_seconds":120,"ct_sslmate_key":"a b","dpop":"x"}
+reason dpop must be off, optional or required
+
+## wrong: {"approval_timeout_seconds":120,"dpop":"x","public_url":"x"}
+reason dpop must be off, optional or required
+
+## wrong: {"approval_timeout_seconds":120,"dpop":"x","ha_browser_url":"x"}
+reason dpop must be off, optional or required
+
+## wrong: {"approval_timeout_seconds":120,"ct_sslmate_key":"a b","ct_watch":"x","ha_browser_url":"x","public_url":"x"}
+reason ct_watch must be on or off
+
+## wrong: {"approval_timeout_seconds":120,"ct_sslmate_key":"a b","ct_watch":"x"}
+reason ct_watch must be on or off
+
+## wrong: {"approval_timeout_seconds":120,"ct_watch":"x","public_url":"x"}
+reason ct_watch must be on or off
+
+## wrong: {"approval_timeout_seconds":120,"ct_watch":"x","ha_browser_url":"x"}
+reason ct_watch must be on or off
+
+## wrong: {"approval_timeout_seconds":120,"ct_sslmate_key":"a b","ha_browser_url":"x","public_url":"x"}
+reason ct_sslmate_key is not a valid API key
+
+## wrong: {"approval_timeout_seconds":120,"ct_sslmate_key":"a b","public_url":"x"}
+reason ct_sslmate_key is not a valid API key
+
+## wrong: {"approval_timeout_seconds":120,"ct_sslmate_key":"a b","ha_browser_url":"x"}
+reason ct_sslmate_key is not a valid API key
+
+## wrong: {"approval_timeout_seconds":120,"ha_browser_url":"x","public_url":"x"}
+reason public URL: scheme must be http or https
+
+## wrong: {"approval_timeout_seconds":120,"ha_browser_url":"x","public_url":"x"}
+reason public URL: scheme must be http or https
+
+## wrong: {"approval_timeout_seconds":120,"ha_browser_url":"x"}
+reason Home Assistant browser URL: scheme must be http or https
+

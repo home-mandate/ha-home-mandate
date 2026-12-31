@@ -1,0 +1,66 @@
+## the least
+exit -1
+{"level":"INFO","msg":"MCP endpoint listening","addr":"127.0.0.1:PORT","tls":false,"path":"/mcp"}
+{"level":"INFO","msg":"certificate monitoring not applicable","reason":"no_public_url"}
+{"level":"INFO","msg":"home-mandate started","version":"dev","mode":"container","household":"HOUSEHOLD"}
+{"level":"WARN","msg":"no public URL configured: OAuth is off, agents cannot be admitted"}
+
+## a public URL on this host
+exit -1
+{"level":"INFO","msg":"MCP endpoint listening","addr":"127.0.0.1:PORT","tls":false,"path":"/mcp"}
+{"level":"INFO","msg":"certificate monitoring not applicable","reason":"no_tls"}
+{"level":"INFO","msg":"home-mandate started","version":"dev","mode":"container","household":"HOUSEHOLD"}
+
+## behind a proxy, with the UI
+exit -1
+{"level":"INFO","msg":"MCP endpoint listening","addr":"127.0.0.1:PORT","tls":false,"path":"/mcp","proxy":"127.0.0.1"}
+{"level":"INFO","msg":"UI in direct mode","url":"https://localhost/ui/"}
+{"level":"INFO","msg":"UI listening for Ingress","addr":"127.0.0.1:PORT"}
+{"level":"INFO","msg":"certificate monitoring not applicable","reason":"not_public_name"}
+{"level":"INFO","msg":"home-mandate started","version":"dev","mode":"container","household":"HOUSEHOLD"}
+
+## TLS and everything
+exit -1
+{"level":"INFO","msg":"MCP endpoint listening","addr":"127.0.0.1:PORT","tls":true,"path":"/mcp"}
+{"level":"INFO","msg":"PDP listening on loopback","addr":"127.0.0.1:PORT"}
+{"level":"INFO","msg":"UI in direct mode","url":"https://hm.example.org/ui/"}
+{"level":"INFO","msg":"home-mandate started","version":"dev","mode":"container","household":"HOUSEHOLD"}
+
+## errors only
+exit -1
+
+
+## a certificate that is not there
+exit 1
+{"level":"ERROR","msg":"cannot start","error":"load TLS certificate: tlscert: open /does/not/exist.pem: no such file or directory"}
+{"level":"WARN","msg":"no public URL configured: OAuth is off, agents cannot be admitted"}
+
+## a certificate for another name
+exit 1
+{"level":"ERROR","msg":"cannot start","error":"load TLS certificate: tlscert: certificate does not cover the public host: x509: certificate is valid for hm.example.org, not other.example.org"}
+
+## a URL the adapter refuses
+exit 1
+{"level":"ERROR","msg":"cannot start","error":"home assistant: plaintext connection outside localhost"}
+
+## a URL nobody can read
+exit 1
+{"level":"ERROR","msg":"cannot start","error":"home assistant: invalid URL"}
+
+## an address nobody can listen on
+exit 1
+{"level":"ERROR","msg":"cannot start","error":"listen tcp: lookup tcp/x: unknown port"}
+{"level":"WARN","msg":"no public URL configured: OAuth is off, agents cannot be admitted"}
+
+## a data directory that is not there
+exit 1
+{"level":"ERROR","msg":"cannot open the data store","error":"store: database directory: stat DIR/missing/data: no such file or directory"}
+
+## a key that is a directory
+exit 1
+{"level":"ERROR","msg":"cannot open the audit checkpoint key","error":"audit checkpoint key DIR: not a regular file"}
+
+## two wrong values
+exit 1
+{"level":"ERROR","msg":"invalid configuration","error":"HM_DATA_DIR must be absolute"}
+
