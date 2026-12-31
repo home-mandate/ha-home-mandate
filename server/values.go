@@ -16,7 +16,8 @@ import (
 
 // ReadSecret reads a secret from the file that the variable setting+"_FILE" names (a
 // regular one neither group nor others can read; preferred) or from the variable setting,
-// which it then takes out of the environment. Both at once are refused; neither is "".
+// which it then takes out of the environment. Both at once are refused. The secret is ""
+// with neither, and also for an empty file: whoever needs it tells the two apart.
 func ReadSecret(e Env, setting string) (platform.Secret, error) {
 	fileSetting := setting + "_FILE"
 	value, file := e.Getenv(setting), e.Getenv(fileSetting)

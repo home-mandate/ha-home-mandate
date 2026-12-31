@@ -199,7 +199,9 @@ Since step 7b the gateway is the package `server`, and the configuration has two
 
 - `server.Config` is the gateway's own: data directory, TLS, listeners, proxy, public URL,
   approval times, log level, DPoP and Certificate Transparency. `server.LoadConfig` reads
-  and checks its `HM_*` variables. It has no field of Home Assistant's and no token of the
+  its `HM_*` variables. `Run` holds every `Config` to the same rules before it opens
+  anything, wherever it comes from, and an empty field gets the default of `LoadConfig`,
+  except `CTWatch`. `Config` has no field of Home Assistant's and no token of the
   platform; a test over its fields holds that. The mode is a text for the UI; what depends
   on it is `InPlatform`: the platform runs the gateway as one of its apps.
 - `internal/hassconfig` is Home Assistant's: the address and the token of the connection, the
@@ -212,8 +214,10 @@ Since step 7b the gateway is the package `server`, and the configuration has two
 `Config.UIProxy` is the one address the UI's listener serves; the zero address serves nobody.
 `internal/hassconfig` sets it in app mode only while the Supervisor is at its fixed address,
 so the UI is locked otherwise. The adapter is made before the database is opened and
-connects only in `Run`. The administration commands get the adapter's name and its check of
-a channel, not the adapter; `approver add` still names Home Assistant's phones. What is left
+connects only in `Run`, which a gateway does once. A stop during the start is no failure: every
+step looks at the context before it looks at its error. The administration commands get the adapter's name and its check of
+a channel, not the adapter; their data directory and the key of the audit log must be the
+gateway's (`CommandLine.DataDir`); `approver add` still names Home Assistant's phones. What is left
 of the ties are the tests listed in `internal/boundary/repo_test.go`, which run on the real
 adapter.
 

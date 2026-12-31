@@ -15,6 +15,7 @@ import (
 	"io/fs"
 	"log/slog"
 	"os"
+	"sync/atomic"
 
 	"github.com/home-mandate/ha-home-mandate/platform"
 )
@@ -31,7 +32,7 @@ type Program struct {
 	Version, Commit string
 }
 
-// Env is the environment of the process: ProcessEnv in production.
+// Env is the environment of the process: ProcessEnv in production. Every field is required.
 type Env struct {
 	Getenv   func(string) string
 	ReadFile func(string) ([]byte, error)
@@ -54,18 +55,21 @@ type Server struct {
 	adapter platform.Adapter
 	program Program
 	stderr  io.Writer
+	ran     atomic.Bool
 }
 
-// New returns the gateway of cfg on adapter; it does nothing before Run. It logs JSON lines
-// to stderr.
+// New returns the gateway of cfg on adapter; it does nothing before Run, which also checks
+// both. It logs JSON lines to stderr. adapter and stderr are required.
 func New(cfg Config, adapter platform.Adapter, program Program, stderr io.Writer) *Server {
 	return &Server{cfg: cfg, adapter: adapter, program: program, stderr: stderr}
 }
 
 // Run opens the database, connects the adapter and serves until ctx ends, which is ExitOK
 // also during the start. It returns ExitFailure if the gateway cannot start, e.g. with a
+// configuration LoadConfig would refuse, an adapter platform.CheckAdapter refuses or a
 // broken audit log, if a listener fails, or if the adapter ends by itself, e.g. because
-// the platform refuses its credentials; the log says why.
+// the platform refuses its credentials; the log says why. A second Run is refused: New
+// makes another gateway.
 func (s *Server) Run(ctx context.Context) int { return s.serve(ctx) }
 
 // StartFailed logs to stderr, as a JSON line like everything the gateway logs, that err kept

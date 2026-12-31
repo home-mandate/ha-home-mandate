@@ -5,6 +5,7 @@ package server
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -77,5 +78,28 @@ func TestLoadConfigWithoutSettings(t *testing.T) {
 	got, err := LoadConfig(Env{Getenv: env(nil)}, nil)
 	if want := (Config{DataDir: "/data", MCPAddr: "127.0.0.1:8765", ApprovalTimeout: 2 * time.Minute, ApprovalWait: 45 * time.Second, DPoP: "off", CTWatch: true}); err != nil || got != want {
 		t.Errorf("%+v, %v", got, err)
+	}
+}
+
+// names reach the errors of these three settings and no other (LoadConfig).
+func TestTheNamesOfTheErrors(t *testing.T) {
+	vars, names := map[string]string{}, map[string]string{}
+	for _, s := range settingOrder {
+		vars[s], names[s] = "x y", "option_"+strings.ToLower(s)
+	}
+	_, err := LoadConfig(Env{Getenv: env(vars), Unsetenv: func(string) error { return nil }}, names)
+	var wrong ConfigError
+	if !errors.As(err, &wrong) {
+		t.Fatal(err)
+	}
+	var refused, renamed []string
+	for _, w := range wrong {
+		refused = append(refused, w.Setting)
+		if strings.Contains(w.Error(), "option_") {
+			renamed = append(renamed, w.Setting)
+		}
+	}
+	if want := []string{"HM_DPOP", "HM_CT_WATCH", "HM_CT_SSLMATE_KEY"}; !slices.Equal(renamed, want) || !slices.Equal(refused, settingOrder) {
+		t.Errorf("renamed %v, want %v; refused %v, want %v", renamed, want, refused, settingOrder)
 	}
 }

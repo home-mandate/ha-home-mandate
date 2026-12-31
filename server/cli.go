@@ -319,6 +319,9 @@ func onOff(on bool) string {
 func approverCommand(ctx context.Context, c CommandLine, args []string) int {
 	switch {
 	case (len(args) == 3 || len(args) == 4) && args[0] == "add":
+		if c.CheckChannel == nil {
+			return incomplete(c, "cannot add an approver: there is no check of the platform's channels")
+		}
 		ap := approval.Approver{UserID: args[1], Devices: c.parseDevices(args[2])}
 		for _, d := range ap.Devices {
 			if c.CheckChannel(d.Channel) != nil {

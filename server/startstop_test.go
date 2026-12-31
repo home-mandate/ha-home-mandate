@@ -83,8 +83,8 @@ func TestAStopDuringTheStartIsNoFailure(t *testing.T) {
 	for name, cfg := range map[string]Config{"without a key": noKey, "changed settings": changed} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			const least, most = 50, 5000 // places a start asks its context at once the database is open
-			opened := asksToOpen(t, cfg) - 20 // the last may still ask while the next step begins
+			const least, most = 50, 5000                            // places a start asks its context at once the database is open
+			opened := asksToOpen(t, cfg) - 20                       // the last may still ask while the next step begins
 			for asked := 0; asked < opened; asked += opened/5 + 1 { // one step for all of them
 				stopAfter(t, cfg, asked)
 			}

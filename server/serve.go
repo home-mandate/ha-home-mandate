@@ -80,14 +80,24 @@ func reason(err error) string {
 	return strings.TrimPrefix(msg, ErrInvalidConfig.Error()+": ")
 }
 
+// errRanAlready: what a gateway opened is closed at the end of its Run.
+var errRanAlready = errors.New("the gateway ran already")
+
 // serve runs the gateway until ctx ends (Run).
 func (srv *Server) serve(ctx context.Context) int {
 	logger := slog.New(slog.NewJSONHandler(srv.stderr, &slog.HandlerOptions{Level: srv.cfg.LogLevel}))
+	if srv.ran.Swap(true) {
+		return startFailed(logger, "cannot start", errRanAlready)
+	}
+	cfg, err := srv.cfg.checked()
+	if err != nil {
+		return startFailed(logger, "invalid configuration", err)
+	}
 	offers, err := platform.CheckAdapter(srv.adapter)
 	if err != nil {
 		return startFailed(logger, "cannot start", err)
 	}
-	s, code := srv.open(ctx, offers, logger)
+	s, code := srv.open(ctx, cfg, offers, logger)
 	if s == nil {
 		return code
 	}
@@ -113,8 +123,7 @@ func (srv *Server) serve(ctx context.Context) int {
 // A stop signal during the start ends ctx and makes the step in progress fail: that is a
 // clean stop, not a failed start. So every step here and in takeUp looks at ctx before it
 // looks at its error.
-func (srv *Server) open(ctx context.Context, offers platform.Parts, logger *slog.Logger) (s *state, code int) {
-	cfg := srv.cfg
+func (srv *Server) open(ctx context.Context, cfg Config, offers platform.Parts, logger *slog.Logger) (s *state, code int) {
 	of := peopleOf{adapter: srv.adapter.Name()}
 	if offers.Channels != nil {
 		of.check = offers.Channels.CheckChannel

@@ -23,16 +23,20 @@ const usage = `Usage:
 `
 
 // CommandLine are the commands of the program. All but serve work on the local database only
-// and need nothing of the platform but its adapter's name and rules.
+// and need nothing of the platform but its adapter's name and rules. Env, Adapter,
+// CheckChannel and Serve are required.
 type CommandLine struct {
 	Env     Env
 	Program Program
 	// DataDir is the data directory where the platform decides it; empty means HM_DATA_DIR.
+	// It must be the Config.DataDir that Serve runs on, and the Config.AuditKeyFile there
+	// what HM_AUDIT_KEY_FILE says: otherwise the commands work on another database than the
+	// gateway, or miss the key of its checkpoints.
 	DataDir string
 	// Adapter is the name of the platform's adapter (platform.Adapter.Name).
 	Adapter string
 	// CheckChannel is the check of the channels the adapter delivers to
-	// (platform.ChannelDirectory.CheckChannel).
+	// (platform.ChannelDirectory.CheckChannel). Without it approver add is refused.
 	CheckChannel func(platform.Channel) error
 	// Serve runs the gateway until ctx ends and returns the exit code.
 	Serve func(ctx context.Context) int
@@ -68,6 +72,9 @@ func (c CommandLine) Run(ctx context.Context, args []string) int {
 		if len(rest) > 0 {
 			return usageError(c, "serve takes no arguments")
 		}
+		if c.Serve == nil {
+			return incomplete(c, "there is no gateway to serve")
+		}
 		return c.Serve(ctx)
 	case "household":
 		if len(rest) > 0 {
@@ -95,4 +102,10 @@ func (c CommandLine) Run(ctx context.Context, args []string) int {
 func usageError(c CommandLine, msg string) int {
 	fmt.Fprintf(c.Env.Stderr, "home-mandate: %s\n%s", msg, usage)
 	return ExitUsage
+}
+
+// incomplete reports what the program did not give its CommandLine.
+func incomplete(c CommandLine, msg string) int {
+	fmt.Fprintln(c.Env.Stderr, "home-mandate:", msg)
+	return ExitFailure
 }
