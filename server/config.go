@@ -67,7 +67,8 @@ type Config struct {
 	// and only its X-Forwarded-For is read. It needs an https PublicURL. Invalid means no
 	// proxy.
 	Proxy netip.Addr
-	// PDPAddr, if set, serves the AuthZEN endpoint for other gateways; loopback only.
+	// PDPAddr, if set, serves the AuthZEN endpoint for other gateways; a loopback IP
+	// address with a port.
 	PDPAddr string
 	// UIAddr is the listen address of the UI behind the platform's own interface; empty
 	// means no such listener.
@@ -277,9 +278,14 @@ func mcpAddr(addr string, secured bool) (string, error) {
 	return addr, nil
 }
 
+// pdpAddr reads HM_PDP_ADDR: loopback only, and an IP address, as the endpoint listens on no
+// name (pdp.PDP.ListenAndServe).
 func pdpAddr(addr string) (string, error) {
 	if addr == "" {
 		return "", nil
+	}
+	if host, _, err := net.SplitHostPort(addr); err == nil && host == "localhost" {
+		return "", invalid("HM_PDP_ADDR must name a loopback IP address such as 127.0.0.1, not localhost")
 	}
 	if _, err := mcpAddr(addr, false); err != nil {
 		return "", invalid("HM_PDP_ADDR must be a loopback address")

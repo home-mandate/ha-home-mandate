@@ -49,6 +49,7 @@ func TestRunRefusesWhatLoadConfigRefuses(t *testing.T) {
 		"a proxy with a plaintext URL":    {map[string]string{"HM_PROXY": "192.0.2.1", "HM_PUBLIC_URL": "http://localhost"}, func(c *Config) { c.Proxy, c.PublicURL = netip.MustParseAddr("192.0.2.1"), "http://localhost" }},
 		"the PDP for the network":         {map[string]string{"HM_PDP_ADDR": ":8766"}, func(c *Config) { c.PDPAddr = ":8766" }},
 		"the PDP for the network, by TLS": {map[string]string{"HM_PDP_ADDR": ":8766", "HM_TLS_CERT": "/c", "HM_TLS_KEY": "/k"}, func(c *Config) { c.PDPAddr, c.TLSCert, c.TLSKey = ":8766", "/c", "/k" }},
+		"the PDP at a name":              {map[string]string{"HM_PDP_ADDR": "localhost:8766"}, func(c *Config) { c.PDPAddr = "localhost:8766" }},
 		"a plaintext public URL":          {map[string]string{"HM_PUBLIC_URL": "http://hm.example.org"}, func(c *Config) { c.PublicURL = "http://hm.example.org" }},
 		"a public URL with a path":        {map[string]string{"HM_PUBLIC_URL": https + "/x"}, func(c *Config) { c.PublicURL = https + "/x" }},
 		"a short approval timeout":        {map[string]string{"HM_APPROVAL_TIMEOUT": "29"}, func(c *Config) { c.ApprovalTimeout = 29 * time.Second }},
@@ -96,7 +97,7 @@ func texts(err error) []string {
 func TestTheCheckKeepsWhatLoadConfigReturns(t *testing.T) {
 	for name, vars := range map[string]map[string]string{
 		"nothing set": {},
-		"plaintext here": {"HM_DATA_DIR": "/d", "HM_MCP_ADDR": "[::1]:1", "HM_PDP_ADDR": "localhost:2", "HM_PUBLIC_URL": "http://LOCALHOST:8765/", "HM_AUDIT_KEY_FILE": "/k/audit",
+		"plaintext here": {"HM_DATA_DIR": "/d", "HM_MCP_ADDR": "[::1]:1", "HM_PDP_ADDR": "127.0.0.2:2", "HM_PUBLIC_URL": "http://LOCALHOST:8765/", "HM_AUDIT_KEY_FILE": "/k/audit",
 			"HM_APPROVAL_TIMEOUT": "30", "HM_APPROVAL_WAIT": "55", "HM_DPOP": "optional", "HM_CT_WATCH": "off", "HM_LOG_LEVEL": "debug"},
 		"a proxy": {"HM_PROXY": "::ffff:192.0.2.1", "HM_PUBLIC_URL": "https://HM.example.org:8765"},
 		"TLS":     {"HM_TLS_CERT": "/c", "HM_TLS_KEY": "/k", "HM_PUBLIC_URL": "https://[2001:db8::1]", "HM_APPROVAL_TIMEOUT": "600", "HM_APPROVAL_WAIT": "5", "HM_DPOP": "required", "HM_CT_SSLMATE_KEY": "k3y"},
@@ -179,5 +180,14 @@ func TestACommandLineWithoutAPartSaysSo(t *testing.T) {
 		if code := line.Run(t.Context(), []string{"approver", "list"}); code != ExitOK {
 			t.Errorf("without %s, approver list: exit %d, %q", want, code, stderr)
 		}
+	}
+}
+
+// The endpoint for other gateways listens on an IP address only, so a name is refused before
+// anything is opened, and the text says what to write instead.
+func TestThePDPAtANameSaysWhatToWrite(t *testing.T) {
+	const want = "HM_PDP_ADDR must name a loopback IP address such as 127.0.0.1, not localhost"
+	if msg, got := startError(t, Config{DataDir: dataDirFor(t), PDPAddr: "localhost:8766"}, wholeAdapter()); msg != "invalid configuration" || got != want {
+		t.Errorf("%s: %s", msg, got)
 	}
 }

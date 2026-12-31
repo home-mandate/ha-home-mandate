@@ -54,6 +54,7 @@ message names the fix in most cases.
 | `log level must be debug, info, warning or error` | Fix `HM_LOG_LEVEL` / `log_level`. |
 | `HM_INGRESS_ADDR needs HM_INGRESS_PROXY …` / `HM_INGRESS_PROXY without HM_INGRESS_ADDR` | Set both or neither; normally neither. |
 | `HM_PDP_ADDR must be a loopback address` | Use `127.0.0.1:<port>` or leave it unset. |
+| `HM_PDP_ADDR must name a loopback IP address such as 127.0.0.1, not localhost` | Write `127.0.0.1:<port>` instead of `localhost:<port>`. |
 | `public_url needs ha_browser_url for the sign-in of humans` (app) | Set the option `ha_browser_url`. |
 | `tls_keyfile is empty but tls_certfile is set; …` (or the other way round, app) | Set both to file names in `/ssl` (`fullchain.pem`, `privkey.pem`), or leave both empty: then TLS is off and the MCP endpoint answers on localhost only. |
 | `tls_certfile "…" must be a plain file name in /ssl without a path` (or `tls_keyfile`, app) | Enter the file name only, for example `fullchain.pem`: no `/ssl/`, no other path, not starting with a dot. |

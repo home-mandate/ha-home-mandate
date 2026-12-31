@@ -406,7 +406,7 @@ func TestDataDirNeedsNoCredentials(t *testing.T) {
 
 func TestPDPAddrMustBeLoopback(t *testing.T) {
 	base := map[string]string{"HM_HA_URL": "ws://localhost:8123/api/websocket", "HM_HA_TOKEN": "t"}
-	for addr, ok := range map[string]bool{"127.0.0.1:9000": true, "0.0.0.0:9000": false, ":9000": false, "x": false} {
+	for addr, ok := range map[string]bool{"127.0.0.1:9000": true, "[::1]:9000": true, "localhost:9000": false, "0.0.0.0:9000": false, ":9000": false, "x": false} {
 		m := map[string]string{"HM_PDP_ADDR": addr}
 		for k, v := range base {
 			m[k] = v
