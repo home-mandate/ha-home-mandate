@@ -88,6 +88,24 @@ func TestTheStopHasOneBudget(t *testing.T) {
 	f.quietStore()
 }
 
+// The wait for an adapter that hangs is taken from what everything after it may take.
+func TestTheWaitForTheAdapterCountsForTheRestOfTheStop(t *testing.T) {
+	stuck := make(chan struct{})
+	defer close(stuck)
+	a := wholeAdapter()
+	a.Stuck = stuck
+	g, err := bareGateway(t, config.Config{}, a)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	deadline, err := g.runAdapter(ctx)
+	if left := time.Until(deadline); err != nil || left > shutdownTimeout-adapterStop {
+		t.Errorf("%v left, want at most %v; %v", left, shutdownTimeout-adapterStop, err)
+	}
+}
+
 // An error Run returns during the stop is in the log, unless it only says that it was
 // stopped.
 func TestTheStopLogsWhyTheAdapterFailed(t *testing.T) {
