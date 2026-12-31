@@ -5,7 +5,9 @@ package main
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"runtime"
+	"strings"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -13,6 +15,9 @@ import (
 	"github.com/home-mandate/ha-home-mandate/platform"
 	"github.com/home-mandate/ha-home-mandate/platform/fake"
 )
+
+// unbounded is the guard of an adapter that does not end.
+func unbounded() *guard { return newGuard(context.Background(), slog.New(slog.DiscardHandler)) }
 
 // hangs is every part of an adapter that answers only when release is closed, whatever
 // its context says.
@@ -93,26 +98,24 @@ func TestNoCallOutlastsAnAdapterThatHangs(t *testing.T) {
 	for _, end := range []string{"the call", "the adapter"} {
 		synctest.Test(t, func(t *testing.T) {
 			release := make(chan struct{})
-			gone, stop := context.WithCancel(context.Background())
-			defer stop()
-			for name, call := range everyCall(t, guarded(hangingParts(release), gone)) {
+			for name := range everyCall(t, unbounded().parts(hangingParts(release))) {
 				ctx, cancel := context.WithCancel(context.Background())
+				gone, stop := context.WithCancel(context.Background())
+				call := everyCall(t, newGuard(gone, slog.New(slog.DiscardHandler)).parts(hangingParts(release)))[name]
 				if end == "the adapter" {
-					stop()
+					time.AfterFunc(time.Minute, stop)
 				} else {
 					time.AfterFunc(time.Minute, cancel)
 				}
 				start := time.Now()
 				err := call(ctx)
 				took := time.Since(start)
-				want := adapterGrace
-				if end == "the call" {
-					want += time.Minute
-				}
+				want := time.Minute + adapterGrace
 				if err == nil || took != want {
 					t.Errorf("%s, end of %s: %v after %v, want an error after %v", name, end, err, took, want)
 				}
 				cancel()
+				stop()
 			}
 			close(release)
 		})
@@ -125,8 +128,8 @@ func TestAnExecutionWithoutAnAnswerIsUnknown(t *testing.T) {
 		release := make(chan struct{})
 		defer close(release)
 		gone, stop := context.WithCancel(context.Background())
-		p := guarded(hangingParts(release), gone)
-		stop()
+		p := newGuard(gone, slog.New(slog.DiscardHandler)).parts(hangingParts(release))
+		time.AfterFunc(time.Minute, stop)
 		if r := p.Executor.Execute(context.Background(), platform.Command{}); r.Outcome != platform.OutcomeUnknown {
 			t.Errorf("result %+v", r)
 		}
@@ -138,7 +141,7 @@ func TestAnExecutionWithoutAnAnswerIsUnknown(t *testing.T) {
 func TestAnswersOfTheAdapterComeThrough(t *testing.T) {
 	released := make(chan struct{})
 	close(released)
-	for name, call := range everyCall(t, guarded(hangingParts(released), context.Background())) {
+	for name, call := range everyCall(t, unbounded().parts(hangingParts(released))) {
 		if err := call(t.Context()); err != nil {
 			t.Errorf("%s: %v", name, err)
 		}
@@ -147,7 +150,7 @@ func TestAnswersOfTheAdapterComeThrough(t *testing.T) {
 		own := errors.New("ended")
 		ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
 		defer cancel()
-		_, err := within(ctx, context.Background(), func(ctx context.Context) (int, error) {
+		_, err := within(ctx, unbounded(), "x", func(ctx context.Context) (int, error) {
 			<-ctx.Done()
 			time.Sleep(adapterGrace / 2)
 			return 0, own
@@ -167,9 +170,9 @@ func TestAPanicOfTheAdapterReachesTheCaller(t *testing.T) {
 				t.Errorf("recovered %v", got)
 			}
 		}()
-		_ = withinErr(t.Context(), context.Background(), func(context.Context) error { panic("boom") })
+		_ = withinErr(t.Context(), unbounded(), "x", func(context.Context) error { panic("boom") })
 	}()
-	if err := withinErr(t.Context(), context.Background(), func(context.Context) error { runtime.Goexit(); return nil }); !errors.Is(err, errNoReturn) {
+	if err := withinErr(t.Context(), unbounded(), "x", func(context.Context) error { runtime.Goexit(); return nil }); !errors.Is(err, errNoReturn) {
 		t.Errorf("error %v", err)
 	}
 }
@@ -177,12 +180,12 @@ func TestAPanicOfTheAdapterReachesTheCaller(t *testing.T) {
 // Parts the platform does not have stay absent; a sign-in that cannot be made stays an
 // error.
 func TestAbsentPartsStayAbsent(t *testing.T) {
-	p := guarded(platform.Parts{Executor: fake.NewExecutor(), Identity: fake.NewIdentity(nil, nil)}, context.Background())
+	p := unbounded().parts(platform.Parts{Executor: fake.NewExecutor(), Identity: fake.NewIdentity(nil, nil)})
 	if p.Notifier != nil || p.Board != nil || p.Channels != nil || p.SignIn != nil || p.Frontend != nil || p.Page != nil {
 		t.Errorf("parts %+v", p)
 	}
 	broken := errors.New("no")
-	p = guarded(platform.Parts{SignIn: func(string) (platform.SignIn, error) { return nil, broken }}, context.Background())
+	p = unbounded().parts(platform.Parts{SignIn: func(string) (platform.SignIn, error) { return nil, broken }})
 	if s, err := p.SignIn("/c"); s != nil || !errors.Is(err, broken) {
 		t.Errorf("sign-in %v, %v", s, err)
 	}
@@ -193,3 +196,151 @@ func TestAbsentPartsStayAbsent(t *testing.T) {
 		t.Errorf("clear without notifications: %v", err)
 	}
 }
+
+// Once the adapter has ended no call is made any more, and a command counts as not sent.
+func TestNoCallIsMadeOnceTheAdapterHasEnded(t *testing.T) {
+	gone, stop := context.WithCancel(context.Background())
+	calls := everyCall(t, newGuard(gone, slog.New(slog.DiscardHandler)).parts(hangingParts(nil)))
+	stop()
+	for name, call := range calls {
+		err := call(t.Context())
+		if name == "execute" {
+			if err == nil || !strings.HasPrefix(err.Error(), string(platform.OutcomeNotSent)) {
+				t.Errorf("execute: %v", err)
+			}
+		} else if !errors.Is(err, errAdapterGone) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+}
+
+// Calls left behind that hang are counted: above maxLeftBehind the adapter gets no more
+// until some return, except those that take something away, which have a reserve. A
+// command refused so was not sent.
+func TestCallsLeftBehindAreCapped(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var logs lockedBuffer
+		release := make(chan struct{})
+		calls := everyCall(t, newGuard(context.Background(), slog.New(slog.NewTextHandler(&logs, nil))).parts(hangingParts(release)))
+		leave := func(name string, n int) {
+			ended, cancel := context.WithCancel(context.Background())
+			cancel()
+			for range n {
+				if err := calls[name](ended); !errors.Is(err, errAdapterGone) || errors.Is(err, errNotCalled) {
+					t.Fatalf("%s: %v, want a call left behind", name, err)
+				}
+			}
+		}
+		leave("persons", maxLeftBehind)
+		start := time.Now()
+		for name, call := range calls {
+			if name == "clear" || name == "unring" {
+				continue
+			}
+			err := call(t.Context())
+			if name == "execute" {
+				if err == nil || !strings.HasPrefix(err.Error(), string(platform.OutcomeNotSent)) {
+					t.Errorf("execute above the cap: %v", err)
+				}
+			} else if !errors.Is(err, errNotCalled) {
+				t.Errorf("%s above the cap: %v", name, err)
+			}
+		}
+		if took := time.Since(start); took != 0 {
+			t.Errorf("refused after %v", took)
+		}
+		leave("clear", clearReserve-1)
+		leave("unring", 1)
+		if err := calls["clear"](t.Context()); !errors.Is(err, errNotCalled) {
+			t.Errorf("clear above its reserve: %v", err)
+		}
+		if log := logs.String(); strings.Count(log, "\n") != 1 || !strings.Contains(log, "leaves calls without an answer") {
+			t.Errorf("log: %s", log)
+		}
+		close(release)
+		synctest.Wait()
+		for name, call := range calls {
+			if err := call(t.Context()); err != nil {
+				t.Errorf("%s once they returned: %v", name, err)
+			}
+		}
+	})
+}
+
+// What becomes of a call left behind is in the log once, whatever the adapter says.
+func TestTheEndOfACallLeftBehindIsLogged(t *testing.T) {
+	for name, tc := range map[string]struct {
+		end        func() error
+		level, has string
+	}{
+		"an error":   {func() error { return errors.New("no\n\u202ewire" + strings.Repeat("x", 500)) }, "WARN", "no wire"},
+		"a panic":    {func() error { panic("boom\u202e") }, "ERROR", "guard_test.go"},
+		"no return":  {func() error { runtime.Goexit(); return nil }, "WARN", errNoReturn.Error()},
+		"no failure": {func() error { return nil }, "", ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				var logs lockedBuffer
+				g := newGuard(context.Background(), slog.New(slog.NewJSONHandler(&logs, nil)))
+				ctx, cancel := context.WithCancel(t.Context())
+				cancel()
+				release := make(chan struct{})
+				if err := withinErr(ctx, g, "send", func(context.Context) error { <-release; return tc.end() }); !errors.Is(err, errAdapterGone) || logs.String() != "" {
+					t.Fatalf("%v, log %s", err, logs.String())
+				}
+				close(release)
+				synctest.Wait()
+				log := logs.String()
+				if tc.has == "" {
+					if log != "" || g.left != 0 {
+						t.Errorf("log: %s, %d left", log, g.left)
+					}
+					return
+				}
+				if strings.Count(log, "\n") != 1 || !strings.Contains(log, `"level":"`+tc.level+`"`) || !strings.Contains(log, `"call":"send"`) ||
+					!strings.Contains(log, tc.has) || strings.Contains(log, "\u202e") || strings.Contains(log, strings.Repeat("x", maxFailureShown)) || g.left != 0 {
+					t.Errorf("log: %s, %d left", log, g.left)
+				}
+			})
+		})
+	}
+}
+
+// A command answered after nobody waited any more is recorded as unknown; the log has what
+// the adapter said.
+func TestTheLateAnswerToACommandIsLogged(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var logs lockedBuffer
+		e := fake.NewExecutor(platform.Result{Outcome: platform.OutcomeRefusedByPlatform})
+		release := make(chan struct{})
+		e.After = func(context.Context, platform.Command) { <-release }
+		p := newGuard(context.Background(), slog.New(slog.NewTextHandler(&logs, nil))).parts(platform.Parts{Executor: e, Identity: fake.NewIdentity(nil, nil)})
+		ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+		defer cancel()
+		if r := p.Executor.Execute(ctx, platform.Command{Deadline: time.Now().Add(time.Hour)}); r.Outcome != platform.OutcomeUnknown {
+			t.Errorf("result %+v", r)
+		}
+		close(release)
+		synctest.Wait()
+		if log := logs.String(); strings.Count(log, "\n") != 1 || !strings.Contains(log, "call=execute") || !strings.Contains(log, "the command was not done") {
+			t.Errorf("log: %s", log)
+		}
+	})
+}
+
+// A panic that reaches the caller loses the adapter's stack on the way: the log has it.
+func TestTheStackOfAPanicIsLogged(t *testing.T) {
+	var logs lockedBuffer
+	p := newGuard(context.Background(), slog.New(slog.NewTextHandler(&logs, nil))).parts(platform.Parts{Executor: panics{}, Identity: fake.NewIdentity(nil, nil)})
+	r := platform.Dispatch(t.Context(), p.Executor, platform.Command{Deadline: time.Now().Add(time.Minute)})
+	if r.Outcome != platform.OutcomeUnknown {
+		t.Errorf("result %+v", r)
+	}
+	if log := logs.String(); strings.Count(log, "\n") != 1 || !strings.Contains(log, "panics.Execute") || !strings.Contains(log, "panic=boom") {
+		t.Errorf("log: %s", log)
+	}
+}
+
+type panics struct{}
+
+func (panics) Execute(context.Context, platform.Command) platform.Result { panic("boom") }

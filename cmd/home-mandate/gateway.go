@@ -38,7 +38,7 @@ type gateway struct {
 	people  *people.Directory
 	logger  *slog.Logger
 	catalog *catalog.Catalog
-	// adapter connects the platform, parts are what it offers, every call bounded (guarded),
+	// adapter connects the platform, parts are what it offers, every call bounded (guard),
 	// and host is the core as it sees it. notifier is parts.Notifier, never nil.
 	adapter  platform.Adapter
 	parts    platform.Parts
@@ -88,7 +88,7 @@ func newGateway(ctx context.Context, s *state, adapter platform.Adapter, logger 
 	g := &gateway{state: s, logger: logger, adapter: adapter, catalog: catalog.New(logger)}
 	g.phones = newPhoneWatch(phoneLookEvery, g.lookAtPhones)
 	g.host = newCoreHost(adapter.Name(), g.catalog, logger)
-	g.parts = guarded(offers, g.host.gone)
+	g.parts = newGuard(g.host.gone, logger).parts(offers)
 	g.page, g.notifier = g.parts.Page, g.parts.Notifier
 	if g.notifier == nil {
 		g.notifier = noNotifier{}
