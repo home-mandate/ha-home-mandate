@@ -109,6 +109,9 @@ func (srv *Server) serve(ctx context.Context) int {
 	defer cancel() // also stops what a failed start-up already started
 	g, err := newGateway(ctx, s, srv.adapter, offers, logger)
 	if ctx.Err() != nil {
+		if g != nil {
+			g.closeListeners()
+		}
 		return ExitOK
 	}
 	if err != nil {

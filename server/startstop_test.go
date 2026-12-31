@@ -5,8 +5,11 @@ package server
 import (
 	"context"
 	"io"
+	"math"
+	"net"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"sync"
 	"testing"
@@ -161,4 +164,63 @@ func startOnce(t *testing.T, cfg Config) {
 	if code := <-done; code != ExitOK {
 		t.Fatalf("exit %d: %s", code, logs)
 	}
+}
+
+// endsOn ends a context once the gateway logs text, before it does anything else.
+type endsOn struct {
+	text string
+	end  context.CancelFunc
+}
+
+func (e endsOn) Write(line []byte) (int, error) {
+	if strings.Contains(string(line), e.text) {
+		e.end()
+	}
+	return len(line), nil
+}
+
+// A stop once the addresses are taken, but before anything serves on them, frees them: the
+// caller may start another gateway on them.
+func TestAStopDuringTheStartFreesTheAddresses(t *testing.T) {
+	cfg := Config{InPlatform: true, DataDir: dataDirFor(t), MCPAddr: "127.0.0.1:0", UIAddr: "127.0.0.1:0"}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	logs := &lockedBuffer{}
+	code := New(cfg, wholeAdapter(), Program{}, io.MultiWriter(logs, endsOn{"UI listening for Ingress", cancel})).Run(ctx)
+	log := logs.String()
+	if code != ExitOK || strings.Contains(log, "home-mandate started") {
+		t.Fatalf("exit %d, log %s", code, log)
+	}
+	isFree(t, uiListens, log)
+	isFree(t, mcpListens, log)
+}
+
+// So does a start that fails because the UI's address is taken.
+func TestAFailedStartFreesTheAddressOfTheAgents(t *testing.T) {
+	taken, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer taken.Close()
+	ctx, logs := newEndsAfter(math.MaxInt), &lockedBuffer{} // ends if it does start
+	cfg := Config{InPlatform: true, DataDir: dataDirFor(t), MCPAddr: "127.0.0.1:0", UIAddr: taken.Addr().String()}
+	if code := New(cfg, wholeAdapter(), Program{}, io.MultiWriter(logs, ctx)).Run(ctx); code != ExitFailure {
+		t.Fatalf("exit %d, log %s", code, logs)
+	}
+	isFree(t, mcpListens, logs.String())
+}
+
+// isFree checks that the address log names, found by listens, can be listened on again.
+func isFree(t *testing.T, listens *regexp.Regexp, log string) {
+	t.Helper()
+	found := listens.FindStringSubmatch(log)
+	if found == nil {
+		t.Fatalf("no %s in the log %s", listens, log)
+	}
+	l, err := net.Listen("tcp", found[1])
+	if err != nil {
+		t.Errorf("still taken: %v", err)
+		return
+	}
+	_ = l.Close()
 }

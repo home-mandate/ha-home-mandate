@@ -79,6 +79,16 @@ type gateway struct {
 	direct http.Handler
 }
 
+// closeListeners frees the addresses of a gateway that does not run: afterwards they belong
+// to the servers (stopServers).
+func (g *gateway) closeListeners() {
+	for _, ln := range []net.Listener{g.listener, g.ingressL} {
+		if ln != nil {
+			_ = ln.Close()
+		}
+	}
+}
+
 // newGateway builds the gateway on adapter, which it does not start (run does), and its
 // parts (platform.CheckAdapter). The core learns of the platform only through them and what
 // the adapter tells the host.
@@ -130,7 +140,7 @@ func newGateway(ctx context.Context, s *state, adapter platform.Adapter, offers 
 		return nil, err
 	}
 	if err := g.serveUI(ctx, as, &uiAPI); err != nil {
-		g.listener.Close()
+		g.closeListeners()
 		return nil, err
 	}
 	g.connectHost()
