@@ -312,7 +312,7 @@ func (s *Server) putApprover(r *request) (any, error) {
 	}
 	s.logReplaced(id, stored, ap.Devices)
 	s.publish(event{Type: "approvers.changed"})
-	s.publishSystem(r.Context())
+	s.SystemChanged()
 	out, err := s.approverList(r.Context())
 	if err != nil {
 		return nil, unavailableOr(err)
@@ -440,7 +440,7 @@ func (s *Server) deleteApprover(r *request) (any, error) {
 	}
 	s.cfg.Approvals.Withdraw(id)
 	s.publish(event{Type: "approvers.changed"})
-	s.publishSystem(r.Context())
+	s.SystemChanged()
 	return nil, nil
 }
 

@@ -163,7 +163,7 @@ func (s *Server) putEmergencyStop(r *request) (any, error) {
 	}
 	if changed {
 		s.cfg.Logger.Warn("emergency stop switched", "active", *in.Active, "by", r.user)
-		s.publishSystem(r.Context())
+		s.SystemChanged()
 	}
 	return s.stopState(r.Context())
 }

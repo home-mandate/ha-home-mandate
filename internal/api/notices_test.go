@@ -17,7 +17,9 @@ import (
 	"github.com/home-mandate/ha-home-mandate/internal/agent"
 	"github.com/home-mandate/ha-home-mandate/internal/approval"
 	"github.com/home-mandate/ha-home-mandate/internal/catalog"
+	"github.com/home-mandate/ha-home-mandate/internal/ctwatch"
 	"github.com/home-mandate/ha-home-mandate/internal/i18n"
+	"github.com/home-mandate/ha-home-mandate/internal/mandate"
 	"github.com/home-mandate/ha-home-mandate/internal/testwait"
 )
 
@@ -342,5 +344,100 @@ func TestAStatusNobodyWaitsForIsNoFailure(t *testing.T) {
 	h.srv.ct(late)
 	if n, m := log.count(status), log.count(monitoring); n != 1 || m != 1 {
 		t.Errorf("out of time: logged %d and %d times", n, m)
+	}
+}
+
+// leftCT is certificate monitoring whose status is read just as the browser goes away.
+type leftCT struct {
+	*fakeCT
+	leave func()
+}
+
+func (c leftCT) Status(ctx context.Context) (ctwatch.Status, error) {
+	c.leave()
+	return ctwatch.Status{}, ctx.Err()
+}
+
+// A change is announced to every open page as it is, also if the browser that made it went
+// away meanwhile.
+func TestAChangeIsAnnouncedAfterItsBrowserWentAway(t *testing.T) {
+	h := newHarness(t)
+	h.putApprover(approval.Approver{UserID: annaID, Language: "en", Devices: []approval.Device{{Channel: phone("mobile_app_pixel_9")}}})
+	c, ok := h.srv.hub.add("listener", "")
+	if !ok {
+		t.Fatal("no room for a listener")
+	}
+	for _, req := range []struct {
+		method, path string
+		body         any
+	}{
+		{http.MethodPut, "/api/emergency-stop", map[string]any{"active": true}},
+		{http.MethodPut, "/api/approvers/" + annaID, putBody(nil, true, false, nil)},
+		{http.MethodDelete, "/api/approvers/" + annaID, nil},
+	} {
+		ctx, leave := context.WithCancel(context.Background())
+		h.srv.cfg.CT = leftCT{&fakeCT{}, leave}
+		h.do(req.method, req.path, req.body, func(r *http.Request) { *r = *r.WithContext(ctx) })
+		if ctx.Err() == nil {
+			t.Errorf("%s %s read no status", req.method, req.path)
+		}
+		leave()
+		announced := 0
+		for len(c.send) > 0 {
+			var e event
+			_ = json.Unmarshal(<-c.send, &e)
+			if e.Type != "system" {
+				continue
+			}
+			announced++
+			if e.System == nil || e.System.CT.State != ctActive {
+				t.Errorf("%s %s announced %+v", req.method, req.path, e.System)
+			}
+		}
+		if announced != 1 {
+			t.Errorf("%s %s announced %d times", req.method, req.path, announced)
+		}
+	}
+}
+
+// The approvers are told of audit mode also if the browser that proposed or confirmed it
+// went away; a device that is not reached is logged, also if another one is.
+func TestAuditModeIsToldAfterItsBrowserWentAway(t *testing.T) {
+	h := newHarness(t)
+	log := h.recordLog()
+	h.putApprover(approval.Approver{UserID: annaID, Language: "en", Devices: []approval.Device{
+		{Channel: phone("mobile_app_pixel_9")}, {Channel: phone("mobile_app_old_phone")}}})
+	m := h.mandateOf(h.admit("Voice").ClientID)
+	trial := draft(t)
+	trial["approval"] = map[string]any{"timeout": "PT2M", "approvers": []any{annaID}}
+	trial["enforce"] = false
+	var detail wireMandateDetail
+	h.ok(http.MethodPut, "/api/mandates/"+m.ID, update("Voice", trial, m.Digest, true), &detail)
+	before := len(h.ha.sent())
+	gone, cancel := context.WithCancel(context.Background())
+	cancel()
+	h.srv.proposed(gone, m.ID, adminID)
+	if n := len(h.ha.sent()) - before; n != 2 {
+		t.Errorf("proposed: %d devices told, want 2", n)
+	}
+	h.ok(http.MethodPost, "/api/mandates/"+m.ID+"/audit-mode/confirm", map[string]any{"digest": detail.Pending.Digest}, nil, as(annaID))
+	info, err := h.srv.cfg.Mandates.Get(context.Background(), m.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.ha.set(func(f *fakeHA) { f.notifyErr = map[string]error{"mobile_app_old_phone": errHA} })
+	before = len(h.ha.sent())
+	h.srv.confirmed(gone, info, annaID)
+	if n := len(h.ha.sent()) - before; n != 1 {
+		t.Errorf("confirmed: %d devices told, want the one that is reached", n)
+	}
+	if n := log.count("audit mode notice not delivered"); n != 1 {
+		t.Errorf("a device not reached: logged %d times", n)
+	}
+	// A notice that cannot even be made is logged.
+	h.srv.proposed(context.Background(), "no-such", adminID)
+	h.srv.confirmed(context.Background(), mandate.Info{ID: "no-such"}, adminID)
+	if n := log.count("audit mode notice not sent"); n != 2 {
+		t.Errorf("a notice without its mandate: logged %d times", n)
 	}
 }

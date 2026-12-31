@@ -159,7 +159,8 @@ func (s *Server) publishSystem(ctx context.Context) {
 }
 
 // SystemChanged announces a change of the gateway's state, e.g. the connection to Home
-// Assistant.
+// Assistant or the emergency stop. It is told to every connection, so it does not end with
+// the request that made the change.
 func (s *Server) SystemChanged() {
 	ctx, cancel := context.WithTimeout(context.Background(), people.Timeout)
 	defer cancel()
