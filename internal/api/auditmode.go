@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"slices"
+	"time"
 
 	"github.com/home-mandate/ha-home-mandate/internal/i18n"
 	"github.com/home-mandate/ha-home-mandate/internal/mandate"
@@ -67,9 +68,7 @@ func (s *Server) confirmAuditMode(r *request) (any, error) {
 		return nil, mandateError(err, "", nil)
 	}
 	s.cfg.Logger.Warn("audit mode confirmed", "mandate", id, "digest", in.Digest, "by", r.user)
-	if _, doc, err := s.cfg.Mandates.Current(r.Context(), id); err == nil {
-		s.tellApprovers(r.Context(), info, doc, i18n.AuditModeActiveTitle, i18n.AuditModeActiveMessage, r.user)
-	}
+	s.confirmed(r.Context(), info, r.user)
 	s.publish(event{Type: "mandates.changed", ID: id})
 	return s.detail(r.Context(), id)
 }
@@ -88,16 +87,48 @@ func (s *Server) discardAuditMode(r *request) (any, error) {
 	return s.detail(r.Context(), id)
 }
 
+// noticeNotSent is logged when a notice about audit mode could not even be made.
+const noticeNotSent = "audit mode notice not sent"
+
+// afterRequest is ctx of a request without its cancellation, but with its time limit: what
+// was changed is told also if the browser went away.
+func afterRequest(ctx context.Context) (context.Context, context.CancelFunc) {
+	end, ok := ctx.Deadline()
+	if !ok {
+		end = time.Now().Add(handlerTimeout)
+	}
+	return context.WithDeadline(context.WithoutCancel(ctx), end)
+}
+
+// confirmed tells every approver of the mandate info that its audit mode is on.
+func (s *Server) confirmed(ctx context.Context, info mandate.Info, by string) {
+	ctx, cancel := afterRequest(ctx)
+	defer cancel()
+	_, doc, err := s.cfg.Mandates.Current(ctx, info.ID)
+	if err != nil {
+		s.cfg.Logger.Warn(noticeNotSent, "mandate", info.ID, "error", err)
+		return
+	}
+	s.tellApprovers(ctx, info, doc, i18n.AuditModeActiveTitle, i18n.AuditModeActiveMessage, by)
+}
+
 // proposed tells every approver of the mandate that switching audit mode on was
 // proposed and waits for a confirmation.
 func (s *Server) proposed(ctx context.Context, id, by string) {
+	ctx, cancel := afterRequest(ctx)
+	defer cancel()
 	info, err := s.cfg.Mandates.Get(ctx, id)
 	if err != nil {
+		s.cfg.Logger.Warn(noticeNotSent, "mandate", id, "error", err)
 		return
 	}
 	p, ok, err := s.cfg.Mandates.Pending(ctx, id)
-	if err != nil || !ok {
+	if err != nil {
+		s.cfg.Logger.Warn(noticeNotSent, "mandate", id, "error", err)
 		return
+	}
+	if !ok {
+		return // answered already
 	}
 	info.Digest = p.Digest
 	s.cfg.Logger.Warn("audit mode proposed", "mandate", id, "digest", p.Digest, "by", by)
@@ -106,7 +137,7 @@ func (s *Server) proposed(ctx context.Context, id, by string) {
 
 // tellApprovers sends a notification to every device of every approver the document
 // names (its approval settings and those of its ask rules), each in its language
-// (SPEC-v0 section 11.6 item 4). One that reaches nobody is logged.
+// (SPEC-v0 section 11.6 item 4). A device that is not reached is logged, and that nobody is.
 func (s *Server) tellApprovers(ctx context.Context, info mandate.Info, doc []byte, title, message i18n.Key, by string) {
 	ids := approversOf(doc)
 	byName := by
@@ -132,9 +163,11 @@ func (s *Server) tellApprovers(ctx context.Context, info mandate.Info, doc []byt
 			}
 			n := platform.Message{Title: i18n.T(lang, title, nil), Body: i18n.T(lang, message, args)}
 			for _, d := range ap.Devices {
-				if err := s.cfg.Notifier.Send(ctx, d.Channel, n); err == nil {
-					reached++
+				if err := s.cfg.Notifier.Send(ctx, d.Channel, n); err != nil {
+					s.cfg.Logger.Warn("audit mode notice not delivered", "mandate", info.ID, "approver", ap.UserID, "adapter", d.Channel.Adapter, "address", d.Channel.Address, "error", err)
+					continue
 				}
+				reached++
 			}
 		}
 	}

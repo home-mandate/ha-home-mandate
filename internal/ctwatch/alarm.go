@@ -4,6 +4,7 @@ package ctwatch
 
 import (
 	"context"
+	"log/slog"
 	"strconv"
 	"strings"
 	"time"
@@ -94,7 +95,7 @@ func (w *Watcher) tellApprovers(ctx context.Context, notice func(i18n.Lang) plat
 	}
 	approvers, err := w.cfg.Approvers.List(ctx)
 	if err != nil {
-		w.cfg.Logger.Error("certificate monitoring: approvers unreadable, nobody told", "error", err)
+		w.failed(ctx, slog.LevelError, "certificate monitoring: approvers unreadable, nobody told", "error", err)
 		return false
 	}
 	link := w.link()
@@ -108,14 +109,14 @@ func (w *Watcher) tellApprovers(ctx context.Context, notice func(i18n.Lang) plat
 		for _, d := range a.Devices {
 			tried++
 			if err := w.cfg.Notifier.Send(ctx, d.Channel, n); err != nil {
-				w.cfg.Logger.Warn("certificate monitoring: notification not delivered", "approver", a.UserID, "notify_service", d.Channel.Address, "error", err)
+				w.failed(ctx, slog.LevelWarn, "certificate monitoring: notification not delivered", "approver", a.UserID, "notify_service", d.Channel.Address, "error", err)
 				continue
 			}
 			reached++
 		}
 	}
 	if reached == 0 {
-		w.cfg.Logger.Warn("certificate monitoring: no approver's device reached; the bell and the UI show it")
+		w.failed(ctx, slog.LevelWarn, "certificate monitoring: no approver's device reached; the bell and the UI show it")
 	}
 	return reached > 0 || tried == 0
 }
@@ -167,7 +168,7 @@ func (w *Watcher) ringAlarm(ctx context.Context, alarms int) {
 		err = w.cfg.Bell.Clear(ctx, bellAlarm)
 	}
 	if err != nil {
-		w.cfg.Logger.Warn("certificate monitoring: Home Assistant's bell not updated", "error", err)
+		w.failed(ctx, slog.LevelWarn, "certificate monitoring: Home Assistant's bell not updated", "error", err)
 		return
 	}
 	w.mu.Lock()

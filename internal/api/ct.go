@@ -90,7 +90,9 @@ func (s *Server) ct(ctx context.Context) wireCT {
 	}
 	st, err := s.cfg.CT.Status(ctx)
 	if err != nil {
-		s.cfg.Logger.Error("certificate monitoring status unreadable", "error", err)
+		if !errors.Is(ctx.Err(), context.Canceled) { // else only the request ended, or the gateway stops
+			s.cfg.Logger.Error("certificate monitoring status unreadable", "error", err)
+		}
 		return wireCT{State: ctUnreadable, Sources: []wireCTSource{}, Certificates: []wireCTCert{}}
 	}
 	out := wireCT{State: ctActive, Name: &st.Name, Since: formatTime(st.Since), OwnKeyKnown: st.KeyKnown,

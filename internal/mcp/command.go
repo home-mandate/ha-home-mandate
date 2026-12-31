@@ -207,8 +207,8 @@ type Plan struct {
 // params as the agent gave them, checked as perform_action checks them, in the household's
 // temperatureUnit, the command due at deadline. Its error is the one the agent gets before
 // the decision (requestParameters) or after it (buildCall, canDo: not_supported). It exists
-// for the equivalence tests of the core with the Home Assistant adapter (cmd/home-mandate),
-// which may import both; the gateway itself does not use it.
+// for the equivalence tests of the core with the Home Assistant adapter (package
+// server); the gateway itself does not use it.
 func PlanFor(target platform.Target, caps map[string]platform.ActionCap, action string, params map[string]any, temperatureUnit string, deadline time.Time) (Plan, error) {
 	parameters, err := requestParameters(target.Category, action, params, temperatureUnit)
 	if err != nil {

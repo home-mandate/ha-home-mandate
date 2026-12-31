@@ -13,7 +13,7 @@ import (
 func TestNewFillsInTheDefaultWaits(t *testing.T) {
 	for _, unset := range []time.Duration{0, -time.Second} {
 		s := New(Config{ResendDelay: unset, ReconnectRetry: unset, MaxTimeout: unset})
-		if s.cfg.ResendDelay != resendDelay || s.cfg.ReconnectRetry != reconnectRetry || s.cfg.MaxTimeout != defaultMaxTimeout {
+		if s.cfg.ResendDelay != resendDelay || s.cfg.ReconnectRetry != reconnectRetry || s.cfg.MaxTimeout != DefaultTimeout {
 			t.Errorf("%v: config = %+v", unset, s.cfg)
 		}
 	}

@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -388,5 +389,52 @@ func TestShownState(t *testing.T) {
 		if got := shownState(in); got != want {
 			t.Errorf("shownState(%q) = %q, want %q", in, got, want)
 		}
+	}
+}
+
+// endsWith is a context that ends with the answer to a question: once ended is set, Err
+// says so, but nobody waits for Done any more.
+type endsWith struct {
+	context.Context
+	ended *atomic.Bool
+}
+
+func (e endsWith) Err() error {
+	if e.ended.Load() {
+		return context.Canceled
+	}
+	return nil
+}
+
+// What was read just as the connection ended is not reported: the core would take it for
+// the next connection's.
+func TestAReadThatEndsWithTheConnectionIsNotReported(t *testing.T) {
+	for question, read := range map[string]func(*Adapter, context.Context) error{
+		"get_config": (*Adapter).readConfig, "auth/current_user": (*Adapter).readSelf,
+	} {
+		f := newFakeHA(t)
+		household(f)
+		core := &coreSeen{}
+		a, _, stop := runAdapter(t, f, core)
+		eventually(t, question, func() bool { return len(seen[platform.Account](core)) == 1 })
+		before := len(seen[platform.Home](core)) + len(seen[platform.Account](core))
+		var ended atomic.Bool
+		for i, want := range []int{1, 0} { // the second answer comes with the end
+			f.handle(question, func(m fakeMsg) (any, *CommandError) {
+				ended.Store(i == 1)
+				if question == "get_config" {
+					return berlinConfig(m)
+				}
+				return map[string]any{"id": "own"}, nil
+			})
+			if err := read(a, endsWith{t.Context(), &ended}); err != nil {
+				t.Fatal(err)
+			}
+			if got := len(seen[platform.Home](core)) + len(seen[platform.Account](core)) - before; got != want {
+				t.Errorf("%s, attempt %d: %d reports, want %d", question, i, got, want)
+			}
+			before += want
+		}
+		_ = stop()
 	}
 }

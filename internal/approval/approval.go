@@ -88,7 +88,8 @@ const (
 	warnTimeout = 10 * time.Second
 	unknownUser = "unknown"
 
-	defaultMaxTimeout = 2 * time.Minute
+	// DefaultTimeout is the upper limit of a wait unless Config.MaxTimeout sets one.
+	DefaultTimeout = 2 * time.Minute
 	// deliverTimeout bounds the delivery of a request to all devices.
 	deliverTimeout = 30 * time.Second
 )
@@ -297,7 +298,7 @@ func New(cfg Config) *Service {
 		cfg.Now = time.Now
 	}
 	if cfg.MaxTimeout <= 0 {
-		cfg.MaxTimeout = defaultMaxTimeout
+		cfg.MaxTimeout = DefaultTimeout
 	}
 	if cfg.ResendDelay <= 0 {
 		cfg.ResendDelay = resendDelay

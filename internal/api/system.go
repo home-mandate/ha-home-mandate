@@ -7,8 +7,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/home-mandate/ha-home-mandate/internal/approval"
 	"github.com/home-mandate/ha-home-mandate/internal/catalog"
-	"github.com/home-mandate/ha-home-mandate/internal/config"
 )
 
 const timeFormat = "2006-01-02T15:04:05.000Z07:00"
@@ -142,7 +142,7 @@ func (s *Server) system(ctx context.Context) (wireSystem, error) {
 // approvalTimeout is the configured upper limit for an approval wait, or the default.
 func (s *Server) approvalTimeout() time.Duration {
 	if s.cfg.ApprovalTimeout <= 0 {
-		return config.DefaultApprovalTimeout
+		return approval.DefaultTimeout
 	}
 	return s.cfg.ApprovalTimeout
 }

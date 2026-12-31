@@ -5,6 +5,7 @@ package hass
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 
 	"github.com/home-mandate/ha-home-mandate/platform"
@@ -67,7 +68,9 @@ func (p Push) service(ctx context.Context, ch platform.Channel) (string, error) 
 	}
 	view, err := p.c.phones.current(ctx)
 	if err != nil {
-		p.c.log.Warn("nothing sent to the phone: the device registry cannot be read", "notify_service", ch.Address, "error", err)
+		if !errors.Is(ctx.Err(), context.Canceled) { // else the caller went away, or the gateway stops
+			p.c.log.Warn("nothing sent to the phone: the device registry cannot be read", "notify_service", ch.Address, "error", err)
+		}
 		return "", fmt.Errorf("%w: the device registry cannot be read: %w", platform.ErrUncheckedChannel, err)
 	}
 	st := view.status(ch)

@@ -29,6 +29,7 @@ web/*                                    web
 go.mod                                   go
 go.sum                                   go
 cmd/*                                    go
+server/*                                 go
 internal/*                               go
 platform/*                               go
 tools/*                                  go

@@ -3,6 +3,7 @@
 package hass
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"log/slog"
@@ -438,4 +439,24 @@ func TestPushTellsUncheckedFromUnreachable(t *testing.T) {
 	}
 	c.disconnected()
 	unchecked("disconnected")
+}
+
+// A message nobody waits for any more says nothing about the phone or the registry.
+func TestPushOfACallerGoneIsNoFailure(t *testing.T) {
+	var logs bytes.Buffer
+	cfg := testConfig("ws://127.0.0.1:1/api/websocket")
+	cfg.Logger = slog.New(slog.NewTextHandler(&logs, nil))
+	c, err := New(cfg) // never connected: the registry cannot be read
+	if err != nil {
+		t.Fatal(err)
+	}
+	const says = "the device registry cannot be read"
+	gone, cancel := context.WithCancel(context.Background())
+	cancel()
+	if err := c.Push().Clear(gone, phone(), "hm_request_1"); !errors.Is(err, platform.ErrUncheckedChannel) || strings.Contains(logs.String(), says) {
+		t.Errorf("caller gone: %v, log %s", err, logs.String())
+	}
+	if err := c.Push().Clear(context.Background(), phone(), "hm_request_1"); !errors.Is(err, platform.ErrUncheckedChannel) || !strings.Contains(logs.String(), says) {
+		t.Errorf("caller there: %v, log %s", err, logs.String())
+	}
 }

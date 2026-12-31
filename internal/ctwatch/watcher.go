@@ -152,6 +152,15 @@ func (w *Watcher) Run(ctx context.Context) {
 	}
 }
 
+// failed logs at level that something of a round or an answer failed with ctx, unless ctx was
+// ended: then the gateway stops, and that is all that failed. The round's own time limit
+// that ran out is a failure as any other.
+func (w *Watcher) failed(ctx context.Context, level slog.Level, msg string, args ...any) {
+	if !errors.Is(ctx.Err(), context.Canceled) {
+		w.cfg.Logger.Log(ctx, level, msg, args...)
+	}
+}
+
 func (w *Watcher) stop() {
 	w.mu.Lock()
 	defer w.mu.Unlock()
@@ -172,7 +181,7 @@ func (w *Watcher) Round(ctx context.Context) {
 	now := w.cfg.Now()
 	since, first, err := w.cfg.Store.WatchSince(ctx, w.cfg.Name, now)
 	if err != nil {
-		w.cfg.Logger.Error("certificate monitoring: store unavailable", "error", err)
+		w.failed(ctx, slog.LevelError, "certificate monitoring: store unavailable", "error", err)
 		return
 	}
 	if first {
@@ -200,14 +209,14 @@ func (w *Watcher) observeKey(ctx context.Context, recheck bool, now time.Time) {
 	w.mu.Unlock()
 	if err != nil {
 		if logIt {
-			w.cfg.Logger.Warn("certificate monitoring: own certificate not readable, the last known key stays", "error", err)
+			w.failed(ctx, slog.LevelWarn, "certificate monitoring: own certificate not readable, the last known key stays", "error", err)
 		}
 		return
 	}
 	changed, err := w.cfg.Store.ObserveKey(ctx, key, now)
 	switch {
 	case err != nil:
-		w.cfg.Logger.Error("certificate monitoring: server key not stored", "error", err)
+		w.failed(ctx, slog.LevelError, "certificate monitoring: server key not stored", "error", err)
 	case changed:
 		w.cfg.Logger.Info("certificate monitoring: server key recorded", "key", key.String())
 	}
@@ -223,7 +232,7 @@ func (w *Watcher) query(ctx context.Context, src Source, now time.Time) {
 	}
 	st, err := w.cfg.Store.Source(ctx, src.Name(), w.cfg.Name)
 	if err != nil {
-		w.cfg.Logger.Error("certificate monitoring: store unavailable", "error", err)
+		w.failed(ctx, slog.LevelError, "certificate monitoring: store unavailable", "error", err)
 		return
 	}
 	batch, err := src.Fetch(ctx, w.cfg.Name, st.Cursor)
@@ -234,9 +243,9 @@ func (w *Watcher) query(ctx context.Context, src Source, now time.Time) {
 			w.backoff[src.Name()] = now.Add(max(limited.RetryAfter, Interval))
 			w.mu.Unlock()
 		}
-		w.cfg.Logger.Warn("certificate monitoring: query failed", "source", src.Name(), "error", err)
+		w.failed(ctx, slog.LevelWarn, "certificate monitoring: query failed", "source", src.Name(), "error", err)
 		if err := w.cfg.Store.Failed(ctx, src.Name(), w.cfg.Name, err, now); err != nil {
-			w.cfg.Logger.Error("certificate monitoring: store unavailable", "error", err)
+			w.failed(ctx, slog.LevelError, "certificate monitoring: store unavailable", "error", err)
 		}
 		return
 	}
@@ -250,12 +259,12 @@ func (w *Watcher) query(ctx context.Context, src Source, now time.Time) {
 			continue
 		}
 		if _, err := w.cfg.Store.PutCert(ctx, p, now); err != nil {
-			w.cfg.Logger.Error("certificate monitoring: certificate not stored, the query is repeated", "error", err)
+			w.failed(ctx, slog.LevelError, "certificate monitoring: certificate not stored, the query is repeated", "error", err)
 			return // the cursor stays, so nothing is lost
 		}
 	}
 	if err := w.cfg.Store.Succeeded(ctx, src.Name(), w.cfg.Name, batch.Cursor, now); err != nil {
-		w.cfg.Logger.Error("certificate monitoring: store unavailable", "error", err)
+		w.failed(ctx, slog.LevelError, "certificate monitoring: store unavailable", "error", err)
 	}
 }
 
@@ -324,7 +333,7 @@ func (w *Watcher) evaluate(ctx context.Context, since time.Time) {
 	now := w.cfg.Now()
 	all, err := w.decideAll(ctx, since, now)
 	if err != nil {
-		w.cfg.Logger.Error("certificate monitoring: store unavailable", "error", err)
+		w.failed(ctx, slog.LevelError, "certificate monitoring: store unavailable", "error", err)
 		return
 	}
 	w.recordUnexpected(ctx, all, now)
@@ -332,7 +341,7 @@ func (w *Watcher) evaluate(ctx context.Context, since time.Time) {
 	if len(news) > 0 && w.cfg.Key != nil {
 		w.observeKey(ctx, true, now)
 		if all, err = w.decideAll(ctx, since, now); err != nil {
-			w.cfg.Logger.Error("certificate monitoring: store unavailable", "error", err)
+			w.failed(ctx, slog.LevelError, "certificate monitoring: store unavailable", "error", err)
 			return
 		}
 		news = unnotified(all)
@@ -349,7 +358,7 @@ func (w *Watcher) evaluate(ctx context.Context, since time.Time) {
 				digests[i] = d.Digest
 			}
 			if err := w.cfg.Store.MarkNotified(ctx, digests, now); err != nil {
-				w.cfg.Logger.Error("certificate monitoring: store unavailable", "error", err)
+				w.failed(ctx, slog.LevelError, "certificate monitoring: store unavailable", "error", err)
 			}
 		}
 	}
@@ -367,7 +376,7 @@ func (w *Watcher) evaluate(ctx context.Context, since time.Time) {
 func (w *Watcher) availability(ctx context.Context, since, now time.Time) {
 	last, err := w.lastSuccess(ctx, since)
 	if err != nil {
-		w.cfg.Logger.Error("certificate monitoring: store unavailable", "error", err)
+		w.failed(ctx, slog.LevelError, "certificate monitoring: store unavailable", "error", err)
 		return
 	}
 	w.recordStatus(ctx, since, now)

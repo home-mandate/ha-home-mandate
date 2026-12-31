@@ -1,0 +1,788 @@
+$ --unlock
+exit 2
+err| flag provided but not defined: -unlock
+err| Usage:
+err|   home-mandate [-version] [serve]
+err|   home-mandate household
+err|   home-mandate agent list | revoke CLIENT_ID | remove [--with-mandates] CLIENT_ID | remove --all-revoked
+err|   home-mandate emergency-stop on [--revoke-tokens] | off | status
+err|   home-mandate approver add USER_ID NOTIFY_SERVICE [de|en] | list | remove USER_ID
+err|   home-mandate mandate import FILE|- | list | revoke ID | remove ID | check
+err|   home-mandate mandate template import NAME FILE|- | list | remove NAME
+err|   home-mandate audit verify | export | key | accept-clock
+err|   -version
+err|     	print the version and exit
+
+$ --version=maybe
+exit 2
+err| invalid boolean value "maybe" for -version: parse error
+err| Usage:
+err|   home-mandate [-version] [serve]
+err|   home-mandate household
+err|   home-mandate agent list | revoke CLIENT_ID | remove [--with-mandates] CLIENT_ID | remove --all-revoked
+err|   home-mandate emergency-stop on [--revoke-tokens] | off | status
+err|   home-mandate approver add USER_ID NOTIFY_SERVICE [de|en] | list | remove USER_ID
+err|   home-mandate mandate import FILE|- | list | revoke ID | remove ID | check
+err|   home-mandate mandate template import NAME FILE|- | list | remove NAME
+err|   home-mandate audit verify | export | key | accept-clock
+err|   -version
+err|     	print the version and exit
+
+$ serve now
+exit 2
+err| home-mandate: serve takes no arguments
+err| Usage:
+err|   home-mandate [-version] [serve]
+err|   home-mandate household
+err|   home-mandate agent list | revoke CLIENT_ID | remove [--with-mandates] CLIENT_ID | remove --all-revoked
+err|   home-mandate emergency-stop on [--revoke-tokens] | off | status
+err|   home-mandate approver add USER_ID NOTIFY_SERVICE [de|en] | list | remove USER_ID
+err|   home-mandate mandate import FILE|- | list | revoke ID | remove ID | check
+err|   home-mandate mandate template import NAME FILE|- | list | remove NAME
+err|   home-mandate audit verify | export | key | accept-clock
+
+$ household extra
+exit 2
+err| home-mandate: household takes no arguments
+err| Usage:
+err|   home-mandate [-version] [serve]
+err|   home-mandate household
+err|   home-mandate agent list | revoke CLIENT_ID | remove [--with-mandates] CLIENT_ID | remove --all-revoked
+err|   home-mandate emergency-stop on [--revoke-tokens] | off | status
+err|   home-mandate approver add USER_ID NOTIFY_SERVICE [de|en] | list | remove USER_ID
+err|   home-mandate mandate import FILE|- | list | revoke ID | remove ID | check
+err|   home-mandate mandate template import NAME FILE|- | list | remove NAME
+err|   home-mandate audit verify | export | key | accept-clock
+
+$ frobnicate
+exit 2
+err| home-mandate: unknown command "frobnicate"
+err| Usage:
+err|   home-mandate [-version] [serve]
+err|   home-mandate household
+err|   home-mandate agent list | revoke CLIENT_ID | remove [--with-mandates] CLIENT_ID | remove --all-revoked
+err|   home-mandate emergency-stop on [--revoke-tokens] | off | status
+err|   home-mandate approver add USER_ID NOTIFY_SERVICE [de|en] | list | remove USER_ID
+err|   home-mandate mandate import FILE|- | list | revoke ID | remove ID | check
+err|   home-mandate mandate template import NAME FILE|- | list | remove NAME
+err|   home-mandate audit verify | export | key | accept-clock
+
+$ -h
+exit 0
+err| Usage:
+err|   home-mandate [-version] [serve]
+err|   home-mandate household
+err|   home-mandate agent list | revoke CLIENT_ID | remove [--with-mandates] CLIENT_ID | remove --all-revoked
+err|   home-mandate emergency-stop on [--revoke-tokens] | off | status
+err|   home-mandate approver add USER_ID NOTIFY_SERVICE [de|en] | list | remove USER_ID
+err|   home-mandate mandate import FILE|- | list | revoke ID | remove ID | check
+err|   home-mandate mandate template import NAME FILE|- | list | remove NAME
+err|   home-mandate audit verify | export | key | accept-clock
+err|   -version
+err|     	print the version and exit
+
+$ -version
+exit 0
+out| home-mandate dev
+
+$ -version household
+exit 0
+out| home-mandate dev
+
+$ agent
+exit 2
+err| home-mandate: agent needs a subcommand
+err| Usage:
+err|   home-mandate [-version] [serve]
+err|   home-mandate household
+err|   home-mandate agent list | revoke CLIENT_ID | remove [--with-mandates] CLIENT_ID | remove --all-revoked
+err|   home-mandate emergency-stop on [--revoke-tokens] | off | status
+err|   home-mandate approver add USER_ID NOTIFY_SERVICE [de|en] | list | remove USER_ID
+err|   home-mandate mandate import FILE|- | list | revoke ID | remove ID | check
+err|   home-mandate mandate template import NAME FILE|- | list | remove NAME
+err|   home-mandate audit verify | export | key | accept-clock
+
+$ agent fly
+exit 2
+err| home-mandate: unknown agent subcommand "fly"
+err| Usage:
+err|   home-mandate [-version] [serve]
+err|   home-mandate household
+err|   home-mandate agent list | revoke CLIENT_ID | remove [--with-mandates] CLIENT_ID | remove --all-revoked
+err|   home-mandate emergency-stop on [--revoke-tokens] | off | status
+err|   home-mandate approver add USER_ID NOTIFY_SERVICE [de|en] | list | remove USER_ID
+err|   home-mandate mandate import FILE|- | list | revoke ID | remove ID | check
+err|   home-mandate mandate template import NAME FILE|- | list | remove NAME
+err|   home-mandate audit verify | export | key | accept-clock
+
+$ agent revoke
+exit 2
+err| home-mandate: agent revoke needs CLIENT_ID
+err| Usage:
+err|   home-mandate [-version] [serve]
+err|   home-mandate household
+err|   home-mandate agent list | revoke CLIENT_ID | remove [--with-mandates] CLIENT_ID | remove --all-revoked
+err|   home-mandate emergency-stop on [--revoke-tokens] | off | status
+err|   home-mandate approver add USER_ID NOTIFY_SERVICE [de|en] | list | remove USER_ID
+err|   home-mandate mandate import FILE|- | list | revoke ID | remove ID | check
+err|   home-mandate mandate template import NAME FILE|- | list | remove NAME
+err|   home-mandate audit verify | export | key | accept-clock
+
+$ agent remove
+exit 2
+err| home-mandate: agent remove needs [--with-mandates] CLIENT_ID or --all-revoked
+err| Usage:
+err|   home-mandate [-version] [serve]
+err|   home-mandate household
+err|   home-mandate agent list | revoke CLIENT_ID | remove [--with-mandates] CLIENT_ID | remove --all-revoked
+err|   home-mandate emergency-stop on [--revoke-tokens] | off | status
+err|   home-mandate approver add USER_ID NOTIFY_SERVICE [de|en] | list | remove USER_ID
+err|   home-mandate mandate import FILE|- | list | revoke ID | remove ID | check
+err|   home-mandate mandate template import NAME FILE|- | list | remove NAME
+err|   home-mandate audit verify | export | key | accept-clock
+
+$ agent remove --all
+exit 2
+err| home-mandate: agent remove needs [--with-mandates] CLIENT_ID or --all-revoked
+err| Usage:
+err|   home-mandate [-version] [serve]
+err|   home-mandate household
+err|   home-mandate agent list | revoke CLIENT_ID | remove [--with-mandates] CLIENT_ID | remove --all-revoked
+err|   home-mandate emergency-stop on [--revoke-tokens] | off | status
+err|   home-mandate approver add USER_ID NOTIFY_SERVICE [de|en] | list | remove USER_ID
+err|   home-mandate mandate import FILE|- | list | revoke ID | remove ID | check
+err|   home-mandate mandate template import NAME FILE|- | list | remove NAME
+err|   home-mandate audit verify | export | key | accept-clock
+
+$ agent remove --with-mandates
+exit 2
+err| home-mandate: agent remove needs [--with-mandates] CLIENT_ID or --all-revoked
+err| Usage:
+err|   home-mandate [-version] [serve]
+err|   home-mandate household
+err|   home-mandate agent list | revoke CLIENT_ID | remove [--with-mandates] CLIENT_ID | remove --all-revoked
+err|   home-mandate emergency-stop on [--revoke-tokens] | off | status
+err|   home-mandate approver add USER_ID NOTIFY_SERVICE [de|en] | list | remove USER_ID
+err|   home-mandate mandate import FILE|- | list | revoke ID | remove ID | check
+err|   home-mandate mandate template import NAME FILE|- | list | remove NAME
+err|   home-mandate audit verify | export | key | accept-clock
+
+$ emergency-stop
+exit 2
+err| home-mandate: emergency-stop needs on [--revoke-tokens], off or status
+err| Usage:
+err|   home-mandate [-version] [serve]
+err|   home-mandate household
+err|   home-mandate agent list | revoke CLIENT_ID | remove [--with-mandates] CLIENT_ID | remove --all-revoked
+err|   home-mandate emergency-stop on [--revoke-tokens] | off | status
+err|   home-mandate approver add USER_ID NOTIFY_SERVICE [de|en] | list | remove USER_ID
+err|   home-mandate mandate import FILE|- | list | revoke ID | remove ID | check
+err|   home-mandate mandate template import NAME FILE|- | list | remove NAME
+err|   home-mandate audit verify | export | key | accept-clock
+
+$ emergency-stop maybe
+exit 2
+err| home-mandate: unknown emergency-stop argument "maybe"
+err| Usage:
+err|   home-mandate [-version] [serve]
+err|   home-mandate household
+err|   home-mandate agent list | revoke CLIENT_ID | remove [--with-mandates] CLIENT_ID | remove --all-revoked
+err|   home-mandate emergency-stop on [--revoke-tokens] | off | status
+err|   home-mandate approver add USER_ID NOTIFY_SERVICE [de|en] | list | remove USER_ID
+err|   home-mandate mandate import FILE|- | list | revoke ID | remove ID | check
+err|   home-mandate mandate template import NAME FILE|- | list | remove NAME
+err|   home-mandate audit verify | export | key | accept-clock
+
+$ emergency-stop on now
+exit 2
+err| home-mandate: emergency-stop needs on [--revoke-tokens], off or status
+err| Usage:
+err|   home-mandate [-version] [serve]
+err|   home-mandate household
+err|   home-mandate agent list | revoke CLIENT_ID | remove [--with-mandates] CLIENT_ID | remove --all-revoked
+err|   home-mandate emergency-stop on [--revoke-tokens] | off | status
+err|   home-mandate approver add USER_ID NOTIFY_SERVICE [de|en] | list | remove USER_ID
+err|   home-mandate mandate import FILE|- | list | revoke ID | remove ID | check
+err|   home-mandate mandate template import NAME FILE|- | list | remove NAME
+err|   home-mandate audit verify | export | key | accept-clock
+
+$ approver
+exit 2
+err| home-mandate: approver needs add USER_ID NOTIFY_SERVICE[:no-critical][,…] [de|en], list or remove USER_ID
+err| Usage:
+err|   home-mandate [-version] [serve]
+err|   home-mandate household
+err|   home-mandate agent list | revoke CLIENT_ID | remove [--with-mandates] CLIENT_ID | remove --all-revoked
+err|   home-mandate emergency-stop on [--revoke-tokens] | off | status
+err|   home-mandate approver add USER_ID NOTIFY_SERVICE [de|en] | list | remove USER_ID
+err|   home-mandate mandate import FILE|- | list | revoke ID | remove ID | check
+err|   home-mandate mandate template import NAME FILE|- | list | remove NAME
+err|   home-mandate audit verify | export | key | accept-clock
+
+$ approver add u1
+exit 2
+err| home-mandate: approver needs add USER_ID NOTIFY_SERVICE[:no-critical][,…] [de|en], list or remove USER_ID
+err| Usage:
+err|   home-mandate [-version] [serve]
+err|   home-mandate household
+err|   home-mandate agent list | revoke CLIENT_ID | remove [--with-mandates] CLIENT_ID | remove --all-revoked
+err|   home-mandate emergency-stop on [--revoke-tokens] | off | status
+err|   home-mandate approver add USER_ID NOTIFY_SERVICE [de|en] | list | remove USER_ID
+err|   home-mandate mandate import FILE|- | list | revoke ID | remove ID | check
+err|   home-mandate mandate template import NAME FILE|- | list | remove NAME
+err|   home-mandate audit verify | export | key | accept-clock
+
+$ approver add u1 telegram_family
+exit 2
+err| home-mandate: "telegram_family" is no device of the Companion App: approver add needs notify services like mobile_app_pixel_9
+err| Usage:
+err|   home-mandate [-version] [serve]
+err|   home-mandate household
+err|   home-mandate agent list | revoke CLIENT_ID | remove [--with-mandates] CLIENT_ID | remove --all-revoked
+err|   home-mandate emergency-stop on [--revoke-tokens] | off | status
+err|   home-mandate approver add USER_ID NOTIFY_SERVICE [de|en] | list | remove USER_ID
+err|   home-mandate mandate import FILE|- | list | revoke ID | remove ID | check
+err|   home-mandate mandate template import NAME FILE|- | list | remove NAME
+err|   home-mandate audit verify | export | key | accept-clock
+
+$ approver add u1 mobile_app_a:critical
+exit 2
+err| home-mandate: "mobile_app_a:critical" is no device of the Companion App: approver add needs notify services like mobile_app_pixel_9
+err| Usage:
+err|   home-mandate [-version] [serve]
+err|   home-mandate household
+err|   home-mandate agent list | revoke CLIENT_ID | remove [--with-mandates] CLIENT_ID | remove --all-revoked
+err|   home-mandate emergency-stop on [--revoke-tokens] | off | status
+err|   home-mandate approver add USER_ID NOTIFY_SERVICE [de|en] | list | remove USER_ID
+err|   home-mandate mandate import FILE|- | list | revoke ID | remove ID | check
+err|   home-mandate mandate template import NAME FILE|- | list | remove NAME
+err|   home-mandate audit verify | export | key | accept-clock
+
+$ approver add u1 ,
+exit 2
+err| home-mandate: "" is no device of the Companion App: approver add needs notify services like mobile_app_pixel_9
+err| Usage:
+err|   home-mandate [-version] [serve]
+err|   home-mandate household
+err|   home-mandate agent list | revoke CLIENT_ID | remove [--with-mandates] CLIENT_ID | remove --all-revoked
+err|   home-mandate emergency-stop on [--revoke-tokens] | off | status
+err|   home-mandate approver add USER_ID NOTIFY_SERVICE [de|en] | list | remove USER_ID
+err|   home-mandate mandate import FILE|- | list | revoke ID | remove ID | check
+err|   home-mandate mandate template import NAME FILE|- | list | remove NAME
+err|   home-mandate audit verify | export | key | accept-clock
+
+$ approver add u1 mobile_app_a, de
+exit 2
+err| home-mandate: "" is no device of the Companion App: approver add needs notify services like mobile_app_pixel_9
+err| Usage:
+err|   home-mandate [-version] [serve]
+err|   home-mandate household
+err|   home-mandate agent list | revoke CLIENT_ID | remove [--with-mandates] CLIENT_ID | remove --all-revoked
+err|   home-mandate emergency-stop on [--revoke-tokens] | off | status
+err|   home-mandate approver add USER_ID NOTIFY_SERVICE [de|en] | list | remove USER_ID
+err|   home-mandate mandate import FILE|- | list | revoke ID | remove ID | check
+err|   home-mandate mandate template import NAME FILE|- | list | remove NAME
+err|   home-mandate audit verify | export | key | accept-clock
+
+$ approver list all
+exit 2
+err| home-mandate: approver needs add USER_ID NOTIFY_SERVICE[:no-critical][,…] [de|en], list or remove USER_ID
+err| Usage:
+err|   home-mandate [-version] [serve]
+err|   home-mandate household
+err|   home-mandate agent list | revoke CLIENT_ID | remove [--with-mandates] CLIENT_ID | remove --all-revoked
+err|   home-mandate emergency-stop on [--revoke-tokens] | off | status
+err|   home-mandate approver add USER_ID NOTIFY_SERVICE [de|en] | list | remove USER_ID
+err|   home-mandate mandate import FILE|- | list | revoke ID | remove ID | check
+err|   home-mandate mandate template import NAME FILE|- | list | remove NAME
+err|   home-mandate audit verify | export | key | accept-clock
+
+$ mandate
+exit 2
+err| home-mandate: mandate needs a subcommand
+err| Usage:
+err|   home-mandate [-version] [serve]
+err|   home-mandate household
+err|   home-mandate agent list | revoke CLIENT_ID | remove [--with-mandates] CLIENT_ID | remove --all-revoked
+err|   home-mandate emergency-stop on [--revoke-tokens] | off | status
+err|   home-mandate approver add USER_ID NOTIFY_SERVICE [de|en] | list | remove USER_ID
+err|   home-mandate mandate import FILE|- | list | revoke ID | remove ID | check
+err|   home-mandate mandate template import NAME FILE|- | list | remove NAME
+err|   home-mandate audit verify | export | key | accept-clock
+
+$ mandate fly
+exit 2
+err| home-mandate: unknown mandate subcommand "fly"
+err| Usage:
+err|   home-mandate [-version] [serve]
+err|   home-mandate household
+err|   home-mandate agent list | revoke CLIENT_ID | remove [--with-mandates] CLIENT_ID | remove --all-revoked
+err|   home-mandate emergency-stop on [--revoke-tokens] | off | status
+err|   home-mandate approver add USER_ID NOTIFY_SERVICE [de|en] | list | remove USER_ID
+err|   home-mandate mandate import FILE|- | list | revoke ID | remove ID | check
+err|   home-mandate mandate template import NAME FILE|- | list | remove NAME
+err|   home-mandate audit verify | export | key | accept-clock
+
+$ mandate import
+exit 2
+err| home-mandate: mandate import needs FILE or -
+err| Usage:
+err|   home-mandate [-version] [serve]
+err|   home-mandate household
+err|   home-mandate agent list | revoke CLIENT_ID | remove [--with-mandates] CLIENT_ID | remove --all-revoked
+err|   home-mandate emergency-stop on [--revoke-tokens] | off | status
+err|   home-mandate approver add USER_ID NOTIFY_SERVICE [de|en] | list | remove USER_ID
+err|   home-mandate mandate import FILE|- | list | revoke ID | remove ID | check
+err|   home-mandate mandate template import NAME FILE|- | list | remove NAME
+err|   home-mandate audit verify | export | key | accept-clock
+
+$ mandate revoke
+exit 2
+err| home-mandate: mandate revoke needs ID
+err| Usage:
+err|   home-mandate [-version] [serve]
+err|   home-mandate household
+err|   home-mandate agent list | revoke CLIENT_ID | remove [--with-mandates] CLIENT_ID | remove --all-revoked
+err|   home-mandate emergency-stop on [--revoke-tokens] | off | status
+err|   home-mandate approver add USER_ID NOTIFY_SERVICE [de|en] | list | remove USER_ID
+err|   home-mandate mandate import FILE|- | list | revoke ID | remove ID | check
+err|   home-mandate mandate template import NAME FILE|- | list | remove NAME
+err|   home-mandate audit verify | export | key | accept-clock
+
+$ mandate remove
+exit 2
+err| home-mandate: mandate remove needs ID
+err| Usage:
+err|   home-mandate [-version] [serve]
+err|   home-mandate household
+err|   home-mandate agent list | revoke CLIENT_ID | remove [--with-mandates] CLIENT_ID | remove --all-revoked
+err|   home-mandate emergency-stop on [--revoke-tokens] | off | status
+err|   home-mandate approver add USER_ID NOTIFY_SERVICE [de|en] | list | remove USER_ID
+err|   home-mandate mandate import FILE|- | list | revoke ID | remove ID | check
+err|   home-mandate mandate template import NAME FILE|- | list | remove NAME
+err|   home-mandate audit verify | export | key | accept-clock
+
+$ mandate remove -x
+exit 2
+err| home-mandate: mandate remove needs ID
+err| Usage:
+err|   home-mandate [-version] [serve]
+err|   home-mandate household
+err|   home-mandate agent list | revoke CLIENT_ID | remove [--with-mandates] CLIENT_ID | remove --all-revoked
+err|   home-mandate emergency-stop on [--revoke-tokens] | off | status
+err|   home-mandate approver add USER_ID NOTIFY_SERVICE [de|en] | list | remove USER_ID
+err|   home-mandate mandate import FILE|- | list | revoke ID | remove ID | check
+err|   home-mandate mandate template import NAME FILE|- | list | remove NAME
+err|   home-mandate audit verify | export | key | accept-clock
+
+$ mandate check all
+exit 2
+err| home-mandate: mandate check takes no arguments
+err| Usage:
+err|   home-mandate [-version] [serve]
+err|   home-mandate household
+err|   home-mandate agent list | revoke CLIENT_ID | remove [--with-mandates] CLIENT_ID | remove --all-revoked
+err|   home-mandate emergency-stop on [--revoke-tokens] | off | status
+err|   home-mandate approver add USER_ID NOTIFY_SERVICE [de|en] | list | remove USER_ID
+err|   home-mandate mandate import FILE|- | list | revoke ID | remove ID | check
+err|   home-mandate mandate template import NAME FILE|- | list | remove NAME
+err|   home-mandate audit verify | export | key | accept-clock
+
+$ mandate template
+exit 2
+err| home-mandate: mandate template needs import NAME FILE|-, list or remove NAME
+err| Usage:
+err|   home-mandate [-version] [serve]
+err|   home-mandate household
+err|   home-mandate agent list | revoke CLIENT_ID | remove [--with-mandates] CLIENT_ID | remove --all-revoked
+err|   home-mandate emergency-stop on [--revoke-tokens] | off | status
+err|   home-mandate approver add USER_ID NOTIFY_SERVICE [de|en] | list | remove USER_ID
+err|   home-mandate mandate import FILE|- | list | revoke ID | remove ID | check
+err|   home-mandate mandate template import NAME FILE|- | list | remove NAME
+err|   home-mandate audit verify | export | key | accept-clock
+
+$ mandate template import x
+exit 2
+err| home-mandate: mandate template needs import NAME FILE|-, list or remove NAME
+err| Usage:
+err|   home-mandate [-version] [serve]
+err|   home-mandate household
+err|   home-mandate agent list | revoke CLIENT_ID | remove [--with-mandates] CLIENT_ID | remove --all-revoked
+err|   home-mandate emergency-stop on [--revoke-tokens] | off | status
+err|   home-mandate approver add USER_ID NOTIFY_SERVICE [de|en] | list | remove USER_ID
+err|   home-mandate mandate import FILE|- | list | revoke ID | remove ID | check
+err|   home-mandate mandate template import NAME FILE|- | list | remove NAME
+err|   home-mandate audit verify | export | key | accept-clock
+
+$ audit
+exit 2
+err| home-mandate: audit needs verify, export, key or accept-clock
+err| Usage:
+err|   home-mandate [-version] [serve]
+err|   home-mandate household
+err|   home-mandate agent list | revoke CLIENT_ID | remove [--with-mandates] CLIENT_ID | remove --all-revoked
+err|   home-mandate emergency-stop on [--revoke-tokens] | off | status
+err|   home-mandate approver add USER_ID NOTIFY_SERVICE [de|en] | list | remove USER_ID
+err|   home-mandate mandate import FILE|- | list | revoke ID | remove ID | check
+err|   home-mandate mandate template import NAME FILE|- | list | remove NAME
+err|   home-mandate audit verify | export | key | accept-clock
+
+$ audit rewrite
+exit 2
+err| home-mandate: unknown audit subcommand "rewrite"
+err| Usage:
+err|   home-mandate [-version] [serve]
+err|   home-mandate household
+err|   home-mandate agent list | revoke CLIENT_ID | remove [--with-mandates] CLIENT_ID | remove --all-revoked
+err|   home-mandate emergency-stop on [--revoke-tokens] | off | status
+err|   home-mandate approver add USER_ID NOTIFY_SERVICE [de|en] | list | remove USER_ID
+err|   home-mandate mandate import FILE|- | list | revoke ID | remove ID | check
+err|   home-mandate mandate template import NAME FILE|- | list | remove NAME
+err|   home-mandate audit verify | export | key | accept-clock
+
+$ audit verify now
+exit 2
+err| home-mandate: audit needs verify, export, key or accept-clock
+err| Usage:
+err|   home-mandate [-version] [serve]
+err|   home-mandate household
+err|   home-mandate agent list | revoke CLIENT_ID | remove [--with-mandates] CLIENT_ID | remove --all-revoked
+err|   home-mandate emergency-stop on [--revoke-tokens] | off | status
+err|   home-mandate approver add USER_ID NOTIFY_SERVICE [de|en] | list | remove USER_ID
+err|   home-mandate mandate import FILE|- | list | revoke ID | remove ID | check
+err|   home-mandate mandate template import NAME FILE|- | list | remove NAME
+err|   home-mandate audit verify | export | key | accept-clock
+
+$ agent list
+exit 0
+
+$ approver list
+exit 0
+
+$ mandate list
+exit 0
+
+$ mandate check
+exit 0
+out| ok
+
+$ mandate template list
+exit 0
+out| hm-read-only	base template
+out| hm-light-climate	base template
+out| hm-voice-cautious	base template
+
+$ emergency-stop status
+exit 0
+out| emergency stop: off
+
+$ audit verify
+exit 0
+out| audit log valid
+out| entries=0
+out| anchored_up_to=0
+out| first_seq=0
+out| truncation=none
+
+$ audit key
+exit 1
+err| home-mandate: no audit checkpoint key yet: home-mandate serve creates it on its first start
+
+$ audit accept-clock
+exit 0
+out| entries up to seq 0 (latest time ) no longer count for the clock check
+
+$ household
+exit 0
+out| HOUSEHOLD
+
+$ agent list
+exit 0
+out| hm-client:a-ID	active	A
+out| hm-client:lock-ID	active	lock
+
+$ approver add 4d5e6f mobile_app_pixel de
+exit 0
+
+$ approver add 4d5e6f mobile_app_pixel,mobile_app_mac:no-critical
+exit 0
+
+$ approver add 1a2b3c mobile_app_tablet en
+exit 0
+
+$ approver list
+exit 0
+out| 1a2b3c	notify.mobile_app_tablet	en	-
+out| 4d5e6f	notify.mobile_app_mac:no-critical,notify.mobile_app_pixel	household	-
+
+$ approver add 1a2b3c mobile_app_a,mobile_app_a
+exit 1
+err| home-mandate: approval: invalid approver: device "mobile_app_a": each device once
+
+$ approver add 1a2b3c mobile_app_a fr
+exit 1
+err| home-mandate: approval: invalid approver: language must be de or en
+
+$ approver add command-line mobile_app_a
+exit 0
+
+$ approver remove 1a2b3c
+exit 0
+
+$ approver remove none
+exit 1
+err| home-mandate: approval: approver not found
+
+$ approver list
+exit 0
+out| 4d5e6f	notify.mobile_app_mac:no-critical,notify.mobile_app_pixel	household	-
+out| command-line	notify.mobile_app_a	household	-
+
+$ emergency-stop on
+exit 0
+out| emergency stop activated: agents blocked
+
+$ emergency-stop on
+exit 0
+out| emergency stop already on
+
+$ emergency-stop status
+exit 0
+out| emergency stop: on
+
+$ emergency-stop off
+exit 0
+out| emergency stop released
+
+$ emergency-stop off
+exit 0
+out| emergency stop already off
+
+$ emergency-stop on --revoke-tokens
+exit 0
+out| emergency stop active: agents blocked, all tokens revoked
+
+$ emergency-stop off
+exit 0
+out| emergency stop released
+
+$ mandate import /does/not/exist.json
+exit 1
+err| home-mandate: open /does/not/exist.json: no such file or directory
+
+$ mandate revoke m-none
+exit 1
+err| home-mandate: mandate: not found
+
+$ mandate remove m-none
+exit 1
+err| home-mandate: mandate: not found
+
+$ agent revoke hm-client:nobody
+exit 1
+err| home-mandate: agent: not found
+
+$ agent remove hm-client:nobody
+exit 1
+err| home-mandate: agent: not found
+
+$ agent remove hm-client:a-ID
+exit 1
+err| home-mandate: agent: not revoked
+
+$ mandate import -
+exit 0
+out| id=m-voice-assistant
+out| client_id=hm-client:a-ID
+out| digest=DIGEST
+
+$ mandate import -
+exit 1
+err| home-mandate: mandate: conflict: mandate m-voice-assistant belongs to another agent or is revoked
+
+$ mandate import -
+exit 1
+err| home-mandate: mandate: invalid: evaluator: malformed mandate JSON: malformed JSON: unexpected end of input
+
+$ mandate template import voice -
+exit 0
+
+$ mandate template import Bad Name -
+exit 1
+err| home-mandate: admission: invalid template: name not allowed: must match ^[a-z0-9][a-z0-9-]{0,31}$ and not start with "hm-"
+
+$ mandate list
+exit 0
+out| m-voice-assistant	active	hm-client:a-ID	DIGEST
+
+$ mandate check
+exit 0
+out| ok
+
+$ mandate template list
+exit 0
+out| hm-read-only	base template
+out| hm-light-climate	base template
+out| hm-voice-cautious	base template
+out| voice	TIME	local-admin
+
+$ mandate template remove voice
+exit 0
+
+$ mandate template remove none
+exit 1
+err| home-mandate: admission: template not found
+
+$ mandate remove m-voice-assistant
+exit 1
+err| home-mandate: mandate: not revoked
+
+$ mandate revoke m-voice-assistant
+exit 0
+
+$ mandate remove m-voice-assistant
+exit 0
+out| removed mandate m-voice-assistant
+
+$ mandate list
+exit 0
+out| m-voice-assistant	removed	hm-client:a-ID	DIGEST
+
+$ agent revoke hm-client:a-ID
+exit 0
+
+$ agent remove hm-client:a-ID
+exit 0
+out| removed agent hm-client:a-ID
+
+$ agent remove --with-mandates hm-client:a-ID
+exit 0
+out| removed agent hm-client:a-ID
+
+$ agent revoke hm-client:lock-ID
+exit 0
+
+$ agent remove --all-revoked
+exit 0
+out| removed 1 agents and 0 mandates
+
+$ agent remove --all-revoked
+exit 0
+out| removed 0 agents and 0 mandates
+
+$ agent list
+exit 0
+out| hm-client:a-ID	removed	A
+out| hm-client:lock-ID	removed	lock
+
+$ mandate list
+exit 0
+out| m-voice-assistant	removed	hm-client:a-ID	DIGEST
+
+$ audit key
+exit 0
+out| log_id=UUID
+out| {
+out|   "keys": [
+out|     {
+out|       "kty": "OKP",
+out|       "crv": "Ed25519",
+out|       "kid": "KEY",
+out|       "x": "KEY"
+out|     }
+out|   ]
+out| }
+
+$ audit verify
+exit 0
+out| audit log valid
+out| entries=19
+out| anchored_up_to=0
+out| first_seq=1
+out| truncation=none
+out| log_id=UUID
+
+$ audit accept-clock
+exit 0
+out| entries up to seq 19 (latest time TIME) no longer count for the clock check
+
+$ audit export
+exit 0
+19 lines, ""
+
+$ audit verify
+exit 1
+out| audit log broken at seq 2 (entry 2)
+
+$ household
+exit 1
+err| home-mandate: audit checkpoint key DIR: not a regular file
+
+$ household
+exit 0
+out| HOUSEHOLD
+
+$ household
+exit 1
+err| home-mandate: config: invalid configuration: HM_DATA_DIR must be absolute
+
+$ agent fly
+exit 2
+err| home-mandate: unknown agent subcommand "fly"
+err| Usage:
+err|   home-mandate [-version] [serve]
+err|   home-mandate household
+err|   home-mandate agent list | revoke CLIENT_ID | remove [--with-mandates] CLIENT_ID | remove --all-revoked
+err|   home-mandate emergency-stop on [--revoke-tokens] | off | status
+err|   home-mandate approver add USER_ID NOTIFY_SERVICE [de|en] | list | remove USER_ID
+err|   home-mandate mandate import FILE|- | list | revoke ID | remove ID | check
+err|   home-mandate mandate template import NAME FILE|- | list | remove NAME
+err|   home-mandate audit verify | export | key | accept-clock
+
+$ approver add u1 telegram_family
+exit 2
+err| home-mandate: "telegram_family" is no device of the Companion App: approver add needs notify services like mobile_app_pixel_9
+err| Usage:
+err|   home-mandate [-version] [serve]
+err|   home-mandate household
+err|   home-mandate agent list | revoke CLIENT_ID | remove [--with-mandates] CLIENT_ID | remove --all-revoked
+err|   home-mandate emergency-stop on [--revoke-tokens] | off | status
+err|   home-mandate approver add USER_ID NOTIFY_SERVICE [de|en] | list | remove USER_ID
+err|   home-mandate mandate import FILE|- | list | revoke ID | remove ID | check
+err|   home-mandate mandate template import NAME FILE|- | list | remove NAME
+err|   home-mandate audit verify | export | key | accept-clock
+
+$ household
+exit 1
+err| home-mandate: store: database directory: stat DIR/missing/data: no such file or directory
+
+$ agent fly
+exit 2
+err| home-mandate: unknown agent subcommand "fly"
+err| Usage:
+err|   home-mandate [-version] [serve]
+err|   home-mandate household
+err|   home-mandate agent list | revoke CLIENT_ID | remove [--with-mandates] CLIENT_ID | remove --all-revoked
+err|   home-mandate emergency-stop on [--revoke-tokens] | off | status
+err|   home-mandate approver add USER_ID NOTIFY_SERVICE [de|en] | list | remove USER_ID
+err|   home-mandate mandate import FILE|- | list | revoke ID | remove ID | check
+err|   home-mandate mandate template import NAME FILE|- | list | remove NAME
+err|   home-mandate audit verify | export | key | accept-clock
+
+$ approver add u1 telegram_family
+exit 2
+err| home-mandate: "telegram_family" is no device of the Companion App: approver add needs notify services like mobile_app_pixel_9
+err| Usage:
+err|   home-mandate [-version] [serve]
+err|   home-mandate household
+err|   home-mandate agent list | revoke CLIENT_ID | remove [--with-mandates] CLIENT_ID | remove --all-revoked
+err|   home-mandate emergency-stop on [--revoke-tokens] | off | status
+err|   home-mandate approver add USER_ID NOTIFY_SERVICE [de|en] | list | remove USER_ID
+err|   home-mandate mandate import FILE|- | list | revoke ID | remove ID | check
+err|   home-mandate mandate template import NAME FILE|- | list | remove NAME
+err|   home-mandate audit verify | export | key | accept-clock
+
+$ household
+exit 0
+out| HOUSEHOLD
+

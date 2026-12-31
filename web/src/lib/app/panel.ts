@@ -8,7 +8,7 @@
 // server gives is followed, so the parent can lead the UI to a request's page and nowhere
 // else.
 
-/** The route tail of a request's page (cmd/home-mandate, panelRequestPath). */
+/** The route tail of a request's page (server/listen.go, panelRequestPath). */
 const REQUEST_TAIL = /^\/requests\/([0-9a-f]{32})$/;
 
 export interface PanelEnv {

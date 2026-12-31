@@ -86,7 +86,7 @@ type Device struct {
 
 // LegacyAdapter is the adapter of every device stored before channels had adapters
 // (migration 0026 sets it) and of the devices in journal rows of the old form: Home
-// Assistant's (hass.AdapterName, which cmd/home-mandate checks).
+// Assistant's (hass.AdapterName, which a test of the package server checks).
 const LegacyAdapter = "hass"
 
 // ChannelCheck is an adapter's check of a channel it is to deliver to
@@ -578,7 +578,7 @@ func (a *Approvers) firstResolution(ctx context.Context, user string, d *Device,
 			log.Warn("approver's device not bound: the adapter gave a binding it does not admit", "approver", user, "adapter", old.Adapter, "address", old.Address)
 			warned = true
 		} else if bound, err := a.bind(ctx, user, old, now.Binding); err != nil {
-			storeFailed(log, "approver's device not bound", user, old, err)
+			storeFailed(ctx, log, "approver's device not bound", user, old, err)
 			a.takeStored(ctx, user, d, now, err, log)
 			return true
 		} else if bound {
@@ -588,7 +588,7 @@ func (a *Approvers) firstResolution(ctx context.Context, user string, d *Device,
 		}
 	}
 	if err := a.needChoice(ctx, user, old); err != nil {
-		storeFailed(log, "approver's device not marked as waiting for a choice", user, old, err)
+		storeFailed(ctx, log, "approver's device not marked as waiting for a choice", user, old, err)
 		a.takeStored(ctx, user, d, now, err, log)
 		return true
 	}
@@ -615,7 +615,7 @@ func (a *Approvers) takeStored(ctx context.Context, user string, d *Device, now 
 	binding, needsChoice, err := storedBinding(ctx, a.db, user, d.Channel)
 	if err != nil {
 		if !errors.Is(err, sql.ErrNoRows) {
-			storeFailed(log, "approver's device not read again", user, d.Channel, err)
+			storeFailed(ctx, log, "approver's device not read again", user, d.Channel, err)
 		}
 		return
 	}
@@ -630,10 +630,10 @@ func (a *Approvers) takeStored(ctx context.Context, user string, d *Device, now 
 
 // storeFailed logs that what a list found for the device ch of user was not stored: a
 // warning, but only a debug line if another list stored it first (errChangedMeanwhile) or
-// the caller of the list went away.
-func storeFailed(log *slog.Logger, msg, user string, ch platform.Channel, err error) {
+// the caller of the list went away, which ended ctx.
+func storeFailed(ctx context.Context, log *slog.Logger, msg, user string, ch platform.Channel, err error) {
 	level := slog.LevelWarn
-	if errors.Is(err, errChangedMeanwhile) || errors.Is(err, context.Canceled) {
+	if errors.Is(err, errChangedMeanwhile) || errors.Is(ctx.Err(), context.Canceled) {
 		level = slog.LevelDebug
 	}
 	log.Log(context.Background(), level, msg, "approver", user, "adapter", ch.Adapter, "address", ch.Address, "error", err)

@@ -556,7 +556,7 @@ func TestParametersAreShown(t *testing.T) {
 }
 
 func TestDefaultUpperLimit(t *testing.T) {
-	if s := New(Config{}); s.cfg.MaxTimeout != defaultMaxTimeout || s.cfg.Logger == nil {
+	if s := New(Config{}); s.cfg.MaxTimeout != DefaultTimeout || s.cfg.Logger == nil {
 		t.Errorf("config = %+v", s.cfg)
 	}
 }

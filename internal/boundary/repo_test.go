@@ -17,9 +17,7 @@ var stillImportTheAdapter = []string{
 	"internal/catalog/catalog_test.go", // directory tests on hass.Directory: not people (step 6)
 	"internal/catalog/fuzz_test.go",
 	"internal/catalog/replay_test.go",
-	"internal/config/config.go",     // hass.Plaintext of the Home Assistant connection; the secrets are platform.Secret since step 6a
-	"internal/config/oauth_test.go", // the same: hass.Plaintext with hass.HTTPClient and hass.New
-	"internal/mcp/approve_test.go",  // the MCP tests run the executor and directory of the adapter: not people (step 6)
+	"internal/mcp/approve_test.go", // the MCP tests run the executor and directory of the adapter: not people (step 6)
 	"internal/mcp/directkey_fail_test.go",
 	"internal/mcp/directkey_test.go",
 	"internal/mcp/gateway_test.go",
@@ -32,6 +30,8 @@ var stillImportTheAdapter = []string{
 	"internal/mcp/pending_test.go",
 	"internal/mcp/support_test.go",
 	"internal/mcp/turnkey_test.go",
+	"server/command_test.go",       // the core's commands run on the adapter's executor (FuzzVocabularyParams)
+	"server/homeassistant_test.go", // the gateway's tests run on the real adapter over a fake Home Assistant
 }
 
 // TestRepository applies the boundaries to this repository.
@@ -48,6 +48,8 @@ func TestRepository(t *testing.T) {
 		Module:       module,
 		Adapter:      "internal/hass",
 		AdapterUsers: []string{"cmd", "e2e", "tools"},
+		Gateway:      "server",
+		Wiring:       []string{"cmd/home-mandate", "internal/hassconfig"},
 		Leaf:         "platform",
 		Allowed:      stillImportTheAdapter,
 	})

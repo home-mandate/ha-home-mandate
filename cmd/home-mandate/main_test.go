@@ -6,7 +6,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"os/signal"
@@ -19,7 +19,7 @@ import (
 
 	"github.com/home-mandate/ha-home-mandate/internal/hass"
 	"github.com/home-mandate/ha-home-mandate/internal/testwait"
-	"github.com/home-mandate/ha-home-mandate/platform"
+	"github.com/home-mandate/ha-home-mandate/server"
 )
 
 // lockedBuffer is a buffer the server may write while the test reads it.
@@ -40,82 +40,56 @@ func (b *lockedBuffer) String() string {
 	return b.buf.String()
 }
 
-// bareEnv has no configuration at all.
-func bareEnv() (env, *bytes.Buffer, *bytes.Buffer) {
+// cli runs commands against one temporary data directory in container mode.
+type cli struct {
+	t       *testing.T
+	envVars map[string]string
+}
+
+func newCLI(t *testing.T) *cli {
+	t.Helper()
+	dir := filepath.Join(t.TempDir(), "data")
+	if err := os.Mkdir(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	return &cli{t: t, envVars: map[string]string{
+		"HM_HA_URL":   "ws://localhost:1/api/websocket",
+		"HM_HA_TOKEN": "test-token",
+		"HM_DATA_DIR": dir,
+		"HM_MCP_ADDR": "127.0.0.1:0",
+	}}
+}
+
+func (c *cli) env(stdin string) (server.Env, *bytes.Buffer, *bytes.Buffer) {
 	var stdout, stderr bytes.Buffer
-	return env{
-		getenv:   func(string) string { return "" },
-		readFile: os.ReadFile,
-		stat:     os.Stat,
-		unsetenv: func(string) error { return nil },
-		stdin:    strings.NewReader(""),
-		stdout:   &stdout,
-		stderr:   &stderr,
+	return server.Env{
+		Getenv:   func(k string) string { return c.envVars[k] },
+		ReadFile: os.ReadFile,
+		Stat:     os.Stat,
+		Unsetenv: func(string) error { return nil },
+		Stdin:    strings.NewReader(stdin),
+		Stdout:   &stdout,
+		Stderr:   &stderr,
 	}, &stdout, &stderr
 }
 
-func TestRunVersion(t *testing.T) {
-	old := version
-	version = "1.2.3-test"
-	t.Cleanup(func() { version = old })
-
-	e, stdout, stderr := bareEnv()
-	code := run(context.Background(), []string{"--version"}, e)
-
-	if code != exitOK {
-		t.Fatalf("exit code = %d, want %d (stderr: %q)", code, exitOK, stderr.String())
-	}
-	if got, want := stdout.String(), "home-mandate 1.2.3-test\n"; got != want {
-		t.Errorf("stdout = %q, want %q", got, want)
-	}
-	if stderr.Len() != 0 {
-		t.Errorf("stderr = %q, want empty", stderr.String())
-	}
-}
-
-func TestRunHelpExitsCleanly(t *testing.T) {
-	e, _, stderr := bareEnv()
-	code := run(context.Background(), []string{"-h"}, e)
-
-	if code != exitOK {
-		t.Fatalf("exit code = %d, want %d", code, exitOK)
-	}
-	if !strings.Contains(stderr.String(), "-version") || !strings.Contains(stderr.String(), "mandate import") {
-		t.Errorf("usage is incomplete: %q", stderr.String())
-	}
-}
-
-func TestRunRejectsInvalidArguments(t *testing.T) {
-	tests := []struct {
-		name string
-		args []string
-	}{
-		{"unknown flag", []string{"--unlock-everything"}},
-		{"unknown command", []string{"frobnicate"}},
-		{"flag value for boolean", []string{"--version=maybe"}},
-		{"argument for serve", []string{"serve", "now"}},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			e, stdout, stderr := bareEnv()
-			code := run(context.Background(), tt.args, e)
-
-			if code != exitUsage {
-				t.Errorf("exit code = %d, want %d", code, exitUsage)
-			}
-			if stdout.Len() != 0 {
-				t.Errorf("stdout = %q, want empty", stdout.String())
-			}
-			if stderr.Len() == 0 {
-				t.Error("stderr is empty, want an error message")
-			}
-		})
-	}
+// bareEnv has no configuration at all.
+func bareEnv() (server.Env, *bytes.Buffer, *bytes.Buffer) {
+	var stdout, stderr bytes.Buffer
+	return server.Env{
+		Getenv:   func(string) string { return "" },
+		ReadFile: os.ReadFile,
+		Stat:     os.Stat,
+		Unsetenv: func(string) error { return nil },
+		Stdin:    strings.NewReader(""),
+		Stdout:   &stdout,
+		Stderr:   &stderr,
+	}, &stdout, &stderr
 }
 
 func TestServeNeedsAValidConfiguration(t *testing.T) {
 	e, _, stderr := bareEnv()
-	if code := run(context.Background(), nil, e); code != exitFailure || stderr.Len() == 0 {
+	if code := run(context.Background(), nil, e); code != server.ExitFailure || stderr.Len() == 0 {
 		t.Errorf("exit code = %d, stderr %q", code, stderr.String())
 	}
 }
@@ -126,51 +100,38 @@ func TestServeNeedsAValidConfiguration(t *testing.T) {
 func TestServeLogsStartupErrorsAsJSON(t *testing.T) {
 	tests := []struct {
 		name    string
-		prepare func(t *testing.T, c *cli, e *env)
+		prepare func(t *testing.T, c *cli, e *server.Env)
 		msg     string
 		cause   string
 	}{
-		{"no configuration", func(_ *testing.T, c *cli, _ *env) { clear(c.envVars) },
+		{"no configuration", func(_ *testing.T, c *cli, _ *server.Env) { clear(c.envVars) },
 			"invalid configuration", "HM_HA_URL must be a ws:// or wss:// URL"},
-		{"one TLS file in app mode", func(_ *testing.T, c *cli, e *env) {
+		{"one TLS file in app mode", func(_ *testing.T, c *cli, e *server.Env) {
 			clear(c.envVars)
 			c.envVars["SUPERVISOR_TOKEN"] = "s"
-			e.readFile = func(name string) ([]byte, error) {
+			e.ReadFile = func(name string) ([]byte, error) {
 				if name != "/data/options.json" {
 					return nil, fs.ErrNotExist
 				}
 				return []byte(`{"tls_certfile":"fullchain.pem","tls_keyfile":"","approval_timeout_seconds":120,"log_level":"info"}`), nil
 			}
 		}, "invalid configuration", "tls_keyfile is empty but tls_certfile is set"},
-		{"token file readable by others", func(t *testing.T, c *cli, _ *env) {
+		{"token file readable by others", func(t *testing.T, c *cli, _ *server.Env) {
 			file := filepath.Join(t.TempDir(), "ha-token")
 			if err := os.WriteFile(file, []byte("test-token\n"), 0o644); err != nil {
 				t.Fatal(err)
 			}
 			c.envVars["HM_HA_TOKEN"], c.envVars["HM_HA_TOKEN_FILE"] = "", file
 		}, "invalid configuration", "chmod 600"},
-		{"Supervisor not reachable", func(t *testing.T, c *cli, e *env) {
-			clear(c.envVars)
-			c.envVars["SUPERVISOR_TOKEN"] = "s"
-			e.readFile = func(name string) ([]byte, error) {
-				return []byte(`{"tls_certfile":"","tls_keyfile":"","approval_timeout_seconds":120,"log_level":"info",` +
-					`"public_url":"https://mandate.example.org","ha_browser_url":"https://ha.example.org"}`), nil
-			}
-			saved := coreInfo
-			t.Cleanup(func() { coreInfo = saved })
-			coreInfo = func(context.Context, string, platform.Secret, hass.Plaintext) (int, bool, error) {
-				return 0, false, errors.New("supervisor unreachable")
-			}
-		}, "cannot ask the Supervisor how Home Assistant is reached", "supervisor unreachable"},
-		{"data directory is a file", func(t *testing.T, c *cli, _ *env) {
+		{"data directory is a file", func(t *testing.T, c *cli, _ *server.Env) {
 			file := filepath.Join(t.TempDir(), "data")
 			if err := os.WriteFile(file, nil, 0o600); err != nil {
 				t.Fatal(err)
 			}
 			c.envVars["HM_DATA_DIR"] = file
 		}, "cannot open the data store", "not a directory"},
-		{"audit key is a directory", func(t *testing.T, c *cli, _ *env) {
-			c.envVars[envAuditKeyFile] = t.TempDir()
+		{"audit key is a directory", func(t *testing.T, c *cli, _ *server.Env) {
+			c.envVars["HM_AUDIT_KEY_FILE"] = t.TempDir()
 		}, "cannot open the audit checkpoint key", "not a regular file"},
 	}
 	for _, tc := range tests {
@@ -179,8 +140,8 @@ func TestServeLogsStartupErrorsAsJSON(t *testing.T) {
 			e, _, stderr := c.env("")
 			tc.prepare(t, c, &e)
 
-			if code := run(context.Background(), []string{"serve"}, e); code != exitFailure {
-				t.Fatalf("exit code = %d, want %d (stderr: %s)", code, exitFailure, stderr)
+			if code := run(context.Background(), []string{"serve"}, e); code != server.ExitFailure {
+				t.Fatalf("exit code = %d, want %d (stderr: %s)", code, server.ExitFailure, stderr)
 			}
 
 			lines := strings.Split(strings.TrimRight(stderr.String(), "\n"), "\n")
@@ -204,42 +165,6 @@ func TestServeLogsStartupErrorsAsJSON(t *testing.T) {
 	}
 }
 
-func TestServeStopsWhenContextIsCancelled(t *testing.T) {
-	c := newCLI(t)
-	e, _, _ := c.env("")
-	stderr := &lockedBuffer{}
-	e.stderr = stderr
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	done := make(chan int, 1)
-
-	go func() { done <- run(ctx, []string{"serve"}, e) }()
-
-	// Cancel only once the gateway runs: a fixed wait made slow CI machines cancel during
-	// start-up, so the test (and the coverage) depended on the machine.
-	started := time.After(testwait.Long)
-	for !strings.Contains(stderr.String(), "home-mandate started") {
-		select {
-		case code := <-done:
-			t.Fatalf("run returned %d before the context was cancelled: %s", code, stderr)
-		case <-started:
-			t.Fatalf("gateway did not start: %s", stderr)
-		case <-time.After(10 * time.Millisecond):
-		}
-	}
-
-	cancel()
-
-	select {
-	case code := <-done:
-		if code != exitOK {
-			t.Errorf("exit code = %d, want %d", code, exitOK)
-		}
-	case <-time.After(testwait.Long):
-		t.Fatal("run did not return after the context was cancelled")
-	}
-}
-
 // A token file others can read stops the start; HM_HA_TOKEN is taken out of the
 // environment once read.
 func TestServeProtectsTheHomeAssistantToken(t *testing.T) {
@@ -250,14 +175,14 @@ func TestServeProtectsTheHomeAssistantToken(t *testing.T) {
 	}
 	c.envVars["HM_HA_TOKEN"], c.envVars["HM_HA_TOKEN_FILE"] = "", file
 	e, _, stderr := c.env("")
-	if code := run(context.Background(), []string{"serve"}, e); code != exitFailure || !strings.Contains(stderr.String(), "chmod 600") {
+	if code := run(context.Background(), []string{"serve"}, e); code != server.ExitFailure || !strings.Contains(stderr.String(), "chmod 600") {
 		t.Errorf("token file 0644: exit %d, %q", code, stderr.String())
 	}
 
 	c.envVars["HM_HA_TOKEN"], c.envVars["HM_HA_TOKEN_FILE"] = "test-token", ""
 	e, _, _ = c.env("")
 	var unset []string
-	e.unsetenv = func(k string) error { unset = append(unset, k); return nil }
+	e.Unsetenv = func(k string) error { unset = append(unset, k); return nil }
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel() // stops right after the configuration was read
 	run(ctx, []string{"serve"}, e)
@@ -266,58 +191,95 @@ func TestServeProtectsTheHomeAssistantToken(t *testing.T) {
 	}
 }
 
-func TestServeRefusesABrokenAuditLog(t *testing.T) {
-	c := newCLI(t)
-	c.register("A")
-	c.register("B")
-	if err := tamper(c.envVars["HM_DATA_DIR"] + "/home-mandate.db"); err != nil {
+// A token file the container user may not read stops the start with the fix.
+func TestServeExplainsAnUnreadableTokenFile(t *testing.T) {
+	e, _, stderr := bareEnv()
+	vars := map[string]string{
+		"HM_HA_URL":        "ws://127.0.0.1:8123/api/websocket",
+		"HM_HA_TOKEN_FILE": "/run/secrets/ha-token",
+		"HM_DATA_DIR":      t.TempDir(),
+	}
+	e.Getenv = func(k string) string { return vars[k] }
+	e.ReadFile = func(name string) ([]byte, error) {
+		return nil, &fs.PathError{Op: "open", Path: name, Err: fs.ErrPermission}
+	}
+	// The file itself is private, only reading it fails (it belongs to another user).
+	private := filepath.Join(t.TempDir(), "ha-token")
+	if err := os.WriteFile(private, []byte("t"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	e, _, stderr := c.env("")
-	if code := run(context.Background(), []string{"serve"}, e); code != exitFailure || !strings.Contains(stderr.String(), "audit log") {
-		t.Errorf("exit code = %d, stderr %q", code, stderr.String())
-	}
-}
+	e.Stat = func(string) (fs.FileInfo, error) { return os.Stat(private) }
 
-// A deleted beginning that no checkpoint covers, although the log has checkpoints, is
-// tampering: the gateway does not start, as with a broken chain.
-func TestServeRefusesATruncationBehindTheCheckpoints(t *testing.T) {
-	c := newCLI(t)
-	c.register("A")
-	forgeTruncation(t, c, true)
-	e, _, stderr := c.env("")
-	if code := run(context.Background(), []string{"serve"}, e); code != exitFailure || !strings.Contains(stderr.String(), "audit log is broken") {
-		t.Errorf("exit code = %d, stderr %q", code, stderr.String())
-	}
-}
+	code := run(context.Background(), nil, e)
 
-// A deleted beginning in a log without any checkpoint cannot be told apart from an old
-// truncation: the gateway starts, but says so as an error.
-func TestServeReportsAnUnanchoredTruncation(t *testing.T) {
-	c := newCLI(t)
-	c.register("A")
-	forgeTruncation(t, c, false)
-	e, _, _ := c.env("")
-	stderr := &lockedBuffer{}
-	e.stderr = stderr
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	done := make(chan int, 1)
-	go func() { done <- run(ctx, []string{"serve"}, e) }()
-	deadline := time.After(testwait.Long)
-	for !strings.Contains(stderr.String(), "home-mandate started") {
-		select {
-		case code := <-done:
-			t.Fatalf("run returned %d: %s", code, stderr)
-		case <-deadline:
-			t.Fatalf("gateway did not start: %s", stderr)
-		case <-time.After(10 * time.Millisecond):
+	if code != server.ExitFailure {
+		t.Fatalf("exit code = %d, want %d", code, server.ExitFailure)
+	}
+	for _, want := range []string{"/run/secrets/ha-token", fmt.Sprintf("runs as uid %d", os.Getuid()), "chown"} {
+		if !strings.Contains(stderr.String(), want) {
+			t.Errorf("stderr = %q, want it to contain %q", stderr.String(), want)
 		}
 	}
+}
+
+// The commands work on the data directory of the app where the Supervisor runs it, whatever
+// HM_DATA_DIR says, and on HM_DATA_DIR otherwise (server.TestDataDirOfTheCommands).
+func TestTheCommandsUseTheDataDirectoryOfTheApp(t *testing.T) {
+	c := newCLI(t)
+	e, _, _ := c.env("")
+	if dir := commandLine(e).DataDir; dir != "" {
+		t.Errorf("container: %q, want HM_DATA_DIR to count", dir)
+	}
+	c.envVars["SUPERVISOR_TOKEN"] = "s"
+	if dir := commandLine(e).DataDir; dir != "/data" {
+		t.Errorf("app: %q", dir)
+	}
+}
+
+// The commands get what is Home Assistant's: the check of its phones, the name of its
+// adapter, which a phone is listed without, and the version of the program.
+func TestTheCommandsKnowHomeAssistant(t *testing.T) {
+	saved := version
+	t.Cleanup(func() { version = saved })
+	version = "1.2.3-test"
+	c := newCLI(t)
+	for _, tc := range []struct {
+		args   []string
+		code   int
+		stdout string
+	}{
+		{[]string{"-version"}, server.ExitOK, "home-mandate 1.2.3-test\n"},
+		{[]string{"approver", "add", "u1", "persistent_notification"}, server.ExitUsage, ""},
+		{[]string{"approver", "add", "u1", "mobile_app_pixel_9"}, server.ExitOK, ""},
+		{[]string{"approver", "list"}, server.ExitOK, "u1\tnotify.mobile_app_pixel_9\thousehold\t-\n"},
+	} {
+		e, stdout, stderr := c.env("")
+		if code := commandLine(e).Run(t.Context(), tc.args); code != tc.code || stdout.String() != tc.stdout {
+			t.Errorf("%v: exit %d, %q, %s", tc.args, code, stdout, stderr)
+		}
+	}
+	// The phone belongs to the adapter the gateway runs on: that is the one it is stored for.
+	if got := commandLine(server.Env{Getenv: func(string) string { return "" }}).Adapter; got != hass.AdapterName {
+		t.Errorf("adapter %q", got)
+	}
+}
+
+// serve ends with the code of what kept it from starting, and a stop reaches the questions
+// before the start: nothing is asked and nothing is logged.
+func TestServeStopsBeforeItAsksTheSupervisor(t *testing.T) {
+	c := newCLI(t)
+	c.envVars["SUPERVISOR_TOKEN"] = "s"
+	e, _, stderr := c.env("")
+	e.ReadFile = func(name string) ([]byte, error) {
+		if name != "/data/options.json" {
+			return nil, fs.ErrNotExist
+		}
+		return []byte(`{"approval_timeout_seconds":120,"public_url":"https://hm.example.org","ha_browser_url":"https://ha.example.org"}`), nil
+	}
+	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	<-done
-	if !strings.Contains(stderr.String(), `"level":"ERROR","msg":"audit log beginning deleted without a verified checkpoint"`) {
-		t.Errorf("no error about the truncation: %s", stderr)
+	if code := run(ctx, []string{"serve"}, e); code != server.ExitOK || stderr.Len() > 0 {
+		t.Errorf("exit %d, log %s", code, stderr)
 	}
 }
 
@@ -348,8 +310,8 @@ func TestRunUntilSignalStopsOnSIGTERM(t *testing.T) {
 	for {
 		select {
 		case code := <-done:
-			if code != exitOK {
-				t.Errorf("exit code = %d, want %d", code, exitOK)
+			if code != server.ExitOK {
+				t.Errorf("exit code = %d, want %d", code, server.ExitOK)
 			}
 			return
 		case <-ticker.C:
