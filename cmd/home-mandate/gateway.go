@@ -55,7 +55,6 @@ type gateway struct {
 	page func(path string) string
 
 	bellClean sync.Once
-	announce  sync.Once
 	unsettled sync.Once // the log says once that a stop left something unsettled (settle)
 	// background holds announcements started by the adapter's messages; they read the
 	// database, so run waits for them before it returns.
@@ -73,6 +72,8 @@ type gateway struct {
 	phones *phoneWatch
 	// phonesSeen is what the last of these looks found.
 	phonesSeen phoneLooks
+	// notices tells the approvers what a restart ended.
+	notices *noticeSender
 	// direct is the UI of direct mode on the MCP listener; nil while it is off. Set once in
 	// newGateway, before the listener serves, so it needs no synchronization.
 	direct http.Handler
@@ -91,7 +92,11 @@ func newGateway(ctx context.Context, s *state, adapter platform.Adapter, uiProxy
 		return nil, fmt.Errorf("the adapter is %q, people sign in with %q", adapter.Name(), source)
 	}
 	g := &gateway{state: s, logger: logger, adapter: adapter, uiProxy: uiProxy, catalog: catalog.New(logger)}
-	g.phones = newPhoneWatch(phoneLookEvery, g.lookAtPhones)
+	g.notices = newNoticeSender(g.announceRecovered)
+	g.phones = newPhoneWatch(phoneLookEvery, func(ctx context.Context) bool {
+		defer g.notices.try() // a phone may be there now that was not before
+		return g.lookAtPhones(ctx)
+	})
 	g.host = newCoreHost(adapter.Name(), g.catalog, logger)
 	g.parts = newGuard(g.host.gone, logger).parts(offers)
 	if lacks := missingParts(offers); len(lacks) > 0 {

@@ -1155,12 +1155,19 @@ of the approvers ignores it, so binding a device changes no version). Issue #297
   `error: approval_interrupted` for an open row, `failed`, `error: outcome_unknown` for an
   executing one. Only if even that is refused does the row end without an entry (logged
   as an error), so it cannot block the start; a database error stops the start.
-  Once Home Assistant is connected (once per process), each such row's notification is
+  Once Home Assistant is connected, each such row's notification is
   replaced on every device it went to, under the same tag and without buttons, in the
   approver's language: "Home-Mandate was restarted … nothing was executed" for a waiting
   request, "… whether it was executed is unknown; please check the device. It will not be
   repeated" for an execution under way. Once it reached a device the notice is marked
-  sent in the row; one that reached nobody is tried again after the next start.
+  sent in the row. One that reached nobody is owed still (#302): it is tried on every
+  connection, once Home Assistant has finished starting and the open requests have asked
+  again, and after every look at a change of the phones, so a notify service that appears
+  late is enough. One attempt runs at a time, and it ends with the connection or the stop.
+  From a notice's second attempt on, the adapter is asked first whether the phone is
+  reachable. Failures are a warning at a notice's first failure per process and a debug line
+  afterwards. A delivery whose confirmation got lost counts as none: the notice may come a
+  second time, in the place of the first (same tag).
   Residual: a row that could not be ended at all (the audit log and the journal both
   failing) is recorded at the next start as `interrupted` or `outcome_unknown`, although
   it may have ended otherwise (a rejection, a refusal after the answer); conservative,

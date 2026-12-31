@@ -16,18 +16,18 @@ import (
 )
 
 // connected starts what waited for a connection (coreHost.ready): once per process the hints
-// a crash left are removed and the approvers told what the restart ended, and on every
-// connection the requests still open ask again.
+// a crash left are removed, and on every connection the requests still open ask again and
+// the approvers are told what the restart ended, if they are owed that still.
 func (g *gateway) connected(ctx context.Context, since time.Time) {
 	g.bellClean.Do(func() { go g.clearBells() })
-	g.announce.Do(func() { g.background.Go(g.announceRecovered) })
 	g.background.Go(func() { g.askAgain(ctx, since) })
 }
 
 // askAgain lets open requests ask again (approval.Service.Reconnected) once an answer can
 // be acted on: until the catalog is back, a confirmed request would fail as unavailable.
 // If the connection ends first, the next one asks. since is when this one came up:
-// requests made since then, while this waits, do not ask again.
+// requests made since then, while this waits, do not ask again. The notices owed come after
+// the open requests (noticeSender).
 func (g *gateway) askAgain(ctx context.Context, since time.Time) {
 	for !g.catalog.Ready() {
 		select {
@@ -37,6 +37,7 @@ func (g *gateway) askAgain(ctx context.Context, since time.Time) {
 		}
 	}
 	g.approvals.Reconnected(since)
+	g.notices.connected(ctx)
 }
 
 // lookAtPhones lists the approvers after the phones changed (phoneWatch): the devices
@@ -63,21 +64,6 @@ func (g *gateway) lookAtPhones(ctx context.Context) bool {
 		g.api.ApproversChanged()
 	}
 	return true
-}
-
-// announceRecovered replaces, on the approvers' devices, the notifications of requests
-// the restart ended (approval.Journal.Announce).
-func (g *gateway) announceRecovered() {
-	ctx, cancel := context.WithTimeout(context.Background(), bellCleanup)
-	defer cancel()
-	n, err := g.state.journal.Announce(ctx, g.notifier, g.state.approvers)
-	if err != nil {
-		g.logger.Error("approvers not told about requests the restart ended", "error", err)
-		return
-	}
-	if n > 0 {
-		g.logger.Info("approvers told about requests the restart ended", "requests", n)
-	}
 }
 
 // clearBells removes hints of approval requests a crash left in Home Assistant's
@@ -161,6 +147,7 @@ func (g *gateway) startWork(ctx context.Context, wg *sync.WaitGroup) {
 			anchor: approverAnchor{approvers: g.state.approvers, notify: g.notifier.Send, language: g.householdLanguage}}.run(ctx)
 	})
 	wg.Go(func() { g.phones.run(ctx) })
+	wg.Go(func() { g.notices.run(ctx) })
 	wg.Go(func() { g.api.RunTail(ctx) })
 	wg.Go(func() { g.api.RunVerifier(ctx) })
 	if g.ct != nil {
