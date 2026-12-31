@@ -66,9 +66,10 @@ func (*endsAfter) Value(any) any               { return nil }
 
 // A stop during the start is no failure, whichever step it meets: the exit code is ExitOK
 // and the log has neither an error nor a warning. The one start finds a database without a
-// key for the checkpoints, the other records what changed among the settings.
+// key for the checkpoints, the other records what changed among the settings. In a platform
+// there is no warning about the user of the process, which depends on the machine.
 func TestAStopDuringTheStartIsNoFailure(t *testing.T) {
-	first := Config{DataDir: newCLI(t).envVars["HM_DATA_DIR"], MCPAddr: "127.0.0.1:0", PublicURL: "https://hm.example.org", DPoP: "off"}
+	first := Config{InPlatform: true, DataDir: newCLI(t).envVars["HM_DATA_DIR"], MCPAddr: "127.0.0.1:0", PublicURL: "https://hm.example.org", DPoP: "off"}
 	startOnce(t, first)
 	changed, noKey := first, first
 	changed.PublicURL, changed.DPoP = "https://hm.example.net", "required"

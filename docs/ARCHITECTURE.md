@@ -211,15 +211,15 @@ Since step 7b the gateway is the package `server`, and the configuration has two
   `HM_AUDIT_KEY_FILE`. `LoadConfig` returns every setting that cannot be used, and
   `internal/hassconfig` picks the one to report by one order for both parts.
 
-`Config.UIProxy` is the one address the UI's listener serves; the zero address serves nobody.
-`internal/hassconfig` sets it in app mode only while the Supervisor is at its fixed address,
-so the UI is locked otherwise. The adapter is made before the database is opened and
-connects only in `Run`, which a gateway does once. A stop during the start is no failure: every
-step looks at the context before it looks at its error. The administration commands get the adapter's name and its check of
-a channel, not the adapter; their data directory and the key of the audit log must be the
-gateway's (`CommandLine.DataDir`); `approver add` still names Home Assistant's phones. What is left
-of the ties are the tests listed in `internal/boundary/repo_test.go`, which run on the real
-adapter.
+`Config.UIProxy` is the one address the UI's listener serves; the zero address serves
+nobody. `internal/hassconfig` sets it in app mode only while the Supervisor is at its fixed
+address, so the UI is locked otherwise. The adapter is made before the database is opened
+and connects only in `Run`, which a gateway does once. A stop during the start is no
+failure: every step looks at the context before it looks at its error. The administration
+commands get the adapter's name and its check of a channel, not the adapter; their data
+directory and the key of the audit log must be the gateway's (`CommandLine.DataDir`);
+`approver add` still names Home Assistant's phones. What is left of the ties are the tests
+listed in `internal/boundary/repo_test.go`, which run on the real adapter.
 
 ## 4. MCP tools in v0.1
 
