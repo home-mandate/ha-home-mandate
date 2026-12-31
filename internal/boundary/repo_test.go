@@ -4,21 +4,11 @@ package boundary
 
 import (
 	"path/filepath"
-	"slices"
 	"testing"
 )
 
-// stillImportTheAdapter are the files of the core that import internal/hass today. Each
-// step of moving the core away from Home Assistant removes entries; the list is empty when
-// the core no longer needs the adapter (docs/ARCHITECTURE.md, "Boundaries"). Adding a file
-// is not the way to fix R1: use the platform package.
-var stillImportTheAdapter = []string{}
-
 // TestRepository applies the boundaries to this repository.
 func TestRepository(t *testing.T) {
-	if !slices.IsSorted(stillImportTheAdapter) || len(slices.Compact(slices.Clone(stillImportTheAdapter))) != len(stillImportTheAdapter) {
-		t.Fatal("stillImportTheAdapter: keep it sorted, every file once")
-	}
 	root := filepath.Join("..", "..")
 	module, err := ModulePath(root)
 	if err != nil {
@@ -31,7 +21,6 @@ func TestRepository(t *testing.T) {
 		Gateway:      "server",
 		Wiring:       []string{"cmd/home-mandate", "internal/hassconfig"},
 		Leaf:         "platform",
-		Allowed:      stillImportTheAdapter,
 	})
 	if err != nil {
 		t.Fatal(err)

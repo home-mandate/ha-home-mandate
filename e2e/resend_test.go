@@ -9,8 +9,6 @@ import (
 	"strings"
 	"testing"
 	"time"
-
-	"github.com/home-mandate/ha-home-mandate/internal/testwait"
 )
 
 // resendLight is asked for and never switched: every request here is denied.
@@ -41,7 +39,7 @@ func TestDismissedRequestIsSentAgainOnce(t *testing.T) {
 		t.Fatalf("sent again %+v, want %+v", again, n)
 	}
 	// The second report was handled right after the first: a resend of it would come now.
-	quiet := time.After(testwait.Never)
+	quiet := time.After(waitNever)
 	for waiting := true; waiting; {
 		select {
 		case m := <-notes:

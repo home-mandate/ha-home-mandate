@@ -21,9 +21,10 @@ import (
 	"strings"
 	"testing"
 	"time"
-
-	"github.com/home-mandate/ha-home-mandate/internal/testwait"
 )
+
+// waitLong bounds the wait for the server; a passing test never waits that long.
+const waitLong = 30 * time.Second
 
 const testClientID = "https://cimd.example.test/agent.json"
 
@@ -172,7 +173,7 @@ func TestRunServesOverTLS(t *testing.T) {
 	roots.AppendCertsFromPEM(pemData)
 	client := &http.Client{Timeout: 5 * time.Second, Transport: &http.Transport{
 		TLSClientConfig: &tls.Config{RootCAs: roots, ServerName: "cimd.example.test", MinVersion: tls.VersionTLS12}}}
-	deadline := time.Now().Add(testwait.Long)
+	deadline := time.Now().Add(waitLong)
 	for {
 		select {
 		case err := <-errs:

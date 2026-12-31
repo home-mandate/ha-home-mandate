@@ -39,6 +39,13 @@ import (
 // haImage is pinned by digest (docs/TESTING.md section 3: official image, fixed version).
 const haImage = "docker.io/homeassistant/home-assistant:2026.9.4@sha256:e47c978e1b801466e7f62f612fd552bc3a228e077b31a3f1c22c05cf63d754da"
 
+const (
+	// waitLong bounds the wait for something that must happen, waitNever is how long a test
+	// gives something that must not (docs/TESTING.md section 6).
+	waitLong  = 30 * time.Second
+	waitNever = 200 * time.Millisecond
+)
+
 // haConfiguration is the configuration of the test's Home Assistant. The approvers' phone
 // is a real registration of the Companion App (registerApproverPhone): Home-Mandate sends
 // only to phones of the mobile_app integration.
