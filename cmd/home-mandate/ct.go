@@ -15,7 +15,6 @@ import (
 
 	"github.com/home-mandate/ha-home-mandate/internal/api"
 	"github.com/home-mandate/ha-home-mandate/internal/ctwatch"
-	"github.com/home-mandate/ha-home-mandate/internal/hass"
 	"github.com/home-mandate/ha-home-mandate/internal/netx"
 )
 
@@ -36,7 +35,7 @@ type ctSetting struct {
 // newCTWatch sets up the Certificate Transparency monitoring of the public name (issue
 // #66), after the listener, whose certificate tells the gateway's own key. The watcher
 // and the API need each other; until the API exists nobody is an administrator.
-func (g *gateway) newCTWatch(ctx context.Context, client *hass.Client, uiAPI *atomic.Pointer[api.Server], logger *slog.Logger) (ctSetting, error) {
+func (g *gateway) newCTWatch(uiAPI *atomic.Pointer[api.Server], logger *slog.Logger) (ctSetting, error) {
 	cfg := g.state.cfg
 	if !cfg.CTWatch {
 		return ctSetting{state: "off"}, nil
@@ -69,7 +68,7 @@ func (g *gateway) newCTWatch(ctx context.Context, client *hass.Client, uiAPI *at
 			}
 			return ""
 		},
-		Notifier: client.Push(), Bell: client.Bell(), Language: g.householdLanguage,
+		Notifier: g.parts.Notifier, Bell: g.parts.Board, Language: g.householdLanguage,
 		ConfirmTimeout: func() time.Duration { return cfg.ApprovalTimeout },
 		Link:           g.uiLink,
 		OnChange: func() {
@@ -78,9 +77,6 @@ func (g *gateway) newCTWatch(ctx context.Context, client *hass.Client, uiAPI *at
 			}
 		},
 		Logger: logger})
-	if _, err := client.SubscribeEvents(ctx, hass.EventMobileAppNotificationAction, hass.Optional, hass.Answers(w)); err != nil {
-		return ctSetting{}, fmt.Errorf("subscribe %s for certificate monitoring: %w", hass.EventMobileAppNotificationAction, err)
-	}
 	logger.Info("certificate monitoring on", "name", name, "own_key", key != nil)
 	return ctSetting{watcher: w, state: "active"}, nil
 }
@@ -121,12 +117,8 @@ func publicPort(publicURL string) (uint16, error) {
 // uiLink is what a tap on a CT notification opens: the UI in direct mode, the app's panel
 // in the app; "" otherwise.
 func (g *gateway) uiLink() string {
-	switch {
-	case g.direct != nil:
+	if g.direct != nil {
 		return g.uiAddress()
-	case g.slug != "":
-		return ingressPanelPath + g.slug
-	default:
-		return ""
 	}
+	return g.inside("")
 }

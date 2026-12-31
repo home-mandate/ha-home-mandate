@@ -131,8 +131,9 @@ type Dismissal struct {
 }
 
 // Inbox is the core as it takes answers and dismissals. Its methods may be called from any
-// goroutine, also from the adapter's own read loop: like Host's they must not call back
-// into the adapter, and they return without waiting for the platform.
+// goroutine, also from the adapter's own read loop: unlike Host's Directory and Changed
+// they never call the adapter's Parts before they return, and they do not wait for the
+// platform.
 //
 // Answer.Adapter and Dismissal.Adapter are set by the adapter itself, which today runs in
 // the gateway's process. Once adapters run in processes of their own, the host must set

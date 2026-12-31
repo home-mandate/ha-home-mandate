@@ -347,3 +347,52 @@ func checkDispatch(t *testing.T, c Command, r Result) {
 		}
 	}
 }
+
+// FuzzHome: whatever an adapter sends as the household's facts, CheckHome never panics;
+// what it keeps is valid and unchanged, comes through JSON the same and passes a second
+// check, and every field is kept or named.
+func FuzzHome(f *testing.F) {
+	for _, h := range []Home{
+		{TimeZone: "Europe/Berlin", Language: "de", Country: "DE", Units: map[string]string{"temperature": "°C"}, Version: "2026.9.4"},
+		{TimeZone: "Local", Language: "d e", Country: "de", Units: map[string]string{"": "x", "temperature": "\u202e"}, Version: "\u0000"},
+		{TimeZone: "../UTC"},
+		{},
+	} {
+		seed, _ := json.Marshal(h)
+		f.Add(seed)
+	}
+	f.Fuzz(func(t *testing.T, data []byte) {
+		var in Home
+		if json.Unmarshal(data, &in) != nil {
+			return
+		}
+		out, rejected := CheckHome(in)
+		for field, same := range map[string]bool{
+			HomeTimeZone: out.TimeZone == in.TimeZone && in.TimeZone != "", HomeLanguage: out.Language == in.Language, HomeCountry: out.Country == in.Country,
+			HomeUnits: len(out.Units) == len(in.Units), HomeVersion: out.Version == in.Version,
+		} {
+			if same == slices.Contains(rejected, field) {
+				t.Fatalf("%s: kept %v and left out %v", field, same, rejected)
+			}
+		}
+		if out.TimeZone != "" {
+			if _, err := time.LoadLocation(out.TimeZone); err != nil || out.TimeZone == "Local" {
+				t.Fatalf("kept the time zone %q: %v", out.TimeZone, err)
+			}
+		}
+		for q, u := range out.Units {
+			if in.Units[q] != u || u == "" || !utf8.ValidString(u) || len(u) > MaxUnitBytes || len(out.Units) > MaxUnits {
+				t.Fatalf("kept the unit %q of %q", u, q)
+			}
+		}
+		wire, err := json.Marshal(out)
+		var again Home
+		if err != nil || json.Unmarshal(wire, &again) != nil || !reflect.DeepEqual(again, out) {
+			t.Fatalf("%+v comes back as %+v (%v)", out, again, err)
+		}
+		second, rejectedAgain := CheckHome(again)
+		if !reflect.DeepEqual(second, out) || len(rejectedAgain) > 1 || len(rejectedAgain) == 1 && (rejectedAgain[0] != HomeTimeZone || out.TimeZone != "") {
+			t.Fatalf("second check: %+v, left out %v", second, rejectedAgain)
+		}
+	})
+}

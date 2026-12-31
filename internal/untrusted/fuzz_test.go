@@ -6,6 +6,8 @@ import (
 	"strings"
 	"testing"
 	"unicode/utf8"
+
+	"github.com/home-mandate/ha-home-mandate/platform/textclean"
 )
 
 // FuzzClean: agents and Home Assistant entities choose names and reasons freely. Clean
@@ -25,7 +27,9 @@ func FuzzClean(f *testing.F) {
 		if !utf8.ValidString(out) || utf8.RuneCountInString(out) > max {
 			t.Fatalf("Clean(%q, %d) = %q", text, max, out)
 		}
-		if strings.ContainsFunc(out, func(r rune) bool { return isHidden(r) || isBlank(r) || isBreak(r) || isSpace(r) && r != ' ' }) ||
+		if strings.ContainsFunc(out, func(r rune) bool {
+			return textclean.IsHidden(r) || textclean.IsBlank(r) || textclean.IsBreak(r) || textclean.IsSpace(r) && r != ' '
+		}) ||
 			strings.Contains(out, "  ") || strings.HasPrefix(out, " ") {
 			t.Fatalf("Clean(%q) = %q keeps what it must remove", text, out)
 		}

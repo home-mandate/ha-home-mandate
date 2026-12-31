@@ -1,6 +1,7 @@
 package catalog
 
 import (
+	"context"
 	"testing"
 	"time"
 
@@ -70,7 +71,7 @@ func TestNotReadableAfterTheConnectionWasLost(t *testing.T) {
 	if r.c.Readable() {
 		t.Error("readable while disconnected")
 	}
-	r.dir.Reconnected()
+	r.dir.Reconnected(context.Background())
 	if r.c.Readable() {
 		t.Error("readable after a reconnect, before a directory of the new connection")
 	}

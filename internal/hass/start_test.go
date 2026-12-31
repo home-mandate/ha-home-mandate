@@ -50,7 +50,7 @@ func startDir(t *testing.T, src DirectorySource, script *startScript) (*Director
 	d := NewDirectory(DirectoryConfig{Source: src, Running: script.running, Logger: slog.New(slog.NewTextHandler(logs, nil))})
 	d.startPoll = time.Millisecond
 	d.Attach(r)
-	d.Reconnected()
+	d.Reconnected(context.Background())
 	<-d.refresh
 	return d, r, logs
 }
@@ -116,7 +116,7 @@ func TestEveryNewConnectionAsksAgain(t *testing.T) {
 	d, r, _ := startDir(t, dirHouse(), script)
 	refreshed(t, d)
 	d.Disconnected()
-	d.Reconnected()
+	d.Reconnected(context.Background())
 	refreshed(t, d)
 	if n := script.count(); n != 3 {
 		t.Errorf("asked %d times, want 3", n)
@@ -133,7 +133,7 @@ func TestAConnectionDuringTheQuestionIsAskedAgain(t *testing.T) {
 	d, _, _ := startDir(t, dirHouse(), script)
 	script.hook = func(n int) {
 		if n == 1 {
-			d.Reconnected()
+			d.Reconnected(context.Background())
 		}
 	}
 	refreshed(t, d)

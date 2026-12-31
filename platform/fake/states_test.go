@@ -82,7 +82,7 @@ func run(t *testing.T, script []Step) ([]platform.Ack, *rules) {
 	t.Helper()
 	a, h := &Adapter{}, newRules()
 	for i, s := range script {
-		if err := a.send(h, s); err != nil {
+		if err := a.send(DirectoryOnly(h), s); err != nil {
 			t.Fatalf("step %d: %v", i, err)
 		}
 	}

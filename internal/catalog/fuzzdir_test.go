@@ -189,7 +189,7 @@ func FuzzDirectory(f *testing.F) {
 	}
 	f.Fuzz(func(t *testing.T, in []byte) {
 		c := New(nil)
-		h := fake.JSON(t, c)
+		h := fake.JSON(t, fake.DirectoryOnly(c))
 		m := &dirModel{t: t, in: in, start: time.Now(), connected: true}
 		h.Status(platform.Status{Connected: true})
 		for n := 0; len(m.in) > 0 && n < maxFuzzOps; n++ {

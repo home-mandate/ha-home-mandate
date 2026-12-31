@@ -3,6 +3,7 @@
 package catalog
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"maps"
@@ -363,7 +364,7 @@ func TestReplayedEventsMatchAFreshSync(t *testing.T) {
 				t.Fatalf("%s: ready before the refresh of a registry change", step.name)
 			}
 		case reconnect:
-			r.dir.Reconnected()
+			r.dir.Reconnected(context.Background())
 			if r.c.Ready() {
 				t.Fatalf("%s: ready after a reconnect", step.name)
 			}
@@ -555,7 +556,7 @@ func TestADisconnectDuringARefreshKeepsTheCatalogNotReady(t *testing.T) {
 		r.dir.Disconnected()
 		// While disconnected the light turns on; the event is lost.
 		src.set(func(f *fakeSource) { f.states = withState(f.states, state("light.kitchen", "on", nil)) })
-		r.dir.Reconnected()
+		r.dir.Reconnected(context.Background())
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -578,7 +579,7 @@ func TestADisconnectDuringARefreshKeepsTheCatalogNotReady(t *testing.T) {
 func TestReconnectedDuringARefreshKeepsTheCatalogNotReady(t *testing.T) {
 	src := blockingSource{fakeSource: house(), entered: make(chan struct{}), release: make(chan struct{})}
 	r := connected(t, src)
-	if err := refreshDuring(r, src, func() { r.dir.Reconnected() }); err != nil {
+	if err := refreshDuring(r, src, func() { r.dir.Reconnected(context.Background()) }); err != nil {
 		t.Fatal(err)
 	}
 	if r.c.Ready() {
@@ -604,7 +605,7 @@ func TestNoRefreshBetweenDisconnectedAndReconnectedMakesTheCatalogReady(t *testi
 	if r.c.Ready() {
 		t.Error("a refresh between Disconnected and Reconnected made the catalog ready")
 	}
-	r.dir.Reconnected()
+	r.dir.Reconnected(context.Background())
 	if r.c.Ready() {
 		t.Error("ready after Reconnected before a refresh")
 	}
@@ -624,7 +625,7 @@ func TestANewCatalogIsNotReadyBeforeItsFirstConnection(t *testing.T) {
 	if r.c.Ready() {
 		t.Error("ready before the first connection's subscriptions were confirmed")
 	}
-	r.dir.Reconnected()
+	r.dir.Reconnected(context.Background())
 	if r.c.Ready() {
 		t.Error("ready after Reconnected before a refresh")
 	}
@@ -638,7 +639,7 @@ func TestANewCatalogIsNotReadyBeforeItsFirstConnection(t *testing.T) {
 func TestAReconnectRightAfterADisconnectNeedsARefresh(t *testing.T) {
 	r := loaded(t, house())
 	r.dir.Disconnected()
-	r.dir.Reconnected()
+	r.dir.Reconnected(context.Background())
 	if r.c.Ready() {
 		t.Error("ready on the snapshot read before the connection was lost")
 	}

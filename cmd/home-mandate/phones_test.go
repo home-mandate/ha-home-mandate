@@ -74,7 +74,7 @@ func gatewayWithPhone(t *testing.T, fake *fakeHomeAssistant) *state {
 	s.cfg = config.Config{Mode: config.ModeContainer, HAURL: "ws" + strings.TrimPrefix(haSrv.URL, "http") + "/api/websocket", HAToken: "t",
 		MCPAddr: "127.0.0.1:0", ApprovalTimeout: 2 * time.Minute}
 	runCtx, cancel := context.WithCancel(ctx)
-	g, err := newGateway(runCtx, s, slog.New(slog.DiscardHandler))
+	g, err := newGatewayForHomeAssistant(runCtx, s, slog.New(slog.DiscardHandler))
 	if err != nil {
 		cancel()
 		t.Fatal(err)
@@ -191,7 +191,7 @@ func newToldGateway(t *testing.T, fake *fakeHomeAssistant, binding string) *told
 	s.cfg = config.Config{Mode: config.ModeContainer, HAURL: "ws" + strings.TrimPrefix(haSrv.URL, "http") + "/api/websocket", HAToken: "t",
 		MCPAddr: "127.0.0.1:0", IngressAddr: "127.0.0.1:0", IngressProxy: config.SupervisorAddr, ApprovalTimeout: 2 * time.Minute}
 	ctx, cancel := context.WithCancel(context.Background())
-	g, err := newGateway(ctx, s, slog.New(slog.DiscardHandler))
+	g, err := newGatewayForHomeAssistant(ctx, s, slog.New(slog.DiscardHandler))
 	if err != nil {
 		cancel()
 		t.Fatal(err)

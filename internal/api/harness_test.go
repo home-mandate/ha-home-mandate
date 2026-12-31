@@ -446,7 +446,7 @@ func (h *harness) build() {
 		Approvals: h.approvals, Closed: h.closed, Pairing: h.pairing, Channels: h.channels,
 		People: people.New(people.Config{Identity: hass.NewIdentity(h.ha, nil), Service: func() string { return h.status.ServiceUser }, Now: h.now.Now,
 			Logger: slog.New(slog.NewTextHandler(h.logs, nil))}),
-		Frontend: hass.Ingress{}, Notifier: h.ha, Catalog: h.cat, Marks: h.marks, Renames: h.renames, AreaMoves: h.moves, Status: func() Status { return h.status },
+		Frontend: hass.Ingress{}, Notifier: h.ha, Operations: hass.AllowedCommands(), Catalog: h.cat, Marks: h.marks, Renames: h.renames, AreaMoves: h.moves, Status: func() Status { return h.status },
 		UI:    http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, "ui") }),
 		Proxy: netip.MustParseAddr(supervisorAddr), Principal: household, Mode: "app", Version: "0.1.0", Commit: "abc123", MCPURL: "https://hm.example.org:8765/mcp",
 		TLS: func() TLSStatus { return TLSStatus{Present: true, ValidUntil: testStart.Add(90 * 24 * time.Hour)} }, Retention: 30 * 24 * time.Hour, ApprovalTimeout: 5 * time.Minute,

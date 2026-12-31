@@ -15,7 +15,7 @@ import (
 
 // The catalog is the host of the directory adapter. Status may come at any time, also
 // while a snapshot or an update is taken.
-var _ platform.Host = (*Catalog)(nil)
+var _ platform.DirectoryHost = (*Catalog)(nil)
 
 // specVocabulary is the vocabulary of the specification (SPEC-v0 section 5): every
 // category with the set of its actions.

@@ -100,16 +100,19 @@ type Config struct {
 	// for a request, and the household's candidates for approvers, become persons on
 	// first sighting. Nil: nobody is let in.
 	Persons *people.Store
-	// Frontend names the user of a request through the platform's own interface (Ingress,
-	// hass.Ingress); nil names nobody. Only requests from Proxy are asked.
+	// Frontend names the user of a request through the platform's own interface (platform.Frontend,
+	// e.g. Ingress); nil names nobody. Only requests from Proxy are asked.
 	Frontend platform.Frontend
 	// Channels are the devices the adapter can deliver to, the candidates for approvers'
-	// devices (hass.Phones); nil offers none.
+	// devices; nil offers none.
 	Channels platform.ChannelDirectory
 	// Notifier sends the test notification and the notices of audit mode; nil sends
 	// nothing.
 	Notifier Notifier
-	Catalog  Catalog
+	// Operations are the platform's operations the adapter may ever use
+	// (platform.Parts.Operations), shown to explain Home-Mandate's administrator rights.
+	Operations []string
+	Catalog    Catalog
 	// Marks stores which devices the household marked as critical.
 	Marks interface {
 		Set(ctx context.Context, entityID string, critical bool, by string) error

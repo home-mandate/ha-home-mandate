@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-// Package hass is the Home Assistant adapter: the client for the Home Assistant WebSocket
-// API, and the adapter of the directory (Directory), which sends the entities and areas of
-// Home Assistant to the core as platform snapshots. It imports no package of the core,
-// only platform (docs/ARCHITECTURE.md, "Boundaries").
+// Package hass is the Home Assistant adapter. Adapter is the whole (platform.Adapter): it
+// holds the client for the Home Assistant WebSocket API (Client) and what the core gets
+// from it, e.g. the directory (Directory), which sends the entities and areas of Home
+// Assistant to the core as platform snapshots. Supervisor asks what an app learns from the
+// Supervisor. The package imports no package of the core, only platform
+// (docs/ARCHITECTURE.md, "Boundaries").
 //
 // Only commands on a fixed allowlist (docs/ARCHITECTURE.md section 11.2) are ever sent.
 // Requests never wait for a connection: while disconnected they fail with

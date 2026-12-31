@@ -73,7 +73,8 @@ type Identity interface {
 // Complete. Complete returns who signed in, at least Subject and Name; the adapter keeps
 // no token of the human and ends the platform's session of the sign-in. Administrator
 // rights are not taken from it: the core checks them with Identity.Persons, so that one
-// rule holds everywhere. An error means nobody signed in.
+// rule holds everywhere. An error means nobody signed in. SignInURL answers at once,
+// without asking the platform: the core sets it no time limit.
 type SignIn interface {
 	SignInURL(state string) string
 	Complete(ctx context.Context, code string) (Person, error)
@@ -83,7 +84,8 @@ type SignIn interface {
 // Home Assistant Ingress. RequestUser returns the subject of the account the platform
 // names for a request, false if it names none or not exactly one valid subject. The core
 // calls it only for requests from the address it trusts as the platform's proxy (its
-// configuration); RequestUser does not check where a request came from.
+// configuration); RequestUser does not check where a request came from. It answers at once
+// from the request alone, without asking the platform: the core sets it no time limit.
 type Frontend interface {
 	RequestUser(r *http.Request) (subject string, ok bool)
 }

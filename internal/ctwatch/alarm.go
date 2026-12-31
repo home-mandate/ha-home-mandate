@@ -82,9 +82,14 @@ func (w *Watcher) tellAlarm(ctx context.Context, news []decided, first bool) boo
 
 // tellApprovers sends a notice to every device of every approver, each in their
 // language; failures are logged. It tells whether the notice reached a device or there
-// was none to try; false means it should be sent again.
+// was none to try; false means it should be sent again. On a platform without
+// notifications there is nothing to try again: the log says that nobody was told.
 func (w *Watcher) tellApprovers(ctx context.Context, notice func(i18n.Lang) platform.Message) bool {
-	if w.cfg.Approvers == nil || w.cfg.Notifier == nil {
+	if w.cfg.Approvers == nil {
+		return true
+	}
+	if w.cfg.Notifier == nil {
+		w.cfg.Logger.Warn("certificate monitoring: the platform has no notifications, no approver told; the UI shows it")
 		return true
 	}
 	approvers, err := w.cfg.Approvers.List(ctx)

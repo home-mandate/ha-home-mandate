@@ -248,7 +248,7 @@ func TestWithOAuth(t *testing.T) {
 	logger := slog.New(slog.DiscardHandler)
 
 	// Without a public URL, only the MCP endpoint is served.
-	as, h, err := withOAuth(s, mcpHandler, ui, "", dpop.NewVerifier(time.Now), nil, logger)
+	as, h, err := withOAuth(s, homeAssistantSignIn(t, s.cfg), mcpHandler, ui, "", dpop.NewVerifier(time.Now), nil, logger)
 	if err != nil || as != nil {
 		t.Fatal(as, err)
 	}
@@ -260,7 +260,7 @@ func TestWithOAuth(t *testing.T) {
 
 	s.cfg = config.Config{PublicURL: "https://hm.example.org", HABrowserURL: "https://ha.example.org",
 		HAHTTPURL: "https://ha.example.org", HAURL: "wss://ha.example.org/api/websocket"}
-	as, h, err = withOAuth(s, mcpHandler, ui, "https://hm.example.org/mcp", dpop.NewVerifier(time.Now), nil, logger)
+	as, h, err = withOAuth(s, homeAssistantSignIn(t, s.cfg), mcpHandler, ui, "https://hm.example.org/mcp", dpop.NewVerifier(time.Now), nil, logger)
 	if err != nil || as == nil {
 		t.Fatal(as, err)
 	}
@@ -274,7 +274,7 @@ func TestWithOAuth(t *testing.T) {
 	}
 
 	s.cfg.HAHTTPURL = "http://ha.example.org" // plaintext on the LAN
-	if _, _, err := withOAuth(s, mcpHandler, ui, "https://hm.example.org/mcp", dpop.NewVerifier(time.Now), nil, logger); err == nil {
+	if _, _, err := withOAuth(s, homeAssistantSignIn(t, s.cfg), mcpHandler, ui, "https://hm.example.org/mcp", dpop.NewVerifier(time.Now), nil, logger); err == nil {
 		t.Error("plaintext Home Assistant accepted")
 	}
 
@@ -285,7 +285,7 @@ func TestWithOAuth(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if as, _, err := withOAuth(s, mcpHandler, ui, "https://hm.example.org/mcp", dpop.NewVerifier(time.Now), nil, logger); err != nil || as == nil {
+	if as, _, err := withOAuth(s, homeAssistantSignIn(t, s.cfg), mcpHandler, ui, "https://hm.example.org/mcp", dpop.NewVerifier(time.Now), nil, logger); err != nil || as == nil {
 		t.Errorf("app mode with public_url: %v", err)
 	}
 }
@@ -410,7 +410,7 @@ func TestTapTarget(t *testing.T) {
 			"https://hm.example.org/ui/requests/0123456789abcdef0123456789abcdef"},
 		{"container without direct mode", config.Config{Mode: config.ModeContainer, PublicURL: "https://hm.example.org"}, nil, "", ""},
 	} {
-		g := &gateway{state: &state{cfg: tc.cfg}, direct: tc.direct, slug: tc.slug}
+		g := &gateway{state: &state{cfg: tc.cfg}, direct: tc.direct, page: hass.Panel(tc.slug)}
 		if got := g.requestAddress("0123456789abcdef0123456789abcdef"); got != tc.want {
 			t.Errorf("%s: %q, want %q", tc.name, got, tc.want)
 		}
@@ -460,7 +460,7 @@ func TestNewGatewayServesOAuth(t *testing.T) {
 		HAHTTPURL: "http://localhost:1", ApprovalTimeout: 2 * time.Minute, ApprovalWait: 45 * time.Second}
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	g, err := newGateway(ctx, s, slog.New(slog.DiscardHandler))
+	g, err := newGatewayForHomeAssistant(ctx, s, slog.New(slog.DiscardHandler))
 	if err != nil {
 		t.Fatal(err)
 	}
