@@ -122,8 +122,9 @@ second source but not wired. Persons appear on first sighting: an administrator 
 sign-in names for a request of the UI (Ingress and direct mode) or who signs in at the
 authorization server, the household listed as candidates for approvers, an approver
 added (API and `approver add`); every approver is a person (foreign key). The gateway has
-one sign-in source (AN-F1), the name of its adapter, Home Assistant's: it is not stored, as it cannot change yet; choosing or changing
-it (gateway#21) will need it stored. Answers and dismissals are bound to persons (S6-F4):
+one sign-in source (AN-F1), the name of its adapter, Home Assistant's: it is not stored, as
+it cannot change yet; choosing or changing it (gateway#21) will need it stored. Answers and
+dismissals are bound to persons (S6-F4):
 when a request or a confirmation goes out, the logins of the sign-in source of its
 approvers are read with it, and an answer counts only if its adapter and user are one of
 them, the person it names is an approver of the request and the request went out over that

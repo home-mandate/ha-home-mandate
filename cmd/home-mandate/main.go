@@ -41,8 +41,11 @@ func runUntilSignal(args []string, e server.Env) int {
 	return run(ctx, args, e)
 }
 
-// run runs the command of args with Home Assistant as the gateway's platform.
-func run(ctx context.Context, args []string, e server.Env) int {
+// run runs the command of args.
+func run(ctx context.Context, args []string, e server.Env) int { return commandLine(e).Run(ctx, args) }
+
+// commandLine are the commands of the program, with Home Assistant as the gateway's platform.
+func commandLine(e server.Env) server.CommandLine {
 	program := server.Program{Version: version, Commit: commit}
 	return server.CommandLine{Env: e, Program: program, DataDir: hassconfig.DataDir(e.Getenv),
 		Adapter: hass.AdapterName, CheckChannel: hass.CheckChannel, Serve: func(ctx context.Context) int {
@@ -51,5 +54,5 @@ func run(ctx context.Context, args []string, e server.Env) int {
 				return code
 			}
 			return server.New(cfg, adapter, program, e.Stderr).Run(ctx)
-		}}.Run(ctx, args)
+		}}
 }

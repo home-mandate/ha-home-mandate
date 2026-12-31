@@ -614,3 +614,27 @@ func TestCTOptions(t *testing.T) {
 		}
 	}
 }
+
+// The first setting in the order is reported, one the order does not name after all others,
+// and an error of no setting is not lost.
+func TestFirstOf(t *testing.T) {
+	wrong := func(name string) error { return setting(name, errors.New(name)) }
+	core := server.ConfigError{{Setting: "new", Err: errors.New("new")}, {Setting: "b", Err: errors.New("b")}}
+	other := errors.New("other")
+	for name, tc := range map[string]struct {
+		errs []error
+		want string
+	}{
+		"of both parts":     {[]error{wrong("c"), core, wrong("a")}, "a"},
+		"unknown last":      {[]error{core, wrong("c")}, "b"},
+		"unknown alone":     {[]error{core[:1]}, "new"},
+		"none of a setting": {[]error{nil, other}, "other"},
+	} {
+		if err := firstOf([]string{"a", "b", "c"}, tc.errs...); err == nil || err.Error() != tc.want {
+			t.Errorf("%s: %v, want %s", name, err, tc.want)
+		}
+	}
+	if err := firstOf([]string{"a"}, nil, setting("a", nil)); err != nil {
+		t.Errorf("nothing wrong: %v", err)
+	}
+}

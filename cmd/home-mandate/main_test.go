@@ -221,6 +221,20 @@ func TestServeExplainsAnUnreadableTokenFile(t *testing.T) {
 	}
 }
 
+// The commands work on the data directory of the app where the Supervisor runs it, whatever
+// HM_DATA_DIR says, and on HM_DATA_DIR otherwise (server.TestDataDirOfTheCommands).
+func TestTheCommandsUseTheDataDirectoryOfTheApp(t *testing.T) {
+	c := newCLI(t)
+	e, _, _ := c.env("")
+	if dir := commandLine(e).DataDir; dir != "" {
+		t.Errorf("container: %q, want HM_DATA_DIR to count", dir)
+	}
+	c.envVars["SUPERVISOR_TOKEN"] = "s"
+	if dir := commandLine(e).DataDir; dir != "/data" {
+		t.Errorf("app: %q", dir)
+	}
+}
+
 // guardSIGTERM keeps SIGTERM from terminating the test process. It stays for the rest of
 // the process: a signal the test sent can arrive after the test ended, and with no
 // handler left it would kill the process (seen with -count=3 on two CPUs).
