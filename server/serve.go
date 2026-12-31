@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -60,13 +61,20 @@ func restoredLimiter(ctx context.Context, log *audit.Log, now func() time.Time, 
 }
 
 // startFailed logs that err, which kept the gateway from starting, happened at what, with
-// the hint for a file this process may not open.
+// the hint for a file this process may not open. Of the settings that cannot be used the
+// first is named, and only a file of that one gets the hint.
 func startFailed(logger *slog.Logger, what string, err error) int {
-	hinted := permissionHint(err, os.Getuid(), os.Getgid())
+	cause := err
+	if wrong := (ConfigError{}); errors.As(err, &wrong) && len(wrong) > 0 {
+		cause = wrong[0]
+	}
+	if errors.Is(cause, fs.ErrPermission) {
+		err = permissionHint(err, userID(), os.Getgid())
+	}
 	if errors.Is(err, ErrInvalidConfig) {
 		what = "invalid configuration"
 	}
-	logger.Error(what, "error", reason(hinted))
+	logger.Error(what, "error", reason(err))
 	return ExitFailure
 }
 
@@ -148,7 +156,7 @@ func (srv *Server) open(ctx context.Context, cfg Config, offers platform.Parts, 
 		return nil, startFailed(logger, "cannot open the audit checkpoint key", err)
 	}
 	s.admission.SetLogger(logger)
-	if warning := rootWarning(cfg.InPlatform, os.Getuid()); warning != "" {
+	if warning := rootWarning(cfg.InPlatform, userID()); warning != "" {
 		logger.Warn(warning)
 	}
 	return s, ExitOK

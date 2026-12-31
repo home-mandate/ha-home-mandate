@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"os"
 )
 
 // permissionHint adds the fix to an error from a file this process may not open. In
@@ -20,6 +21,9 @@ func permissionHint(err error, uid, gid int) error {
 		"e.g. chown %d:%d on the host file, and the data directory its own "+
 		`(README, "Running in container mode")`, err, uid, gid, uid, gid)
 }
+
+// userID is the user of the process; replaced in tests.
+var userID = os.Getuid
 
 // rootWarning is the warning for a container started as root; inside a platform the
 // platform decides about the user (Config.InPlatform).

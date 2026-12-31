@@ -3,8 +3,12 @@
 package server
 
 import (
+	"bytes"
+	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"strings"
 	"testing"
@@ -46,6 +50,61 @@ func TestRootWarningOnlyInContainerMode(t *testing.T) {
 	} {
 		if got := rootWarning(tc.inPlatform, tc.uid) != ""; got != tc.want {
 			t.Errorf("rootWarning(%v, %d) warns = %v, want %v", tc.inPlatform, tc.uid, got, tc.want)
+		}
+	}
+}
+
+// The hint belongs to the setting the log names, the first that cannot be used: beside it
+// another one may name a file that cannot be read.
+func TestTheHintIsAboutTheSettingInTheLog(t *testing.T) {
+	const hint = "Home-Mandate runs as uid"
+	unreadable := map[string]string{"HM_CT_SSLMATE_KEY_FILE": "/run/secrets/key"}
+	both := map[string]string{"HM_CT_SSLMATE_KEY_FILE": "/run/secrets/key", "HM_DATA_DIR": "rel"}
+	for _, tc := range []struct {
+		vars   map[string]string
+		prefix string // what wraps the error
+		want   string
+		hinted bool
+	}{
+		{both, "", "HM_DATA_DIR must be absolute", false},
+		{unreadable, "", "HM_CT_SSLMATE_KEY_FILE", true},
+		{both, "the settings: ", "the settings: config: invalid configuration: HM_DATA_DIR must be absolute", false},
+	} {
+		_, err := LoadConfig(Env{Getenv: env(tc.vars), Stat: func(name string) (fs.FileInfo, error) {
+			return nil, &fs.PathError{Op: "stat", Path: name, Err: fs.ErrPermission}
+		}, Unsetenv: func(string) error { return nil }}, nil)
+		if !errors.Is(err, fs.ErrPermission) {
+			t.Fatalf("%v: %v", tc.vars, err)
+		}
+		if tc.prefix != "" {
+			err = fmt.Errorf(tc.prefix+"%w", err)
+		}
+		var log bytes.Buffer
+		StartFailed(&log, "", err)
+		var line struct{ Msg, Error string }
+		if err := json.Unmarshal(log.Bytes(), &line); err != nil {
+			t.Fatal(err)
+		}
+		if line.Msg != "invalid configuration" || !strings.HasPrefix(line.Error, tc.want) || strings.Contains(line.Error, hint) != tc.hinted {
+			t.Errorf("%v: %+v", tc.vars, line)
+		}
+	}
+}
+
+// The warning about root follows the platform, which decides about the user of its apps.
+func TestTheStartWarnsOfRootOnlyOutsideThePlatform(t *testing.T) {
+	defer func(before func() int) { userID = before }(userID)
+	userID = func() int { return 0 }
+	for _, inPlatform := range []bool{true, false} {
+		logs := &lockedBuffer{}
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		cfg := Config{InPlatform: inPlatform, DataDir: dataDirFor(t), MCPAddr: "127.0.0.1:0"}
+		if code := New(cfg, wholeAdapter(), Program{}, io.MultiWriter(logs, endsOn{"home-mandate started", cancel})).Run(ctx); code != ExitOK {
+			t.Errorf("exit %d", code)
+		}
+		if warned := strings.Contains(logs.String(), `"level":"WARN","msg":"running as root; `); warned == inPlatform {
+			t.Errorf("in the platform %v, warned %v: %s", inPlatform, warned, logs)
 		}
 	}
 }
