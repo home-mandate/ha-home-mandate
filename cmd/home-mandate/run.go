@@ -27,7 +27,7 @@ func (g *gateway) connected(ctx context.Context, since time.Time) {
 // be acted on: until the catalog is back, a confirmed request would fail as unavailable.
 // If the connection ends first, the next one asks. since is when this one came up:
 // requests made since then, while this waits, do not ask again. The notices owed come after
-// the open requests (noticeSender).
+// that: Reconnected returns once it tried each open request, and tries what failed later.
 func (g *gateway) askAgain(ctx context.Context, since time.Time) {
 	for !g.catalog.Ready() {
 		select {

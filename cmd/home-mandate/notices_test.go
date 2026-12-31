@@ -13,6 +13,7 @@ import (
 
 	"github.com/home-mandate/ha-home-mandate/internal/approval"
 	"github.com/home-mandate/ha-home-mandate/internal/audit"
+	"github.com/home-mandate/ha-home-mandate/internal/hass"
 	"github.com/home-mandate/ha-home-mandate/internal/testwait"
 	"github.com/home-mandate/ha-home-mandate/platform"
 	"github.com/home-mandate/ha-home-mandate/platform/fake"
@@ -135,16 +136,22 @@ func TestANoticeOwedGoesOutOnTheNextConnection(t *testing.T) {
 }
 
 // On a new connection the request still open asks again before the notice owed goes out,
-// also if the phones change before the directory is back.
+// also if the phones change before the directory is back or while it asks.
 func TestAnOpenRequestAsksAgainBeforeTheNotices(t *testing.T) {
 	t.Parallel()
-	var closed atomic.Bool // the phone takes no notice, only questions
+	var closed, held atomic.Bool // the phone takes no notice, only questions; a question waits
+	asking, release := make(chan struct{}, 1), make(chan struct{})
 	f := newFakePlatform(t, func(f *fakePlatform) {
-		f.adapter.Offers.Notifier = noticeHook{f.notifier, func(context.Context) error {
+		f.adapter.Offers.Notifier = questionHook{noticeHook{f.notifier, func(context.Context) error {
 			if closed.Load() {
 				return fmt.Errorf("%w: no service", platform.ErrUnreachableChannel)
 			}
 			return nil
+		}}, func() {
+			if held.Load() {
+				asking <- struct{}{}
+				<-release
+			}
 		}}
 		closed.Store(true)
 		owesNotice(f)
@@ -156,6 +163,7 @@ func TestAnOpenRequestAsksAgainBeforeTheNotices(t *testing.T) {
 	f.question(1)
 	f.goes()
 	closed.Store(false)
+	held.Store(true)
 	steps := fake.Connects(f.house(), berlin, hm)
 	f.send(steps[:3]...)
 	f.send(fake.Step{Channels: true})
@@ -164,6 +172,17 @@ func TestAnOpenRequestAsksAgainBeforeTheNotices(t *testing.T) {
 		t.Errorf("%d notices before the directory was back", n)
 	}
 	f.send(steps[3:]...)
+	select {
+	case <-asking:
+	case <-time.After(testwait.Long):
+		t.Fatal("not asked again")
+	}
+	f.send(fake.Step{Channels: true})
+	time.Sleep(phoneLookEvery + testwait.Never)
+	if n := f.notices(); n != 0 {
+		t.Errorf("%d notices while the open request asked again", n)
+	}
+	close(release)
 	waitUntil(t, func() bool { return f.notices() == 1 })
 	keys := []string{}
 	for _, d := range f.notifier.Sent() {
@@ -187,6 +206,70 @@ func (h noticeHook) Send(ctx context.Context, ch platform.Channel, m platform.Me
 		}
 	}
 	return h.Notifier.Send(ctx, ch, m)
+}
+
+// questionHook runs before for every message with choices.
+type questionHook struct {
+	platform.Notifier
+	before func()
+}
+
+func (h questionHook) Send(ctx context.Context, ch platform.Channel, m platform.Message) error {
+	if len(m.Choices) > 0 {
+		h.before()
+	}
+	return h.Notifier.Send(ctx, ch, m)
+}
+
+// The journal failing is an error once, until an attempt works again. That a notice arrived
+// and only could not be marked has its own text, also when the attempt was called off.
+func TestAFailingJournalIsAnErrorOnce(t *testing.T) {
+	const unread, unmarked = "approvers not told about requests the restart ended", "approvers told about requests the restart ended, but the journal does not know it"
+	logs := &lockedBuffer{}
+	s, err := openStore(t.Context(), newCLI(t).envVars["HM_DATA_DIR"])
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = s.store.Close() })
+	f := &fakePlatform{t: t, state: s, logs: logs, notifier: &fake.Notifier{Adapter: hass.AdapterName}}
+	owesNotice(f)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	g := &gateway{state: s, logger: jsonLogger(logs), notifier: noticeHook{f.notifier, func(context.Context) error { cancel(); return nil }}}
+	run := func(statement string) {
+		t.Helper()
+		if _, err := s.store.DB().Exec(statement); err != nil {
+			t.Fatal(err)
+		}
+	}
+	errors := func(msg string, want int) {
+		t.Helper()
+		if n := strings.Count(logs.String(), `"level":"ERROR","msg":"`+msg+`"`); n != want {
+			t.Errorf("%d errors %q, want %d, log: %s", n, msg, want, logs)
+		}
+	}
+	// Called off by the delivery itself, which cannot be marked.
+	run(`CREATE TRIGGER broken BEFORE UPDATE ON approval_journal BEGIN SELECT RAISE(ABORT, 'broken'); END`)
+	g.announceRecovered(ctx)
+	errors(unmarked, 1)
+	for range 2 {
+		g.announceRecovered(t.Context())
+	}
+	errors(unmarked, 1)
+	run(`DROP TRIGGER broken`)
+	run(`ALTER TABLE approval_journal RENAME TO away`)
+	g.announceRecovered(ctx) // called off: says nothing
+	errors(unread, 0)
+	for range 3 {
+		g.announceRecovered(t.Context())
+	}
+	errors(unread, 1)
+	run(`ALTER TABLE away RENAME TO approval_journal`)
+	g.announceRecovered(t.Context())
+	run(`ALTER TABLE approval_journal RENAME TO away`)
+	g.announceRecovered(t.Context())
+	errors(unread, 2)
+	errors(unmarked, 1)
 }
 
 // A stop during an attempt ends it: what did not arrive is owed still and no failure, what

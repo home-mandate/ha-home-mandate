@@ -257,11 +257,14 @@ device without an agent.
     the device itself. Lights are not refused for this.
 11. **Home-Mandate was restarted** (app update, crash, reboot) while a request waited: the
     request ended, nothing was executed, and the notification on the phone is replaced by
-    "Approval request ended" once Home Assistant is connected again and has the phone's
-    notify service; until then Home-Mandate keeps the notice, for a day at most, and logs
-    `notice after a restart not delivered`. An answer given in between does not count. The
-    agent may ask again. The audit log shows the request as "Ended by a restart, not
-    executed" (`cancelled`, `cause: interrupted`; the log message
+    "Approval request ended" once Home Assistant is connected again. If the phone's notify
+    service is missing then, Home-Mandate logs `notice after a restart not delivered`, keeps
+    the notice for a day and tries it again at the next connection to Home Assistant or
+    change of a phone there; a service that only appears later is not noticed by itself.
+    Notices that reached nobody within the day are logged as
+    `notices after a restart given up`. An answer given in between does not count. The agent
+    may ask again. The audit log shows the request as "Ended by a restart, not executed"
+    (`cancelled`, `cause: interrupted`; the log message
     `approval requests ended by the restart` counts them). If the restart came while a
     confirmed action was being executed, the notification says "Please check: <device>"
     and the log shows `outcome_unknown`: Home-Mandate does not know whether Home Assistant

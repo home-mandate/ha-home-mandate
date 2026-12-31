@@ -73,7 +73,8 @@ type gateway struct {
 	// phonesSeen is what the last of these looks found.
 	phonesSeen phoneLooks
 	// notices tells the approvers what a restart ended.
-	notices *noticeSender
+	notices     *noticeSender
+	noticeStore noticeStore
 	// direct is the UI of direct mode on the MCP listener; nil while it is off. Set once in
 	// newGateway, before the listener serves, so it needs no synchronization.
 	direct http.Handler
