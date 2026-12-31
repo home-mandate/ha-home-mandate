@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-package config
+package hassconfig
 
 import (
 	"errors"
@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/home-mandate/ha-home-mandate/internal/hass"
+	"github.com/home-mandate/ha-home-mandate/server"
 )
 
 func containerEnv(kv ...string) map[string]string {
@@ -72,8 +73,8 @@ func TestOAuthURLsRejected(t *testing.T) {
 	}
 	for name, m := range tests {
 		t.Run(name, func(t *testing.T) {
-			if _, err := load(env(m), files(nil)); !errors.Is(err, ErrInvalid) {
-				t.Errorf("Load = %v, want ErrInvalid", err)
+			if _, err := load(env(m), files(nil)); !errors.Is(err, server.ErrInvalidConfig) {
+				t.Errorf("Load = %v, want server.ErrInvalidConfig", err)
 			}
 		})
 	}
@@ -98,12 +99,12 @@ func TestOAuthURLsAppMode(t *testing.T) {
 	}
 
 	noBrowser := strings.Replace(opts, `,"ha_browser_url":"https://ha.example.org"`, ``, 1)
-	if _, err := load(env(map[string]string{"SUPERVISOR_TOKEN": "s"}), files(map[string]string{"/data/options.json": noBrowser})); !errors.Is(err, ErrInvalid) {
+	if _, err := load(env(map[string]string{"SUPERVISOR_TOKEN": "s"}), files(map[string]string{"/data/options.json": noBrowser})); !errors.Is(err, server.ErrInvalidConfig) {
 		t.Errorf("public_url without ha_browser_url: %v", err)
 	}
 
 	bad := strings.Replace(opts, "https://hm.example.org:8765", "http://hm.lan", 1)
-	if _, err := load(env(map[string]string{"SUPERVISOR_TOKEN": "s"}), files(map[string]string{"/data/options.json": bad})); !errors.Is(err, ErrInvalid) {
+	if _, err := load(env(map[string]string{"SUPERVISOR_TOKEN": "s"}), files(map[string]string{"/data/options.json": bad})); !errors.Is(err, server.ErrInvalidConfig) {
 		t.Errorf("plaintext public_url: %v", err)
 	}
 }

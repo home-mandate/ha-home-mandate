@@ -6,8 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
-
-	"github.com/home-mandate/ha-home-mandate/internal/config"
 )
 
 // permissionHint adds the fix to an error from a file this process may not open. In
@@ -23,10 +21,10 @@ func permissionHint(err error, uid, gid int) error {
 		`(README, "Running in container mode")`, err, uid, gid, uid, gid)
 }
 
-// rootWarning is the warning for a container started as root; in app mode the
-// Supervisor runs the image as root and creates the files of /data and /ssl for root.
-func rootWarning(mode config.Mode, uid int) string {
-	if mode != config.ModeContainer || uid != 0 {
+// rootWarning is the warning for a container started as root; inside a platform the
+// platform decides about the user (Config.InPlatform).
+func rootWarning(inPlatform bool, uid int) string {
+	if inPlatform || uid != 0 {
 		return ""
 	}
 	return `running as root; container mode needs no privileges, run it as an unprivileged user ` +

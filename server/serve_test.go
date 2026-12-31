@@ -28,14 +28,11 @@ import (
 	"time"
 
 	"github.com/home-mandate/ha-home-mandate/internal/audit"
-	"github.com/home-mandate/ha-home-mandate/internal/config"
 	"github.com/home-mandate/ha-home-mandate/internal/dpop"
-	"github.com/home-mandate/ha-home-mandate/internal/hass"
 	"github.com/home-mandate/ha-home-mandate/internal/intent"
 	"github.com/home-mandate/ha-home-mandate/internal/pdp"
 	"github.com/home-mandate/ha-home-mandate/internal/store"
 	"github.com/home-mandate/ha-home-mandate/internal/tlscert"
-	"github.com/home-mandate/ha-home-mandate/platform"
 )
 
 // selfSigned writes a certificate for 127.0.0.1 and hm.example.org and its key into dir.
@@ -69,7 +66,7 @@ func selfSigned(t *testing.T, dir string) (certFile, keyFile string) {
 func TestListenWithTLSAcceptsOnlyTLS13(t *testing.T) {
 	certFile, keyFile := selfSigned(t, t.TempDir())
 	srv := &http.Server{Handler: http.NotFoundHandler()}
-	ln, _, err := listen(config.Config{Mode: config.ModeContainer, MCPAddr: "127.0.0.1:0", TLSCert: certFile, TLSKey: keyFile}, srv, time.Now, slog.New(slog.DiscardHandler))
+	ln, _, err := listen(Config{Mode: "container", MCPAddr: "127.0.0.1:0", TLSCert: certFile, TLSKey: keyFile}, srv, time.Now, slog.New(slog.DiscardHandler))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -97,20 +94,20 @@ func TestListenWithTLSAcceptsOnlyTLS13(t *testing.T) {
 
 func TestListenRefusesABrokenCertificate(t *testing.T) {
 	dir := t.TempDir()
-	missing := config.Config{Mode: config.ModeContainer, MCPAddr: "127.0.0.1:0", TLSCert: filepath.Join(dir, "none.pem"), TLSKey: filepath.Join(dir, "none.key")}
+	missing := Config{Mode: "container", MCPAddr: "127.0.0.1:0", TLSCert: filepath.Join(dir, "none.pem"), TLSKey: filepath.Join(dir, "none.key")}
 	if _, _, err := listen(missing, &http.Server{}, time.Now, slog.New(slog.DiscardHandler)); err == nil {
 		t.Error("listen with a missing certificate succeeded in container mode")
 	}
 	broken := filepath.Join(dir, "broken.pem")
 	_ = os.WriteFile(broken, []byte("not a certificate"), 0o600)
-	if _, _, err := listen(config.Config{Mode: config.ModeApp, MCPAddr: "127.0.0.1:0", TLSCert: broken, TLSKey: broken}, &http.Server{}, time.Now, slog.New(slog.DiscardHandler)); err == nil {
+	if _, _, err := listen(Config{Mode: "app", InPlatform: true, MCPAddr: "127.0.0.1:0", TLSCert: broken, TLSKey: broken}, &http.Server{}, time.Now, slog.New(slog.DiscardHandler)); err == nil {
 		t.Error("listen with a broken certificate succeeded")
 	}
 }
 
 func TestListenWithoutCertificateInAppModeFallsBackToLoopback(t *testing.T) {
 	dir := t.TempDir()
-	cfg := config.Config{Mode: config.ModeApp, MCPAddr: ":0", TLSCert: filepath.Join(dir, "fullchain.pem"), TLSKey: filepath.Join(dir, "privkey.pem")}
+	cfg := Config{Mode: "app", InPlatform: true, MCPAddr: ":0", TLSCert: filepath.Join(dir, "fullchain.pem"), TLSKey: filepath.Join(dir, "privkey.pem")}
 	ln, certs, err := listen(cfg, &http.Server{}, time.Now, slog.New(slog.DiscardHandler))
 	if err != nil {
 		t.Skipf("port 8765 not available: %v", err)
@@ -137,7 +134,7 @@ func handshake(addr string, c *tls.Config) (tls.ConnectionState, error) {
 func TestListenNegotiatesTheHybridPostQuantumKeyExchange(t *testing.T) {
 	certFile, keyFile := selfSigned(t, t.TempDir())
 	srv := &http.Server{Handler: http.NotFoundHandler()}
-	ln, _, err := listen(config.Config{Mode: config.ModeContainer, MCPAddr: "127.0.0.1:0", TLSCert: certFile, TLSKey: keyFile}, srv, time.Now, slog.New(slog.DiscardHandler))
+	ln, _, err := listen(Config{Mode: "container", MCPAddr: "127.0.0.1:0", TLSCert: certFile, TLSKey: keyFile}, srv, time.Now, slog.New(slog.DiscardHandler))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -155,7 +152,7 @@ func TestListenNegotiatesTheHybridPostQuantumKeyExchange(t *testing.T) {
 func TestListenAnswersNoPlaintext(t *testing.T) {
 	certFile, keyFile := selfSigned(t, t.TempDir())
 	srv := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, "secret") })}
-	ln, _, err := listen(config.Config{Mode: config.ModeContainer, MCPAddr: "127.0.0.1:0", TLSCert: certFile, TLSKey: keyFile}, srv, time.Now, slog.New(slog.DiscardHandler))
+	ln, _, err := listen(Config{Mode: "container", MCPAddr: "127.0.0.1:0", TLSCert: certFile, TLSKey: keyFile}, srv, time.Now, slog.New(slog.DiscardHandler))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -176,7 +173,7 @@ func TestListenAnswersNoPlaintext(t *testing.T) {
 
 func TestListenRefusesACertificateForAnotherHost(t *testing.T) {
 	certFile, keyFile := selfSigned(t, t.TempDir()) // valid for 127.0.0.1 and hm.example.org
-	cfg := config.Config{Mode: config.ModeContainer, MCPAddr: "127.0.0.1:0", TLSCert: certFile, TLSKey: keyFile, PublicURL: "https://other.example.org:8765"}
+	cfg := Config{Mode: "container", MCPAddr: "127.0.0.1:0", TLSCert: certFile, TLSKey: keyFile, PublicURL: "https://other.example.org:8765"}
 	if _, _, err := listen(cfg, &http.Server{}, time.Now, slog.New(slog.DiscardHandler)); !errors.Is(err, tlscert.ErrHostNotCovered) {
 		t.Errorf("err = %v, want ErrHostNotCovered", err)
 	}
@@ -203,7 +200,7 @@ func TestListenTakesARenewedCertificateOver(t *testing.T) {
 		}
 		return time.Now()
 	}
-	ln, _, err := listen(config.Config{Mode: config.ModeContainer, MCPAddr: "127.0.0.1:0", TLSCert: certFile, TLSKey: keyFile}, srv, clock, slog.New(slog.DiscardHandler))
+	ln, _, err := listen(Config{Mode: "container", MCPAddr: "127.0.0.1:0", TLSCert: certFile, TLSKey: keyFile}, srv, clock, slog.New(slog.DiscardHandler))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -238,7 +235,7 @@ func TestListenTakesARenewedCertificateOver(t *testing.T) {
 
 func TestWithOAuth(t *testing.T) {
 	c := newCLI(t)
-	s, err := openStore(context.Background(), c.envVars["HM_DATA_DIR"])
+	s, err := openTestStore(context.Background(), c.envVars["HM_DATA_DIR"])
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -248,7 +245,7 @@ func TestWithOAuth(t *testing.T) {
 	logger := slog.New(slog.DiscardHandler)
 
 	// Without a public URL, only the MCP endpoint is served.
-	as, h, err := withOAuth(s, homeAssistantSignIn(t, s.cfg), mcpHandler, ui, "", dpop.NewVerifier(time.Now), nil, logger)
+	as, h, err := withOAuth(s, homeAssistantSignIn(t, s.cfg, homeAt("http://localhost:1")), mcpHandler, ui, "", dpop.NewVerifier(time.Now), nil, logger)
 	if err != nil || as != nil {
 		t.Fatal(as, err)
 	}
@@ -258,9 +255,8 @@ func TestWithOAuth(t *testing.T) {
 		t.Errorf("OAuth off: %d", rec.Code)
 	}
 
-	s.cfg = config.Config{PublicURL: "https://hm.example.org", HABrowserURL: "https://ha.example.org",
-		HAHTTPURL: "https://ha.example.org", HAURL: "wss://ha.example.org/api/websocket"}
-	as, h, err = withOAuth(s, homeAssistantSignIn(t, s.cfg), mcpHandler, ui, "https://hm.example.org/mcp", dpop.NewVerifier(time.Now), nil, logger)
+	s.cfg = Config{PublicURL: "https://hm.example.org"}
+	as, h, err = withOAuth(s, homeAssistantSignIn(t, s.cfg, homeAt("https://ha.example.org", "https://ha.example.org")), mcpHandler, ui, "https://hm.example.org/mcp", dpop.NewVerifier(time.Now), nil, logger)
 	if err != nil || as == nil {
 		t.Fatal(as, err)
 	}
@@ -273,20 +269,8 @@ func TestWithOAuth(t *testing.T) {
 		}
 	}
 
-	s.cfg.HAHTTPURL = "http://ha.example.org" // plaintext on the LAN
-	if _, _, err := withOAuth(s, homeAssistantSignIn(t, s.cfg), mcpHandler, ui, "https://hm.example.org/mcp", dpop.NewVerifier(time.Now), nil, logger); err == nil {
+	if _, _, err := withOAuth(s, homeAssistantSignIn(t, s.cfg, homeAt("https://ha.example.org", "http://ha.example.org")), mcpHandler, ui, "https://hm.example.org/mcp", dpop.NewVerifier(time.Now), nil, logger); err == nil {
 		t.Error("plaintext Home Assistant accepted")
-	}
-
-	// In app mode Home Assistant is reached in plaintext on the Supervisor's network.
-	options := `{"approval_timeout_seconds":120,"public_url":"https://hm.example.org","ha_browser_url":"https://ha.example.org"}`
-	s.cfg, err = config.Load(config.Env{Getenv: func(k string) string { return map[string]string{"SUPERVISOR_TOKEN": "s"}[k] },
-		ReadFile: func(string) ([]byte, error) { return []byte(options), nil }})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if as, _, err := withOAuth(s, homeAssistantSignIn(t, s.cfg), mcpHandler, ui, "https://hm.example.org/mcp", dpop.NewVerifier(time.Now), nil, logger); err != nil || as == nil {
-		t.Errorf("app mode with public_url: %v", err)
 	}
 }
 
@@ -295,7 +279,7 @@ func TestWithOAuth(t *testing.T) {
 func TestRetentionWaitsForTheClock(t *testing.T) {
 	c := newCLI(t)
 	c.register("A")
-	s, err := openStore(context.Background(), c.envVars["HM_DATA_DIR"])
+	s, err := openTestStore(context.Background(), c.envVars["HM_DATA_DIR"])
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -337,18 +321,18 @@ func TestDirectModeNeedsContainerModeTLSAndHTTPS(t *testing.T) {
 	}
 	for _, tc := range []struct {
 		name  string
-		cfg   config.Config
+		cfg   Config
 		certs *tlscert.Loader
 		want  bool
 	}{
-		{"container, certificate, https", config.Config{Mode: config.ModeContainer, PublicURL: "https://hm.example.org:8765"}, certs, true},
-		{"no certificate", config.Config{Mode: config.ModeContainer, PublicURL: "https://hm.example.org:8765"}, nil, false},
-		{"plaintext public URL", config.Config{Mode: config.ModeContainer, PublicURL: "http://localhost:8765"}, certs, false},
-		{"no public URL", config.Config{Mode: config.ModeContainer}, certs, false},
-		{"app mode: Ingress", config.Config{Mode: config.ModeApp, PublicURL: "https://hm.example.org:8765"}, certs, false},
-		{"behind a proxy, no certificate", config.Config{Mode: config.ModeContainer, PublicURL: "https://hm.example.org",
+		{"container, certificate, https", Config{Mode: "container", PublicURL: "https://hm.example.org:8765"}, certs, true},
+		{"no certificate", Config{Mode: "container", PublicURL: "https://hm.example.org:8765"}, nil, false},
+		{"plaintext public URL", Config{Mode: "container", PublicURL: "http://localhost:8765"}, certs, false},
+		{"no public URL", Config{Mode: "container"}, certs, false},
+		{"app mode: Ingress", Config{Mode: "app", InPlatform: true, PublicURL: "https://hm.example.org:8765"}, certs, false},
+		{"behind a proxy, no certificate", Config{Mode: "container", PublicURL: "https://hm.example.org",
 			Proxy: netip.MustParseAddr("192.0.2.10")}, nil, true},
-		{"app mode behind a proxy", config.Config{Mode: config.ModeApp, PublicURL: "https://hm.example.org",
+		{"app mode behind a proxy", Config{Mode: "app", InPlatform: true, PublicURL: "https://hm.example.org",
 			Proxy: netip.MustParseAddr("192.0.2.10")}, nil, false},
 	} {
 		if got := directMode(tc.cfg, tc.certs); got != tc.want {
@@ -376,15 +360,15 @@ func TestUIAddressOnlyInDirectMode(t *testing.T) {
 	direct := http.HandlerFunc(func(http.ResponseWriter, *http.Request) {})
 	for _, tc := range []struct {
 		name   string
-		cfg    config.Config
+		cfg    Config
 		direct http.Handler
 		want   string
 	}{
-		{"app mode", config.Config{Mode: config.ModeApp, PublicURL: "https://hm.example.org"}, nil, ""},
-		{"container, direct mode", config.Config{Mode: config.ModeContainer, PublicURL: "https://hm.example.org:8765"}, direct,
+		{"app mode", Config{Mode: "app", InPlatform: true, PublicURL: "https://hm.example.org"}, nil, ""},
+		{"container, direct mode", Config{Mode: "container", PublicURL: "https://hm.example.org:8765"}, direct,
 			"https://hm.example.org:8765/ui/"},
-		{"container, public URL without direct mode", config.Config{Mode: config.ModeContainer, PublicURL: "https://hm.example.org"}, nil, ""},
-		{"container, no public URL", config.Config{Mode: config.ModeContainer}, nil, ""},
+		{"container, public URL without direct mode", Config{Mode: "container", PublicURL: "https://hm.example.org"}, nil, ""},
+		{"container, no public URL", Config{Mode: "container"}, nil, ""},
 	} {
 		g := &gateway{state: &state{cfg: tc.cfg}, direct: tc.direct}
 		if got := g.uiAddress(); got != tc.want {
@@ -399,38 +383,21 @@ func TestTapTarget(t *testing.T) {
 	direct := http.HandlerFunc(func(http.ResponseWriter, *http.Request) {})
 	for _, tc := range []struct {
 		name   string
-		cfg    config.Config
+		cfg    Config
 		direct http.Handler
 		slug   string
 		want   string
 	}{
-		{"app", config.Config{Mode: config.ModeApp}, nil, "a0d7b954_home_mandate", "/app/a0d7b954_home_mandate/requests/0123456789abcdef0123456789abcdef"},
-		{"app, slug unknown", config.Config{Mode: config.ModeApp}, nil, "", ""},
-		{"container, direct mode", config.Config{Mode: config.ModeContainer, PublicURL: "https://hm.example.org"}, direct, "",
+		{"app", Config{Mode: "app", InPlatform: true}, nil, "a0d7b954_home_mandate", "/app/a0d7b954_home_mandate/requests/0123456789abcdef0123456789abcdef"},
+		{"app, slug unknown", Config{Mode: "app", InPlatform: true}, nil, "", ""},
+		{"container, direct mode", Config{Mode: "container", PublicURL: "https://hm.example.org"}, direct, "",
 			"https://hm.example.org/ui/requests/0123456789abcdef0123456789abcdef"},
-		{"container without direct mode", config.Config{Mode: config.ModeContainer, PublicURL: "https://hm.example.org"}, nil, "", ""},
+		{"container without direct mode", Config{Mode: "container", PublicURL: "https://hm.example.org"}, nil, "", ""},
 	} {
-		g := &gateway{state: &state{cfg: tc.cfg}, direct: tc.direct, page: hass.Panel(tc.slug)}
+		g := &gateway{state: &state{cfg: tc.cfg}, direct: tc.direct, page: homeAssistantPanel(tc.slug)}
 		if got := g.requestAddress("0123456789abcdef0123456789abcdef"); got != tc.want {
 			t.Errorf("%s: %q, want %q", tc.name, got, tc.want)
 		}
-	}
-}
-
-func TestLookUpSlug(t *testing.T) {
-	saved := appSlug
-	t.Cleanup(func() { appSlug = saved })
-	appSlug = func(context.Context, string, platform.Secret, hass.Plaintext) (string, error) {
-		return "local_home_mandate", nil
-	}
-	if got := lookUpSlug(t.Context(), config.Config{}, slog.New(slog.DiscardHandler)); got != "local_home_mandate" {
-		t.Errorf("slug = %q", got)
-	}
-	appSlug = func(context.Context, string, platform.Secret, hass.Plaintext) (string, error) {
-		return "", errors.New("refused")
-	}
-	if got := lookUpSlug(t.Context(), config.Config{}, slog.New(slog.DiscardHandler)); got != "" {
-		t.Errorf("slug after a refusal = %q", got)
 	}
 }
 
@@ -450,17 +417,16 @@ func TestWriteTimeoutCoversTheApprovalWait(t *testing.T) {
 // newGateway itself, not only on withOAuth.
 func TestNewGatewayServesOAuth(t *testing.T) {
 	c := newCLI(t)
-	s, err := openStore(context.Background(), c.envVars["HM_DATA_DIR"])
+	s, err := openTestStore(context.Background(), c.envVars["HM_DATA_DIR"])
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer s.store.Close()
-	s.cfg = config.Config{Mode: config.ModeContainer, HAURL: "ws://localhost:1/api/websocket", HAToken: "t",
-		MCPAddr: "127.0.0.1:0", PublicURL: "http://localhost:8765", HABrowserURL: "http://localhost:1",
-		HAHTTPURL: "http://localhost:1", ApprovalTimeout: 2 * time.Minute, ApprovalWait: 45 * time.Second}
+	s.cfg = Config{Mode: "container",
+		MCPAddr: "127.0.0.1:0", PublicURL: "http://localhost:8765", ApprovalTimeout: 2 * time.Minute, ApprovalWait: 45 * time.Second}
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	g, err := newGatewayForHomeAssistant(ctx, s, slog.New(slog.DiscardHandler))
+	g, err := newGatewayForHomeAssistant(ctx, s, homeAt("http://localhost:1", "http://localhost:1"), slog.New(slog.DiscardHandler))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -544,48 +510,6 @@ func TestRestoredLimiterKeepsTheHighestLimit(t *testing.T) {
 	}
 }
 
-// In app mode with a public URL, the addresses of Home Assistant for signing humans in come
-// from the Supervisor: port and TLS are settings of the household. With TLS, the
-// certificate is checked against the name the browser uses.
-func TestAppHomeAssistantFromTheSupervisor(t *testing.T) {
-	app := config.Config{Mode: config.ModeApp, HAToken: "sup", PublicURL: "https://hm.example.org:8765",
-		HABrowserURL: "https://ha.example.org:8123", HAHTTPURL: "http://homeassistant:8123", HAUserURL: "ws://homeassistant:8123/api/websocket"}
-	for _, tc := range []struct {
-		name               string
-		cfg                config.Config
-		port               int
-		tls                bool
-		infoErr            error
-		http, user, server string
-		ok, asked          bool
-	}{
-		{"plaintext on another port", app, 80, false, nil, "http://homeassistant:80", "ws://homeassistant:80/api/websocket", "", true, true},
-		{"own certificate", app, 8123, true, nil, "https://homeassistant:8123", "wss://homeassistant:8123/api/websocket", "ha.example.org", true, true},
-		{"supervisor fails", app, 0, false, errors.New("refused"), "", "", "", false, true},
-		{"no public URL: OAuth off", config.Config{Mode: config.ModeApp}, 0, false, nil, "", "", "", true, false},
-		{"container mode", config.Config{Mode: config.ModeContainer, PublicURL: "https://hm.example.org", HAHTTPURL: "https://ha.example.org"},
-			0, false, nil, "https://ha.example.org", "", "", true, false},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			asked := false
-			info := func(_ context.Context, supervisor string, token platform.Secret, _ hass.Plaintext) (int, bool, error) {
-				asked = true
-				if supervisor != "http://supervisor" || token != "sup" {
-					t.Errorf("asked %q with %q", supervisor, token)
-				}
-				return tc.port, tc.tls, tc.infoErr
-			}
-			got, err := appHomeAssistant(t.Context(), tc.cfg, info)
-			if (err == nil) != tc.ok || asked != tc.asked {
-				t.Fatalf("err %v, asked %v", err, asked)
-			}
-			if tc.ok && (got.HAHTTPURL != tc.http || got.HAUserURL != tc.user || got.HAServerName != tc.server) {
-				t.Errorf("http %q, user %q, server name %q", got.HAHTTPURL, got.HAUserURL, got.HAServerName)
-			}
-		})
-	}
-}
-
 // After the log retention, the retention removes revoked agents no entry refers to any
 // more, as the system, and logs what it did (needs a specification with agent.removed,
 // v0.1.0-alpha.3).
@@ -593,7 +517,7 @@ func TestRetentionRemovesRevokedAgents(t *testing.T) {
 	c := newCLI(t)
 	clientID := c.register("A")
 	c.mustRun("", "agent", "revoke", clientID)
-	s, err := openStore(context.Background(), c.envVars["HM_DATA_DIR"])
+	s, err := openTestStore(context.Background(), c.envVars["HM_DATA_DIR"])
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -628,7 +552,7 @@ func TestRetentionRemovesRevokedAgents(t *testing.T) {
 // failure.
 func TestRetentionExpiresIdempotencyKeys(t *testing.T) {
 	c := newCLI(t)
-	s, err := openStore(context.Background(), c.envVars["HM_DATA_DIR"])
+	s, err := openTestStore(context.Background(), c.envVars["HM_DATA_DIR"])
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -7,7 +7,6 @@ import (
 	"log/slog"
 
 	"github.com/home-mandate/ha-home-mandate/internal/audit"
-	"github.com/home-mandate/ha-home-mandate/internal/config"
 	"github.com/home-mandate/ha-home-mandate/internal/dpop"
 )
 
@@ -16,7 +15,7 @@ import (
 // checkpoints and, in audit/v1, the public origin, remote access, whether unbound tokens
 // are refused and the trusted proxy. The time zone comes from Home Assistant
 // (gateway.recordTimeZone). A setting that cannot be recorded is logged and stays as it was.
-func recordSettings(ctx context.Context, log *audit.Log, cfg config.Config, signer *audit.Signer, logger *slog.Logger) {
+func recordSettings(ctx context.Context, log *audit.Log, cfg Config, signer *audit.Signer, logger *slog.Logger) {
 	kid := ""
 	if signer != nil {
 		kid = signer.KeyID
@@ -25,7 +24,7 @@ func recordSettings(ctx context.Context, log *audit.Log, cfg config.Config, sign
 	if cfg.PublicURL != "" {
 		remote = "on"
 	}
-	if cfg.DPoP == dpop.ModeRequired {
+	if cfg.DPoP == string(dpop.ModeRequired) {
 		unbound = "refused"
 	}
 	for _, s := range []struct{ setting, value string }{

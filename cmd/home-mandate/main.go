@@ -15,9 +15,14 @@
 package main
 
 import (
+	"context"
 	"os"
+	"os/signal"
+	"syscall"
 	_ "time/tzdata" // the time zones of platform.CheckHome, also where the system has none
 
+	"github.com/home-mandate/ha-home-mandate/internal/hass"
+	"github.com/home-mandate/ha-home-mandate/internal/hassconfig"
 	"github.com/home-mandate/ha-home-mandate/server"
 )
 
@@ -27,4 +32,24 @@ var (
 	commit  = "unknown"
 )
 
-func main() { os.Exit(server.Main(os.Args[1:], version, commit)) }
+func main() { os.Exit(runUntilSignal(os.Args[1:], server.ProcessEnv())) }
+
+// runUntilSignal runs the command until it ends or SIGINT or SIGTERM arrives.
+func runUntilSignal(args []string, e server.Env) int {
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	return run(ctx, args, e)
+}
+
+// run runs the command of args with Home Assistant as the gateway's platform.
+func run(ctx context.Context, args []string, e server.Env) int {
+	program := server.Program{Version: version, Commit: commit}
+	return server.CommandLine{Env: e, Program: program, DataDir: hassconfig.DataDir(e.Getenv),
+		Adapter: hass.AdapterName, CheckChannel: hass.CheckChannel, Serve: func(ctx context.Context) int {
+			cfg, adapter, code := hassconfig.Connect(ctx, e)
+			if adapter == nil {
+				return code
+			}
+			return server.New(cfg, adapter, program, e.Stderr).Run(ctx)
+		}}.Run(ctx, args)
+}

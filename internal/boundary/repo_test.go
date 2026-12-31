@@ -17,9 +17,7 @@ var stillImportTheAdapter = []string{
 	"internal/catalog/catalog_test.go", // directory tests on hass.Directory: not people (step 6)
 	"internal/catalog/fuzz_test.go",
 	"internal/catalog/replay_test.go",
-	"internal/config/config.go",     // hass.Plaintext of the Home Assistant connection; the secrets are platform.Secret since step 6a
-	"internal/config/oauth_test.go", // the same: hass.Plaintext with hass.HTTPClient and hass.New
-	"internal/mcp/approve_test.go",  // the MCP tests run the executor and directory of the adapter: not people (step 6)
+	"internal/mcp/approve_test.go", // the MCP tests run the executor and directory of the adapter: not people (step 6)
 	"internal/mcp/directkey_fail_test.go",
 	"internal/mcp/directkey_test.go",
 	"internal/mcp/gateway_test.go",
@@ -32,20 +30,8 @@ var stillImportTheAdapter = []string{
 	"internal/mcp/pending_test.go",
 	"internal/mcp/support_test.go",
 	"internal/mcp/turnkey_test.go",
-	// The gateway and its command line came here as they were (#238 step 7b); what knows the
-	// adapter leaves the package again when the configuration is split.
-	"server/adapter_test.go",
-	"server/checkpoints_test.go",
-	"server/cli.go",
-	"server/cli_test.go",
-	"server/command_test.go",
-	"server/commandline_test.go",
-	"server/ct_test.go",
-	"server/gateway_test.go",
-	"server/homeassistant.go",
-	"server/notices_test.go",
-	"server/serve_test.go",
-	"server/wiring_test.go",
+	"server/command_test.go",       // the core's commands run on the adapter's executor (FuzzVocabularyParams)
+	"server/homeassistant_test.go", // the gateway's tests run on the real adapter over a fake Home Assistant
 }
 
 // TestRepository applies the boundaries to this repository.
@@ -61,7 +47,7 @@ func TestRepository(t *testing.T) {
 	found, err := Check(root, Rules{
 		Module:       module,
 		Adapter:      "internal/hass",
-		AdapterUsers: []string{"cmd", "e2e", "tools"},
+		AdapterUsers: []string{"cmd", "e2e", "internal/hassconfig", "tools"},
 		Leaf:         "platform",
 		Allowed:      stillImportTheAdapter,
 	})

@@ -6,7 +6,6 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
-	"errors"
 	"io"
 	"log/slog"
 	"net/http"
@@ -23,8 +22,6 @@ import (
 
 	"github.com/coder/websocket"
 
-	"github.com/home-mandate/ha-home-mandate/internal/config"
-	"github.com/home-mandate/ha-home-mandate/internal/hass"
 	"github.com/home-mandate/ha-home-mandate/internal/testwait"
 	"github.com/home-mandate/ha-home-mandate/platform"
 )
@@ -300,19 +297,18 @@ func TestGatewayWithHomeAssistantAndIngress(t *testing.T) {
 	haSrv := httptest.NewServer(http.HandlerFunc(fake.serve))
 	defer haSrv.Close()
 	c := newCLI(t)
-	s, err := openStore(context.Background(), c.envVars["HM_DATA_DIR"])
+	s, err := openTestStore(context.Background(), c.envVars["HM_DATA_DIR"])
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer s.store.Close()
 	certFile, keyFile := selfSigned(t, t.TempDir())
-	s.cfg = config.Config{Mode: config.ModeContainer, HAURL: "ws" + strings.TrimPrefix(haSrv.URL, "http") + "/api/websocket", HAToken: "t",
-		MCPAddr: "127.0.0.1:0", TLSCert: certFile, TLSKey: keyFile, PublicURL: "https://hm.example.org:8765",
-		HABrowserURL: "https://ha.example.org", HAHTTPURL: "https://ha.example.org", IngressAddr: "127.0.0.1:0",
-		IngressProxy:    config.SupervisorAddr,
+	s.cfg = Config{Mode: "container",
+		MCPAddr: "127.0.0.1:0", TLSCert: certFile, TLSKey: keyFile, PublicURL: "https://hm.example.org:8765", UIAddr: "127.0.0.1:0",
+		UIProxy:         supervisorAddr,
 		ApprovalTimeout: 2 * time.Minute}
 	ctx, cancel := context.WithCancel(context.Background())
-	g, err := newGatewayForHomeAssistant(ctx, s, slog.New(slog.DiscardHandler))
+	g, err := newGatewayForHomeAssistant(ctx, s, homeAt(haSrv.URL, "https://ha.example.org"), slog.New(slog.DiscardHandler))
 	if err != nil {
 		cancel()
 		t.Fatal(err)
@@ -391,16 +387,16 @@ func TestGatewayWithHomeAssistantAndIngress(t *testing.T) {
 
 func TestIngressListenerNeedsAFreeAddress(t *testing.T) {
 	c := newCLI(t)
-	s, err := openStore(context.Background(), c.envVars["HM_DATA_DIR"])
+	s, err := openTestStore(context.Background(), c.envVars["HM_DATA_DIR"])
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer s.store.Close()
 	busy := httptest.NewServer(http.NotFoundHandler())
 	defer busy.Close()
-	s.cfg = config.Config{Mode: config.ModeContainer, HAURL: "ws://localhost:1/api/websocket", HAToken: "t", MCPAddr: "127.0.0.1:0",
-		IngressAddr: strings.TrimPrefix(busy.URL, "http://"), ApprovalTimeout: 2 * time.Minute}
-	if _, err := newGatewayForHomeAssistant(context.Background(), s, slog.New(slog.DiscardHandler)); err == nil {
+	s.cfg = Config{Mode: "container", MCPAddr: "127.0.0.1:0",
+		UIAddr: strings.TrimPrefix(busy.URL, "http://"), ApprovalTimeout: 2 * time.Minute}
+	if _, err := newGatewayForHomeAssistant(context.Background(), s, homeAt("http://localhost:1"), slog.New(slog.DiscardHandler)); err == nil {
 		t.Error("gateway started on a busy Ingress address")
 	}
 }
@@ -422,7 +418,7 @@ func TestTheHomeAssistantTokenIsNeverStored(t *testing.T) {
 	c.envVars["HM_HA_TOKEN"] = token
 	e, _, _ := c.env("")
 	stderr := &lockedBuffer{}
-	e.stderr = stderr
+	e.Stderr = stderr
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan int, 1)
 	go func() { done <- run(ctx, []string{"serve"}, e) }()
@@ -453,65 +449,21 @@ func TestTheHomeAssistantTokenIsNeverStored(t *testing.T) {
 	}
 }
 
-// Decision U2: in app mode the Supervisor must be at the trusted address, else the UI
-// stays locked; in container mode the configured proxy is taken as it is.
-func TestTrustedProxy(t *testing.T) {
-	logger := slog.New(slog.DiscardHandler)
-	supervisor := config.SupervisorAddr
-	at := func(addrs ...string) func(context.Context, string) ([]netip.Addr, error) {
-		return func(_ context.Context, host string) ([]netip.Addr, error) {
-			if host != "supervisor" {
-				t.Errorf("looked up %q", host)
-			}
-			var out []netip.Addr
-			for _, a := range addrs {
-				out = append(out, netip.MustParseAddr(a))
-			}
-			return out, nil
-		}
-	}
-	app := config.Config{Mode: config.ModeApp, IngressProxy: supervisor}
-	for _, tc := range []struct {
-		name   string
-		lookup func(context.Context, string) ([]netip.Addr, error)
-		want   netip.Addr
-	}{
-		{"as expected", at("172.30.32.2"), supervisor},
-		{"IPv4-mapped, with IPv6 too", at("fd0c:ac1e:2100::2", "::ffff:172.30.32.2"), supervisor},
-		{"moved", at("172.30.40.2"), netip.Addr{}},
-		{"nothing", at(), netip.Addr{}},
-		{"lookup failed", func(context.Context, string) ([]netip.Addr, error) { return nil, errors.New("no such host") }, netip.Addr{}},
-	} {
-		if got := trustedProxy(context.Background(), app, tc.lookup, logger); got != tc.want {
-			t.Errorf("%s: %v, want %v", tc.name, got, tc.want)
-		}
-	}
-	proxy := netip.MustParseAddr("10.0.0.2")
-	container := config.Config{Mode: config.ModeContainer, IngressProxy: proxy}
-	if got := trustedProxy(context.Background(), container, nil, logger); got != proxy {
-		t.Errorf("container mode = %v", got)
-	}
-	if addrs, err := lookupHost(context.Background(), "localhost"); err != nil || len(addrs) == 0 {
-		t.Errorf("lookupHost(localhost) = %v, %v", addrs, err)
-	}
-}
-
 // startBehindProxy runs a gateway in container mode behind the reverse proxy at proxy,
 // without a certificate of its own, until the test ends.
 func startBehindProxy(t *testing.T, haURL, proxy string) *gateway {
 	t.Helper()
 	c := newCLI(t)
-	s, err := openStore(context.Background(), c.envVars["HM_DATA_DIR"])
+	s, err := openTestStore(context.Background(), c.envVars["HM_DATA_DIR"])
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { s.store.Close() })
-	s.cfg = config.Config{Mode: config.ModeContainer, HAURL: "ws" + strings.TrimPrefix(haURL, "http") + "/api/websocket", HAToken: "t",
-		MCPAddr: "127.0.0.1:0", Proxy: netip.MustParseAddr(proxy), PublicURL: "https://hm.example.org",
-		HABrowserURL: "https://ha.example.org", HAHTTPURL: "https://ha.example.org", IngressAddr: "127.0.0.1:0",
-		IngressProxy: config.SupervisorAddr, ApprovalTimeout: 2 * time.Minute}
+	s.cfg = Config{Mode: "container",
+		MCPAddr: "127.0.0.1:0", Proxy: netip.MustParseAddr(proxy), PublicURL: "https://hm.example.org", UIAddr: "127.0.0.1:0",
+		UIProxy: supervisorAddr, ApprovalTimeout: 2 * time.Minute}
 	ctx, cancel := context.WithCancel(context.Background())
-	g, err := newGatewayForHomeAssistant(ctx, s, slog.New(slog.DiscardHandler))
+	g, err := newGatewayForHomeAssistant(ctx, s, homeAt(haURL, "https://ha.example.org"), slog.New(slog.DiscardHandler))
 	if err != nil {
 		cancel()
 		t.Fatal(err)
@@ -636,15 +588,15 @@ func TestRunWaitsForBackgroundAnnouncements(t *testing.T) {
 	haSrv := httptest.NewServer(http.HandlerFunc(fake.serve))
 	defer haSrv.Close()
 	c := newCLI(t)
-	s, err := openStore(context.Background(), c.envVars["HM_DATA_DIR"])
+	s, err := openTestStore(context.Background(), c.envVars["HM_DATA_DIR"])
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer s.store.Close()
-	s.cfg = config.Config{Mode: config.ModeContainer, HAURL: "ws" + strings.TrimPrefix(haSrv.URL, "http") + "/api/websocket", HAToken: "t",
+	s.cfg = Config{Mode: "container",
 		MCPAddr: "127.0.0.1:0", ApprovalTimeout: 2 * time.Minute}
 	ctx, cancel := context.WithCancel(context.Background())
-	g, err := newGatewayForHomeAssistant(ctx, s, slog.New(slog.DiscardHandler))
+	g, err := newGatewayForHomeAssistant(ctx, s, homeAt(haSrv.URL), slog.New(slog.DiscardHandler))
 	if err != nil {
 		cancel()
 		t.Fatal(err)
@@ -683,20 +635,17 @@ func startGatewayLogging(t *testing.T, fake *fakeHomeAssistant, logger *slog.Log
 	haSrv := httptest.NewServer(http.HandlerFunc(fake.serve))
 	t.Cleanup(haSrv.Close)
 	c := newCLI(t)
-	s, err := openStore(context.Background(), c.envVars["HM_DATA_DIR"])
+	s, err := openTestStore(context.Background(), c.envVars["HM_DATA_DIR"])
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { s.store.Close() })
-	s.cfg = config.Config{Mode: config.ModeContainer, HAURL: "ws" + strings.TrimPrefix(haSrv.URL, "http") + "/api/websocket", HAToken: "t",
+	s.cfg = Config{Mode: "container",
 		MCPAddr: "127.0.0.1:0", ApprovalTimeout: 2 * time.Minute}
 	ctx, cancel := context.WithCancel(context.Background())
-	cfg := homeAssistantConfig(ctx, s.cfg, logger)
-	cfg.RetryMin = 5 * time.Millisecond
-	adapter, err := hass.NewAdapter(cfg)
-	if err == nil {
-		g, err = newGateway(ctx, s, adapter, s.cfg.IngressProxy, logger)
-	}
+	h := homeAt(haSrv.URL)
+	h.retryMin = 5 * time.Millisecond
+	g, err = newGatewayForHomeAssistant(ctx, s, h, logger)
 	if err != nil {
 		cancel()
 		t.Fatal(err)

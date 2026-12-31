@@ -6,7 +6,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"github.com/home-mandate/spec/jws"
 	"io"
 	"io/fs"
 	"os"
@@ -16,13 +15,12 @@ import (
 	"time"
 
 	"github.com/home-mandate/spec/evaluator"
+	"github.com/home-mandate/spec/jws"
 
 	"github.com/home-mandate/ha-home-mandate/internal/admission"
 	"github.com/home-mandate/ha-home-mandate/internal/agent"
 	"github.com/home-mandate/ha-home-mandate/internal/approval"
 	"github.com/home-mandate/ha-home-mandate/internal/audit"
-	"github.com/home-mandate/ha-home-mandate/internal/config"
-	"github.com/home-mandate/ha-home-mandate/internal/hass"
 	"github.com/home-mandate/ha-home-mandate/internal/intent"
 	"github.com/home-mandate/ha-home-mandate/internal/mandate"
 	"github.com/home-mandate/ha-home-mandate/internal/people"
@@ -49,7 +47,8 @@ var errBrokenLog = errors.New("audit log is broken")
 type state struct {
 	// signer signs the checkpoints of the audit log.
 	signer    *audit.Signer
-	cfg       config.Config
+	cfg       Config
+	program   Program
 	store     *store.Store
 	household string
 	log       *audit.Log
@@ -68,33 +67,40 @@ type state struct {
 
 // openState opens the database for the administration commands; they need the data
 // directory only, no Home Assistant credentials.
-func openState(ctx context.Context, e env) (*state, error) {
-	dir, err := config.DataDir(e.getenv)
+func openState(ctx context.Context, c CommandLine) (*state, error) {
+	dir, err := c.dataDir()
 	if err != nil {
 		return nil, err
 	}
-	s, err := openStore(ctx, dir)
+	s, err := openStore(ctx, dir, peopleOf{adapter: c.Adapter, check: c.CheckChannel})
 	if err != nil {
 		return nil, err
 	}
 	// The command line never creates the key: serve does on its first start.
-	if err := attachSigner(ctx, s, dir, e.getenv, false); err != nil {
+	if err := attachSigner(ctx, s, keyPath(dir, c.Env.Getenv(envAuditKeyFile)), false); err != nil {
 		_ = s.store.Close()
 		return nil, err
 	}
 	return s, nil
 }
 
-// attachSigner gives the audit log the key for its checkpoints, so that it writes them
+// dataDir is the data directory: the platform's where it decides, else HM_DATA_DIR.
+func (c CommandLine) dataDir() (string, error) {
+	if c.DataDir != "" {
+		return c.DataDir, nil
+	}
+	return dataDir(c.Env.Getenv("HM_DATA_DIR"))
+}
+
+// attachSigner gives the audit log the key at path for its checkpoints, so that it writes them
 // and verifies how far the log is anchored. A missing key is created only with create
 // and only while the log has no checkpoints: a new key could not verify them. Without
 // create and without a key, the log stays without signer.
-func attachSigner(ctx context.Context, s *state, dataDir string, getenv func(string) string, create bool) error {
+func attachSigner(ctx context.Context, s *state, path string, create bool) error {
 	checkpoints, err := s.log.HasCheckpoints(ctx)
 	if err != nil {
 		return err
 	}
-	path := keyPath(dataDir, getenv)
 	signer, err := loadSigner(ctx, s.store, path, create && !checkpoints)
 	switch {
 	case errors.Is(err, fs.ErrNotExist) && checkpoints:
@@ -109,7 +115,14 @@ func attachSigner(ctx context.Context, s *state, dataDir string, getenv func(str
 	return nil
 }
 
-func openStore(ctx context.Context, dataDir string) (*state, error) {
+// peopleOf is what the database needs of a platform: the name of its adapter, which is where
+// people sign in, and the check of the channels it delivers to, nil if it has none.
+type peopleOf struct {
+	adapter string
+	check   approval.ChannelCheck
+}
+
+func openStore(ctx context.Context, dataDir string, of peopleOf) (*state, error) {
 	st, err := store.Open(ctx, filepath.Join(dataDir, databaseFile))
 	if err != nil {
 		return nil, err
@@ -126,14 +139,17 @@ func openStore(ctx context.Context, dataDir string) (*state, error) {
 	}
 	log := audit.New(st.DB(), household)
 	agents, mandates := agent.New(st.DB(), log), mandate.New(st.DB(), log, household, issuer)
-	// The gateway's one sign-in source (AN-F1): Home Assistant's adapter, the only one so
-	// far.
-	persons, err := people.NewStore(st.DB(), people.StoreConfig{SignInSource: hass.AdapterName})
+	// The gateway's one sign-in source (AN-F1): its adapter.
+	persons, err := people.NewStore(st.DB(), people.StoreConfig{SignInSource: of.adapter})
 	if err != nil {
 		_ = st.Close()
 		return nil, err
 	}
-	approvers := approval.NewApprovers(st.DB(), log, approverChecks, persons)
+	checks := map[string]approval.ChannelCheck{}
+	if of.check != nil {
+		checks[of.adapter] = of.check
+	}
+	approvers := approval.NewApprovers(st.DB(), log, checks, persons)
 	adm := admission.New(st.DB(), log, agents, mandates, household)
 	// The admitting human stands for the placeholder only as a person (the command line
 	// is none); they became one when they signed in.
@@ -165,73 +181,73 @@ func mandateIssuer(ctx context.Context, st *store.Store) (string, error) {
 }
 
 // withState opens the state, runs fn and reports its error.
-func withState(ctx context.Context, e env, fn func(*state) error) int {
-	s, err := openState(ctx, e)
+func withState(ctx context.Context, c CommandLine, fn func(*state) error) int {
+	s, err := openState(ctx, c)
 	if err != nil {
-		fmt.Fprintln(e.stderr, "home-mandate:", permissionHint(err, os.Getuid(), os.Getgid()))
-		return exitFailure
+		fmt.Fprintln(c.Env.Stderr, "home-mandate:", permissionHint(err, os.Getuid(), os.Getgid()))
+		return ExitFailure
 	}
 	defer s.store.Close()
 	if err := fn(s); err != nil {
 		if !errors.Is(err, errBrokenLog) {
-			fmt.Fprintln(e.stderr, "home-mandate:", err)
+			fmt.Fprintln(c.Env.Stderr, "home-mandate:", err)
 		}
-		return exitFailure
+		return ExitFailure
 	}
-	return exitOK
+	return ExitOK
 }
 
-func agentCommand(ctx context.Context, e env, args []string) int {
+func agentCommand(ctx context.Context, c CommandLine, args []string) int {
 	if len(args) == 0 {
-		return usageError(e, "agent needs a subcommand")
+		return usageError(c, "agent needs a subcommand")
 	}
 	switch args[0] {
 	case "list":
-		return withState(ctx, e, func(s *state) error {
+		return withState(ctx, c, func(s *state) error {
 			agents, err := s.agents.List(ctx)
 			for _, a := range agents {
-				fmt.Fprintf(e.stdout, "%s\t%s\t%s\n", a.ClientID, listStatus(a.Status, a.RemovedAt), a.DisplayName)
+				fmt.Fprintf(c.Env.Stdout, "%s\t%s\t%s\n", a.ClientID, listStatus(a.Status, a.RemovedAt), a.DisplayName)
 			}
 			return err
 		})
 	case "remove":
-		return removeAgentCommand(ctx, e, args[1:])
+		return removeAgentCommand(ctx, c, args[1:])
 	case "revoke":
 		if len(args) != 2 {
-			return usageError(e, "agent revoke needs CLIENT_ID")
+			return usageError(c, "agent revoke needs CLIENT_ID")
 		}
-		return withState(ctx, e, func(s *state) error { return s.agents.Revoke(ctx, args[1], localAdmin) })
+		return withState(ctx, c, func(s *state) error { return s.agents.Revoke(ctx, args[1], localAdmin) })
 	default:
-		return usageError(e, fmt.Sprintf("unknown agent subcommand %q", args[0]))
+		return usageError(c, fmt.Sprintf("unknown agent subcommand %q", args[0]))
 	}
 }
 
 // removeAgentCommand removes a revoked agent, with --with-mandates its mandates too, or
 // with --all-revoked every revoked agent with its mandates and every other revoked
 // mandate, as "Remove all revoked" in the UI does (issue #21).
-func removeAgentCommand(ctx context.Context, e env, args []string) int {
+func removeAgentCommand(ctx context.Context, c CommandLine, args []string) int {
 	switch {
 	case len(args) == 1 && args[0] == "--all-revoked":
-		return withState(ctx, e, func(s *state) error {
+		return withState(ctx, c, func(s *state) error {
 			res, err := s.removal().RemoveRevoked(ctx, localAdmin)
-			fmt.Fprintf(e.stdout, "removed %d agents and %d mandates\n", len(res.Agents), len(res.Mandates))
+			fmt.Fprintf(c.Env.Stdout, "removed %d agents and %d mandates\n", len(res.Agents), len(res.Mandates))
 			return err
 		})
 	case len(args) == 1 && !strings.HasPrefix(args[0], "-"), len(args) == 2 && args[0] == "--with-mandates" && !strings.HasPrefix(args[1], "-"):
 		clientID := args[len(args)-1]
-		return withState(ctx, e, func(s *state) error {
+		return withState(ctx, c, func(s *state) error {
 			res, err := s.removal().RemoveAgent(ctx, clientID, removal.AgentOptions{Mandates: len(args) == 2}, localAdmin)
 			if err != nil {
 				return err
 			}
-			fmt.Fprintln(e.stdout, "removed agent", clientID)
+			fmt.Fprintln(c.Env.Stdout, "removed agent", clientID)
 			for _, id := range res.Mandates {
-				fmt.Fprintln(e.stdout, "removed mandate", id)
+				fmt.Fprintln(c.Env.Stdout, "removed mandate", id)
 			}
 			return nil
 		})
 	}
-	return usageError(e, "agent remove needs [--with-mandates] CLIENT_ID or --all-revoked")
+	return usageError(c, "agent remove needs [--with-mandates] CLIENT_ID or --all-revoked")
 }
 
 // listStatus is the status the lists print: removed for a removed one (it stays revoked).
@@ -244,46 +260,46 @@ func listStatus(status string, removedAt time.Time) string {
 
 // emergencyStopCommand switches the emergency stop. It takes effect in a running gateway
 // at once: the stop and the token revocation are read from the database per request.
-func emergencyStopCommand(ctx context.Context, e env, args []string) int {
+func emergencyStopCommand(ctx context.Context, c CommandLine, args []string) int {
 	if len(args) == 2 && args[0] == "on" && args[1] == "--revoke-tokens" {
-		return withState(ctx, e, func(s *state) error {
+		return withState(ctx, c, func(s *state) error {
 			if _, err := s.agents.WithdrawAllTokens(ctx, localAdmin); err != nil {
 				return err
 			}
-			fmt.Fprintln(e.stdout, "emergency stop active: agents blocked, all tokens revoked")
+			fmt.Fprintln(c.Env.Stdout, "emergency stop active: agents blocked, all tokens revoked")
 			return nil
 		})
 	}
 	if len(args) != 1 {
-		return usageError(e, "emergency-stop needs on [--revoke-tokens], off or status")
+		return usageError(c, "emergency-stop needs on [--revoke-tokens], off or status")
 	}
 	switch args[0] {
 	case "status":
-		return withState(ctx, e, func(s *state) error {
+		return withState(ctx, c, func(s *state) error {
 			on, err := s.agents.EmergencyStopActive(ctx)
 			if err == nil {
-				fmt.Fprintln(e.stdout, "emergency stop:", onOff(on))
+				fmt.Fprintln(c.Env.Stdout, "emergency stop:", onOff(on))
 			}
 			return err
 		})
 	case "on", "off":
 		on := args[0] == "on"
-		return withState(ctx, e, func(s *state) error {
+		return withState(ctx, c, func(s *state) error {
 			changed, err := s.agents.SetEmergencyStop(ctx, on, localAdmin)
 			switch {
 			case err != nil:
 				return err
 			case !changed:
-				fmt.Fprintln(e.stdout, "emergency stop already", onOff(on))
+				fmt.Fprintln(c.Env.Stdout, "emergency stop already", onOff(on))
 			case on:
-				fmt.Fprintln(e.stdout, "emergency stop activated: agents blocked")
+				fmt.Fprintln(c.Env.Stdout, "emergency stop activated: agents blocked")
 			default:
-				fmt.Fprintln(e.stdout, "emergency stop released")
+				fmt.Fprintln(c.Env.Stdout, "emergency stop released")
 			}
 			return nil
 		})
 	default:
-		return usageError(e, fmt.Sprintf("unknown emergency-stop argument %q", args[0]))
+		return usageError(c, fmt.Sprintf("unknown emergency-stop argument %q", args[0]))
 	}
 }
 
@@ -300,19 +316,19 @@ func onOff(on bool) string {
 // replace the person's devices without a binding, also one bound before (e.g. for a
 // replacement phone of the same name); the gateway binds each at its first resolution
 // if exactly one phone has its service.
-func approverCommand(ctx context.Context, e env, args []string) int {
+func approverCommand(ctx context.Context, c CommandLine, args []string) int {
 	switch {
 	case (len(args) == 3 || len(args) == 4) && args[0] == "add":
-		ap := approval.Approver{UserID: args[1], Devices: parseDevices(args[2])}
+		ap := approval.Approver{UserID: args[1], Devices: c.parseDevices(args[2])}
 		for _, d := range ap.Devices {
-			if !hass.ValidNotifyService(d.Channel.Address) {
-				return usageError(e, fmt.Sprintf("%q is no device of the Companion App: approver add needs notify services like mobile_app_pixel_9", d.Channel.Address))
+			if c.CheckChannel(d.Channel) != nil {
+				return usageError(c, fmt.Sprintf("%q is no device of the Companion App: approver add needs notify services like mobile_app_pixel_9", d.Channel.Address))
 			}
 		}
 		if len(args) == 4 {
 			ap.Language = args[3]
 		}
-		return withState(ctx, e, func(s *state) error {
+		return withState(ctx, c, func(s *state) error {
 			list, err := s.approvers.List(ctx)
 			if err != nil {
 				return err
@@ -323,52 +339,47 @@ func approverCommand(ctx context.Context, e env, args []string) int {
 			return s.approvers.Put(ctx, ap, localAdmin)
 		})
 	case len(args) == 1 && args[0] == "list":
-		return withState(ctx, e, func(s *state) error {
+		return withState(ctx, c, func(s *state) error {
 			list, err := s.approvers.List(ctx)
 			for _, ap := range list {
-				fmt.Fprintf(e.stdout, "%s\t%s\t%s\t%s\n", ap.UserID, devicesText(ap.Devices), languageText(ap.Language), uiText(ap))
+				fmt.Fprintf(c.Env.Stdout, "%s\t%s\t%s\t%s\n", ap.UserID, c.devicesText(ap.Devices), languageText(ap.Language), uiText(ap))
 			}
 			return err
 		})
 	case len(args) == 2 && args[0] == "remove":
-		return withState(ctx, e, func(s *state) error { return s.approvers.Remove(ctx, args[1], localAdmin) })
+		return withState(ctx, c, func(s *state) error { return s.approvers.Remove(ctx, args[1], localAdmin) })
 	default:
-		return usageError(e, "approver needs add USER_ID NOTIFY_SERVICE[:no-critical][,…] [de|en], list or remove USER_ID")
+		return usageError(c, "approver needs add USER_ID NOTIFY_SERVICE[:no-critical][,…] [de|en], list or remove USER_ID")
 	}
 }
 
 // noCritical marks a device without critical requests (Mac app, Android: no unlocking).
 const noCritical = ":no-critical"
 
-// approverChecks are the checks of the adapters approvers' devices are stored for: so far
-// the phones of Home Assistant's Companion App.
-var approverChecks = map[string]approval.ChannelCheck{hass.AdapterName: hass.CheckChannel}
-
-// phoneChannel is the push channel of the notify service of a device with the Companion
-// App.
-func phoneChannel(service string) platform.Channel {
-	return platform.Channel{Adapter: hass.AdapterName, Kind: platform.ChannelPush, Address: service}
+// phone is the push channel of the platform with the address service.
+func (c CommandLine) phone(service string) platform.Channel {
+	return platform.Channel{Adapter: c.Adapter, Kind: platform.ChannelPush, Address: service}
 }
 
-// parseDevices reads SERVICE[:no-critical],… as phones of Home Assistant; anything else is
+// parseDevices reads SERVICE[:no-critical],… as phones of the platform; anything else is
 // left for the validation to refuse.
-func parseDevices(arg string) []approval.Device {
+func (c CommandLine) parseDevices(arg string) []approval.Device {
 	var out []approval.Device
 	for _, part := range strings.Split(arg, ",") {
 		service, without := strings.CutSuffix(part, noCritical)
-		out = append(out, approval.Device{Channel: phoneChannel(service), Critical: !without})
+		out = append(out, approval.Device{Channel: c.phone(service), Critical: !without})
 	}
 	return out
 }
 
-func devicesText(devices []approval.Device) string {
+func (c CommandLine) devicesText(devices []approval.Device) string {
 	if len(devices) == 0 {
 		return "-"
 	}
 	out := make([]string, len(devices))
 	for i, d := range devices {
 		out[i] = "notify." + d.Channel.Address
-		if !platform.SameDevice(d.Channel, phoneChannel(d.Channel.Address)) {
+		if !platform.SameDevice(d.Channel, c.phone(d.Channel.Address)) {
 			out[i] = d.Channel.Adapter + "/" + string(d.Channel.Kind) + "/" + d.Channel.Address
 		}
 		if !d.Critical {
@@ -395,17 +406,17 @@ func uiText(ap approval.Approver) string {
 	return "-"
 }
 
-func mandateCommand(ctx context.Context, e env, args []string) int {
+func mandateCommand(ctx context.Context, c CommandLine, args []string) int {
 	if len(args) == 0 {
-		return usageError(e, "mandate needs a subcommand")
+		return usageError(c, "mandate needs a subcommand")
 	}
 	switch args[0] {
 	case "import":
 		if len(args) != 2 {
-			return usageError(e, "mandate import needs FILE or -")
+			return usageError(c, "mandate import needs FILE or -")
 		}
-		return withState(ctx, e, func(s *state) error {
-			doc, err := readDocument(e, args[1])
+		return withState(ctx, c, func(s *state) error {
+			doc, err := readDocument(c, args[1])
 			if err != nil {
 				return err
 			}
@@ -413,83 +424,83 @@ func mandateCommand(ctx context.Context, e env, args []string) int {
 			if err != nil {
 				return err
 			}
-			fmt.Fprintf(e.stdout, "id=%s\nclient_id=%s\ndigest=%s\n", info.ID, info.ClientID, info.Digest)
+			fmt.Fprintf(c.Env.Stdout, "id=%s\nclient_id=%s\ndigest=%s\n", info.ID, info.ClientID, info.Digest)
 			return nil
 		})
 	case "list":
-		return withState(ctx, e, func(s *state) error {
+		return withState(ctx, c, func(s *state) error {
 			list, err := s.mandates.List(ctx)
 			for _, m := range list {
-				fmt.Fprintf(e.stdout, "%s\t%s\t%s\t%s\n", m.ID, listStatus(m.Status, m.RemovedAt), m.ClientID, m.Digest)
+				fmt.Fprintf(c.Env.Stdout, "%s\t%s\t%s\t%s\n", m.ID, listStatus(m.Status, m.RemovedAt), m.ClientID, m.Digest)
 			}
 			return err
 		})
 	case "remove":
 		if len(args) != 2 || strings.HasPrefix(args[1], "-") {
-			return usageError(e, "mandate remove needs ID")
+			return usageError(c, "mandate remove needs ID")
 		}
-		return withState(ctx, e, func(s *state) error {
+		return withState(ctx, c, func(s *state) error {
 			if err := s.removal().RemoveMandate(ctx, args[1], localAdmin); err != nil {
 				return err
 			}
-			fmt.Fprintln(e.stdout, "removed mandate", args[1])
+			fmt.Fprintln(c.Env.Stdout, "removed mandate", args[1])
 			return nil
 		})
 	case "revoke":
 		if len(args) != 2 {
-			return usageError(e, "mandate revoke needs ID")
+			return usageError(c, "mandate revoke needs ID")
 		}
-		return withState(ctx, e, func(s *state) error { return s.mandates.Revoke(ctx, args[1], localAdmin) })
+		return withState(ctx, c, func(s *state) error { return s.mandates.Revoke(ctx, args[1], localAdmin) })
 	case "check":
 		if len(args) != 1 {
-			return usageError(e, "mandate check takes no arguments")
+			return usageError(c, "mandate check takes no arguments")
 		}
-		return withState(ctx, e, func(s *state) error { return checkMandates(ctx, e, s) })
+		return withState(ctx, c, func(s *state) error { return checkMandates(ctx, c, s) })
 	case "template":
-		return templateCommand(ctx, e, args[1:])
+		return templateCommand(ctx, c, args[1:])
 	default:
-		return usageError(e, fmt.Sprintf("unknown mandate subcommand %q", args[0]))
+		return usageError(c, fmt.Sprintf("unknown mandate subcommand %q", args[0]))
 	}
 }
 
 // templateCommand manages the mandate templates a human picks from when admitting an
 // agent.
-func templateCommand(ctx context.Context, e env, args []string) int {
+func templateCommand(ctx context.Context, c CommandLine, args []string) int {
 	switch {
 	case len(args) == 3 && args[0] == "import":
-		return withState(ctx, e, func(s *state) error {
-			doc, err := readDocument(e, args[2])
+		return withState(ctx, c, func(s *state) error {
+			doc, err := readDocument(c, args[2])
 			if err != nil {
 				return err
 			}
 			return s.admission.PutTemplate(ctx, args[1], doc, localAdmin)
 		})
 	case len(args) == 1 && args[0] == "list":
-		return withState(ctx, e, func(s *state) error {
+		return withState(ctx, c, func(s *state) error {
 			list, err := s.admission.Templates(ctx)
 			for _, t := range list {
 				switch {
 				case t.Builtin && t.Hidden:
-					fmt.Fprintf(e.stdout, "%s\tbase template, hidden\n", t.Name)
+					fmt.Fprintf(c.Env.Stdout, "%s\tbase template, hidden\n", t.Name)
 				case t.Builtin:
-					fmt.Fprintf(e.stdout, "%s\tbase template\n", t.Name)
+					fmt.Fprintf(c.Env.Stdout, "%s\tbase template\n", t.Name)
 				default:
-					fmt.Fprintf(e.stdout, "%s\t%s\t%s\n", t.Name, t.CreatedAt.Format(time.RFC3339), t.CreatedBy)
+					fmt.Fprintf(c.Env.Stdout, "%s\t%s\t%s\n", t.Name, t.CreatedAt.Format(time.RFC3339), t.CreatedBy)
 				}
 			}
 			return err
 		})
 	case len(args) == 2 && args[0] == "remove":
-		return withState(ctx, e, func(s *state) error { return s.admission.RemoveTemplate(ctx, args[1], localAdmin) })
+		return withState(ctx, c, func(s *state) error { return s.admission.RemoveTemplate(ctx, args[1], localAdmin) })
 	default:
-		return usageError(e, "mandate template needs import NAME FILE|-, list or remove NAME")
+		return usageError(c, "mandate template needs import NAME FILE|-, list or remove NAME")
 	}
 }
 
 // readDocument reads a mandate from a file or stdin, at most one byte more than the
 // size limit so that the evaluator reports an oversized mandate.
-func readDocument(e env, name string) ([]byte, error) {
-	r := e.stdin
+func readDocument(c CommandLine, name string) ([]byte, error) {
+	r := c.Env.Stdin
 	if name != "-" {
 		f, err := os.Open(name)
 		if err != nil {
@@ -503,28 +514,28 @@ func readDocument(e env, name string) ([]byte, error) {
 
 // verifyAudit prints the verification of the audit log. A deleted beginning that no
 // verified checkpoint covers fails it: the log.truncated entry needs no key.
-func verifyAudit(ctx context.Context, e env, s *state) error {
+func verifyAudit(ctx context.Context, c CommandLine, s *state) error {
 	r, err := s.log.Verify(ctx)
 	if err != nil {
 		return err
 	}
 	switch {
 	case r.Truncation == audit.TruncationUnanchored:
-		fmt.Fprintf(e.stdout, "audit log beginning deleted without a verified checkpoint\nfirst_seq=%d\ntruncation=%s\n", r.FirstSeq, r.Truncation)
+		fmt.Fprintf(c.Env.Stdout, "audit log beginning deleted without a verified checkpoint\nfirst_seq=%d\ntruncation=%s\n", r.FirstSeq, r.Truncation)
 		return errBrokenLog
 	case !r.Valid:
-		fmt.Fprintf(e.stdout, "audit log broken at seq %d (entry %d)\n", r.BrokenAt, r.Index+1)
+		fmt.Fprintf(c.Env.Stdout, "audit log broken at seq %d (entry %d)\n", r.BrokenAt, r.Index+1)
 		if r.Truncation != "" {
-			fmt.Fprintf(e.stdout, "first_seq=%d\ntruncation=%s\n", r.FirstSeq, r.Truncation)
+			fmt.Fprintf(c.Env.Stdout, "first_seq=%d\ntruncation=%s\n", r.FirstSeq, r.Truncation)
 		}
 		return errBrokenLog
 	}
-	fmt.Fprintln(e.stdout, "audit log valid")
+	fmt.Fprintln(c.Env.Stdout, "audit log valid")
 	// Entries after the last checkpoint are consistent but not anchored.
-	fmt.Fprintf(e.stdout, "entries=%d\nanchored_up_to=%d\nfirst_seq=%d\ntruncation=%s\n",
+	fmt.Fprintf(c.Env.Stdout, "entries=%d\nanchored_up_to=%d\nfirst_seq=%d\ntruncation=%s\n",
 		r.Entries, r.AnchoredSeq, r.FirstSeq, r.Truncation)
 	if s.signer != nil {
-		fmt.Fprintf(e.stdout, "log_id=%s\n", s.signer.LogID)
+		fmt.Fprintf(c.Env.Stdout, "log_id=%s\n", s.signer.LogID)
 	}
 	return nil
 }
@@ -532,17 +543,17 @@ func verifyAudit(ctx context.Context, e env, s *state) error {
 // errNoKey: before serve first started there is no key for the checkpoints.
 var errNoKey = errors.New("no audit checkpoint key yet: home-mandate serve creates it on its first start")
 
-func auditCommand(ctx context.Context, e env, args []string) int {
+func auditCommand(ctx context.Context, c CommandLine, args []string) int {
 	if len(args) != 1 {
-		return usageError(e, "audit needs verify, export, key or accept-clock")
+		return usageError(c, "audit needs verify, export, key or accept-clock")
 	}
 	switch args[0] {
 	case "verify":
-		return withState(ctx, e, func(s *state) error { return verifyAudit(ctx, e, s) })
+		return withState(ctx, c, func(s *state) error { return verifyAudit(ctx, c, s) })
 	case "key":
 		// The public key and the log ID belong outside the device: with them, anyone can
 		// verify an exported log and its checkpoints (SPEC-v0 section 9.5).
-		return withState(ctx, e, func(s *state) error {
+		return withState(ctx, c, func(s *state) error {
 			if s.signer == nil {
 				return errNoKey
 			}
@@ -550,24 +561,24 @@ func auditCommand(ctx context.Context, e env, args []string) int {
 			if err != nil {
 				return err
 			}
-			fmt.Fprintf(e.stdout, "log_id=%s\n%s\n", s.signer.LogID, set)
+			fmt.Fprintf(c.Env.Stdout, "log_id=%s\n%s\n", s.signer.LogID, set)
 			return nil
 		})
 	case "export":
-		return withState(ctx, e, func(s *state) error { return s.log.ExportRecorded(ctx, e.stdout, localAdmin) })
+		return withState(ctx, c, func(s *state) error { return s.log.ExportRecorded(ctx, c.Env.Stdout, localAdmin) })
 	case "accept-clock":
 		// After the clock ran ahead by mistake and was corrected, the entries with future
 		// times would stop every decision (SPEC-v0 section 11.4) until that time.
-		return withState(ctx, e, func(s *state) error {
+		return withState(ctx, c, func(s *state) error {
 			seq, latest, err := s.log.AcceptClock(ctx)
 			if err != nil {
 				return err
 			}
-			fmt.Fprintf(e.stdout, "entries up to seq %d (latest time %s) no longer count for the clock check\n", seq, latest)
+			fmt.Fprintf(c.Env.Stdout, "entries up to seq %d (latest time %s) no longer count for the clock check\n", seq, latest)
 			return nil
 		})
 	default:
-		return usageError(e, fmt.Sprintf("unknown audit subcommand %q", args[0]))
+		return usageError(c, fmt.Sprintf("unknown audit subcommand %q", args[0]))
 	}
 }
 
@@ -577,7 +588,7 @@ var errInvalidStored = errors.New("stored mandates or templates are not valid")
 // checkMandates lists the stored mandates and templates that the evaluator of this
 // version does not accept. Run it with the new binary before an update goes live: an
 // invalid mandate denies every request of its agent.
-func checkMandates(ctx context.Context, e env, s *state) error {
+func checkMandates(ctx context.Context, c CommandLine, s *state) error {
 	mandates, err := s.mandates.Invalid(ctx)
 	if err != nil {
 		return err
@@ -587,14 +598,14 @@ func checkMandates(ctx context.Context, e env, s *state) error {
 		return err
 	}
 	for _, m := range mandates {
-		fmt.Fprintf(e.stdout, "mandate\t%s\t%s\t%s\t%s\n", m.ID, m.Status, m.ClientID, m.Problem)
+		fmt.Fprintf(c.Env.Stdout, "mandate\t%s\t%s\t%s\t%s\n", m.ID, m.Status, m.ClientID, m.Problem)
 	}
 	for _, t := range templates {
-		fmt.Fprintf(e.stdout, "template\t%s\t%s\n", t.Name, t.Problem)
+		fmt.Fprintf(c.Env.Stdout, "template\t%s\t%s\n", t.Name, t.Problem)
 	}
 	if len(mandates)+len(templates) > 0 {
 		return errInvalidStored
 	}
-	fmt.Fprintln(e.stdout, "ok")
+	fmt.Fprintln(c.Env.Stdout, "ok")
 	return nil
 }

@@ -186,7 +186,7 @@ func TestARejectedTokenEndsTheGateway(t *testing.T) {
 	waitUntil(t, func() bool {
 		return strings.Contains(logs.String(), `"level":"ERROR","msg":"Home Assistant rejected the access token"}`)
 	})
-	if code := stop(); code != exitFailure {
+	if code := stop(); code != ExitFailure {
 		t.Errorf("exit code %d", code)
 	}
 }

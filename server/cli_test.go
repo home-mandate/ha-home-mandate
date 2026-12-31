@@ -21,7 +21,6 @@ import (
 
 	"github.com/home-mandate/ha-home-mandate/internal/approval"
 	"github.com/home-mandate/ha-home-mandate/internal/audit"
-	"github.com/home-mandate/ha-home-mandate/internal/hass"
 	"github.com/home-mandate/ha-home-mandate/platform"
 )
 
@@ -45,16 +44,16 @@ func newCLI(t *testing.T) *cli {
 	}}
 }
 
-func (c *cli) env(stdin string) (env, *bytes.Buffer, *bytes.Buffer) {
+func (c *cli) env(stdin string) (Env, *bytes.Buffer, *bytes.Buffer) {
 	var stdout, stderr bytes.Buffer
-	return env{
-		getenv:   func(k string) string { return c.envVars[k] },
-		readFile: os.ReadFile,
-		stat:     os.Stat,
-		unsetenv: func(string) error { return nil },
-		stdin:    strings.NewReader(stdin),
-		stdout:   &stdout,
-		stderr:   &stderr,
+	return Env{
+		Getenv:   func(k string) string { return c.envVars[k] },
+		ReadFile: os.ReadFile,
+		Stat:     os.Stat,
+		Unsetenv: func(string) error { return nil },
+		Stdin:    strings.NewReader(stdin),
+		Stdout:   &stdout,
+		Stderr:   &stderr,
 	}, &stdout, &stderr
 }
 
@@ -68,7 +67,7 @@ func (c *cli) run(stdin string, args ...string) (int, string, string) {
 func (c *cli) mustRun(stdin string, args ...string) string {
 	c.t.Helper()
 	code, out, errOut := c.run(stdin, args...)
-	if code != exitOK {
+	if code != ExitOK {
 		c.t.Fatalf("%v: exit %d\nstdout: %s\nstderr: %s", args, code, out, errOut)
 	}
 	return out
@@ -78,7 +77,7 @@ func (c *cli) mustRun(stdin string, args ...string) string {
 // administration commands cannot add agents.
 func (c *cli) register(name string) string {
 	c.t.Helper()
-	s, err := openStore(context.Background(), c.envVars["HM_DATA_DIR"])
+	s, err := openTestStore(context.Background(), c.envVars["HM_DATA_DIR"])
 	if err != nil {
 		c.t.Fatal(err)
 	}
@@ -186,7 +185,7 @@ func TestAuditVerifyReportsABrokenChain(t *testing.T) {
 		t.Fatal(err)
 	}
 	code, out, _ := c.run("", "audit", "verify")
-	if code != exitFailure || !strings.Contains(out, "broken at seq 2") {
+	if code != ExitFailure || !strings.Contains(out, "broken at seq 2") {
 		t.Errorf("audit verify = %d, %q", code, out)
 	}
 }
@@ -198,7 +197,7 @@ func forgeTruncation(t *testing.T, c *cli, checkpoints bool) {
 	t.Helper()
 	ctx := context.Background()
 	dir := c.envVars["HM_DATA_DIR"]
-	s, err := openStore(ctx, dir)
+	s, err := openTestStore(ctx, dir)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -208,7 +207,7 @@ func forgeTruncation(t *testing.T, c *cli, checkpoints bool) {
 	later := time.Now().Add(2 * time.Hour)
 	s.log.SetClock(func() time.Time { return later })
 	if checkpoints {
-		if err := attachSigner(ctx, s, dir, func(k string) string { return c.envVars[k] }, true); err != nil {
+		if err := attachSigner(ctx, s, keyPath(dir, c.envVars[envAuditKeyFile]), true); err != nil {
 			t.Fatal(err)
 		}
 		if _, err := s.log.Checkpoint(ctx); err != nil {
@@ -236,7 +235,7 @@ func TestAuditVerifyReportsTheTruncation(t *testing.T) {
 
 	forgeTruncation(t, c, false)
 	code, out, _ := c.run("", "audit", "verify")
-	if code != exitFailure || field(t, out, "truncation") != "unanchored" || field(t, out, "first_seq") == "1" ||
+	if code != ExitFailure || field(t, out, "truncation") != "unanchored" || field(t, out, "first_seq") == "1" ||
 		!strings.Contains(out, "without a verified checkpoint") {
 		t.Errorf("unanchored truncation: exit %d, %q", code, out)
 	}
@@ -245,7 +244,7 @@ func TestAuditVerifyReportsTheTruncation(t *testing.T) {
 	c.register("A")
 	forgeTruncation(t, c, true)
 	code, out, _ = c.run("", "audit", "verify")
-	if code != exitFailure || field(t, out, "truncation") != "tampered" || !strings.Contains(out, "broken at seq") {
+	if code != ExitFailure || field(t, out, "truncation") != "tampered" || !strings.Contains(out, "broken at seq") {
 		t.Errorf("truncation behind the checkpoints: exit %d, %q", code, out)
 	}
 }
@@ -256,35 +255,35 @@ func TestCommandErrors(t *testing.T) {
 		args []string
 		code int
 	}{
-		{[]string{"agent"}, exitUsage},
-		{[]string{"agent", "fly"}, exitUsage},
-		{[]string{"agent", "add", "--name", "x"}, exitUsage}, // agents are admitted via OAuth only
-		{[]string{"emergency-stop"}, exitUsage},
-		{[]string{"approver"}, exitUsage},
-		{[]string{"approver", "add", "4d5e6f", "mobile_app_pixel,telegram_family"}, exitUsage}, // Companion App devices only
-		{[]string{"approver", "add", "u1"}, exitUsage},
-		{[]string{"approver", "add", "u1", "notify.x"}, exitUsage}, // not a Companion App device: refused before the database
-		{[]string{"approver", "add", "u1", "mobile_app_a,mobile_app_a"}, exitFailure},
-		{[]string{"approver", "add", "u1", ","}, exitUsage},
-		{[]string{"approver", "add", "u1", "mobile_app_a:critical"}, exitUsage},
-		{[]string{"approver", "add", "u1", "mobile_app_a:no-critical:no-critical"}, exitUsage},
-		{[]string{"approver", "remove", "none"}, exitFailure},
-		{[]string{"emergency-stop", "maybe"}, exitUsage},
-		{[]string{"emergency-stop", "on", "now"}, exitUsage},
-		{[]string{"agent", "revoke"}, exitUsage},
-		{[]string{"agent", "revoke", "hm-client:nobody-00000000"}, exitFailure},
-		{[]string{"mandate"}, exitUsage},
-		{[]string{"mandate", "import"}, exitUsage},
-		{[]string{"mandate", "import", "/does/not/exist.json"}, exitFailure},
-		{[]string{"mandate", "revoke", "m-none"}, exitFailure},
-		{[]string{"mandate", "template"}, exitUsage},
-		{[]string{"mandate", "template", "import", "x"}, exitUsage},
-		{[]string{"mandate", "template", "remove", "none"}, exitFailure},
-		{[]string{"mandate", "template", "import", "Bad Name", "-"}, exitFailure},
-		{[]string{"audit"}, exitUsage},
-		{[]string{"audit", "rewrite"}, exitUsage},
-		{[]string{"household", "extra"}, exitUsage},
-		{[]string{"frobnicate"}, exitUsage},
+		{[]string{"agent"}, ExitUsage},
+		{[]string{"agent", "fly"}, ExitUsage},
+		{[]string{"agent", "add", "--name", "x"}, ExitUsage}, // agents are admitted via OAuth only
+		{[]string{"emergency-stop"}, ExitUsage},
+		{[]string{"approver"}, ExitUsage},
+		{[]string{"approver", "add", "4d5e6f", "mobile_app_pixel,telegram_family"}, ExitUsage}, // Companion App devices only
+		{[]string{"approver", "add", "u1"}, ExitUsage},
+		{[]string{"approver", "add", "u1", "notify.x"}, ExitUsage}, // not a Companion App device: refused before the database
+		{[]string{"approver", "add", "u1", "mobile_app_a,mobile_app_a"}, ExitFailure},
+		{[]string{"approver", "add", "u1", ","}, ExitUsage},
+		{[]string{"approver", "add", "u1", "mobile_app_a:critical"}, ExitUsage},
+		{[]string{"approver", "add", "u1", "mobile_app_a:no-critical:no-critical"}, ExitUsage},
+		{[]string{"approver", "remove", "none"}, ExitFailure},
+		{[]string{"emergency-stop", "maybe"}, ExitUsage},
+		{[]string{"emergency-stop", "on", "now"}, ExitUsage},
+		{[]string{"agent", "revoke"}, ExitUsage},
+		{[]string{"agent", "revoke", "hm-client:nobody-00000000"}, ExitFailure},
+		{[]string{"mandate"}, ExitUsage},
+		{[]string{"mandate", "import"}, ExitUsage},
+		{[]string{"mandate", "import", "/does/not/exist.json"}, ExitFailure},
+		{[]string{"mandate", "revoke", "m-none"}, ExitFailure},
+		{[]string{"mandate", "template"}, ExitUsage},
+		{[]string{"mandate", "template", "import", "x"}, ExitUsage},
+		{[]string{"mandate", "template", "remove", "none"}, ExitFailure},
+		{[]string{"mandate", "template", "import", "Bad Name", "-"}, ExitFailure},
+		{[]string{"audit"}, ExitUsage},
+		{[]string{"audit", "rewrite"}, ExitUsage},
+		{[]string{"household", "extra"}, ExitUsage},
+		{[]string{"frobnicate"}, ExitUsage},
 	}
 	for _, tt := range tests {
 		code, _, stderr := c.run("", tt.args...)
@@ -293,7 +292,7 @@ func TestCommandErrors(t *testing.T) {
 		}
 	}
 	code, _, _ := c.run("{", "mandate", "import", "-")
-	if code != exitFailure {
+	if code != ExitFailure {
 		t.Errorf("import of malformed JSON: exit %d", code)
 	}
 }
@@ -301,11 +300,11 @@ func TestCommandErrors(t *testing.T) {
 func TestAdministrationNeedsNoHomeAssistantCredentials(t *testing.T) {
 	c := newCLI(t)
 	c.envVars["HM_HA_URL"], c.envVars["HM_HA_TOKEN"] = "", ""
-	if code, _, stderr := c.run("", "agent", "list"); code != exitOK {
+	if code, _, stderr := c.run("", "agent", "list"); code != ExitOK {
 		t.Errorf("agent list without HA credentials: exit %d, %s", code, stderr)
 	}
 	c.envVars["HM_DATA_DIR"] = "relative"
-	if code, _, stderr := c.run("", "agent", "list"); code != exitFailure || !strings.Contains(stderr, "HM_DATA_DIR") {
+	if code, _, stderr := c.run("", "agent", "list"); code != ExitFailure || !strings.Contains(stderr, "HM_DATA_DIR") {
 		t.Errorf("relative data dir: exit %d, %s", code, stderr)
 	}
 }
@@ -316,7 +315,7 @@ func TestImportLimitsTheFileSize(t *testing.T) {
 	if err := os.WriteFile(path, []byte(`{"x":"`+strings.Repeat("a", 300<<10)+`"}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if code, _, stderr := c.run("", "mandate", "import", path); code != exitFailure || !strings.Contains(stderr, "too large") {
+	if code, _, stderr := c.run("", "mandate", "import", path); code != ExitFailure || !strings.Contains(stderr, "too large") {
 		t.Errorf("exit %d, %s", code, stderr)
 	}
 }
@@ -380,7 +379,7 @@ func TestApproverCommands(t *testing.T) {
 	// The UI channel is set in the UI only (administrators); adding devices on the
 	// command line keeps it.
 	e, _, _ := c.env("")
-	s, err := openState(context.Background(), e)
+	s, err := openState(context.Background(), commandLine(e))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -418,10 +417,10 @@ func TestMandateCheck(t *testing.T) {
 		t.Fatal(err)
 	}
 	code, out, _ := c.run("", "mandate", "check")
-	if code != exitFailure || !strings.Contains(out, "m-voice-assistant") || !strings.Contains(out, clientID) {
+	if code != ExitFailure || !strings.Contains(out, "m-voice-assistant") || !strings.Contains(out, clientID) {
 		t.Errorf("check with an invalid mandate: exit %d, %q", code, out)
 	}
-	if code, _, _ := c.run("", "mandate", "check", "extra"); code != exitUsage {
+	if code, _, _ := c.run("", "mandate", "check", "extra"); code != ExitUsage {
 		t.Errorf("check with an argument: exit %d", code)
 	}
 }
@@ -447,7 +446,7 @@ func TestAuditKeyAndAnchoredVerify(t *testing.T) {
 	if err := os.Chmod(filepath.Join(c.envVars["HM_DATA_DIR"], auditKeyFile), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if code, _, errOut := c.run("", "audit", "verify"); code != exitFailure || !strings.Contains(errOut, "audit checkpoint key") {
+	if code, _, errOut := c.run("", "audit", "verify"); code != ExitFailure || !strings.Contains(errOut, "audit checkpoint key") {
 		t.Errorf("key file readable by others: exit %d, %q", code, errOut)
 	}
 }
@@ -456,12 +455,12 @@ func TestAuditKeyAndAnchoredVerify(t *testing.T) {
 func (c *cli) createKey() {
 	c.t.Helper()
 	ctx := context.Background()
-	s, err := openStore(ctx, c.envVars["HM_DATA_DIR"])
+	s, err := openTestStore(ctx, c.envVars["HM_DATA_DIR"])
 	if err != nil {
 		c.t.Fatal(err)
 	}
 	defer s.store.Close()
-	if err := attachSigner(ctx, s, c.envVars["HM_DATA_DIR"], func(k string) string { return c.envVars[k] }, true); err != nil {
+	if err := attachSigner(ctx, s, keyPath(c.envVars["HM_DATA_DIR"], c.envVars[envAuditKeyFile]), true); err != nil {
 		c.t.Fatal(err)
 	}
 }
@@ -472,7 +471,7 @@ func TestTheMandateIssuerStaysTheSame(t *testing.T) {
 	dir := t.TempDir()
 	issuers := make([]string, 2)
 	for i := range issuers {
-		s, err := openStore(context.Background(), dir)
+		s, err := openTestStore(context.Background(), dir)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -508,7 +507,7 @@ func TestTemplateAndApproverCommandsAreAudited(t *testing.T) {
 		{"approver", "add", "4d5e6f", "Not A Service"},
 		{"approver", "add", "4d5e6f", "telegram_family"},
 	} {
-		if code, _, _ := c.run("", refused...); code == exitOK {
+		if code, _, _ := c.run("", refused...); code == ExitOK {
 			t.Errorf("%v succeeded", refused)
 		}
 	}
@@ -553,10 +552,10 @@ func TestRemoveCommands(t *testing.T) {
 	household := strings.TrimSpace(c.mustRun("", "household"))
 	clientID := c.register("Voice assistant")
 	c.mustRun(mandateFor(t, household, clientID), "mandate", "import", "-")
-	if code, _, stderr := c.run("", "mandate", "remove", "m-voice-assistant"); code != exitFailure || !strings.Contains(stderr, "not revoked") {
+	if code, _, stderr := c.run("", "mandate", "remove", "m-voice-assistant"); code != ExitFailure || !strings.Contains(stderr, "not revoked") {
 		t.Errorf("remove active mandate = %d %q", code, stderr)
 	}
-	if code, _, stderr := c.run("", "agent", "remove", clientID); code != exitFailure || !strings.Contains(stderr, "not revoked") {
+	if code, _, stderr := c.run("", "agent", "remove", clientID); code != ExitFailure || !strings.Contains(stderr, "not revoked") {
 		t.Errorf("remove active agent = %d %q", code, stderr)
 	}
 	c.mustRun("", "mandate", "revoke", "m-voice-assistant")
@@ -594,11 +593,11 @@ func TestRemoveCommands(t *testing.T) {
 		{"mandate", "remove"},
 		{"mandate", "remove", "a", "b"},
 	} {
-		if code, _, _ := c.run("", args...); code != exitUsage {
+		if code, _, _ := c.run("", args...); code != ExitUsage {
 			t.Errorf("%v: exit %d, want usage", args, code)
 		}
 	}
-	if code, _, _ := c.run("", "mandate", "remove", "m-none"); code != exitFailure {
+	if code, _, _ := c.run("", "mandate", "remove", "m-none"); code != ExitFailure {
 		t.Errorf("remove unknown mandate: exit %d", code)
 	}
 }
@@ -611,10 +610,10 @@ func TestDevicesText(t *testing.T) {
 		{Channel: phoneChannel("mobile_app_mac")},
 		{Channel: platform.Channel{Adapter: "other", Kind: platform.ChannelPush, Address: "anna@example"}, Critical: true},
 	}
-	if got, want := devicesText(devices), "notify.mobile_app_iphone,notify.mobile_app_mac:no-critical,other/push/anna@example"; got != want {
+	if got, want := commandLine(Env{}).devicesText(devices), "notify.mobile_app_iphone,notify.mobile_app_mac:no-critical,other/push/anna@example"; got != want {
 		t.Errorf("devicesText = %q, want %q", got, want)
 	}
-	if got := devicesText(nil); got != "-" {
+	if got := commandLine(Env{}).devicesText(nil); got != "-" {
 		t.Errorf("no devices = %q", got)
 	}
 }
@@ -627,7 +626,7 @@ func TestApproverAddMakesAPerson(t *testing.T) {
 	c.mustRun("", "approver", "add", "1a2b3c", "mobile_app_pixel_9")
 	c.mustRun("", "approver", "remove", "1a2b3c")
 	e, _, _ := c.env("")
-	s, err := openState(context.Background(), e)
+	s, err := openState(context.Background(), commandLine(e))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -641,7 +640,7 @@ func TestApproverAddMakesAPerson(t *testing.T) {
 			t.Errorf("IsPerson(%q) = %v, %v; want %v", tc.id, ok, err, tc.want)
 		}
 	}
-	if s.persons.SignInSource() != hass.AdapterName {
+	if s.persons.SignInSource() != adapterName {
 		t.Errorf("sign-in source %q", s.persons.SignInSource())
 	}
 }
@@ -650,11 +649,11 @@ func TestApproverAddMakesAPerson(t *testing.T) {
 // stand for the approvers placeholder in the command line's admissions.
 func TestApproverAddRefusesTheCommandLine(t *testing.T) {
 	c := newCLI(t)
-	if code, out, errOut := c.run("", "approver", "add", localAdmin.ID, "mobile_app_pixel_9"); code == exitOK {
+	if code, out, errOut := c.run("", "approver", "add", localAdmin.ID, "mobile_app_pixel_9"); code == ExitOK {
 		t.Fatalf("added: %s %s", out, errOut)
 	}
 	e, _, _ := c.env("")
-	s, err := openState(context.Background(), e)
+	s, err := openState(context.Background(), commandLine(e))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -673,7 +672,7 @@ func TestApproverAddStartsTheDevicesAfresh(t *testing.T) {
 	c := newCLI(t)
 	ctx := context.Background()
 	e, _, _ := c.env("")
-	s, err := openState(ctx, e)
+	s, err := openState(ctx, commandLine(e))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -693,7 +692,7 @@ func TestApproverAddStartsTheDevicesAfresh(t *testing.T) {
 	if out := c.mustRun("", "approver", "add", "1a2b3c", "mobile_app_pixel_9,mobile_app_tablet:no-critical"); out != "" {
 		t.Errorf("approver add = %q", out)
 	}
-	if s, err = openState(ctx, e); err != nil {
+	if s, err = openState(ctx, commandLine(e)); err != nil {
 		t.Fatal(err)
 	}
 	defer func() { _ = s.store.Close() }()

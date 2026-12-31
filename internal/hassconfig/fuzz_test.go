@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-package config
+package hassconfig
 
 import (
 	"errors"
@@ -8,10 +8,12 @@ import (
 	"path"
 	"strings"
 	"testing"
+
+	"github.com/home-mandate/ha-home-mandate/server"
 )
 
 // FuzzAppOptions: the app's options.json is written by the Supervisor from what the
-// owner typed. Whatever it holds, Load refuses it with ErrInvalid or returns a
+// owner typed. Whatever it holds, Load refuses it with server.ErrInvalidConfig or returns a
 // configuration whose certificate paths stay in /ssl and whose URLs are origins.
 func FuzzAppOptions(f *testing.F) {
 	for _, seed := range []string{
@@ -26,7 +28,7 @@ func FuzzAppOptions(f *testing.F) {
 	f.Fuzz(func(t *testing.T, data []byte) {
 		cfg, err := load(env(map[string]string{"SUPERVISOR_TOKEN": "s"}), files(map[string]string{"/data/options.json": string(data)}))
 		if err != nil {
-			if !errors.Is(err, ErrInvalid) {
+			if !errors.Is(err, server.ErrInvalidConfig) {
 				t.Fatalf("undefined error %v", err)
 			}
 			return

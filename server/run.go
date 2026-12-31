@@ -107,7 +107,7 @@ func (g *gateway) run(ctx context.Context) int {
 	if g.ingress != nil {
 		wg.Go(func() { serveOn("UI listener", g.ingress, g.ingressL) })
 	}
-	g.logger.Info("home-mandate started", "version", version, "mode", g.state.cfg.Mode, "household", g.state.household)
+	g.logger.Info("home-mandate started", "version", g.state.program.Version, "mode", g.state.cfg.Mode, "household", g.state.household)
 
 	deadline, err := g.runAdapter(ctx)
 	cancel()
@@ -124,14 +124,14 @@ func (g *gateway) run(ctx context.Context) int {
 	switch {
 	case errors.Is(err, platform.ErrCredentialsRefused):
 		g.logger.Error("Home Assistant rejected the access token")
-		return exitFailure
+		return ExitFailure
 	case errors.Is(err, errAdapterEnded):
 		g.logger.Error("the platform's adapter ended, stopping", "adapter", g.adapter.Name(), "error", shownFailure(err))
-		return exitFailure
+		return ExitFailure
 	case serveFailed.Load():
-		return exitFailure
+		return ExitFailure
 	}
-	return exitOK
+	return ExitOK
 }
 
 // errAdapterEnded: the adapter returned though nobody stopped it.

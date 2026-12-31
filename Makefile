@@ -47,7 +47,7 @@ FUZZ_TARGETS := \
 	internal/ctwatch:FuzzAnswers \
 	internal/agent:FuzzTokens \
 	internal/mandate:FuzzPut \
-	internal/config:FuzzAppOptions \
+	internal/hassconfig:FuzzAppOptions \
 	internal/catalog:FuzzEvents \
 	internal/catalog:FuzzDirectory \
 	internal/approval:FuzzDecodeNotified \

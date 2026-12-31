@@ -20,8 +20,6 @@ import (
 
 	"github.com/home-mandate/ha-home-mandate/internal/api"
 	"github.com/home-mandate/ha-home-mandate/internal/approval"
-	"github.com/home-mandate/ha-home-mandate/internal/config"
-	"github.com/home-mandate/ha-home-mandate/internal/hass"
 	"github.com/home-mandate/ha-home-mandate/internal/oauth"
 	"github.com/home-mandate/ha-home-mandate/internal/testwait"
 	"github.com/home-mandate/ha-home-mandate/platform"
@@ -66,29 +64,29 @@ const (
 	agentWait = 50 * time.Millisecond
 )
 
-var ownersPhone = platform.Channel{Adapter: hass.AdapterName, Kind: platform.ChannelPush, Address: "mobile_app_markus", Binding: "dev-markus"}
+var ownersPhone = platform.Channel{Adapter: adapterName, Kind: platform.ChannelPush, Address: "mobile_app_markus", Binding: "dev-markus"}
 
 // newFakePlatform builds the gateway; edit changes the adapter before.
 func newFakePlatform(t *testing.T, edit func(*fakePlatform)) *fakePlatform {
 	t.Helper()
 	dir := newCLI(t).envVars["HM_DATA_DIR"]
-	s, err := openStore(context.Background(), dir)
+	s, err := openTestStore(context.Background(), dir)
 	if err == nil {
-		err = attachSigner(t.Context(), s, dir, noEnv, true)
+		err = attachSigner(t.Context(), s, keyPath(dir, ""), true)
 	}
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = s.store.Close() })
-	s.cfg = config.Config{Mode: config.ModeContainer, MCPAddr: "127.0.0.1:0", PublicURL: "https://hm.example.org",
-		IngressProxy: config.SupervisorAddr, ApprovalTimeout: 2 * time.Minute, ApprovalWait: agentWait}
+	s.cfg = Config{Mode: "container", MCPAddr: "127.0.0.1:0", PublicURL: "https://hm.example.org",
+		UIProxy: supervisorAddr, ApprovalTimeout: 2 * time.Minute, ApprovalWait: agentWait}
 	if err := s.approvers.Put(t.Context(), approval.Approver{UserID: ownerID,
 		Devices: []approval.Device{{Channel: ownersPhone, Critical: true}}}, localAdmin); err != nil {
 		t.Fatal(err)
 	}
 	f := &fakePlatform{t: t, state: s, logs: &lockedBuffer{}, executor: fake.NewExecutor(),
-		notifier: &fake.Notifier{Adapter: hass.AdapterName}, board: &fake.Board{}, done: make(chan int, 1)}
-	f.adapter = &fake.Adapter{ID: hass.AdapterName, Offers: platform.Parts{
+		notifier: &fake.Notifier{Adapter: adapterName}, board: &fake.Board{}, done: make(chan int, 1)}
+	f.adapter = &fake.Adapter{ID: adapterName, Offers: platform.Parts{
 		Executor: f.executor, Notifier: f.notifier, Board: f.board,
 		Identity: fake.NewIdentity([]platform.Person{{Subject: ownerID, Name: "Markus", Admin: true, Active: true}, {Subject: "hm", Name: "Home-Mandate", Admin: true, Active: true}},
 			[]platform.HouseholdPerson{{Subject: ownerID, Name: "Markus", Devices: []string{"dev-markus"}}}),
@@ -99,7 +97,7 @@ func newFakePlatform(t *testing.T, edit func(*fakePlatform)) *fakePlatform {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	f.stop = cancel
-	if f.gateway, err = newGateway(ctx, s, watchedRun{fake.AdapterJSON(t, f.adapter), &f.over}, s.cfg.IngressProxy, jsonLogger(f.logs)); err != nil {
+	if f.gateway, err = newCheckedGateway(ctx, s, watchedRun{fake.AdapterJSON(t, f.adapter), &f.over}, jsonLogger(f.logs)); err != nil {
 		cancel()
 		t.Fatal(err)
 	}
@@ -210,7 +208,7 @@ func (f *fakePlatform) question(n int) fake.Delivery {
 
 // press reports that the owner made the first choice of d, as the adapter does.
 func (f *fakePlatform) press(d fake.Delivery) {
-	f.send(fake.Step{Answer: &platform.Answer{Adapter: hass.AdapterName, User: ownerID, Choice: d.Message.Choices[0].ID}})
+	f.send(fake.Step{Answer: &platform.Answer{Adapter: adapterName, User: ownerID, Choice: d.Message.Choices[0].ID}})
 }
 
 func (f *fakePlatform) audit() string {
@@ -263,7 +261,7 @@ func TestTheGatewayRunsOnAnAdapterWithoutHomeAssistant(t *testing.T) {
 	}
 
 	f.stop()
-	if code := f.ended(); code != exitOK {
+	if code := f.ended(); code != ExitOK {
 		t.Errorf("exit code %d", code)
 	}
 	if got := f.sent(); len(got) != 3 {
@@ -382,7 +380,7 @@ func TestTheStopClearsNotificationsWhileTheAdapterRuns(t *testing.T) {
 	d := f.question(1)
 	f.press(d)
 	f.stop()
-	if code := f.ended(); code != exitOK {
+	if code := f.ended(); code != ExitOK {
 		t.Errorf("exit code %d", code)
 	}
 	if got := f.notifier.Cleared(); len(got) == 0 || got[0].Key != d.Message.Key {
@@ -398,7 +396,7 @@ func TestTheStopDoesNotWaitForAnAdapterThatHangs(t *testing.T) {
 	f := newFakePlatform(t, func(f *fakePlatform) { f.adapter.Stuck = stuck })
 	f.connects()
 	f.stop()
-	if code := f.ended(); code != exitOK || !strings.Contains(f.logs.String(), "adapter did not end with the gateway") {
+	if code := f.ended(); code != ExitOK || !strings.Contains(f.logs.String(), "adapter did not end with the gateway") {
 		t.Errorf("exit code %d, log %s", code, f.logs)
 	}
 	f.quietStore()
@@ -431,7 +429,7 @@ func TestTheStopRecordsACommandThatHangs(t *testing.T) {
 				t.Fatal("not executed")
 			}
 			f.stop()
-			if code := f.ended(); code != exitOK {
+			if code := f.ended(); code != ExitOK {
 				t.Errorf("exit code %d", code)
 			}
 			<-answered
@@ -464,7 +462,7 @@ func TestTheStopDoesNotWaitForARemovalThatHangs(t *testing.T) {
 	f.press(f.question(1))
 	waitUntil(t, func() bool { return len(f.sent()) == 1 })
 	f.stop()
-	if code := f.ended(); code != exitOK {
+	if code := f.ended(); code != ExitOK {
 		t.Errorf("exit code %d", code)
 	}
 	f.quietStore()
@@ -485,7 +483,7 @@ func TestTheGatewayEndsWithItsAdapter(t *testing.T) {
 			f := newFakePlatform(t, nil)
 			f.connects()
 			f.adapter.End(tc.err)
-			if code := f.ended(); code != exitFailure || strings.Count(f.logs.String(), tc.want) != 1 || !fitForTheLog(f.logs.String()) {
+			if code := f.ended(); code != ExitFailure || strings.Count(f.logs.String(), tc.want) != 1 || !fitForTheLog(f.logs.String()) {
 				t.Errorf("exit code %d, log %s", code, f.logs)
 			}
 			f.quietStore()
@@ -493,22 +491,31 @@ func TestTheGatewayEndsWithItsAdapter(t *testing.T) {
 	}
 }
 
+// newCheckedGateway is newGateway with the parts of a once they are checked, as serve builds it.
+func newCheckedGateway(ctx context.Context, s *state, a platform.Adapter, logger *slog.Logger) (*gateway, error) {
+	offers, err := platform.CheckAdapter(a)
+	if err != nil {
+		return nil, err
+	}
+	return newGateway(ctx, s, a, offers, logger)
+}
+
 // bareGateway builds, without running it, a gateway on a with cfg.
-func bareGateway(t *testing.T, cfg config.Config, a platform.Adapter) (*gateway, error) {
+func bareGateway(t *testing.T, cfg Config, a platform.Adapter) (*gateway, error) {
 	t.Helper()
 	return bareGatewayLogging(t, cfg, a, slog.New(slog.DiscardHandler))
 }
 
-func bareGatewayLogging(t *testing.T, cfg config.Config, a platform.Adapter, logger *slog.Logger) (*gateway, error) {
+func bareGatewayLogging(t *testing.T, cfg Config, a platform.Adapter, logger *slog.Logger) (*gateway, error) {
 	t.Helper()
-	s, err := openStore(t.Context(), newCLI(t).envVars["HM_DATA_DIR"])
+	s, err := openTestStore(t.Context(), newCLI(t).envVars["HM_DATA_DIR"])
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = s.store.Close() })
-	cfg.Mode, cfg.MCPAddr = config.ModeContainer, "127.0.0.1:0"
+	cfg.Mode, cfg.MCPAddr = "container", "127.0.0.1:0"
 	s.cfg = cfg
-	g, err := newGateway(t.Context(), s, a, cfg.IngressProxy, logger)
+	g, err := newCheckedGateway(t.Context(), s, a, logger)
 	if err == nil {
 		t.Cleanup(func() { _ = g.listener.Close() })
 	}
@@ -518,16 +525,16 @@ func bareGatewayLogging(t *testing.T, cfg config.Config, a platform.Adapter, log
 func TestTheGatewayRefusesAnAdapterItCannotUse(t *testing.T) {
 	whole := platform.Parts{Executor: fake.NewExecutor(), Identity: fake.NewIdentity(nil, nil)}
 	for name, a := range map[string]*fake.Adapter{
-		"without an executor":            {ID: hass.AdapterName, Offers: platform.Parts{Identity: whole.Identity}},
-		"without people":                 {ID: hass.AdapterName, Offers: platform.Parts{Executor: whole.Executor}},
+		"without an executor":            {ID: adapterName, Offers: platform.Parts{Identity: whole.Identity}},
+		"without people":                 {ID: adapterName, Offers: platform.Parts{Executor: whole.Executor}},
 		"of another name than the login": {ID: "knx", Offers: whole},
 	} {
-		if _, err := bareGateway(t, config.Config{}, a); err == nil {
+		if _, err := bareGateway(t, Config{}, a); err == nil {
 			t.Errorf("an adapter %s was taken", name)
 		}
 	}
 	// What a platform may lack: the gateway starts, without OAuth, notifications and phones.
-	g, err := bareGateway(t, config.Config{PublicURL: "https://hm.example.org"}, &fake.Adapter{ID: hass.AdapterName, Offers: whole})
+	g, err := bareGateway(t, Config{PublicURL: "https://hm.example.org"}, &fake.Adapter{ID: adapterName, Offers: whole})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -543,16 +550,16 @@ func TestTheGatewayRefusesAnAdapterItCannotUse(t *testing.T) {
 // its own page; without a public URL the platform is asked for none.
 func TestEachSignInHasItsOwnCallback(t *testing.T) {
 	for name, tc := range map[string]struct {
-		cfg  config.Config
+		cfg  Config
 		want []string
 	}{
-		"no public URL": {config.Config{}, nil},
-		"agents only":   {config.Config{PublicURL: "https://hm.example.org"}, []string{oauth.CallbackPath}},
-		"agents and the UI": {config.Config{PublicURL: "https://hm.example.org", Proxy: netip.MustParseAddr("127.0.0.1")},
+		"no public URL": {Config{}, nil},
+		"agents only":   {Config{PublicURL: "https://hm.example.org"}, []string{oauth.CallbackPath}},
+		"agents and the UI": {Config{PublicURL: "https://hm.example.org", Proxy: netip.MustParseAddr("127.0.0.1")},
 			[]string{oauth.CallbackPath, api.DirectCallbackPath}},
 	} {
 		var callbacks []string
-		a := &fake.Adapter{ID: hass.AdapterName, Offers: platform.Parts{Executor: fake.NewExecutor(), Identity: fake.NewIdentity(nil, nil),
+		a := &fake.Adapter{ID: adapterName, Offers: platform.Parts{Executor: fake.NewExecutor(), Identity: fake.NewIdentity(nil, nil),
 			SignIn: func(callback string) (platform.SignIn, error) {
 				callbacks = append(callbacks, callback)
 				return &fake.SignIn{}, nil

@@ -54,9 +54,9 @@ type settings interface {
 // keyPath is the file of the key for the checkpoints. It lies in the data directory by
 // default: that protects a copy of the database alone, not against someone who can read
 // the whole directory. HM_AUDIT_KEY_FILE names a place outside of it.
-func keyPath(dataDir string, getenv func(string) string) string {
-	if path := getenv(envAuditKeyFile); path != "" {
-		return path
+func keyPath(dataDir, configured string) string {
+	if configured != "" {
+		return configured
 	}
 	return filepath.Join(dataDir, auditKeyFile)
 }

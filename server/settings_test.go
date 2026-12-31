@@ -13,7 +13,6 @@ import (
 	"testing"
 
 	"github.com/home-mandate/ha-home-mandate/internal/audit"
-	"github.com/home-mandate/ha-home-mandate/internal/config"
 	"github.com/home-mandate/ha-home-mandate/internal/dpop"
 	"github.com/home-mandate/ha-home-mandate/internal/store"
 )
@@ -32,13 +31,13 @@ func TestSettingsOfTheConfigurationAreRecordedWhenTheyChange(t *testing.T) {
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
 	signer := &audit.Signer{LogID: "0198f1c2-7c3a-7000-8000-0000000000aa", KeyID: "log-0011223344556677"}
 
-	first := config.Config{PublicURL: "https://hm.example.org", DPoP: dpop.ModeOptional, Proxy: netip.MustParseAddr("192.0.2.10")}
+	first := Config{PublicURL: "https://hm.example.org", DPoP: string(dpop.ModeOptional), Proxy: netip.MustParseAddr("192.0.2.10")}
 	recordSettings(ctx, log, first, signer, logger)
 	recordSettings(ctx, log, first, signer, logger)
 	if n, _ := log.LastSeq(ctx); n != 0 {
 		t.Fatalf("%d entries after starts without a change", n)
 	}
-	second := config.Config{PublicURL: "https://hm.example.net", DPoP: dpop.ModeRequired}
+	second := Config{PublicURL: "https://hm.example.net", DPoP: string(dpop.ModeRequired)}
 	recordSettings(ctx, log, second, nil, logger)
 	var buf bytes.Buffer
 	if err := log.Export(ctx, &buf); err != nil {
@@ -58,7 +57,7 @@ func TestSettingsOfTheConfigurationAreRecordedWhenTheyChange(t *testing.T) {
 	if strings.Contains(out, `"setting":"remote_access"`) {
 		t.Errorf("remote access recorded although it stayed on:\n%s", out)
 	}
-	third := config.Config{DPoP: dpop.ModeRequired}
+	third := Config{DPoP: string(dpop.ModeRequired)}
 	recordSettings(ctx, log, third, nil, logger)
 	buf.Reset()
 	_ = log.Export(ctx, &buf)

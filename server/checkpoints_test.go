@@ -17,7 +17,6 @@ import (
 
 	"github.com/home-mandate/ha-home-mandate/internal/approval"
 	"github.com/home-mandate/ha-home-mandate/internal/audit"
-	"github.com/home-mandate/ha-home-mandate/internal/hass"
 	"github.com/home-mandate/ha-home-mandate/internal/i18n"
 	"github.com/home-mandate/ha-home-mandate/internal/store"
 	"github.com/home-mandate/ha-home-mandate/internal/testwait"
@@ -35,8 +34,6 @@ func testStore(t *testing.T) (*store.Store, string) {
 	return st, dir
 }
 
-func noEnv(string) string { return "" }
-
 // On the first start the gateway creates the key and then the log ID; a command of the
 // command line may load the key in between, from another process. Both must take the
 // same log ID: the gateway signs its checkpoints with its own, and a verification with
@@ -45,7 +42,7 @@ func TestTwoProcessesTakeTheSameLogID(t *testing.T) {
 	ctx := context.Background()
 	for round := range 20 {
 		dir := t.TempDir()
-		path := keyPath(dir, noEnv)
+		path := keyPath(dir, "")
 		if _, err := createKey(path); err != nil {
 			t.Fatal(err)
 		}
@@ -87,7 +84,7 @@ func TestTwoProcessesCreateOneKey(t *testing.T) {
 	ctx := context.Background()
 	for round := range 20 {
 		st, dir := testStore(t)
-		path := keyPath(dir, noEnv)
+		path := keyPath(dir, "")
 		var keys [2]*audit.Signer
 		var wg sync.WaitGroup
 		for i := range keys {
@@ -120,7 +117,7 @@ func TestTwoProcessesCreateOneKey(t *testing.T) {
 func TestLoadSignerCreatesTheKeyOnceAndKeepsTheLogID(t *testing.T) {
 	st, dir := testStore(t)
 	ctx := context.Background()
-	path := keyPath(dir, noEnv)
+	path := keyPath(dir, "")
 	if _, err := loadSigner(ctx, st, path, false); !errors.Is(err, fs.ErrNotExist) {
 		t.Fatalf("loadSigner without creating = %v, want ErrNotExist", err)
 	}
@@ -145,7 +142,7 @@ func TestLoadSignerCreatesTheKeyOnceAndKeepsTheLogID(t *testing.T) {
 	}
 	// A key outside the data directory, named by the environment.
 	outside := filepath.Join(t.TempDir(), "key")
-	if got := keyPath(dir, func(k string) string { return map[string]string{envAuditKeyFile: outside}[k] }); got != outside {
+	if got := keyPath(dir, outside); got != outside {
 		t.Fatalf("keyPath = %s, want %s", got, outside)
 	}
 	other, err := loadSigner(ctx, st, outside, true)
@@ -227,19 +224,18 @@ func TestOnlyServeCreatesTheKey(t *testing.T) {
 	if strings.Contains(out, "log_id=") {
 		t.Errorf("log_id without a key: %q", out)
 	}
-	if code, _, errOut := c.run("", "audit", "key"); code != exitFailure || !strings.Contains(errOut, "serve") {
+	if code, _, errOut := c.run("", "audit", "key"); code != ExitFailure || !strings.Contains(errOut, "serve") {
 		t.Errorf("audit key without a key: exit %d, %q", code, errOut)
 	}
 
 	// serve creates it, then writes checkpoints.
 	ctx := context.Background()
-	s, err := openStore(ctx, c.envVars["HM_DATA_DIR"])
+	s, err := openTestStore(ctx, c.envVars["HM_DATA_DIR"])
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer s.store.Close()
-	getenv := func(k string) string { return c.envVars[k] }
-	if err := attachSigner(ctx, s, c.envVars["HM_DATA_DIR"], getenv, true); err != nil {
+	if err := attachSigner(ctx, s, key, true); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := s.log.Checkpoint(ctx); err != nil {
@@ -249,7 +245,7 @@ func TestOnlyServeCreatesTheKey(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, create := range []bool{false, true} {
-		err := attachSigner(ctx, s, c.envVars["HM_DATA_DIR"], getenv, create)
+		err := attachSigner(ctx, s, key, create)
 		if err == nil || !strings.Contains(err.Error(), "missing although the audit log has checkpoints") {
 			t.Errorf("create %v: %v", create, err)
 		}
@@ -257,7 +253,7 @@ func TestOnlyServeCreatesTheKey(t *testing.T) {
 			t.Errorf("create %v: a new key was created", create)
 		}
 	}
-	if code, _, errOut := c.run("", "audit", "verify"); code != exitFailure || !strings.Contains(errOut, "has checkpoints") {
+	if code, _, errOut := c.run("", "audit", "verify"); code != ExitFailure || !strings.Contains(errOut, "has checkpoints") {
 		t.Errorf("audit verify with checkpoints but no key: exit %d, %q", code, errOut)
 	}
 }
@@ -344,7 +340,7 @@ func TestCheckpointerAnchorsOncePerInterval(t *testing.T) {
 	st, dir := testStore(t)
 	ctx := context.Background()
 	log := audit.New(st.DB(), "household:t")
-	signer, err := loadSigner(ctx, st, keyPath(dir, noEnv), true)
+	signer, err := loadSigner(ctx, st, keyPath(dir, ""), true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -407,7 +403,7 @@ func TestCheckpointerAnchorsOncePerInterval(t *testing.T) {
 func TestCheckpointerRunStopsWithTheContext(t *testing.T) {
 	st, dir := testStore(t)
 	log := audit.New(st.DB(), "household:t")
-	signer, err := loadSigner(context.Background(), st, keyPath(dir, noEnv), true)
+	signer, err := loadSigner(context.Background(), st, keyPath(dir, ""), true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -428,7 +424,7 @@ func TestCheckpointerRunStopsWithTheContext(t *testing.T) {
 // phones of the Home Assistant adapter, whose answers name the same adapter: otherwise
 // every answer to them would count as one of anyone else.
 func TestTheLegacyAdapterIsHomeAssistants(t *testing.T) {
-	if approval.LegacyAdapter != hass.AdapterName {
-		t.Fatalf("approval.LegacyAdapter = %q, hass.AdapterName = %q", approval.LegacyAdapter, hass.AdapterName)
+	if approval.LegacyAdapter != adapterName {
+		t.Fatalf("approval.LegacyAdapter = %q, adapterName = %q", approval.LegacyAdapter, adapterName)
 	}
 }

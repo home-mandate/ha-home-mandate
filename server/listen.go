@@ -15,7 +15,6 @@ import (
 	"time"
 
 	"github.com/home-mandate/ha-home-mandate/internal/api"
-	"github.com/home-mandate/ha-home-mandate/internal/config"
 	"github.com/home-mandate/ha-home-mandate/internal/dpop"
 	"github.com/home-mandate/ha-home-mandate/internal/mcp"
 	"github.com/home-mandate/ha-home-mandate/internal/oauth"
@@ -23,12 +22,12 @@ import (
 	"github.com/home-mandate/ha-home-mandate/platform"
 )
 
-// listenIngress opens the listener of the UI: always in app mode (:8099), in container
-// mode only with HM_INGRESS_ADDR (decision U3). Whatever the address, the API serves only
-// the Supervisor (172.30.32.2). It has no write timeout: the event stream stays open;
+// listenIngress opens the listener of the UI behind the platform's interface, if there is
+// an address for it (decision U3). Whatever the address, the API serves only
+// Config.UIProxy. It has no write timeout: the event stream stays open;
 // every API request has its own time limit.
 func (g *gateway) listenIngress() error {
-	addr := g.state.cfg.IngressAddr
+	addr := g.state.cfg.UIAddr
 	if addr == "" {
 		return nil
 	}
@@ -54,11 +53,11 @@ func (g *gateway) tlsStatus() api.TLSStatus {
 }
 
 // directMode tells whether the UI is served on the MCP listener with Home-Mandate's own
-// sign-in (ARCHITECTURE section 12): in container mode with TLS, of its own or ended by
+// sign-in (ARCHITECTURE section 12): outside the platform with TLS, of its own or ended by
 // the reverse proxy (HM_PROXY), and an https public URL, which secure cookies and
 // Sec-Fetch-Site need.
-func directMode(cfg config.Config, certs *tlscert.Loader) bool {
-	return cfg.Mode == config.ModeContainer && (certs != nil || cfg.Proxy.IsValid()) && strings.HasPrefix(cfg.PublicURL, "https://")
+func directMode(cfg Config, certs *tlscert.Loader) bool {
+	return !cfg.InPlatform && (certs != nil || cfg.Proxy.IsValid()) && strings.HasPrefix(cfg.PublicURL, "https://")
 }
 
 // uiAddress is where the UI can be opened in a browser outside Home Assistant: the public
@@ -128,7 +127,7 @@ func withOAuth(s *state, signIns func(callback string) (platform.SignIn, error),
 	}
 	as := oauth.New(oauth.Config{PublicURL: s.cfg.PublicURL, Resource: resource, SignIn: signIn, Admins: admins, Persons: s.persons,
 		Clients: oauth.NewCIMDResolver(nil), Admission: s.admission, Tokens: s.agents, Audit: s.log, Logger: logger,
-		DPoPMode: s.cfg.DPoP, DPoP: proofs})
+		DPoPMode: dpop.Mode(s.cfg.DPoP), DPoP: proofs})
 	mux := http.NewServeMux()
 	mux.Handle(mcp.Path, mcpHandler)
 	mux.Handle(api.DirectPrefix, ui)
@@ -141,7 +140,7 @@ func withOAuth(s *state, signIns func(callback string) (platform.SignIn, error),
 // the reverse proxy alone with HM_PROXY, otherwise loopback only (decision 1). In app
 // mode a missing certificate falls back to loopback. The certificate must cover the host
 // of the public URL; renewed files are taken over without a restart.
-func listen(cfg config.Config, srv *http.Server, now func() time.Time, logger *slog.Logger) (net.Listener, *tlscert.Loader, error) {
+func listen(cfg Config, srv *http.Server, now func() time.Time, logger *slog.Logger) (net.Listener, *tlscert.Loader, error) {
 	addr := cfg.MCPAddr
 	var certs *tlscert.Loader
 	if cfg.TLSCert != "" {
@@ -154,7 +153,7 @@ func listen(cfg config.Config, srv *http.Server, now func() time.Time, logger *s
 		case err == nil:
 			certs = loader
 			srv.TLSConfig = &tls.Config{MinVersion: tls.VersionTLS13, GetCertificate: loader.GetCertificate}
-		case cfg.Mode == config.ModeApp && errors.Is(err, fs.ErrNotExist):
+		case cfg.InPlatform && errors.Is(err, fs.ErrNotExist):
 			logger.Warn("no TLS certificate in /ssl, MCP endpoint only on localhost")
 			addr = net.JoinHostPort("127.0.0.1", "8765")
 		default:

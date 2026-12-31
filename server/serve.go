@@ -10,14 +10,16 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
+
+	"github.com/home-mandate/spec/ratelimit"
 
 	"github.com/home-mandate/ha-home-mandate/internal/approval"
 	"github.com/home-mandate/ha-home-mandate/internal/audit"
-	"github.com/home-mandate/ha-home-mandate/internal/config"
 	"github.com/home-mandate/ha-home-mandate/internal/intent"
 	"github.com/home-mandate/ha-home-mandate/internal/pdp"
-	"github.com/home-mandate/spec/ratelimit"
+	"github.com/home-mandate/ha-home-mandate/platform"
 )
 
 const (
@@ -55,45 +57,55 @@ func restoredLimiter(ctx context.Context, log *audit.Log, now func() time.Time, 
 	return limiter
 }
 
-// serve runs the gateway until ctx ends. It refuses to start with a broken audit log
-// and ends with exitFailure when Home Assistant rejects the access token.
-func serve(ctx context.Context, e env) int {
+// startFailed logs that err, which kept the gateway from starting, happened at what, with
+// the hint for a file this process may not open.
+func startFailed(logger *slog.Logger, what string, err error) int {
+	hinted := permissionHint(err, os.Getuid(), os.Getgid())
+	if errors.Is(err, ErrInvalidConfig) {
+		what = "invalid configuration"
+	}
+	logger.Error(what, "error", reason(hinted))
+	return ExitFailure
+}
+
+// reason is the message of a configuration error without the prefix of ErrInvalidConfig,
+// for a log line that already says the configuration is invalid. Other errors keep theirs.
+func reason(err error) string {
+	msg := err.Error()
+	if !errors.Is(err, ErrInvalidConfig) {
+		return msg
+	}
+	return strings.TrimPrefix(msg, ErrInvalidConfig.Error()+": ")
+}
+
+// serve runs the gateway until ctx ends (Run).
+func (srv *Server) serve(ctx context.Context) int {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel() // also stops what a failed start-up already started
-	uid, gid := os.Getuid(), os.Getgid()
-	// Until the configuration names the log level, errors that stop the start are logged
-	// by a bootstrap logger in the same JSON format as everything after (issue #32).
-	boot := slog.New(slog.NewJSONHandler(e.stderr, &slog.HandlerOptions{Level: slog.LevelInfo}))
-	cfg, err := config.Load(config.Env{Getenv: e.getenv, ReadFile: e.readFile, Stat: e.stat, Unsetenv: e.unsetenv})
+	cfg := srv.cfg
+	logger := slog.New(slog.NewJSONHandler(srv.stderr, &slog.HandlerOptions{Level: cfg.LogLevel}))
+	offers, err := platform.CheckAdapter(srv.adapter)
 	if err != nil {
-		boot.Error("invalid configuration", "error", config.Reason(permissionHint(err, uid, gid)))
-		return exitFailure
+		return startFailed(logger, "cannot start", err)
 	}
-	if cfg, err = appHomeAssistant(ctx, cfg, coreInfo); err != nil {
-		if errors.Is(err, config.ErrInvalid) {
-			boot.Error("invalid configuration", "error", config.Reason(err))
-		} else {
-			boot.Error("cannot ask the Supervisor how Home Assistant is reached", "error", err)
-		}
-		return exitFailure
+	of := peopleOf{adapter: srv.adapter.Name()}
+	if offers.Channels != nil {
+		of.check = offers.Channels.CheckChannel
 	}
-	s, err := openStore(ctx, cfg.DataDir)
+	s, err := openStore(ctx, cfg.DataDir, of)
 	if ctx.Err() != nil {
-		return exitOK // stopped during start-up
+		return ExitOK // stopped during start-up
 	}
 	if err != nil {
-		boot.Error("cannot open the data store", "error", permissionHint(err, uid, gid))
-		return exitFailure
+		return startFailed(logger, "cannot open the data store", err)
 	}
 	defer s.store.Close()
-	s.cfg = cfg
-	if err := attachSigner(ctx, s, cfg.DataDir, e.getenv, true); err != nil {
-		boot.Error("cannot open the audit checkpoint key", "error", permissionHint(err, uid, gid))
-		return exitFailure
+	s.cfg, s.program = cfg, srv.program
+	if err := attachSigner(ctx, s, keyPath(cfg.DataDir, cfg.AuditKeyFile), true); err != nil {
+		return startFailed(logger, "cannot open the audit checkpoint key", err)
 	}
-	logger := slog.New(slog.NewJSONHandler(e.stderr, &slog.HandlerOptions{Level: s.cfg.LogLevel}))
 	s.admission.SetLogger(logger)
-	if warning := rootWarning(cfg.Mode, uid); warning != "" {
+	if warning := rootWarning(cfg.InPlatform, os.Getuid()); warning != "" {
 		logger.Warn(warning)
 	}
 
@@ -106,7 +118,7 @@ func serve(ctx context.Context, e env) int {
 		return w, err
 	}, audit.Actor{Kind: audit.ActorSystem, ID: "upgrade"})
 	if ctx.Err() != nil {
-		return exitOK
+		return ExitOK
 	}
 	if err != nil {
 		logger.Error("cannot archive the audit log of an earlier version", "error", err)
@@ -117,11 +129,11 @@ func serve(ctx context.Context, e env) int {
 	// is a clean stop, not a failed start.
 	r, err := s.log.Verify(ctx)
 	if ctx.Err() != nil {
-		return exitOK
+		return ExitOK
 	}
 	if err != nil || !r.Valid && r.Truncation != audit.TruncationUnanchored {
 		logger.Error("audit log is broken, not starting", "broken_at", r.BrokenAt, "truncation", r.Truncation, "error", err)
-		return exitFailure
+		return ExitFailure
 	}
 	recordSettings(ctx, s.log, cfg, s.signer, logger)
 	if r.Truncation == audit.TruncationUnanchored {
@@ -131,11 +143,11 @@ func serve(ctx context.Context, e env) int {
 	}
 	n, err := s.log.IndexSearch(ctx)
 	if ctx.Err() != nil {
-		return exitOK
+		return ExitOK
 	}
 	if err != nil {
 		logger.Error("cannot index the audit log for the search", "error", err)
-		return exitFailure
+		return ExitFailure
 	}
 	if n > 0 {
 		logger.Info("audit log indexed for the search", "entries", n)
@@ -144,30 +156,29 @@ func serve(ctx context.Context, e env) int {
 	s.journal = approval.NewJournal(s.store.DB(), logger)
 	err = recoverApprovals(ctx, s.journal, s.log, logger)
 	if ctx.Err() != nil {
-		return exitOK
+		return ExitOK
 	}
 	if err != nil {
 		logger.Error("cannot end the approval requests of the previous run, not starting", "error", err)
-		return exitFailure
+		return ExitFailure
 	}
 	// Executions a previous process started without recording their end (SPEC-v0
 	// section 9): recorded as outcome_unknown before any agent can call.
 	s.intents = intent.New(s.store.DB(), logger)
 	err = recoverIntents(ctx, s.intents, s.log, logger)
 	if ctx.Err() != nil {
-		return exitOK
+		return ExitOK
 	}
 	if err != nil {
 		logger.Error("cannot record the executions of the previous run, not starting", "error", err)
-		return exitFailure
+		return ExitFailure
 	}
-	g, err := newGatewayForHomeAssistant(ctx, s, logger)
+	g, err := newGateway(ctx, s, srv.adapter, offers, logger)
 	if ctx.Err() != nil {
-		return exitOK
+		return ExitOK
 	}
 	if err != nil {
-		logger.Error("cannot start", "error", permissionHint(err, uid, gid))
-		return exitFailure
+		return startFailed(logger, "cannot start", err)
 	}
 	return g.run(ctx)
 }

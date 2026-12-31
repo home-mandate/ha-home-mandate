@@ -14,10 +14,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/home-mandate/spec/evaluator"
+
 	"github.com/home-mandate/ha-home-mandate/internal/hass"
 	"github.com/home-mandate/ha-home-mandate/internal/mcp"
 	"github.com/home-mandate/ha-home-mandate/platform"
-	"github.com/home-mandate/spec/evaluator"
 )
 
 // The core's command and the adapter's mapping together against the call before them

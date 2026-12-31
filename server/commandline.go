@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-// Package server is the running gateway and its command line.
 package server
 
 import (
@@ -8,23 +7,8 @@ import (
 	"errors"
 	"flag"
 	"fmt"
-	"io"
-	"io/fs"
-	"os"
-	"os/signal"
-	"syscall"
-)
 
-// version and commit are the program's (Main).
-var (
-	version = "dev"
-	commit  = "unknown"
-)
-
-const (
-	exitOK      = 0
-	exitFailure = 1
-	exitUsage   = 2
+	"github.com/home-mandate/ha-home-mandate/platform"
 )
 
 const usage = `Usage:
@@ -38,51 +22,40 @@ const usage = `Usage:
   home-mandate audit verify | export | key | accept-clock
 `
 
-// env is the process environment, replaceable in tests.
-type env struct {
-	getenv   func(string) string
-	readFile func(string) ([]byte, error)
-	stat     func(string) (fs.FileInfo, error)
-	unsetenv func(string) error
-	stdin    io.Reader
-	stdout   io.Writer
-	stderr   io.Writer
+// CommandLine are the commands of the program. All but serve work on the local database only
+// and need nothing of the platform but its adapter's name and rules.
+type CommandLine struct {
+	Env     Env
+	Program Program
+	// DataDir is the data directory where the platform decides it; empty means HM_DATA_DIR.
+	DataDir string
+	// Adapter is the name of the platform's adapter (platform.Adapter.Name).
+	Adapter string
+	// CheckChannel is the check of the channels the adapter delivers to
+	// (platform.ChannelDirectory.CheckChannel).
+	CheckChannel func(platform.Channel) error
+	// Serve runs the gateway until ctx ends and returns the exit code.
+	Serve func(ctx context.Context) int
 }
 
-// Main runs the command args of the program of version v, built from commit c, and returns
-// its exit code.
-func Main(args []string, v, c string) int {
-	version, commit = v, c
-	return runUntilSignal(args, env{
-		getenv: os.Getenv, readFile: os.ReadFile, stat: os.Stat, unsetenv: os.Unsetenv, stdin: os.Stdin, stdout: os.Stdout, stderr: os.Stderr,
-	})
-}
-
-// runUntilSignal calls run with a context that is cancelled on SIGINT or SIGTERM.
-func runUntilSignal(args []string, e env) int {
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer stop()
-	return run(ctx, args, e)
-}
-
-// run parses args and runs the command. It returns the process exit code.
-func run(ctx context.Context, args []string, e env) int {
+// Run runs the command that args name, serve if they name none, and returns the exit code.
+func (c CommandLine) Run(ctx context.Context, args []string) int {
 	flags := flag.NewFlagSet("home-mandate", flag.ContinueOnError)
-	flags.SetOutput(e.stderr)
+	flags.SetOutput(c.Env.Stderr)
 	flags.Usage = func() {
-		fmt.Fprint(e.stderr, usage)
+		fmt.Fprint(c.Env.Stderr, usage)
 		flags.PrintDefaults()
 	}
 	showVersion := flags.Bool("version", false, "print the version and exit")
 	if err := flags.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
-			return exitOK
+			return ExitOK
 		}
-		return exitUsage
+		return ExitUsage
 	}
 	if *showVersion {
-		fmt.Fprintln(e.stdout, "home-mandate", version)
-		return exitOK
+		fmt.Fprintln(c.Env.Stdout, "home-mandate", c.Program.Version)
+		return ExitOK
 	}
 
 	rest := flags.Args()
@@ -93,33 +66,33 @@ func run(ctx context.Context, args []string, e env) int {
 	switch command {
 	case "serve":
 		if len(rest) > 0 {
-			return usageError(e, "serve takes no arguments")
+			return usageError(c, "serve takes no arguments")
 		}
-		return serve(ctx, e)
+		return c.Serve(ctx)
 	case "household":
 		if len(rest) > 0 {
-			return usageError(e, "household takes no arguments")
+			return usageError(c, "household takes no arguments")
 		}
-		return withState(ctx, e, func(s *state) error {
-			fmt.Fprintln(e.stdout, s.household)
+		return withState(ctx, c, func(s *state) error {
+			fmt.Fprintln(c.Env.Stdout, s.household)
 			return nil
 		})
 	case "agent":
-		return agentCommand(ctx, e, rest)
+		return agentCommand(ctx, c, rest)
 	case "emergency-stop":
-		return emergencyStopCommand(ctx, e, rest)
+		return emergencyStopCommand(ctx, c, rest)
 	case "approver":
-		return approverCommand(ctx, e, rest)
+		return approverCommand(ctx, c, rest)
 	case "mandate":
-		return mandateCommand(ctx, e, rest)
+		return mandateCommand(ctx, c, rest)
 	case "audit":
-		return auditCommand(ctx, e, rest)
+		return auditCommand(ctx, c, rest)
 	default:
-		return usageError(e, fmt.Sprintf("unknown command %q", command))
+		return usageError(c, fmt.Sprintf("unknown command %q", command))
 	}
 }
 
-func usageError(e env, msg string) int {
-	fmt.Fprintf(e.stderr, "home-mandate: %s\n%s", msg, usage)
-	return exitUsage
+func usageError(c CommandLine, msg string) int {
+	fmt.Fprintf(c.Env.Stderr, "home-mandate: %s\n%s", msg, usage)
+	return ExitUsage
 }

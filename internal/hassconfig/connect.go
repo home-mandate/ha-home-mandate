@@ -1,22 +1,18 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-package server
+package hassconfig
 
 import (
 	"context"
 	"errors"
-	"fmt"
 	"log/slog"
 	"net"
 	"net/netip"
 
-	"github.com/home-mandate/ha-home-mandate/internal/config"
 	"github.com/home-mandate/ha-home-mandate/internal/hass"
 	"github.com/home-mandate/ha-home-mandate/platform"
+	"github.com/home-mandate/ha-home-mandate/server"
 )
-
-// This file is the only one of the running gateway that knows its platform: it turns the
-// configuration into the Home Assistant adapter's.
 
 // lookupHost resolves a host name; replaced in tests.
 var lookupHost = func(ctx context.Context, host string) ([]netip.Addr, error) {
@@ -29,26 +25,42 @@ var coreInfo = hass.CoreInfo
 // appSlug asks the Supervisor for the app's slug; replaced in tests.
 var appSlug = hass.AppSlug
 
+// Connect reads the configuration from e, asks the Supervisor in app mode, and returns the
+// gateway's own configuration and the adapter of Home Assistant, not yet connected. The UI's
+// address in it is checked (trustedProxy). Without an adapter the start is over with code:
+// what kept it from going on is logged to e.Stderr, and nothing is if ctx ended.
+func Connect(ctx context.Context, e server.Env) (own server.Config, adapter platform.Adapter, code int) {
+	cfg, err := Load(e)
+	if err == nil {
+		cfg, err = appHomeAssistant(ctx, cfg, coreInfo)
+	}
+	if err != nil {
+		return own, nil, server.StartFailed(e.Stderr, "cannot ask the Supervisor how Home Assistant is reached", err)
+	}
+	if ctx.Err() != nil {
+		return own, nil, server.ExitOK // stopped during start-up
+	}
+	logger := slog.New(slog.NewJSONHandler(e.Stderr, &slog.HandlerOptions{Level: cfg.LogLevel}))
+	cfg.UIProxy = trustedProxy(ctx, cfg, lookupHost, logger)
+	a, err := newHomeAssistant(ctx, cfg, logger)
+	if ctx.Err() != nil {
+		return own, nil, server.ExitOK
+	}
+	if err != nil {
+		return own, nil, server.StartFailed(e.Stderr, "cannot start", err)
+	}
+	return cfg.Config, a, server.ExitOK
+}
+
 // newHomeAssistant returns the adapter of Home Assistant for cfg, not yet connected. In app
 // mode it asks the Supervisor for the app's slug.
-func newHomeAssistant(ctx context.Context, cfg config.Config, logger *slog.Logger) (*hass.Adapter, error) {
+func newHomeAssistant(ctx context.Context, cfg Config, logger *slog.Logger) (*hass.Adapter, error) {
 	return hass.NewAdapter(homeAssistantConfig(ctx, cfg, logger))
 }
 
-// newGatewayForHomeAssistant returns the gateway on the adapter of Home Assistant, its UI
-// open only to a proxy that was checked (trustedProxy).
-func newGatewayForHomeAssistant(ctx context.Context, s *state, logger *slog.Logger) (*gateway, error) {
-	proxy := trustedProxy(ctx, s.cfg, lookupHost, logger)
-	adapter, err := newHomeAssistant(ctx, s.cfg, logger)
-	if err != nil {
-		return nil, err
-	}
-	return newGateway(ctx, s, adapter, proxy, logger)
-}
-
-func homeAssistantConfig(ctx context.Context, cfg config.Config, logger *slog.Logger) hass.AdapterConfig {
+func homeAssistantConfig(ctx context.Context, cfg Config, logger *slog.Logger) hass.AdapterConfig {
 	slug := ""
-	if cfg.Mode == config.ModeApp {
+	if cfg.Mode == ModeApp {
 		slug = lookUpSlug(ctx, cfg, logger)
 	}
 	return hass.AdapterConfig{Slug: slug,
@@ -58,7 +70,7 @@ func homeAssistantConfig(ctx context.Context, cfg config.Config, logger *slog.Lo
 }
 
 // userURL is Home Assistant's WebSocket API for checking a human's token.
-func userURL(cfg config.Config) string {
+func userURL(cfg Config) string {
 	if cfg.HAUserURL != "" {
 		return cfg.HAUserURL
 	}
@@ -67,33 +79,33 @@ func userURL(cfg config.Config) string {
 
 // lookUpSlug returns the app's slug, or "" when the Supervisor does not tell
 // (hass.Supervisor.Slug).
-func lookUpSlug(ctx context.Context, cfg config.Config, logger *slog.Logger) string {
+func lookUpSlug(ctx context.Context, cfg Config, logger *slog.Logger) string {
 	return hass.Supervisor{Token: cfg.HAToken, Plaintext: cfg.HAPlaintext, AppSlug: appSlug}.Slug(ctx, logger)
 }
 
 // trustedProxy is the one address the UI listener serves (decision U2). In app mode that
 // is the Supervisor's fixed address, if the Supervisor is there (hass.SupervisorAt);
 // otherwise the UI stays locked.
-func trustedProxy(ctx context.Context, cfg config.Config, lookup func(context.Context, string) ([]netip.Addr, error), logger *slog.Logger) netip.Addr {
-	if cfg.Mode != config.ModeApp {
-		return cfg.IngressProxy
+func trustedProxy(ctx context.Context, cfg Config, lookup func(context.Context, string) ([]netip.Addr, error), logger *slog.Logger) netip.Addr {
+	if cfg.Mode != ModeApp {
+		return cfg.UIProxy
 	}
-	return hass.SupervisorAt(ctx, cfg.IngressProxy, lookup, logger)
+	return hass.SupervisorAt(ctx, cfg.UIProxy, lookup, logger)
 }
 
 // appHomeAssistant sets, in app mode with a public URL, where Home-Mandate reaches Home
 // Assistant to sign humans in (hass.Supervisor.Addresses). Without a public URL OAuth is
 // off and nothing is asked; container mode takes the configuration as it is.
 // An error of the Supervisor is returned as it is; an unusable ha_browser_url wraps
-// config.ErrInvalid.
-func appHomeAssistant(ctx context.Context, cfg config.Config,
-	info func(context.Context, string, platform.Secret, hass.Plaintext) (int, bool, error)) (config.Config, error) {
-	if cfg.Mode != config.ModeApp || cfg.PublicURL == "" {
+// server.ErrInvalidConfig.
+func appHomeAssistant(ctx context.Context, cfg Config,
+	info func(context.Context, string, platform.Secret, hass.Plaintext) (int, bool, error)) (Config, error) {
+	if cfg.Mode != ModeApp || cfg.PublicURL == "" {
 		return cfg, nil
 	}
 	at, err := hass.Supervisor{Token: cfg.HAToken, Plaintext: cfg.HAPlaintext, CoreInfo: info}.Addresses(ctx, cfg.HABrowserURL)
 	if errors.Is(err, hass.ErrBrowserURL) {
-		return cfg, fmt.Errorf("%w: %w", config.ErrInvalid, err)
+		return cfg, invalid("%w", err)
 	}
 	if err != nil {
 		return cfg, err

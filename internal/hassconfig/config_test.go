@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-package config
+package hassconfig
 
 import (
 	"crypto/ecdsa"
@@ -11,7 +11,6 @@ import (
 	"encoding/json"
 	"encoding/pem"
 	"errors"
-	"fmt"
 	"io/fs"
 	"log/slog"
 	"math/big"
@@ -20,7 +19,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/home-mandate/ha-home-mandate/internal/dpop"
+	"github.com/home-mandate/ha-home-mandate/server"
 )
 
 // env returns a getenv for a fixed map.
@@ -55,7 +54,7 @@ func statAs(mode fs.FileMode) func(string) (fs.FileInfo, error) {
 // load is Load with every file readable by its owner only and an environment that
 // stays as it is.
 func load(getenv func(string) string, readFile func(string) ([]byte, error)) (Config, error) {
-	return Load(Env{Getenv: getenv, ReadFile: readFile, Stat: statAs(0o600), Unsetenv: func(string) error { return nil }})
+	return Load(server.Env{Getenv: getenv, ReadFile: readFile, Stat: statAs(0o600), Unsetenv: func(string) error { return nil }})
 }
 
 // The token file must be a regular file that neither group nor others can read.
@@ -66,13 +65,13 @@ func TestTokenFileMustBePrivate(t *testing.T) {
 		0o600: true, 0o400: true, 0o620: true,
 		0o640: false, 0o604: false, 0o644: false, fs.ModeDir | 0o700: false, fs.ModeNamedPipe | 0o600: false,
 	} {
-		cfg, err := Load(Env{Getenv: getenv, ReadFile: readFile, Stat: statAs(mode), Unsetenv: func(string) error { return nil }})
-		if ok && (err != nil || cfg.HAToken != "from-file") || !ok && !errors.Is(err, ErrInvalid) {
+		cfg, err := Load(server.Env{Getenv: getenv, ReadFile: readFile, Stat: statAs(mode), Unsetenv: func(string) error { return nil }})
+		if ok && (err != nil || cfg.HAToken != "from-file") || !ok && !errors.Is(err, server.ErrInvalidConfig) {
 			t.Errorf("mode %v: %v", mode, err)
 		}
 	}
 	missing := func(string) (fs.FileInfo, error) { return nil, fs.ErrNotExist }
-	if _, err := Load(Env{Getenv: getenv, ReadFile: readFile, Stat: missing, Unsetenv: func(string) error { return nil }}); !errors.Is(err, ErrInvalid) {
+	if _, err := Load(server.Env{Getenv: getenv, ReadFile: readFile, Stat: missing, Unsetenv: func(string) error { return nil }}); !errors.Is(err, server.ErrInvalidConfig) {
 		t.Errorf("missing file: %v", err)
 	}
 }
@@ -83,12 +82,12 @@ func TestTokenIsRemovedFromTheEnvironment(t *testing.T) {
 	var unset []string
 	unsetenv := func(k string) error { unset = append(unset, k); return nil }
 	getenv := env(map[string]string{"HM_HA_URL": "ws://localhost:8123/api/websocket", "HM_HA_TOKEN": "from-env"})
-	cfg, err := Load(Env{Getenv: getenv, ReadFile: files(nil), Stat: statAs(0o600), Unsetenv: unsetenv})
+	cfg, err := Load(server.Env{Getenv: getenv, ReadFile: files(nil), Stat: statAs(0o600), Unsetenv: unsetenv})
 	if err != nil || cfg.HAToken != "from-env" || len(unset) != 1 || unset[0] != "HM_HA_TOKEN" {
 		t.Errorf("config %v, %v; unset %v", cfg, err, unset)
 	}
 	failing := func(string) error { return errors.New("cannot") }
-	if _, err := Load(Env{Getenv: getenv, ReadFile: files(nil), Stat: statAs(0o600), Unsetenv: failing}); !errors.Is(err, ErrInvalid) {
+	if _, err := Load(server.Env{Getenv: getenv, ReadFile: files(nil), Stat: statAs(0o600), Unsetenv: failing}); !errors.Is(err, server.ErrInvalidConfig) {
 		t.Errorf("unset failed: %v", err)
 	}
 }
@@ -102,7 +101,7 @@ func TestLoadAppMode(t *testing.T) {
 	}
 	if cfg.Mode != ModeApp || cfg.HAURL != "ws://supervisor/core/websocket" || string(cfg.HAToken) != "sup-secret" ||
 		cfg.DataDir != "/data" || cfg.TLSCert != "/ssl/fullchain.pem" || cfg.TLSKey != "/ssl/privkey.pem" ||
-		cfg.MCPAddr != ":8765" || cfg.IngressAddr != ":8099" || cfg.IngressProxy.String() != "172.30.32.2" || cfg.ApprovalTimeout != 2*time.Minute || cfg.LogLevel != slog.LevelInfo {
+		cfg.MCPAddr != ":8765" || cfg.UIAddr != ":8099" || cfg.UIProxy.String() != "172.30.32.2" || cfg.ApprovalTimeout != 2*time.Minute || cfg.LogLevel != slog.LevelInfo {
 		t.Errorf("config = %+v", cfg)
 	}
 }
@@ -127,8 +126,8 @@ func TestLoadAppModeRejectsBadOptions(t *testing.T) {
 				fsys["/data/options.json"] = opts
 			}
 			_, err := load(env(map[string]string{"SUPERVISOR_TOKEN": "sup-secret"}), files(fsys))
-			if !errors.Is(err, ErrInvalid) {
-				t.Errorf("Load = %v, want ErrInvalid", err)
+			if !errors.Is(err, server.ErrInvalidConfig) {
+				t.Errorf("Load = %v, want ErrInvalidConfig", err)
 			}
 		})
 	}
@@ -168,33 +167,11 @@ func TestLoadAppModeExplainsBadTLSOptions(t *testing.T) {
 				t.Fatal(err)
 			}
 			_, err = load(env(map[string]string{"SUPERVISOR_TOKEN": "s"}), files(map[string]string{"/data/options.json": string(opts)}))
-			if !errors.Is(err, ErrInvalid) {
-				t.Fatalf("Load = %v, want ErrInvalid", err)
+			if !errors.Is(err, server.ErrInvalidConfig) {
+				t.Fatalf("Load = %v, want ErrInvalidConfig", err)
 			}
 			if got := Reason(err); got != tc.want {
 				t.Errorf("Reason = %s\nwant      %s", got, tc.want)
-			}
-		})
-	}
-}
-
-// Reason drops the ErrInvalid prefix for a log line that already says the configuration
-// is invalid; other errors stay as they are.
-func TestReason(t *testing.T) {
-	tests := []struct {
-		name string
-		err  error
-		want string
-	}{
-		{"invalid", fmt.Errorf("%w: HM_DATA_DIR must be absolute", ErrInvalid), "HM_DATA_DIR must be absolute"},
-		{"wrapped further", fmt.Errorf("%w; hint", fmt.Errorf("%w: read x: denied", ErrInvalid)), "read x: denied; hint"},
-		{"other error", errors.New("config: invalid configuration: not wrapped"), "config: invalid configuration: not wrapped"},
-		{"prefix not at the start", fmt.Errorf("start: %w: x", ErrInvalid), "start: config: invalid configuration: x"},
-	}
-	for _, tc := range tests {
-		t.Run(tc.name, func(t *testing.T) {
-			if got := Reason(tc.err); got != tc.want {
-				t.Errorf("Reason = %q, want %q", got, tc.want)
 			}
 		})
 	}
@@ -225,8 +202,8 @@ func TestLoadContainerMode(t *testing.T) {
 		t.Fatal(err)
 	}
 	if cfg.Mode != ModeContainer || cfg.HAURL != "wss://ha.example.org/api/websocket" || string(cfg.HAToken) != "long-lived" ||
-		cfg.DataDir != "/var/lib/home-mandate" || cfg.MCPAddr != "0.0.0.0:9000" || cfg.ApprovalTimeout != DefaultApprovalTimeout ||
-		cfg.LogLevel != slog.LevelWarn || cfg.IngressAddr != "" || cfg.ApprovalWait != DefaultApprovalWait {
+		cfg.DataDir != "/var/lib/home-mandate" || cfg.MCPAddr != "0.0.0.0:9000" || cfg.ApprovalTimeout != 120*time.Second ||
+		cfg.LogLevel != slog.LevelWarn || cfg.UIAddr != "" || cfg.ApprovalWait != 45*time.Second {
 		t.Errorf("config = %+v", cfg)
 	}
 }
@@ -250,10 +227,10 @@ func TestApprovalWait(t *testing.T) {
 	if cfg, err := app(`{"approval_timeout_seconds":120,"log_level":"info","approval_wait_seconds":20}`); err != nil || cfg.ApprovalWait != 20*time.Second {
 		t.Errorf("app option: %v, %v", cfg.ApprovalWait, err)
 	}
-	if cfg, err := app(options); err != nil || cfg.ApprovalWait != DefaultApprovalWait {
+	if cfg, err := app(options); err != nil || cfg.ApprovalWait != 45*time.Second {
 		t.Errorf("app default: %v, %v", cfg.ApprovalWait, err)
 	}
-	if _, err := app(`{"approval_timeout_seconds":120,"log_level":"info","approval_wait_seconds":60}`); !errors.Is(err, ErrInvalid) {
+	if _, err := app(`{"approval_timeout_seconds":120,"log_level":"info","approval_wait_seconds":60}`); !errors.Is(err, server.ErrInvalidConfig) {
 		t.Errorf("app option too long: %v", err)
 	}
 }
@@ -262,7 +239,7 @@ func TestApprovalWait(t *testing.T) {
 // HM_DPOP; anything but off, optional and required stops the start.
 func TestDPoPMode(t *testing.T) {
 	base := map[string]string{"HM_HA_URL": "ws://localhost:8123/api/websocket", "HM_HA_TOKEN": "t"}
-	for value, want := range map[string]dpop.Mode{"": dpop.ModeOff, "off": dpop.ModeOff, "optional": dpop.ModeOptional, "required": dpop.ModeRequired} {
+	for value, want := range map[string]string{"": "off", "off": "off", "optional": "optional", "required": "required"} {
 		m := map[string]string{"HM_DPOP": value}
 		for k, v := range base {
 			m[k] = v
@@ -276,20 +253,20 @@ func TestDPoPMode(t *testing.T) {
 		for k, v := range base {
 			m[k] = v
 		}
-		if _, err := load(env(m), files(nil)); !errors.Is(err, ErrInvalid) {
+		if _, err := load(env(m), files(nil)); !errors.Is(err, server.ErrInvalidConfig) {
 			t.Errorf("HM_DPOP=%q: %v", value, err)
 		}
 	}
 	app := func(opts string) (Config, error) {
 		return load(env(map[string]string{"SUPERVISOR_TOKEN": "s"}), files(map[string]string{"/data/options.json": opts}))
 	}
-	if cfg, err := app(options); err != nil || cfg.DPoP != dpop.ModeOff {
+	if cfg, err := app(options); err != nil || cfg.DPoP != "off" {
 		t.Errorf("app default: %v, %v", cfg.DPoP, err)
 	}
-	if cfg, err := app(`{"approval_timeout_seconds":120,"log_level":"info","dpop":"required"}`); err != nil || cfg.DPoP != dpop.ModeRequired {
+	if cfg, err := app(`{"approval_timeout_seconds":120,"log_level":"info","dpop":"required"}`); err != nil || cfg.DPoP != "required" {
 		t.Errorf("app option: %v, %v", cfg.DPoP, err)
 	}
-	if _, err := app(`{"approval_timeout_seconds":120,"log_level":"info","dpop":"yes"}`); !errors.Is(err, ErrInvalid) {
+	if _, err := app(`{"approval_timeout_seconds":120,"log_level":"info","dpop":"yes"}`); !errors.Is(err, server.ErrInvalidConfig) {
 		t.Errorf("app option invalid: %v", err)
 	}
 	if cfg, _ := app(options); !strings.Contains(cfg.String(), "dpop=off") {
@@ -341,8 +318,8 @@ func TestLoadContainerModeRejects(t *testing.T) {
 	for name, m := range tests {
 		t.Run(name, func(t *testing.T) {
 			_, err := load(env(m), files(nil))
-			if !errors.Is(err, ErrInvalid) {
-				t.Errorf("Load = %v, want ErrInvalid", err)
+			if !errors.Is(err, server.ErrInvalidConfig) {
+				t.Errorf("Load = %v, want ErrInvalidConfig", err)
 			}
 		})
 	}
@@ -406,8 +383,8 @@ func TestLoadContainerModeCAFile(t *testing.T) {
 		if tc.ok != (err == nil) || tc.ok && cfg.HARootCAs == nil {
 			t.Errorf("%s: %v, %v", name, cfg.HARootCAs, err)
 		}
-		if !tc.ok && !errors.Is(err, ErrInvalid) {
-			t.Errorf("%s: %v, want ErrInvalid", name, err)
+		if !tc.ok && !errors.Is(err, server.ErrInvalidConfig) {
+			t.Errorf("%s: %v, want ErrInvalidConfig", name, err)
 		}
 	}
 }
@@ -416,16 +393,13 @@ func TestDataDirNeedsNoCredentials(t *testing.T) {
 	for _, tc := range []struct {
 		env  map[string]string
 		want string
-		ok   bool
 	}{
-		{map[string]string{}, "/data", true},
-		{map[string]string{"SUPERVISOR_TOKEN": "x", "HM_DATA_DIR": "/elsewhere"}, "/data", true},
-		{map[string]string{"HM_DATA_DIR": "/var/lib/hm"}, "/var/lib/hm", true},
-		{map[string]string{"HM_DATA_DIR": "data"}, "", false},
+		{map[string]string{}, ""},
+		{map[string]string{"SUPERVISOR_TOKEN": "x", "HM_DATA_DIR": "/elsewhere"}, "/data"},
+		{map[string]string{"HM_DATA_DIR": "/var/lib/hm"}, ""}, // the command line reads it
 	} {
-		got, err := DataDir(env(tc.env))
-		if got != tc.want || (err == nil) != tc.ok {
-			t.Errorf("DataDir(%v) = %q, %v", tc.env, got, err)
+		if got := DataDir(env(tc.env)); got != tc.want {
+			t.Errorf("DataDir(%v) = %q", tc.env, got)
 		}
 	}
 }
@@ -469,8 +443,8 @@ func TestIngressAddr(t *testing.T) {
 			m[k] = v
 		}
 		cfg, err := load(env(m), files(nil))
-		if (err == nil) != ok || ok && cfg.IngressAddr != addr || !ok && !errors.Is(err, ErrInvalid) {
-			t.Errorf("HM_INGRESS_ADDR=%q: %q, %v", addr, cfg.IngressAddr, err)
+		if (err == nil) != ok || ok && cfg.UIAddr != addr || !ok && !errors.Is(err, server.ErrInvalidConfig) {
+			t.Errorf("HM_INGRESS_ADDR=%q: %q, %v", addr, cfg.UIAddr, err)
 		}
 	}
 }
@@ -501,8 +475,8 @@ func TestIngressProxy(t *testing.T) {
 			m[k] = v
 		}
 		cfg, err := load(env(m), files(nil))
-		if (err == nil) != tc.ok || tc.ok && cfg.IngressProxy.String() != tc.want || !tc.ok && !errors.Is(err, ErrInvalid) {
-			t.Errorf("%+v: %v, %v", tc, cfg.IngressProxy, err)
+		if (err == nil) != tc.ok || tc.ok && cfg.UIProxy.String() != tc.want || !tc.ok && !errors.Is(err, server.ErrInvalidConfig) {
+			t.Errorf("%+v: %v, %v", tc, cfg.UIProxy, err)
 		}
 	}
 }
@@ -544,7 +518,7 @@ func TestProxy(t *testing.T) {
 			m[k] = v
 		}
 		cfg, err := load(env(m), files(nil))
-		if (err == nil) != tc.ok || !tc.ok && !errors.Is(err, ErrInvalid) {
+		if (err == nil) != tc.ok || !tc.ok && !errors.Is(err, server.ErrInvalidConfig) {
 			t.Errorf("%s: %v", tc.name, err)
 			continue
 		}
@@ -562,8 +536,8 @@ func TestProxy(t *testing.T) {
 // being ignored.
 func TestProxyRefusedInAppMode(t *testing.T) {
 	_, err := load(env(map[string]string{"SUPERVISOR_TOKEN": "s", "HM_PROXY": "192.0.2.10"}), files(map[string]string{appOptions: options}))
-	if !errors.Is(err, ErrInvalid) {
-		t.Errorf("Load = %v, want ErrInvalid", err)
+	if !errors.Is(err, server.ErrInvalidConfig) {
+		t.Errorf("Load = %v, want ErrInvalidConfig", err)
 	}
 }
 
@@ -595,12 +569,12 @@ func TestCTOptions(t *testing.T) {
 		{"HM_CT_SSLMATE_KEY_FILE", "/nope"},
 		{"HM_CT_SSLMATE_KEY_FILE", "/run/secrets/empty"},
 	} {
-		if _, err := load(with(bad...), files(map[string]string{"/run/secrets/empty": "\n"})); !errors.Is(err, ErrInvalid) {
+		if _, err := load(with(bad...), files(map[string]string{"/run/secrets/empty": "\n"})); !errors.Is(err, server.ErrInvalidConfig) {
 			t.Errorf("%v: %v", bad, err)
 		}
 	}
 	var unset []string
-	cfg, err := Load(Env{Getenv: with("HM_CT_SSLMATE_KEY", "abc_123"), ReadFile: files(nil), Stat: statAs(0o600),
+	cfg, err := Load(server.Env{Getenv: with("HM_CT_SSLMATE_KEY", "abc_123"), ReadFile: files(nil), Stat: statAs(0o600),
 		Unsetenv: func(k string) error { unset = append(unset, k); return nil }})
 	if err != nil || cfg.CTKey != "abc_123" || !slices.Contains(unset, "HM_CT_SSLMATE_KEY") {
 		t.Errorf("key from the environment: %v %v %v", cfg.CTKey, unset, err)
@@ -608,20 +582,20 @@ func TestCTOptions(t *testing.T) {
 	if strings.Contains(cfg.String(), "abc_123") || !strings.Contains(cfg.String(), "ct=true ct_key=true") {
 		t.Errorf("String() = %s", cfg)
 	}
-	if _, err := Load(Env{Getenv: with("HM_CT_SSLMATE_KEY", "abc"), ReadFile: files(nil), Stat: statAs(0o600),
+	if _, err := Load(server.Env{Getenv: with("HM_CT_SSLMATE_KEY", "abc"), ReadFile: files(nil), Stat: statAs(0o600),
 		Unsetenv: func(k string) error {
 			if k == "HM_CT_SSLMATE_KEY" {
 				return errors.New("no")
 			}
 			return nil
-		}}); !errors.Is(err, ErrInvalid) {
+		}}); !errors.Is(err, server.ErrInvalidConfig) {
 		t.Errorf("key that cannot be taken out of the environment: %v", err)
 	}
 	if cfg, err := load(with("HM_CT_SSLMATE_KEY_FILE", "/run/secrets/ct"), files(map[string]string{"/run/secrets/ct": "from-file\n"})); err != nil || cfg.CTKey != "from-file" {
 		t.Errorf("key file: %v %v", cfg.CTKey, err)
 	}
-	if _, err := Load(Env{Getenv: with("HM_CT_SSLMATE_KEY_FILE", "/run/secrets/ct"), ReadFile: files(map[string]string{"/run/secrets/ct": "k"}),
-		Stat: statAs(0o644), Unsetenv: func(string) error { return nil }}); !errors.Is(err, ErrInvalid) {
+	if _, err := Load(server.Env{Getenv: with("HM_CT_SSLMATE_KEY_FILE", "/run/secrets/ct"), ReadFile: files(map[string]string{"/run/secrets/ct": "k"}),
+		Stat: statAs(0o644), Unsetenv: func(string) error { return nil }}); !errors.Is(err, server.ErrInvalidConfig) {
 		t.Errorf("readable key file: %v", err)
 	}
 	app := func(opts string) (Config, error) {
@@ -635,7 +609,7 @@ func TestCTOptions(t *testing.T) {
 	}
 	for _, opts := range []string{`{"approval_timeout_seconds":120,"log_level":"info","ct_watch":"maybe"}`,
 		`{"approval_timeout_seconds":120,"log_level":"info","ct_sslmate_key":"a b"}`} {
-		if _, err := app(opts); !errors.Is(err, ErrInvalid) {
+		if _, err := app(opts); !errors.Is(err, server.ErrInvalidConfig) {
 			t.Errorf("%s: %v", opts, err)
 		}
 	}

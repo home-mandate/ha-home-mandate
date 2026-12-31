@@ -12,7 +12,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/home-mandate/ha-home-mandate/internal/config"
 	"github.com/home-mandate/ha-home-mandate/internal/testwait"
 	"github.com/home-mandate/ha-home-mandate/platform"
 	"github.com/home-mandate/ha-home-mandate/platform/fake"
@@ -82,7 +81,7 @@ func TestTheStopHasOneBudget(t *testing.T) {
 	code := f.ended()
 	took := time.Since(start)
 	t.Logf("stopped after %v, recorded after %s", took.Round(100*time.Millisecond), <-recorded)
-	if code != exitOK || took > stopBound+stopSlack {
+	if code != ExitOK || took > stopBound+stopSlack {
 		t.Errorf("exit code %d after %v, want at most %v", code, took, stopBound)
 	}
 	f.quietStore()
@@ -94,7 +93,7 @@ func TestTheWaitForTheAdapterCountsForTheRestOfTheStop(t *testing.T) {
 	defer close(stuck)
 	a := wholeAdapter()
 	a.Stuck = stuck
-	g, err := bareGateway(t, config.Config{}, a)
+	g, err := bareGateway(t, Config{}, a)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -123,15 +122,15 @@ func TestTheStopLogsWhyTheAdapterFailed(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			s := &endsWith{err: tc.err}
 			logs := &lockedBuffer{}
-			g, err := bareGatewayLogging(t, config.Config{}, s.of(wholeAdapter()), jsonLogger(logs))
+			g, err := bareGatewayLogging(t, Config{}, s.of(wholeAdapter()), jsonLogger(logs))
 			if err != nil {
 				t.Fatal(err)
 			}
 			ctx, cancel := context.WithCancel(t.Context())
 			cancel()
-			code, want := g.run(ctx), exitOK
+			code, want := g.run(ctx), ExitOK
 			if name == "credentials refused" {
-				want = exitFailure
+				want = ExitFailure
 			}
 			if log := logs.String(); code != want || strings.Count(log, msg) != tc.want || !fitForTheLog(log) || tc.want == 0 && strings.Contains(log, "ended with an error") {
 				t.Errorf("exit code %d, log %s", code, log)

@@ -18,7 +18,6 @@ import (
 	"github.com/home-mandate/ha-home-mandate/internal/approval"
 	"github.com/home-mandate/ha-home-mandate/internal/audit"
 	"github.com/home-mandate/ha-home-mandate/internal/catalog"
-	"github.com/home-mandate/ha-home-mandate/internal/config"
 	"github.com/home-mandate/ha-home-mandate/internal/ctwatch"
 	"github.com/home-mandate/ha-home-mandate/internal/dpop"
 	"github.com/home-mandate/ha-home-mandate/internal/i18n"
@@ -80,19 +79,14 @@ type gateway struct {
 	direct http.Handler
 }
 
-// newGateway builds the gateway on adapter, which it does not start (run does). The core
-// learns of the platform only through the adapter's parts and what it tells the host. uiProxy
-// is the one address the UI's listener serves, checked by the caller; the zero address
-// serves nobody.
-func newGateway(ctx context.Context, s *state, adapter platform.Adapter, uiProxy netip.Addr, logger *slog.Logger) (*gateway, error) {
-	offers, err := platform.CheckAdapter(adapter)
-	if err != nil {
-		return nil, err
-	}
+// newGateway builds the gateway on adapter, which it does not start (run does), and its
+// parts (platform.CheckAdapter). The core learns of the platform only through them and what
+// the adapter tells the host.
+func newGateway(ctx context.Context, s *state, adapter platform.Adapter, offers platform.Parts, logger *slog.Logger) (*gateway, error) {
 	if source := s.persons.SignInSource(); adapter.Name() != source {
 		return nil, fmt.Errorf("the adapter is %q, people sign in with %q", adapter.Name(), source)
 	}
-	g := &gateway{state: s, logger: logger, adapter: adapter, uiProxy: uiProxy, catalog: catalog.New(logger)}
+	g := &gateway{state: s, logger: logger, adapter: adapter, uiProxy: s.cfg.UIProxy, catalog: catalog.New(logger)}
 	g.notices = newNoticeSender(g.announceRecovered)
 	g.phones = newPhoneWatch(phoneLookEvery, func(ctx context.Context) bool {
 		defer g.notices.try() // a phone may be there now that was not before
@@ -209,7 +203,7 @@ func (g *gateway) newApprovals(uiAPI *atomic.Pointer[api.Server]) *approval.Serv
 			a := uiAPI.Load()
 			return a != nil && a.BellEnabled()
 		},
-		App: s.cfg.Mode == config.ModeApp, RequestAddress: g.requestAddress, TapTarget: g.requestAddress,
+		App: s.cfg.InPlatform, RequestAddress: g.requestAddress, TapTarget: g.requestAddress,
 		OnOpened: func(o approval.Open) {
 			if a := uiAPI.Load(); a != nil {
 				a.ApprovalOpened(o)
@@ -242,8 +236,8 @@ func (g *gateway) serveAgents(ctx context.Context, decider *pdp.PDP) (*oauth.Ser
 	g.mcp = mcp.New(mcp.Config{Resource: resource, ResourceMetadataURL: metadata, Agents: s.agents, PDP: decider, Catalog: g.catalog,
 		HA:              execution{g.parts.Executor, g.host.connected},
 		TemperatureUnit: g.temperatureUnit, TimeZone: g.householdTimeZone, ServiceUser: g.host.confirmedOwn,
-		Limiter: restoredLimiter(ctx, s.log, time.Now, logger), ApprovalLimit: s.cfg.ApprovalTimeout, ApprovalWait: s.cfg.ApprovalWait, Clock: s.log, Audit: s.log, Approvals: g.approvals, Journal: s.journal, Intents: s.intents, Keys: s.intents, Logger: logger, Version: version,
-		DPoPMode: s.cfg.DPoP, DPoP: proofs})
+		Limiter: restoredLimiter(ctx, s.log, time.Now, logger), ApprovalLimit: s.cfg.ApprovalTimeout, ApprovalWait: s.cfg.ApprovalWait, Clock: s.log, Audit: s.log, Approvals: g.approvals, Journal: s.journal, Intents: s.intents, Keys: s.intents, Logger: logger, Version: s.program.Version,
+		DPoPMode: dpop.Mode(s.cfg.DPoP), DPoP: proofs})
 	as, handler, err := withOAuth(s, g.parts.SignIn, g.mcp.Handler(), http.HandlerFunc(g.serveDirect), resource, proofs, g.people, logger)
 	if err != nil {
 		return nil, err
@@ -293,7 +287,7 @@ func (g *gateway) uiConfig(as *oauth.Server, uiAPI *atomic.Pointer[api.Server]) 
 	g.ct = ct.watcher
 	cfg := api.Config{Proxy: g.uiProxy, Store: s.store, Log: s.log, Agents: s.agents, Mandates: s.mandates, Admission: s.admission,
 		Approvers: s.approvers, Persons: s.persons, Approvals: g.approvals, Closed: s.journal, People: g.people, Frontend: g.parts.Frontend, Channels: g.parts.Channels, Notifier: g.parts.Notifier, Catalog: g.catalog, Marks: g.marks, Renames: g.renames, AreaMoves: g.moves, Status: g.status, UI: webui.Handler(),
-		Principal: s.household, Mode: string(s.cfg.Mode), Version: version, Commit: commit, Retention: retention, Operations: g.parts.Operations,
+		Principal: s.household, Mode: s.cfg.Mode, Version: s.program.Version, Commit: s.program.Commit, Retention: retention, Operations: g.parts.Operations,
 		ApprovalTimeout: s.cfg.ApprovalTimeout, TLS: g.tlsStatus, Logger: g.logger}
 	if as != nil {
 		cfg.Pairing = as

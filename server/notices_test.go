@@ -13,7 +13,6 @@ import (
 
 	"github.com/home-mandate/ha-home-mandate/internal/approval"
 	"github.com/home-mandate/ha-home-mandate/internal/audit"
-	"github.com/home-mandate/ha-home-mandate/internal/hass"
 	"github.com/home-mandate/ha-home-mandate/internal/testwait"
 	"github.com/home-mandate/ha-home-mandate/platform"
 	"github.com/home-mandate/ha-home-mandate/platform/fake"
@@ -226,12 +225,12 @@ func (h questionHook) Send(ctx context.Context, ch platform.Channel, m platform.
 func TestAFailingJournalIsAnErrorOnce(t *testing.T) {
 	const unread, unmarked = "approvers not told about requests the restart ended", "approvers told about requests the restart ended, but the journal does not know it"
 	logs := &lockedBuffer{}
-	s, err := openStore(t.Context(), newCLI(t).envVars["HM_DATA_DIR"])
+	s, err := openTestStore(t.Context(), newCLI(t).envVars["HM_DATA_DIR"])
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = s.store.Close() })
-	f := &fakePlatform{t: t, state: s, logs: logs, notifier: &fake.Notifier{Adapter: hass.AdapterName}}
+	f := &fakePlatform{t: t, state: s, logs: logs, notifier: &fake.Notifier{Adapter: adapterName}}
 	owesNotice(f)
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
@@ -300,7 +299,7 @@ func TestTheStopEndsTheAttemptAtANotice(t *testing.T) {
 			}
 			start := time.Now()
 			f.stop()
-			if code, took := f.ended(), time.Since(start); code != exitOK || took > shutdownTimeout {
+			if code, took := f.ended(), time.Since(start); code != ExitOK || took > shutdownTimeout {
 				t.Errorf("exit code %d after %v", code, took)
 			}
 			if owed := f.owed(); owed == tc.arrives {

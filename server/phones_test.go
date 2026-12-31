@@ -18,7 +18,6 @@ import (
 	"github.com/coder/websocket"
 
 	"github.com/home-mandate/ha-home-mandate/internal/approval"
-	"github.com/home-mandate/ha-home-mandate/internal/config"
 	"github.com/home-mandate/ha-home-mandate/internal/testwait"
 )
 
@@ -63,7 +62,7 @@ func gatewayWithPhone(t *testing.T, fake *fakeHomeAssistant) *state {
 	haSrv := httptest.NewServer(http.HandlerFunc(fake.serve))
 	t.Cleanup(haSrv.Close)
 	c := newCLI(t)
-	s, err := openStore(ctx, c.envVars["HM_DATA_DIR"])
+	s, err := openTestStore(ctx, c.envVars["HM_DATA_DIR"])
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -71,10 +70,10 @@ func gatewayWithPhone(t *testing.T, fake *fakeHomeAssistant) *state {
 	if err := s.approvers.Put(ctx, approval.Approver{UserID: ownerID, Devices: []approval.Device{{Channel: phoneChannel("mobile_app_markus"), Critical: true}}}, localAdmin); err != nil {
 		t.Fatal(err)
 	}
-	s.cfg = config.Config{Mode: config.ModeContainer, HAURL: "ws" + strings.TrimPrefix(haSrv.URL, "http") + "/api/websocket", HAToken: "t",
+	s.cfg = Config{Mode: "container",
 		MCPAddr: "127.0.0.1:0", ApprovalTimeout: 2 * time.Minute}
 	runCtx, cancel := context.WithCancel(ctx)
-	g, err := newGatewayForHomeAssistant(runCtx, s, slog.New(slog.DiscardHandler))
+	g, err := newGatewayForHomeAssistant(runCtx, s, homeAt(haSrv.URL), slog.New(slog.DiscardHandler))
 	if err != nil {
 		cancel()
 		t.Fatal(err)
@@ -178,7 +177,7 @@ func newToldGateway(t *testing.T, fake *fakeHomeAssistant, binding string) *told
 	t.Helper()
 	haSrv := httptest.NewServer(http.HandlerFunc(fake.serve))
 	t.Cleanup(haSrv.Close)
-	s, err := openStore(context.Background(), newCLI(t).envVars["HM_DATA_DIR"])
+	s, err := openTestStore(context.Background(), newCLI(t).envVars["HM_DATA_DIR"])
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -188,10 +187,10 @@ func newToldGateway(t *testing.T, fake *fakeHomeAssistant, binding string) *told
 	if err := s.approvers.Put(context.Background(), approval.Approver{UserID: ownerID, Devices: []approval.Device{{Channel: ch}}}, localAdmin); err != nil {
 		t.Fatal(err)
 	}
-	s.cfg = config.Config{Mode: config.ModeContainer, HAURL: "ws" + strings.TrimPrefix(haSrv.URL, "http") + "/api/websocket", HAToken: "t",
-		MCPAddr: "127.0.0.1:0", IngressAddr: "127.0.0.1:0", IngressProxy: config.SupervisorAddr, ApprovalTimeout: 2 * time.Minute}
+	s.cfg = Config{Mode: "container",
+		MCPAddr: "127.0.0.1:0", UIAddr: "127.0.0.1:0", UIProxy: supervisorAddr, ApprovalTimeout: 2 * time.Minute}
 	ctx, cancel := context.WithCancel(context.Background())
-	g, err := newGatewayForHomeAssistant(ctx, s, slog.New(slog.DiscardHandler))
+	g, err := newGatewayForHomeAssistant(ctx, s, homeAt(haSrv.URL), slog.New(slog.DiscardHandler))
 	if err != nil {
 		cancel()
 		t.Fatal(err)

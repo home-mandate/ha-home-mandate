@@ -15,7 +15,6 @@ import (
 
 	"github.com/home-mandate/ha-home-mandate/internal/approval"
 	"github.com/home-mandate/ha-home-mandate/internal/audit"
-	"github.com/home-mandate/ha-home-mandate/internal/config"
 	"github.com/home-mandate/ha-home-mandate/internal/intent"
 	"github.com/home-mandate/ha-home-mandate/internal/testwait"
 )
@@ -29,7 +28,7 @@ func TestRequestsEndedByARestartAreRecordedAndAnnounced(t *testing.T) {
 	haSrv := httptest.NewServer(http.HandlerFunc(fake.serve))
 	defer haSrv.Close()
 	c := newCLI(t)
-	s, err := openStore(ctx, c.envVars["HM_DATA_DIR"])
+	s, err := openTestStore(ctx, c.envVars["HM_DATA_DIR"])
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -68,10 +67,10 @@ func TestRequestsEndedByARestartAreRecordedAndAnnounced(t *testing.T) {
 		t.Errorf("audit log = %s", buf.String())
 	}
 
-	s.cfg = config.Config{Mode: config.ModeContainer, HAURL: "ws" + strings.TrimPrefix(haSrv.URL, "http") + "/api/websocket", HAToken: "t",
+	s.cfg = Config{Mode: "container",
 		MCPAddr: "127.0.0.1:0", ApprovalTimeout: 2 * time.Minute}
 	runCtx, cancel := context.WithCancel(ctx)
-	g, err := newGatewayForHomeAssistant(runCtx, s, slog.New(slog.DiscardHandler))
+	g, err := newGatewayForHomeAssistant(runCtx, s, homeAt(haSrv.URL), slog.New(slog.DiscardHandler))
 	if err != nil {
 		cancel()
 		t.Fatal(err)
@@ -114,7 +113,7 @@ func ptr[T any](v T) *T { return &v }
 func TestExecutionsEndedByARestartAreRecorded(t *testing.T) {
 	ctx := context.Background()
 	c := newCLI(t)
-	s, err := openStore(ctx, c.envVars["HM_DATA_DIR"])
+	s, err := openTestStore(ctx, c.envVars["HM_DATA_DIR"])
 	if err != nil {
 		t.Fatal(err)
 	}
