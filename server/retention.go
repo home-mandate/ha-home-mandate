@@ -30,7 +30,7 @@ func expireLog(ctx context.Context, log *audit.Log, logger *slog.Logger) {
 	case errors.Is(err, audit.ErrClockBehind):
 		logger.Warn("audit log retention postponed: the clock lies behind the newest entry")
 	case err != nil:
-		logger.Error("audit log retention failed", "error", err)
+		failed(ctx, logger, slog.LevelError, "audit log retention failed", "error", err)
 	case n > 0:
 		logger.Info("audit log truncated", "entries", n)
 	}
@@ -48,7 +48,7 @@ func expireRemovals(ctx context.Context, s *state, logger *slog.Logger) {
 		logger.Info("data of removed agents and mandates deleted", "agents", len(res.Purged.Agents), "mandates", len(res.Purged.Mandates))
 	}
 	if err != nil {
-		logger.Error("removing revoked agents and mandates failed", "error", err)
+		failed(ctx, logger, slog.LevelError, "removing revoked agents and mandates failed", "error", err)
 	}
 }
 
@@ -56,7 +56,7 @@ func expireRemovals(ctx context.Context, s *state, logger *slog.Logger) {
 // (intent.Store.ExpireKeys); a lookup ignores them already.
 func expireKeys(ctx context.Context, intents *intent.Store, now time.Time, logger *slog.Logger) {
 	if _, err := intents.ExpireKeys(ctx, now); err != nil {
-		logger.Error("deleting expired idempotency keys failed", "error", err)
+		failed(ctx, logger, slog.LevelError, "deleting expired idempotency keys failed", "error", err)
 	}
 }
 
@@ -68,11 +68,11 @@ func (g *gateway) retention(ctx context.Context) {
 		expireLog(ctx, g.state.log, g.logger)
 		expireRemovals(ctx, g.state, g.logger)
 		if _, err := g.state.journal.Expire(ctx); err != nil {
-			g.logger.Error("deleting ended approval requests failed", "error", err)
+			failed(ctx, g.logger, slog.LevelError, "deleting ended approval requests failed", "error", err)
 		}
 		expireKeys(ctx, g.state.intents, time.Now(), g.logger)
 		if n, err := g.state.agents.PurgeExpiredTokens(ctx, tokenPurgeCutoff(time.Now(), g.state.cfg.ApprovalTimeout)); err != nil {
-			g.logger.Error("deleting expired tokens failed", "error", err)
+			failed(ctx, g.logger, slog.LevelError, "deleting expired tokens failed", "error", err)
 		} else if n > 0 {
 			g.logger.Info("expired tokens deleted", "tokens", n)
 		}
@@ -93,7 +93,7 @@ const proposalsEvery = 5 * time.Minute
 func (g *gateway) expireProposals(ctx context.Context) {
 	for {
 		if n, err := g.state.mandates.ExpireProposals(ctx, time.Now()); err != nil {
-			g.logger.Error("ending expired audit mode proposals failed", "error", err)
+			failed(ctx, g.logger, slog.LevelError, "ending expired audit mode proposals failed", "error", err)
 		} else if n > 0 {
 			g.logger.Info("audit mode proposals expired", "proposals", n)
 		}

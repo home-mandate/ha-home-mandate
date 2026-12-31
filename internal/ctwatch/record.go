@@ -5,6 +5,7 @@ package ctwatch
 import (
 	"context"
 	"database/sql"
+	"log/slog"
 	"time"
 	"unicode/utf8"
 
@@ -46,7 +47,7 @@ func (w *Watcher) recordUnexpected(ctx context.Context, all []decided, now time.
 			return err
 		})
 		if err != nil {
-			w.cfg.Logger.Error("certificate monitoring: audit log write failed", "error", err)
+			w.failed(ctx, slog.LevelError, "certificate monitoring: audit log write failed", "error", err)
 		}
 	}
 }
@@ -106,7 +107,7 @@ func (w *Watcher) recordStatus(ctx context.Context, since, now time.Time) {
 	for _, src := range w.cfg.Sources {
 		st, err := w.cfg.Store.Source(ctx, src.Name(), w.cfg.Name)
 		if err != nil {
-			w.cfg.Logger.Error("certificate monitoring: store unavailable", "error", err)
+			w.failed(ctx, slog.LevelError, "certificate monitoring: store unavailable", "error", err)
 			return
 		}
 		if !st.LastSuccess.IsZero() && now.Sub(st.LastSuccess) < Unavailable {
@@ -123,6 +124,6 @@ func (w *Watcher) recordStatus(ctx context.Context, since, now time.Time) {
 		return
 	}
 	if err := w.cfg.Audit.RecordCTStatus(ctx, status); err != nil {
-		w.cfg.Logger.Error("certificate monitoring: audit log write failed", "error", err)
+		w.failed(ctx, slog.LevelError, "certificate monitoring: audit log write failed", "error", err)
 	}
 }

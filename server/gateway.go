@@ -379,12 +379,13 @@ func (g *gateway) status() api.Status {
 }
 
 // recordTimeZone: the household's time zone decides every time condition, so a change is
-// recorded (SPEC-v0 section 9.2). It cannot stop the gateway; a failed write is logged.
+// recorded (SPEC-v0 section 9.2). It cannot stop the gateway; a failed write is logged,
+// unless the connection is over: the next one tells the zone again.
 func (g *gateway) recordTimeZone(ctx context.Context, zone string) {
 	if g.state.log == nil {
 		return
 	}
 	if err := g.state.log.RecordSetting(ctx, audit.SettingTimezone, zone); err != nil {
-		g.logger.Warn("cannot record a change of the time zone in the audit log", "error", err)
+		failed(ctx, g.logger, slog.LevelWarn, "cannot record a change of the time zone in the audit log", "error", err)
 	}
 }

@@ -251,7 +251,7 @@ type checkpointer struct {
 func (c checkpointer) once(ctx context.Context) {
 	pos, err := c.log.Checkpoint(ctx)
 	if err != nil {
-		c.logger.Error("audit log checkpoint failed", "error", err)
+		failed(ctx, c.logger, slog.LevelError, "audit log checkpoint failed", "error", err)
 		return
 	}
 	if pos == (audit.Position{}) || c.anchor == nil {
@@ -259,18 +259,18 @@ func (c checkpointer) once(ctx context.Context) {
 	}
 	last, _, err := c.settings.Setting(ctx, settingAnchored)
 	if err != nil {
-		c.logger.Error("cannot read when the audit log was last anchored", "error", err)
+		failed(ctx, c.logger, slog.LevelError, "cannot read when the audit log was last anchored", "error", err)
 		return
 	}
 	if at, err := time.Parse(time.RFC3339, last); err == nil && c.now().Sub(at) < anchorInterval {
 		return
 	}
 	if err := c.anchor.Publish(ctx, pos); err != nil {
-		c.logger.Warn("audit log position not sent outside the device", "error", err)
+		failed(ctx, c.logger, slog.LevelWarn, "audit log position not sent outside the device", "error", err)
 		return
 	}
 	if err := c.settings.SetSetting(ctx, settingAnchored, c.now().UTC().Format(time.RFC3339)); err != nil {
-		c.logger.Error("cannot store when the audit log was anchored", "error", err)
+		failed(ctx, c.logger, slog.LevelError, "cannot store when the audit log was anchored", "error", err)
 	}
 }
 

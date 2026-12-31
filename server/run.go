@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net"
 	"net/http"
 	"sync"
@@ -50,13 +51,13 @@ func (g *gateway) lookAtPhones(ctx context.Context) bool {
 	defer cancel()
 	list, err := g.state.approvers.List(ctx)
 	if err != nil {
-		g.logger.Warn("approvers not looked at after a change of the phones", "error", err)
+		failed(ctx, g.logger, slog.LevelWarn, "approvers not looked at after a change of the phones", "error", err)
 		return false
 	}
 	var offered map[string]string
 	if g.parts.Channels != nil && anyWaiting(list) {
 		if offered, err = offeredPhones(ctx, g.parts.Channels); err != nil {
-			g.logger.Warn("phones that can be chosen not looked at", "error", err)
+			failed(ctx, g.logger, slog.LevelWarn, "phones that can be chosen not looked at", "error", err)
 			return false
 		}
 	}
@@ -67,9 +68,9 @@ func (g *gateway) lookAtPhones(ctx context.Context) bool {
 }
 
 // clearBells removes hints of approval requests a crash left in Home Assistant's
-// notification bell; requests do not survive a restart.
+// notification bell; requests do not survive a restart. The end of the adapter calls it off.
 func (g *gateway) clearBells() {
-	ctx, cancel := context.WithTimeout(context.Background(), bellCleanup)
+	ctx, cancel := context.WithTimeout(g.host.gone, bellCleanup)
 	defer cancel()
 	bell := g.parts.Board
 	if bell == nil {
@@ -77,12 +78,12 @@ func (g *gateway) clearBells() {
 	}
 	ids, err := bell.Leftovers(ctx)
 	if err != nil {
-		g.logger.Warn("cannot list approval hints left in Home Assistant", "error", err)
+		failed(ctx, g.logger, slog.LevelWarn, "cannot list approval hints left in Home Assistant", "error", err)
 		return
 	}
 	for _, id := range ids {
 		if err := bell.Clear(ctx, id); err != nil {
-			g.logger.Warn("approval hint left in Home Assistant not removed", "error", err)
+			failed(ctx, g.logger, slog.LevelWarn, "approval hint left in Home Assistant not removed", "error", err)
 		}
 	}
 }
@@ -137,7 +138,17 @@ func (g *gateway) run(ctx context.Context) int {
 // errAdapterEnded: the adapter returned though nobody stopped it.
 var errAdapterEnded = errors.New("ended by itself")
 
-// startWork starts what runs beside the servers until ctx ends.
+// failed logs at level that something beside the servers failed with ctx, unless ctx was
+// ended: then the gateway stops, or the connection it was about is over, and that is all
+// that failed. A time limit of its own that ran out is a failure as any other.
+func failed(ctx context.Context, logger *slog.Logger, level slog.Level, msg string, args ...any) {
+	if !errors.Is(ctx.Err(), context.Canceled) {
+		logger.Log(ctx, level, msg, args...)
+	}
+}
+
+// startWork starts what runs beside the servers until ctx ends. What fails there is logged
+// with failed.
 func (g *gateway) startWork(ctx context.Context, wg *sync.WaitGroup) {
 	wg.Go(func() { g.retention(ctx) })
 	wg.Go(func() { g.expireProposals(ctx) })

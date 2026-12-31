@@ -5,6 +5,7 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/url"
 	"strings"
@@ -144,11 +145,14 @@ func (s *Server) publish(e event) {
 	s.hub.publishFor(func(string) any { return e })
 }
 
-// publishSystem sends the current system status to every connection.
+// publishSystem sends the current system status to every connection. That it cannot be read
+// is no failure once ctx was ended: nobody waits for it any more, or the gateway stops.
 func (s *Server) publishSystem(ctx context.Context) {
 	sys, err := s.system(ctx)
 	if err != nil {
-		s.cfg.Logger.Warn("system status not announced", "error", err)
+		if !errors.Is(ctx.Err(), context.Canceled) {
+			s.cfg.Logger.Warn("system status not announced", "error", err)
+		}
 		return
 	}
 	s.publish(event{Type: "system", System: &sys})

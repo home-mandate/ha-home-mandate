@@ -734,3 +734,23 @@ func TestPutKeepsADeviceAsStored(t *testing.T) {
 		t.Errorf("stored no longer: %v", err)
 	}
 }
+
+// What a list found is not stored once its caller is gone, whatever the database says then:
+// no failure either. A list that ran out of time is one.
+func TestNothingStoredForACallerGoneIsNoFailure(t *testing.T) {
+	gone, cancel := context.WithCancel(context.Background())
+	cancel()
+	late, cancel := context.WithDeadline(context.Background(), time.Unix(0, 0))
+	defer cancel()
+	for name, tc := range map[string]struct {
+		ctx  context.Context
+		want string
+	}{"gone": {gone, "level=DEBUG"}, "late": {late, "level=WARN"}, "there": {context.Background(), "level=WARN"}} {
+		var logs lockedLog
+		log := slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
+		storeFailed(tc.ctx, log, "approver's device not bound", u1, phone("mobile_app_a"), sql.ErrTxDone)
+		if !strings.Contains(logs.String(), tc.want) {
+			t.Errorf("%s: %s", name, logs.String())
+		}
+	}
+}

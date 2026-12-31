@@ -68,7 +68,8 @@ func (*endsAfter) Deadline() (time.Time, bool) { return time.Time{}, false }
 func (*endsAfter) Value(any) any               { return nil }
 
 // A stop during the start is no failure, whichever step it meets: the exit code is ExitOK
-// and the log has neither an error nor a warning. The one start finds a database without a
+// and the log has neither an error nor a warning, also of what
+// began beside the servers when the start was over. The one start finds a database without a
 // key for the checkpoints, the other records what changed among the settings. In a platform
 // there is no warning about the user of the process, which depends on the machine.
 func TestAStopDuringTheStartIsNoFailure(t *testing.T) {
@@ -77,13 +78,8 @@ func TestAStopDuringTheStartIsNoFailure(t *testing.T) {
 	changed, noKey := first, first
 	changed.PublicURL, changed.DPoP = "https://hm.example.net", "required"
 	noKey.DataDir = newCLI(t).envVars["HM_DATA_DIR"]
-	s, err := openTestStore(t.Context(), noKey.DataDir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := s.store.Close(); err != nil {
-		t.Fatal(err)
-	}
+	anchored(t, noKey.DataDir)
+	anchored(t, changed.DataDir)
 	for name, cfg := range map[string]Config{"without a key": noKey, "changed settings": changed} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -101,6 +97,23 @@ func TestAStopDuringTheStartIsNoFailure(t *testing.T) {
 				t.Errorf("%d places: the start does not run on the context it gets", places)
 			}
 		})
+	}
+}
+
+// anchored makes the database in dir one whose position was sent to the approvers just now.
+// Otherwise the gateway tries that at once, and without approvers says so, rightly, if it
+// comes that far before the stop.
+func anchored(t *testing.T, dir string) {
+	t.Helper()
+	s, err := openTestStore(t.Context(), dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.store.SetSetting(t.Context(), settingAnchored, time.Now().UTC().Format(time.RFC3339)); err != nil {
+		t.Error(err)
+	}
+	if err := s.store.Close(); err != nil {
+		t.Error(err)
 	}
 }
 
@@ -144,11 +157,11 @@ func stopAfter(t *testing.T, cfg Config, asked int) (started bool) {
 	cfg.DataDir = dir
 	ctx, logs := newEndsAfter(asked), &lockedBuffer{}
 	code := New(cfg, wholeAdapter(), Program{}, io.MultiWriter(logs, ctx)).Run(ctx)
-	log, _, started := strings.Cut(logs.String(), `"msg":"home-mandate started"`)
-	if code != ExitOK || strings.Contains(log, `"level":"ERROR"`) || strings.Contains(log, `"level":"WARN"`) {
+	log := logs.String()
+	if code != ExitOK || len(complaints(log)) > 0 {
 		t.Errorf("ended after %d questions: exit %d, log %s", asked, code, log)
 	}
-	return started
+	return strings.Contains(log, `"msg":"home-mandate started"`)
 }
 
 // startOnce starts the gateway of cfg and stops it once it runs.

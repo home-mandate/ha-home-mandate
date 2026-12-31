@@ -5,6 +5,7 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"log/slog"
 	"net/http"
 	"slices"
@@ -318,5 +319,28 @@ func TestAgentAnsweredWithoutActivityKeepsItsRedirectURIs(t *testing.T) {
 	}
 	if n := log.count("agent answered without activity and mandate"); n != 2 {
 		t.Errorf("answered without activity %d times, want 2", n)
+	}
+}
+
+// The status that is announced to the UI is reported if it cannot be read, but not once
+// whoever asked for it is gone, as the verifier at a stop of the gateway.
+func TestAStatusNobodyWaitsForIsNoFailure(t *testing.T) {
+	h := newHarness(t)
+	log := h.recordLog()
+	h.srv.cfg.CT = &fakeCT{statusErr: errors.New("interrupted")}
+	const status, monitoring = "system status not announced", "certificate monitoring status unreadable"
+	gone, cancel := context.WithCancel(context.Background())
+	cancel()
+	h.srv.publishSystem(gone)
+	h.srv.ct(gone)
+	if n, m := log.count(status), log.count(monitoring); n != 0 || m != 0 {
+		t.Errorf("nobody waits: logged %d and %d times", n, m)
+	}
+	late, cancel := context.WithDeadline(context.Background(), time.Unix(0, 0))
+	defer cancel()
+	h.srv.publishSystem(late)
+	h.srv.ct(late)
+	if n, m := log.count(status), log.count(monitoring); n != 1 || m != 1 {
+		t.Errorf("out of time: logged %d and %d times", n, m)
 	}
 }

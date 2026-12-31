@@ -51,7 +51,7 @@ func (f *floodNotice) check(ctx context.Context, logger *slog.Logger, count int)
 	f.mu.Unlock()
 	logger.Warn("many renames in Home Assistant in the last hour; a broken integration?", "count", count)
 	if err := f.tell(ctx, count); err != nil {
-		logger.Warn("administrators not told about the many renames", "error", err)
+		failed(ctx, logger, slog.LevelWarn, "administrators not told about the many renames", "error", err)
 	}
 }
 
@@ -65,7 +65,7 @@ func directoryChanged(ctx context.Context, logger *slog.Logger, marks carrier, a
 	defer cancel()
 	if err := aliases.Store(ctx); err != nil {
 		// They stay in force in memory and are stored with the next refresh.
-		logger.Error("renames not stored", "error", err)
+		failed(ctx, logger, slog.LevelError, "renames not stored", "error", err)
 	}
 	for _, r := range renames {
 		logger.Warn("entity renamed in Home Assistant; rules naming the old ID keep applying until the rename is resolved", "old", r.Old, "new", r.New)
@@ -87,7 +87,7 @@ func carryMarks(ctx context.Context, logger *slog.Logger, marks carrier, edges [
 			carried, err := marks.Carry(ctx, r.Old, r.New)
 			switch {
 			case err != nil:
-				logger.Error("critical mark not carried to the renamed entity, trying again with the next refresh", "old", r.Old, "new", r.New, "error", err)
+				failed(ctx, logger, slog.LevelError, "critical mark not carried to the renamed entity, trying again with the next refresh", "old", r.Old, "new", r.New, "error", err)
 			case carried:
 				changed = true
 				logger.Warn("critical mark carried to the renamed entity", "old", r.Old, "new", r.New)

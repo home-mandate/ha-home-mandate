@@ -7,6 +7,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
+	"log/slog"
 	"regexp"
 	"slices"
 	"strings"
@@ -426,7 +427,7 @@ func (w *Watcher) clearDelivered(ctx context.Context, p *pendingAck) {
 	}
 	for _, ch := range p.delivered {
 		if err := w.cfg.Notifier.Clear(ctx, ch, tagPrefix+p.nonce); err != nil {
-			w.cfg.Logger.Warn("certificate acknowledgement notification not removed", "notify_service", ch.Address, "error", err)
+			w.failed(ctx, slog.LevelWarn, "certificate acknowledgement notification not removed", "notify_service", ch.Address, "error", err)
 		}
 	}
 }
