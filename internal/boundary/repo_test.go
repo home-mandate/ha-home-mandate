@@ -47,7 +47,9 @@ func TestRepository(t *testing.T) {
 	found, err := Check(root, Rules{
 		Module:       module,
 		Adapter:      "internal/hass",
-		AdapterUsers: []string{"cmd", "e2e", "internal/hassconfig", "tools"},
+		AdapterUsers: []string{"cmd", "e2e", "tools"},
+		Gateway:      "server",
+		Wiring:       []string{"cmd/home-mandate", "internal/hassconfig"},
 		Leaf:         "platform",
 		Allowed:      stillImportTheAdapter,
 	})

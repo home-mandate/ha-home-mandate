@@ -6,8 +6,10 @@ For people who work on Home-Mandate itself. Users start with the [README](../REA
 
 | Path | Contents |
 |---|---|
-| `cmd/home-mandate` | The gateway binary: configuration, start-up, the administration commands |
-| `internal/…` | Packages of the gateway: `config`, `ha` (Home Assistant client), `catalog` (device directory), `mandate`, `pdp`, `mcp`, `oauth`, `admission`, `agent`, `approval`, `audit`, `store`, `api` (JSON API of the UI), `webui`, `tlscert`, `i18n`, `untrusted`; see [ARCHITECTURE.md](ARCHITECTURE.md), section 3 |
+| `cmd/home-mandate` | The program: builds the gateway (`server`) with the Home Assistant adapter |
+| `server/` | The gateway and its administration commands, with its own configuration; knows only `platform` |
+| `platform/` | The contract between the gateway and its platform adapters |
+| `internal/…` | Packages of the gateway: `hassconfig` (Home Assistant's part of the configuration), `hass` (Home Assistant adapter), `catalog` (device directory), `mandate`, `pdp`, `mcp`, `oauth`, `admission`, `agent`, `approval`, `audit`, `store`, `api` (JSON API of the UI), `webui`, `tlscert`, `i18n`, `untrusted`; see [ARCHITECTURE.md](ARCHITECTURE.md), section 3 |
 | `web/` | The local UI: Svelte 5, Vite, Paraglide (translations in `web/messages`) |
 | `e2e/` | End-to-end tests against a real Home Assistant container and the release image |
 | `tools/` | Development tools: `conformance` (test interface of the specification), `covercheck`, `golicenses`, `webconformance`, `hassslug` (generates the slug table of Home Assistant's notify services), `cimdserver`, `ingressproxy` and `pushserver` (E2E helpers); never part of the binary |

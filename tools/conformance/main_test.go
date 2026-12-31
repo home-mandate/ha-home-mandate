@@ -309,7 +309,9 @@ func TestTheReleaseBinaryHasNoTestInterface(t *testing.T) {
 			t.Errorf("the release binary depends on %s", pkg)
 		}
 	}
-	if !strings.Contains(string(out), "github.com/home-mandate/ha-home-mandate/internal/pdp") {
-		t.Error("go list did not list the binary's packages")
+	for _, want := range []string{"server", "internal/pdp"} {
+		if !strings.Contains(string(out), "github.com/home-mandate/ha-home-mandate/"+want+"\n") {
+			t.Errorf("go list did not list the binary's package %s", want)
+		}
 	}
 }

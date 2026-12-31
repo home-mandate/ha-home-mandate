@@ -42,8 +42,9 @@ without restructuring.
 
 | Package | Responsibility |
 |---|---|
-| `cmd/home-mandate` | Entry point, the administration commands and the running gateway: it wires the core to one `platform.Adapter`, takes what the adapter reports (`coreHost`), bounds the calls into it (`guard`) and keeps the order of the stop. `homeassistant.go` turns the configuration into the Home Assistant adapter; the rest of the running gateway knows only `platform` ([Boundaries](#boundaries)) |
-| `internal/config` | Reads `/data/options.json` (app mode) or environment variables (container mode) |
+| `cmd/home-mandate` | The program: version, signals, and Home Assistant as the platform of the gateway. `internal/hassconfig` gives it the configuration and the adapter, `server` runs both or one of the administration commands |
+| `server` | The gateway: it wires the core to one `platform.Adapter`, takes what the adapter reports (`coreHost`), bounds the calls into it (`guard`) and keeps the order of the stop (`New`, `Run`); its own configuration (`Config`, read from its `HM_*` variables by `LoadConfig`); the administration commands (`CommandLine`). It knows only `platform`, and no exported name uses a type of an internal package ([Boundaries](#boundaries)) |
+| `internal/hassconfig` | The part of the configuration that is Home Assistant's: tells app mode and container mode apart, reads `/data/options.json` or the `HM_HA_*` and `HM_INGRESS_*` variables, asks the Supervisor, checks the address the UI serves and makes the adapter (`Connect`) |
 | `internal/hass` | Client for the HA WebSocket API: states, entity/device/area registry, service calls, notifications, event subscriptions. The Home Assistant adapter as one `platform.Adapter` (`hass.Adapter`, #238 step 7a): `Parts` hands out what follows, `Run` connects, subscribes the events, tells the core of the connection once the required ones are confirmed, and then reads the household (`get_config`), the gateway's own account (`auth/current_user`) and the directory, each until Home Assistant answers. `hass.Supervisor` asks, in app mode, for the addresses of the sign-in and the app's slug. Its directory adapter (`hass.Directory`) maps entities, areas and floors to `platform` snapshots (category from the domain and, for covers, the class in the entity registry, registry ID as identity, `floor:` areas), counts the changes it learns of from events and the connection, and runs the refresh loop; after every connection it first waits until Home Assistant has finished starting (`get_config` state, at most five minutes), so that it never takes a part of the household's entities. It sends the states the same way (`hass.StateOf`): in the snapshot and, between fetches, as state updates from `state_changed` events, with the gone ones of removed entities. Its executor (`hass.Executor`) carries out the core's commands: allowlist, the target checked against the last fetch, one service call each, the client's errors as outcomes. `hass.Push` delivers the core's messages to the Companion App (`notify.mobile_app_*`, each choice a button that requires unlocking, the key as tag), `hass.Bell` is the board (persistent notifications), `hass.Phones` the channel directory (the phones of the Companion App: devices of the device registry with a `mobile_app` identifier, each with the notify service Home Assistant derives from its registered name and its registry ID as the binding, its owner by the device trackers of the household the core hands it, critical requests suggested for iOS; `hass.CheckChannel` admits only `notify.mobile_app_*` services; see [Which phone a service is](#which-phone-a-service-is)), `hass.Identity` the people (`config/auth/list` as persons with the one administrator rule, the persons `person.*` of one `get_states` as the household with their device trackers), `hass.SignIn` the sign-in of humans through Home Assistant's OAuth (code exchange at `/auth/token`, `auth/current_user` with the human's token, the refresh token revoked at once: the core never sees a human's token), `hass.Ingress` the user Ingress names (`X-Remote-User-Id`), and `hass.Answers` and `hass.Dismissals` read `mobile_app_notification_action` and `_cleared` events as answers and dismissals for the core |
 | `platform` | The contract between the gateway's core and its platform adapters: neutral types and interfaces, standard library only. An `Adapter` is a name, its `Parts` (executor and people required, the rest optional) and `Run`, which reports to the core's `Host` until it is stopped or ends with an error (`ErrCredentialsRefused`: for good); #238 step 7a. The `Host` takes the connection, the directory, the household's facts in one message (`Home`: time zone, language, country, units, version; `CheckHome`), the gateway's own account (`Account`), answers, dismissals and a hint that the channels changed. The directory, the states and commands: an adapter reports every resource and area as a snapshot, then what changed as an update with revision numbers; `Check` and `Apply` are the rules both sides use. States travel in the snapshot and as state updates, each in full: readings under neutral names fixed per category (numbers in the vocabulary's units, temperatures in degrees of the household's unit with that unit), their quality (reported, assumed, unknown), availability, and the caps of each action; `Check` and `CheckStates` leave out invalid readings, invalid caps and states of resources the directory does not have. The catalog takes them (#238 step 2b). A command is one action on one resource, with the identity the decision used, parameters in the vocabulary's names and units (whole numbers) and a deadline; an `Executor` sends it at most once and answers with an outcome (done, not sent, refused by the adapter, refused by the platform, unknown); `CheckCommand` checks its shape; `Dispatch`, the only way the core calls an adapter, hands it a private copy, bounds the call by the deadline, counts a panic or a missing answer as unknown and reads the answer with `Interpret`. The core sends every action this way (#238 step 3b); the Home Assistant adapter's executor is `hass.Executor`. Notifications (#238 step 5a): the core sends a message (title, body, up to three choices, a key, a link) to a person's channel (adapter, kind `push`, the device's address) through a `Notifier` and clears it by its key; an optional `Board` shows a hint without a person in the platform's interface; the adapter reports a choice as an `Answer` and a message removed unanswered as a `Dismissal` to the core's `Inbox`, which counts an answer only from an adapter the request went out over; `CheckChannel`, `CheckMessage` and `ValidLink` hold the limits. Every sender of the core goes through it: approvals, the certificate monitoring, the notices of audit mode, the test notification and the checkpoints. An adapter's `ChannelDirectory` (#238 step 5b) lists the channels it offers for people's settings as `ChannelCandidate`s (channel, name, whether to suggest critical requests, the platform's user who owns it, found in the household the core hands it; `CheckCandidate`) and checks a channel the core is to store. People (#238 step 6a): an adapter's `Identity` reports every account as a `Person` (subject, name, administrator now, active, system account) and the people of the household as `HouseholdPerson`s (subject, name, the adapter's opaque references to their devices); `CheckPerson`, `CheckHouseholdPerson` and `ValidSubject` (1 to 64 of `A-Z a-z 0-9 _ -`, the one ID pattern of the core) hold the limits. An optional `SignIn` signs a human in with the platform (sign-in URL, `Complete` with the code returns who signed in, never their rights), an optional `Frontend` names the user of a request behind the platform's own interface; whether a request comes from the platform's proxy stays the core's configuration. `Secret` holds a credential and never formats, logs or encodes its value. `platform/textfold` folds text ignoring case and accents, for the core's search and the adapter's names; `platform/textclean` makes text somebody else chose fit for a person or a log. `platform/fake` is an adapter for tests, also a hostile one (directory, states and commands), that passes every message through JSON, records messages and hints and reports answers, and reports people (switching administrators, failing), signs in by code and names a request's user. The catalog is the core's host of the directory |
 | `internal/catalog` | The resource directory as the PEP sees it: takes the directory from an adapter as a `platform.DirectoryHost` (checked with `platform.Check`, refused snapshots keep the last one and the catalog not ready), keeps the states it gets with the snapshot and as state updates (checked with `platform.CheckStates`), keeps the household's critical marks, reports renamed entities (by their identity) and devices that changed their areas. `Ready` tells whether actions can be decided on it, `Readable` whether it can be read: also while a registry change is fetched, for at most a minute, never on a directory from before the newest connection (#285) |
@@ -72,12 +73,17 @@ and every build tag included, and holds these rules:
 
 - **R1:** only `internal/hass` itself, `cmd/`, `e2e/` and `tools/` import `internal/hass`. The
   files of the core that still do are listed one by one in `internal/boundary/repo_test.go`.
+  `server` belongs to the core. The same holds for `internal/hassconfig`, which no package of
+  the core imports.
   A new import of the adapter is not added to that list: the core uses `platform` instead.
 - **R2:** a listed file that no longer imports the adapter, or no longer exists, fails the test
   until its entry is removed. The list only shrinks; it is empty once the core no longer needs
   the adapter.
 - **R3:** `platform` and the packages below it import only the standard library and each other.
 - **R4:** `internal/hass` imports no package of the core, only `platform`.
+- **R5:** `cmd/home-mandate` and `internal/hassconfig` use the core through `server` and
+  `platform` alone, as they will have to once the core is another module; their test files
+  may use the core's test helpers.
 
 Since step 5a no sender of notifications and no answer path of the core imports the adapter:
 the approvals, the certificate monitoring and the API's notices go through the notification
@@ -101,8 +107,7 @@ names (`hass.Ingress`) are the adapter's; the core never sees a human's Home Ass
 token. The configuration's secrets are `platform.Secret`, and the core checks every user ID
 with `platform.ValidSubject` instead of its own patterns. `api.go`, `auth.go`, `direct.go`,
 `people.go` and their tests, and `internal/oauth` left the list. What stays has other
-reasons: `internal/config/config.go` and its test carry `hass.Plaintext` of the connection,
-`internal/api/harness_test.go` runs the API's tests on the real adapter over a fake Home
+reasons: `internal/api/harness_test.go` runs the API's tests on the real adapter over a fake Home
 Assistant, and the tests of `internal/catalog` and `internal/mcp` use the adapter's
 directory and executor.
 
@@ -117,8 +122,7 @@ second source but not wired. Persons appear on first sighting: an administrator 
 sign-in names for a request of the UI (Ingress and direct mode) or who signs in at the
 authorization server, the household listed as candidates for approvers, an approver
 added (API and `approver add`); every approver is a person (foreign key). The gateway has
-one sign-in source (AN-F1), a value of the core's configuration that `cmd` sets to the Home
-Assistant adapter's name: it is not stored, as it cannot change yet; choosing or changing
+one sign-in source (AN-F1), the name of its adapter, Home Assistant's: it is not stored, as it cannot change yet; choosing or changing
 it (gateway#21) will need it stored. Answers and dismissals are bound to persons (S6-F4):
 when a request or a confirmation goes out, the logins of the sign-in source of its
 approvers are read with it, and an answer counts only if its adapter and user are one of
@@ -148,10 +152,10 @@ the request (Ingress or direct mode), which is the person under the one sign-in 
 Home Assistant (G-E5).
 
 Since step 7a the running gateway knows its platform as one `platform.Adapter`.
-`newGateway` takes the adapter, refuses one without an executor or without people, or whose
+The gateway takes the adapter, refuses one without an executor or without people, or whose
 name is not the sign-in source, and does without every part that is missing: without
 notifications approvers answer in the UI, without a sign-in OAuth is off. What the adapter
-reports goes to `coreHost` (`cmd/home-mandate/host.go`), which keeps this order:
+reports goes to `coreHost` (`server/host.go`), which keeps this order:
 
 - A connection counts from its first connected status, which the adapter sends once its
   subscriptions are confirmed and before it reads anything. Requests made before it ask
@@ -186,16 +190,31 @@ host is closed, so that nothing the adapter still sends reaches the core; comman
 an answer are recorded as `outcome_unknown`, beside the end of the servers; then everything
 ends that uses the database. An adapter that ends by itself ends the gateway with a failure.
 
-The address the UI behind Ingress serves is checked where the gateway for Home Assistant is
-built (`newGatewayForHomeAssistant`) and handed to `newGateway`, which has no other source
-for it. At the start one line of the log names the optional parts the platform lacks.
+At the start one line of the log names the optional parts the platform lacks. The API shows
+the operations the adapter names (`Parts.Operations`), and `internal/api/system.go` left the
+list.
 
-The API shows the operations the adapter names (`Parts.Operations`), and
-`internal/api/system.go` left the list. What is left of the ties: `internal/config` still
-carries `hass.Plaintext` and the settings of the connection, which
-`cmd/home-mandate/homeassistant.go` hands to the adapter; the command line names Home
-Assistant's phones (`approver add`); and the tests listed in
-`internal/boundary/repo_test.go` run on the real adapter.
+Since step 7b the gateway is the package `server`, and the configuration has two parts:
+
+- `server.Config` is the gateway's own: data directory, TLS, listeners, proxy, public URL,
+  approval times, log level, DPoP and Certificate Transparency. `server.LoadConfig` reads
+  and checks its `HM_*` variables. It has no field of Home Assistant's and no token of the
+  platform; a test over its fields holds that. The mode is a text for the UI; what depends
+  on it is `InPlatform`: the platform runs the gateway as one of its apps.
+- `internal/hassconfig` is Home Assistant's: the address and the token of the connection, the
+  browser URL, `SUPERVISOR_TOKEN` and the app's `options.json`. It hands the options of the
+  gateway to `server.LoadConfig` as if they were its variables, so both modes hold them to
+  the same rules; in app mode the variables themselves do not count, except
+  `HM_AUDIT_KEY_FILE`. `LoadConfig` returns every setting that cannot be used, and
+  `internal/hassconfig` picks the one to report by one order for both parts.
+
+`Config.UIProxy` is the one address the UI's listener serves; the zero address serves nobody.
+`internal/hassconfig` sets it in app mode only while the Supervisor is at its fixed address,
+so the UI is locked otherwise. The adapter is made before the database is opened and
+connects only in `Run`. The administration commands get the adapter's name and its check of
+a channel, not the adapter; `approver add` still names Home Assistant's phones. What is left
+of the ties are the tests listed in `internal/boundary/repo_test.go`, which run on the real
+adapter.
 
 ## 4. MCP tools in v0.1
 

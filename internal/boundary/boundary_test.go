@@ -19,6 +19,8 @@ func rules(allowed ...string) Rules {
 		Adapter:      "internal/hass",
 		AdapterUsers: []string{"cmd", "e2e", "tools"},
 		Leaf:         "platform",
+		Gateway:      "server",
+		Wiring:       []string{"cmd/home-mandate", "internal/hassconfig"},
 		Allowed:      allowed,
 	}
 }
@@ -27,7 +29,7 @@ func rules(allowed ...string) Rules {
 func tree(t *testing.T, files map[string]string) string {
 	t.Helper()
 	root := t.TempDir()
-	for _, dir := range []string{"internal/hass", "platform"} {
+	for _, dir := range []string{"internal/hass", "internal/hassconfig", "platform", "server", "cmd/home-mandate"} {
 		if err := os.MkdirAll(filepath.Join(root, filepath.FromSlash(dir)), 0o755); err != nil {
 			t.Fatal(err)
 		}
@@ -75,7 +77,10 @@ func TestCheckAcceptsTheIntendedLayout(t *testing.T) {
 		"internal/hass/sub/sub.go":     src("sub", mod+"/internal/hass"),
 		"platform/doc.go":              src("platform", "time"),
 		"platform/fake/fake.go":        src("fake", "context", mod+"/platform"),
-		"cmd/home-mandate/serve.go":    src("main", mod+"/internal/hass", mod+"/internal/core"),
+		"cmd/home-mandate/main.go":     src("main", "os", mod+"/internal/hass", mod+"/internal/hassconfig", mod+"/server"),
+		"cmd/home-mandate/a_test.go":   src("main", mod+"/internal/core", mod+"/internal/hass"),
+		"internal/hassconfig/a.go":     src("hassconfig", mod+"/internal/hass", mod+"/server", mod+"/platform"),
+		"server/server.go":             src("server", mod+"/internal/core", mod+"/platform", "github.com/other/lib"),
 		"e2e/env_test.go":              src("e2e", mod+"/internal/hass"),
 		"tools/x/main.go":              src("main", mod+"/internal/hass"),
 		"internal/core/core.go":        src("core", mod+"/platform", "github.com/other/lib"),
@@ -118,6 +123,16 @@ func TestCheckFindsEachViolation(t *testing.T) {
 			name:  "R1 a package that only starts like the adapter is not the adapter",
 			files: map[string]string{"internal/hassle/a.go": src("hassle", mod+"/internal/hass")},
 			want:  []string{"R1 internal/hassle/a.go " + mod + "/internal/hass"},
+		},
+		{
+			name:  "R1 the gateway is the core, its tests too",
+			files: map[string]string{"server/a.go": src("server", mod+"/internal/hass"), "server/a_test.go": src("server", mod+"/internal/hass")},
+			want:  []string{"R1 server/a.go " + mod + "/internal/hass", "R1 server/a_test.go " + mod + "/internal/hass"},
+		},
+		{
+			name:  "R1 the core imports the configuration of the adapter",
+			files: map[string]string{"server/a_test.go": src("server", mod+"/internal/hassconfig"), "internal/core/a.go": src("core", mod+"/internal/hassconfig")},
+			want:  []string{"R1 internal/core/a.go " + mod + "/internal/hassconfig", "R1 server/a_test.go " + mod + "/internal/hassconfig"},
 		},
 		{
 			name:    "R2 a listed file no longer imports the adapter",
@@ -166,6 +181,18 @@ func TestCheckFindsEachViolation(t *testing.T) {
 			name:  "R4 a package that only starts like the adapter is core",
 			files: map[string]string{"internal/hass/a.go": src("hass", mod+"/internal/hassle")},
 			want:  []string{"R4 internal/hass/a.go " + mod + "/internal/hassle"},
+		},
+		{
+			name:  "R4 the adapter imports its configuration or the gateway",
+			files: map[string]string{"internal/hass/a.go": src("hass", mod+"/internal/hassconfig", mod+"/server")},
+			want:  []string{"R4 internal/hass/a.go " + mod + "/internal/hassconfig", "R4 internal/hass/a.go " + mod + "/server"},
+		},
+		{
+			name: "R5 the program and the configuration import the core",
+			files: map[string]string{"cmd/home-mandate/a.go": src("main", mod+"/internal/core"), "internal/hassconfig/a.go": src("hassconfig", mod+"/internal/core"),
+				"internal/hassconfig/b.go": src("hassconfig", mod+"/server/sub", mod+"/serverx")},
+			want: []string{"R5 cmd/home-mandate/a.go " + mod + "/internal/core", "R5 internal/hassconfig/a.go " + mod + "/internal/core",
+				"R5 internal/hassconfig/b.go " + mod + "/server/sub", "R5 internal/hassconfig/b.go " + mod + "/serverx"},
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -225,14 +252,21 @@ func TestCheckFailsOnAFileItCannotRead(t *testing.T) {
 // files would make every rule check nothing.
 func TestCheckRefusesRulesThatMatchNothing(t *testing.T) {
 	root := tree(t, map[string]string{"internal/core/a.go": src("core")})
-	for name, r := range map[string]Rules{
-		"adapter missing": {Module: mod, Adapter: "internal/has", Leaf: "platform"},
-		"leaf missing":    {Module: mod, Adapter: "internal/hass", Leaf: "platfrom"},
-		"leaf is a file":  {Module: mod, Adapter: "internal/hass", Leaf: "internal/core/a.go"},
+	for name, edit := range map[string]func(*Rules){
+		"adapter missing": func(r *Rules) { r.Adapter = "internal/has" },
+		"leaf missing":    func(r *Rules) { r.Leaf = "platfrom" },
+		"leaf is a file":  func(r *Rules) { r.Leaf = "internal/core/a.go" },
+		"gateway missing": func(r *Rules) { r.Gateway = "serverx" },
+		"wiring missing":  func(r *Rules) { r.Wiring = append(r.Wiring, "internal/hasscfg") },
 	} {
+		r := rules()
+		edit(&r)
 		if _, err := Check(root, r); err == nil {
 			t.Errorf("%s: no error", name)
 		}
+	}
+	if _, err := Check(root, rules()); err != nil {
+		t.Errorf("the rules themselves: %v", err)
 	}
 	empty := tree(t, map[string]string{"README.md": "no Go here"})
 	if _, err := Check(empty, rules()); err == nil || !strings.Contains(err.Error(), "no Go file") {
@@ -270,11 +304,15 @@ func TestModulePath(t *testing.T) {
 
 func TestCheckRefusesIncompleteRules(t *testing.T) {
 	root := tree(t, map[string]string{"a.go": src("a")})
-	for name, r := range map[string]Rules{
-		"no module":  {Adapter: "internal/hass", Leaf: "platform"},
-		"no adapter": {Module: mod, Leaf: "platform"},
-		"no leaf":    {Module: mod, Adapter: "internal/hass"},
+	for name, edit := range map[string]func(*Rules){
+		"no module":  func(r *Rules) { r.Module = "" },
+		"no adapter": func(r *Rules) { r.Adapter = "" },
+		"no leaf":    func(r *Rules) { r.Leaf = "" },
+		"no gateway": func(r *Rules) { r.Gateway = "" },
+		"no wiring":  func(r *Rules) { r.Wiring = nil },
 	} {
+		r := rules()
+		edit(&r)
 		if _, err := Check(root, r); err == nil {
 			t.Errorf("%s: no error", name)
 		}
@@ -290,6 +328,7 @@ func TestViolationSaysWhatToDo(t *testing.T) {
 		{Violation{Rule: "R2", File: "internal/a/a.go"}, "remove internal/a/a.go from the list"},
 		{Violation{Rule: "R3", File: "platform/a.go", Import: "m/internal/a"}, "platform/a.go imports m/internal/a"},
 		{Violation{Rule: "R4", File: "internal/hass/a.go", Import: "m/internal/a"}, "internal/hass/a.go imports m/internal/a"},
+		{Violation{Rule: "R5", File: "cmd/a.go", Import: "m/internal/a"}, "cmd/a.go imports m/internal/a"},
 	} {
 		got := tc.v.String()
 		if !strings.HasPrefix(got, tc.v.Rule+": ") || !strings.Contains(got, tc.want) {

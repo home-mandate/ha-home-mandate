@@ -159,7 +159,7 @@ func stripPrefix(r *http.Request) *http.Request {
 }
 
 // peer is the address the request came from: the connection's, or behind the reverse
-// proxy of HM_PROXY the sender it named (cmd/home-mandate, onlyProxy).
+// proxy of HM_PROXY the sender it named (package server, onlyProxy).
 func peer(r *http.Request) string {
 	host, _, err := net.SplitHostPort(r.RemoteAddr)
 	if err != nil {

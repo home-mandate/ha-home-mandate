@@ -112,7 +112,7 @@ func TestCommandsOutsideAllowlistNeverReachHA(t *testing.T) {
 	}
 }
 
-// appPlaintext is the policy of app mode, as internal/config sets it.
+// appPlaintext is the policy of app mode, as internal/hassconfig sets it.
 var appPlaintext = Plaintext{Hosts: []string{"supervisor", "homeassistant"}, Network: netip.MustParsePrefix("172.30.32.0/23")}
 
 func TestNewValidatesConfig(t *testing.T) {

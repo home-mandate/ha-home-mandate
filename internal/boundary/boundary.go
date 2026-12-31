@@ -5,14 +5,18 @@
 // every Go file of the repository, whatever its build tags, and reports a file that crosses
 // a boundary:
 //
-//   - R1: only the adapter itself and the directories that wire it up (cmd, e2e, tools)
-//     import the adapter. Files of the core that still do are listed one by one in
+//   - R1: only the adapter itself and the directories that wire it up (cmd, e2e, tools and
+//     the adapter's configuration) import the adapter or its configuration. The package
+//     server, the gateway itself, belongs to the core. Files of the core that still do are listed one by one in
 //     Rules.Allowed; the list only shrinks.
 //   - R2: a listed file that no longer needs its entry (it does not import the adapter, it is
 //     gone, or another rule allows it) is reported, so the list cannot hide new imports.
 //   - R3: the platform package and the packages below it import nothing but the standard
 //     library and each other: they become the public contract between core and adapters.
 //   - R4: the adapter imports no package of the core, only the platform package.
+//   - R5: the program and the adapter's configuration use the core through the packages
+//     server and platform alone, as they will have to once the core is another module. Test
+//     files are left out.
 package boundary
 
 import (
@@ -36,12 +40,14 @@ type Rules struct {
 	Adapter      string   // directory of the adapter, e.g. internal/hass
 	AdapterUsers []string // directories that may import the adapter, e.g. cmd
 	Leaf         string   // directory of the platform package
+	Gateway      string   // directory of the package that runs the core, e.g. server
+	Wiring       []string // directories that build the program of Gateway and Adapter; R5
 	Allowed      []string // files of the core that still import the adapter
 }
 
 // Violation is a file that crosses a boundary.
 type Violation struct {
-	Rule   string // R1 … R4
+	Rule   string // R1 … R5
 	File   string // relative to the root, with slashes
 	Import string // the import that crosses it; empty for R2
 }
@@ -54,6 +60,8 @@ func (v Violation) String() string {
 		return v.Rule + ": " + v.File + " imports " + v.Import + "; the core must not import the adapter (use the platform package)"
 	case "R3":
 		return v.Rule + ": " + v.File + " imports " + v.Import + "; the platform package imports only the standard library"
+	case "R5":
+		return v.Rule + ": " + v.File + " imports " + v.Import + "; the program uses the core through the packages server and platform only"
 	default:
 		return v.Rule + ": " + v.File + " imports " + v.Import + "; the adapter imports only the platform package of this module"
 	}
@@ -61,12 +69,12 @@ func (v Violation) String() string {
 
 // Check reports every violation below root, files in walk order and then the stale entries
 // of r.Allowed sorted by name. It fails on a file it cannot parse, and on rules that would
-// check nothing: a directory of r.Adapter or r.Leaf that does not exist, or no Go file.
+// check nothing: a directory of the rules that does not exist, or no Go file.
 func Check(root string, r Rules) ([]Violation, error) {
-	if r.Module == "" || r.Adapter == "" || r.Leaf == "" {
-		return nil, errors.New("boundary: Module, Adapter and Leaf are required")
+	if r.Module == "" || r.Adapter == "" || r.Leaf == "" || r.Gateway == "" || len(r.Wiring) == 0 {
+		return nil, errors.New("boundary: Module, Adapter, Leaf, Gateway and Wiring are required")
 	}
-	for _, dir := range []string{r.Adapter, r.Leaf} {
+	for _, dir := range append([]string{r.Adapter, r.Leaf, r.Gateway}, r.Wiring...) {
 		if info, err := os.Stat(filepath.Join(root, filepath.FromSlash(dir))); err != nil || !info.IsDir() {
 			return nil, fmt.Errorf("boundary: %s is not a directory below %s", dir, root)
 		}
@@ -136,7 +144,11 @@ func (r Rules) file(rel string, imports []string, allowed map[string]bool) []Vio
 			if within(imp, r.Module) && !within(imp, r.Module+"/"+r.Adapter) && !within(imp, r.Module+"/"+r.Leaf) {
 				found = append(found, Violation{Rule: "R4", File: rel, Import: imp})
 			}
-		case within(imp, r.Module+"/"+r.Adapter):
+		case r.wires(dir):
+			if !strings.HasSuffix(rel, "_test.go") && within(imp, r.Module) && !r.forWiring(imp) {
+				found = append(found, Violation{Rule: "R5", File: rel, Import: imp})
+			}
+		case r.adapterSide(imp):
 			if slices.ContainsFunc(r.AdapterUsers, func(u string) bool { return within(dir, u) }) {
 				continue
 			}
@@ -148,6 +160,23 @@ func (r Rules) file(rel string, imports []string, allowed map[string]bool) []Vio
 		}
 	}
 	return found
+}
+
+// wires reports whether dir builds the program of the core and the adapter.
+func (r Rules) wires(dir string) bool {
+	return slices.ContainsFunc(r.Wiring, func(w string) bool { return within(dir, w) })
+}
+
+// adapterSide reports whether an import is the adapter or what wires it up.
+func (r Rules) adapterSide(imp string) bool {
+	dir, ok := strings.CutPrefix(imp, r.Module+"/")
+	return ok && (within(dir, r.Adapter) || r.wires(dir))
+}
+
+// forWiring reports whether the program may import imp: the gateway, the platform package,
+// the adapter and its configuration.
+func (r Rules) forWiring(imp string) bool {
+	return imp == r.Module+"/"+r.Gateway || within(imp, r.Module+"/"+r.Leaf) || r.adapterSide(imp)
 }
 
 // importsOf returns the import paths of a Go file in source order.

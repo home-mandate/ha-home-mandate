@@ -66,7 +66,7 @@ var agentRefPattern = regexp.MustCompile(`^apr_[0-9a-f]{32}$`)
 
 // AnswerGrace bounds how long a call waits for the execution of an answer that arrived
 // within ApprovalWait, so that the call stays below the clients' cut-off; the HTTP write
-// timeout covers it (cmd/home-mandate).
+// timeout covers it (package server).
 const AnswerGrace = 10 * time.Second
 
 // answerGrace is AnswerGrace, a variable for tests.

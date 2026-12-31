@@ -86,7 +86,7 @@ type Device struct {
 
 // LegacyAdapter is the adapter of every device stored before channels had adapters
 // (migration 0026 sets it) and of the devices in journal rows of the old form: Home
-// Assistant's (hass.AdapterName, which cmd/home-mandate checks).
+// Assistant's (hass.AdapterName, which a test of the package server checks).
 const LegacyAdapter = "hass"
 
 // ChannelCheck is an adapter's check of a channel it is to deliver to
