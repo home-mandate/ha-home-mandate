@@ -236,9 +236,20 @@ func checkStateReading(t *testing.T, raw State, category string, got platform.St
 	if r.Unit != unit {
 		t.Errorf("unit %q, want %q", r.Unit, unit)
 	}
-	class, isText := raw.Attributes["device_class"].(string)
-	if isCover := category == "cover" || category == "gate"; !isCover && isText && got.Readings["class"] != text(class) {
-		t.Errorf("class %+v, want %q", got.Readings["class"], class)
+	// The class of a cover is the registry's (none here), never the attribute (#276); a value
+	// that is no text is no class.
+	var want platform.Reading
+	class, has := raw.Attributes["device_class"]
+	if name, isText := class.(string); isText {
+		want = text(name)
+	} else if has && class == nil {
+		want = unknown
+	}
+	if category == "cover" || category == "gate" {
+		want = platform.Reading{}
+	}
+	if got.Readings["class"] != want {
+		t.Errorf("class %+v, want %+v", got.Readings["class"], want)
 	}
 }
 
