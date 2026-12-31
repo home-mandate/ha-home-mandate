@@ -17,6 +17,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/home-mandate/ha-home-mandate/internal/hass"
 	"github.com/home-mandate/ha-home-mandate/internal/testwait"
 	"github.com/home-mandate/ha-home-mandate/server"
 )
@@ -232,6 +233,53 @@ func TestTheCommandsUseTheDataDirectoryOfTheApp(t *testing.T) {
 	c.envVars["SUPERVISOR_TOKEN"] = "s"
 	if dir := commandLine(e).DataDir; dir != "/data" {
 		t.Errorf("app: %q", dir)
+	}
+}
+
+// The commands get what is Home Assistant's: the check of its phones, the name of its
+// adapter, which a phone is listed without, and the version of the program.
+func TestTheCommandsKnowHomeAssistant(t *testing.T) {
+	saved := version
+	t.Cleanup(func() { version = saved })
+	version = "1.2.3-test"
+	c := newCLI(t)
+	for _, tc := range []struct {
+		args   []string
+		code   int
+		stdout string
+	}{
+		{[]string{"-version"}, server.ExitOK, "home-mandate 1.2.3-test\n"},
+		{[]string{"approver", "add", "u1", "persistent_notification"}, server.ExitUsage, ""},
+		{[]string{"approver", "add", "u1", "mobile_app_pixel_9"}, server.ExitOK, ""},
+		{[]string{"approver", "list"}, server.ExitOK, "u1\tnotify.mobile_app_pixel_9\thousehold\t-\n"},
+	} {
+		e, stdout, stderr := c.env("")
+		if code := commandLine(e).Run(t.Context(), tc.args); code != tc.code || stdout.String() != tc.stdout {
+			t.Errorf("%v: exit %d, %q, %s", tc.args, code, stdout, stderr)
+		}
+	}
+	// The phone belongs to the adapter the gateway runs on: that is the one it is stored for.
+	if got := commandLine(server.Env{Getenv: func(string) string { return "" }}).Adapter; got != hass.AdapterName {
+		t.Errorf("adapter %q", got)
+	}
+}
+
+// serve ends with the code of what kept it from starting, and a stop reaches the questions
+// before the start: nothing is asked and nothing is logged.
+func TestServeStopsBeforeItAsksTheSupervisor(t *testing.T) {
+	c := newCLI(t)
+	c.envVars["SUPERVISOR_TOKEN"] = "s"
+	e, _, stderr := c.env("")
+	e.ReadFile = func(name string) ([]byte, error) {
+		if name != "/data/options.json" {
+			return nil, fs.ErrNotExist
+		}
+		return []byte(`{"approval_timeout_seconds":120,"public_url":"https://hm.example.org","ha_browser_url":"https://ha.example.org"}`), nil
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if code := run(ctx, []string{"serve"}, e); code != server.ExitOK || stderr.Len() > 0 {
+		t.Errorf("exit %d, log %s", code, stderr)
 	}
 }
 
