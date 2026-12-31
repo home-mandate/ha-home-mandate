@@ -260,7 +260,7 @@ func newDir(t *testing.T, src DirectorySource) (*Directory, *recorder) {
 	r := &recorder{}
 	d := NewDirectory(DirectoryConfig{Source: src})
 	d.Attach(r)
-	d.Reconnected()
+	d.Reconnected(context.Background())
 	<-d.refresh
 	return d, r
 }
@@ -434,7 +434,7 @@ func TestTheSnapshotKeepsTheLimits(t *testing.T) {
 	r := &recorder{}
 	d := NewDirectory(DirectoryConfig{Source: src, Logger: slog.New(slog.NewTextHandler(&logs, nil))})
 	d.Attach(r)
-	d.Reconnected()
+	d.Reconnected(context.Background())
 	if err := d.Refresh(context.Background()); err != nil {
 		t.Fatal(err)
 	}
@@ -635,7 +635,7 @@ func TestTheStatusFollowsTheConnection(t *testing.T) {
 	if got := r.lastStatus(); got != (platform.Status{Behind: 1}) {
 		t.Errorf("attached: %+v", got)
 	}
-	d.Reconnected()
+	d.Reconnected(context.Background())
 	if got := r.lastStatus(); got != (platform.Status{Connected: true, Behind: 2, Missed: 2}) || !requested(d) {
 		t.Errorf("reconnected: %+v", got)
 	}
@@ -766,7 +766,7 @@ func TestRunFetchesOnRequest(t *testing.T) {
 	done := make(chan error, 1)
 	go func() { done <- d.Run(ctx, r) }()
 	eventually(t, "attached", func() bool { n, _ := r.count(); return n >= 1 })
-	d.Reconnected()
+	d.Reconnected(context.Background())
 	eventually(t, "first fetch", func() bool { _, n := r.count(); return n >= 1 && r.lastSnapshot().Rev == 1 })
 	before := src.fetches()
 	for range 5 {
@@ -1276,7 +1276,7 @@ func TestARefusedStateUpdateCountsAndFetches(t *testing.T) {
 			r := &recorder{}
 			d := NewDirectory(DirectoryConfig{Source: dirHouse(), Logger: slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug}))})
 			d.Attach(r)
-			d.Reconnected()
+			d.Reconnected(context.Background())
 			<-d.refresh
 			if err := d.Refresh(context.Background()); err != nil {
 				t.Fatal(err)

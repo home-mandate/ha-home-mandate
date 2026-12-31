@@ -232,14 +232,24 @@ func (d *Directory) Disconnected() {
 // are confirmed: a fetch that started before may lack the changes made until then, so
 // it counts as a change, and a fetch is requested. Home Assistant may have restarted
 // meanwhile: the fetch waits until it has started again (awaitStart).
-func (d *Directory) Reconnected() {
-	d.learnLoss(func() bool {
+//
+// ctx is the connection's and ends before Disconnected is called for it. Once it has
+// ended, Reconnected does nothing and returns false: the two may come from different
+// goroutines, and a connection that is lost must not end up as the current one.
+func (d *Directory) Reconnected(ctx context.Context) bool {
+	up := d.learnLoss(func() bool {
+		if ctx.Err() != nil {
+			return false
+		}
 		d.connected = true
 		d.conn++
 		d.since = d.now()
 		return true
 	})
-	d.RequestRefresh()
+	if up {
+		d.RequestRefresh()
+	}
+	return up
 }
 
 // HandleEvent counts registry events and the state events that may change a decision on

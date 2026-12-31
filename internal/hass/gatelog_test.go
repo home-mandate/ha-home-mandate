@@ -29,7 +29,7 @@ func loggedDir(t *testing.T, src DirectorySource) (*Directory, *recorder, *locke
 	r := &recorder{}
 	d := NewDirectory(DirectoryConfig{Source: src, Logger: slog.New(slog.NewTextHandler(logs, nil))})
 	d.Attach(r)
-	d.Reconnected()
+	d.Reconnected(context.Background())
 	<-d.refresh
 	return d, r, logs
 }

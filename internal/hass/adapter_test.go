@@ -285,7 +285,7 @@ func TestAnUnknownCoreStateCountsAsStarted(t *testing.T) {
 	core := &coreSeen{}
 	_, logs, _ := runAdapter(t, f, core)
 	eventually(t, "the directory", func() bool { return len(seen[platform.Snapshot](core)) > 0 })
-	if want := `level=WARN msg="home assistant did not say whether it has started; not waiting for it" state=AWAKE` + strings.Repeat("x", maxStateShown-5) + "\n"; !strings.Contains(logs.String(), want) {
+	if want := `level=WARN msg="home assistant did not say whether it has started; not waiting for it" state="AWAKE ` + strings.Repeat("x", maxStateShown-7) + "…\"\n"; !strings.Contains(logs.String(), want) {
 		t.Errorf("log %s", logs)
 	}
 }
@@ -332,5 +332,61 @@ func TestRetriesEndWithTheConnection(t *testing.T) {
 	}
 	if !a.retry(t.Context(), "x", func(context.Context) error { return nil }) {
 		t.Error("a read that works failed")
+	}
+}
+
+// A connection that is lost while the client is about to report it stays lost: the report
+// comes after the end and does not count.
+func TestALostConnectionIsNotReportedAsUp(t *testing.T) {
+	f := newFakeHA(t)
+	a, err := NewAdapter(adapterConfig(f, &lockedBuffer{}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	core := &coreSeen{}
+	a.directory.Attach(core)
+	ctx, lost := context.WithCancel(t.Context())
+	lost()
+	a.disconnected()
+	a.connected(ctx)
+	if statuses := seen[platform.Status](core); statuses[len(statuses)-1].Connected || len(connectedStatuses(core)) != 0 {
+		t.Errorf("statuses %+v", statuses)
+	}
+}
+
+// The adapter's own unit is there before the core learns the time zone: a command may
+// follow at once.
+func TestTheUnitIsKnownBeforeTheHouseholdIsTold(t *testing.T) {
+	f := newFakeHA(t)
+	household(f)
+	core := &coreSeen{}
+	var a *Adapter
+	built := make(chan struct{})
+	units := make(chan string, 8)
+	core.hook = func(m any) {
+		if _, ok := m.(platform.Home); ok {
+			<-built
+			units <- a.temperatureUnit()
+		}
+	}
+	a, _, _ = runAdapter(t, f, core)
+	close(built)
+	eventually(t, "the household", func() bool { return len(seen[platform.Home](core)) > 0 })
+	if unit := <-units; unit != "°C" {
+		t.Errorf("unit %q when the household was told", unit)
+	}
+}
+
+func TestShownState(t *testing.T) {
+	for in, want := range map[string]string{
+		"RUNNING":                       "RUNNING",
+		"läuft\nnicht\u202e":            "läuft nicht",
+		strings.Repeat("ü", 32):         strings.Repeat("ü", 32),
+		strings.Repeat("ü", 33):         strings.Repeat("ü", 31) + "…",
+		"\xff" + strings.Repeat("a", 3): "\ufffdaaa",
+	} {
+		if got := shownState(in); got != want {
+			t.Errorf("shownState(%q) = %q, want %q", in, got, want)
+		}
 	}
 }

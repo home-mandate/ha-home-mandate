@@ -167,7 +167,7 @@ func newRig(tb testing.TB, src hass.DirectorySource) *rig {
 // (Reconnected), as Home-Mandate's onConnect does.
 func connected(tb testing.TB, src hass.DirectorySource) *rig {
 	r := newRig(tb, src)
-	r.dir.Reconnected()
+	r.dir.Reconnected(context.Background())
 	return r
 }
 
@@ -462,7 +462,7 @@ func TestRegistryUpdatesTriggerARefresh(t *testing.T) {
 	src := house()
 	r := newRig(t, src)
 	r.run(t, 5*time.Millisecond)
-	r.dir.Reconnected()
+	r.dir.Reconnected(context.Background())
 	waitFor(t, "first refresh", func() bool { return r.c.Ready() })
 
 	src.set(func(f *fakeSource) {
@@ -674,7 +674,7 @@ func TestRenamesAreReportedAfterTheRefresh(t *testing.T) {
 	reports := make(chan []Rename, 4)
 	r.c.OnRefresh(func(renames []Rename) { reports <- renames })
 	r.run(t, 5*time.Millisecond)
-	r.dir.Reconnected()
+	r.dir.Reconnected(context.Background())
 	if got := <-reports; len(got) != 0 {
 		t.Fatalf("first refresh reported renames %v", got)
 	}
@@ -780,7 +780,7 @@ func TestRenamesWhileAwayTakeEffect(t *testing.T) {
 	r.dir.Disconnected()
 	renameEntity(src, "light.kitchen", "light.kitchen_ceiling")
 	renameEntity(src, "lock.front_door", "lock.entrance")
-	r.dir.Reconnected()
+	r.dir.Reconnected(context.Background())
 	reports := make(chan []Rename, 1)
 	r.c.OnRefresh(func(r []Rename) { reports <- r })
 	if err := r.refresh(); err != nil || !r.c.Ready() {

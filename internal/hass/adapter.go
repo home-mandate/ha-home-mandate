@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/home-mandate/ha-home-mandate/platform"
+	"github.com/home-mandate/ha-home-mandate/platform/textclean"
 )
 
 const (
@@ -177,7 +178,9 @@ func (a *Adapter) disconnected() { a.directory.Disconnected() }
 // it reconnects or Run returns, so nothing read on one connection reaches the host on
 // another.
 func (a *Adapter) connected(ctx context.Context) {
-	a.directory.Reconnected()
+	if !a.directory.Reconnected(ctx) {
+		return // lost again meanwhile
+	}
 	if a.retry(ctx, "cannot read the Home Assistant configuration", a.readConfig) {
 		a.retry(ctx, "cannot read Home-Mandate's own Home Assistant user", a.readSelf)
 	}
@@ -238,15 +241,7 @@ func (a *Adapter) started(ctx context.Context) (bool, error) {
 }
 
 // shownState is a core state Home Assistant gave, fit for the log.
-func shownState(s string) string {
-	var out []byte
-	for i := 0; i < len(s) && len(out) < maxStateShown; i++ {
-		if s[i] >= 0x20 && s[i] <= 0x7e {
-			out = append(out, s[i])
-		}
-	}
-	return string(out)
-}
+func shownState(s string) string { return textclean.Clean(s, maxStateShown) }
 
 // retry runs read until it succeeds, waiting twice as long after every failure from
 // RetryMin up to readRetryMax; false once ctx ends.
