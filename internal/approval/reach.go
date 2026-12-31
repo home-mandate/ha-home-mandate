@@ -5,7 +5,10 @@ package approval
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"slices"
+
+	"github.com/home-mandate/ha-home-mandate/platform"
 )
 
 // ReachUnknown means it could not be checked how a person is reached (Home Assistant did
@@ -118,4 +121,42 @@ func coverage(lists [][]string, by func(string) string) string {
 		}
 	}
 	return out
+}
+
+// reached are the devices of notified whose adapter says that the channel, as it is bound,
+// reaches its device now. A device of an adapter that cannot be asked is not; one without
+// a resolver is, as nobody can tell. An adapter warns of each message it refuses: asked
+// first, a message sent again and again fills no log but the debug lines here. Each device
+// has its own time for the answer (resolveTimeout).
+func (a *Approvers) reached(ctx context.Context, notified []Notified, log *slog.Logger) []Notified {
+	a.mu.Lock()
+	resolvers := a.resolvers
+	a.mu.Unlock()
+	var out []Notified
+	for _, n := range notified {
+		if r, ok := resolvers[n.Adapter]; ok {
+			if reason, err := a.unreached(ctx, r, n.Channel); reason != "" {
+				log.Debug("notice after a restart not tried on a phone", "approver", n.UserID, "notify_service", n.Address, "reason", reason, "error", err)
+				continue
+			}
+		}
+		out = append(out, n)
+	}
+	return out
+}
+
+// unreached says why ch does not reach its device now, "" if it does.
+func (a *Approvers) unreached(ctx context.Context, r Resolver, ch platform.Channel) (reason string, err error) {
+	st, err := a.ask(ctx, r, []*Device{{Channel: ch}})
+	switch {
+	case err != nil:
+		return "cannot be asked", err
+	case !st[0].State.Valid():
+		return "unknown", nil
+	case st[0].State != platform.ChannelOK:
+		return string(st[0].State), nil
+	case st[0].Channel != ch:
+		return "another device", nil // or one ch is not bound to
+	}
+	return "", nil
 }

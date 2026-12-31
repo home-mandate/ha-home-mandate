@@ -3,7 +3,6 @@
 package approval
 
 import (
-	"cmp"
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -13,7 +12,6 @@ import (
 	"time"
 
 	"github.com/home-mandate/ha-home-mandate/internal/audit"
-	"github.com/home-mandate/ha-home-mandate/internal/i18n"
 	"github.com/home-mandate/ha-home-mandate/platform"
 )
 
@@ -148,6 +146,10 @@ type Journal struct {
 	db     *sql.DB
 	now    func() time.Time
 	logger *slog.Logger
+
+	notices noticeLog
+	// noticeTimeout is noticeTimeout; tests shorten it.
+	noticeTimeout time.Duration
 }
 
 // NewJournal returns the journal on db (opened by internal/store).
@@ -155,7 +157,7 @@ func NewJournal(db *sql.DB, logger *slog.Logger) *Journal {
 	if logger == nil {
 		logger = slog.New(slog.DiscardHandler)
 	}
-	return &Journal{db: db, now: time.Now, logger: logger}
+	return &Journal{db: db, now: time.Now, logger: logger, noticeTimeout: noticeTimeout}
 }
 
 // SetClock replaces the clock, for tests.
@@ -178,11 +180,13 @@ func (j *Journal) Open(ctx context.Context, o Opened) error {
 	if err != nil {
 		return fmt.Errorf("%w: %w", ErrJournal, err)
 	}
-	return j.inTx(ctx, func(tx *sql.Tx) error {
-		if _, err := expire(ctx, tx, j.now()); err != nil {
+	var owed []string
+	err = j.inTx(ctx, func(tx *sql.Tx) error {
+		var err error
+		if _, owed, err = expire(ctx, tx, j.now()); err != nil {
 			return err
 		}
-		_, err := tx.ExecContext(ctx, `INSERT INTO approval_journal (id, client_id, entity_id, action, params_digest, created_at,
+		_, err = tx.ExecContext(ctx, `INSERT INTO approval_journal (id, client_id, entity_id, action, params_digest, created_at,
 			expires_at, state, tag, notified, decision, agent_ref, state_before, idempotency_key)
 			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 			o.ID, o.Request.ClientID, o.Request.EntityID, o.Request.Action, o.Request.Record.ParamsDigest, format(o.Created),
@@ -190,6 +194,11 @@ func (j *Journal) Open(ctx context.Context, o Opened) error {
 			o.Request.Record.IdempotencyKey)
 		return err
 	})
+	if err != nil {
+		return err
+	}
+	j.givenUp(owed)
+	return nil
 }
 
 // Delivered replaces the devices of a request, entered as planned, by those it reached.
@@ -549,106 +558,48 @@ func recoveryEntry(r row, now time.Time) (audit.Entry, string, error) {
 	return e, noticeUnknown, nil
 }
 
-// Notices owed to the approvers after a restart, as in the notice column.
-const (
-	noticeInterrupted = "interrupted"
-	noticeUnknown     = "outcome_unknown"
-)
-
-// Announce replaces the notifications of requests a restart ended, on every device they
-// went to, by one without buttons and with the same tag: the request ended and nothing
-// was executed, or for an execution under way that its outcome is unknown and the device
-// should be checked. A notice that reached at least one device is not sent again; failed
-// deliveries are logged. With approvers, a device of a row without a binding (0.1.x)
-// takes the one its approver's device has now (Approvers.BindNotified).
-func (j *Journal) Announce(ctx context.Context, n Notifier, approvers *Approvers) (int, error) {
-	rs, err := j.db.QueryContext(ctx, `SELECT id, tag, notified, decision, notice FROM approval_journal WHERE notice <> '' ORDER BY created_at, id`)
-	if err != nil {
-		return 0, fmt.Errorf("%w: %w", ErrJournal, err)
-	}
-	type owed struct{ id, tag, notified, decision, notice string }
-	var list []owed
-	for rs.Next() {
-		var o owed
-		if err := rs.Scan(&o.id, &o.tag, &o.notified, &o.decision, &o.notice); err != nil {
-			rs.Close()
-			return 0, fmt.Errorf("%w: %w", ErrJournal, err)
-		}
-		list = append(list, o)
-	}
-	err = rs.Err()
-	rs.Close()
-	if err != nil {
-		return 0, fmt.Errorf("%w: %w", ErrJournal, err)
-	}
-	for _, o := range list {
-		devices, err := decodeNotified([]byte(o.notified))
-		if err != nil {
-			j.logger.Error("notice after a restart: journal devices unreadable, those that can be read are told", "id", o.id, "error", err)
-		}
-		if approvers != nil {
-			if devices, err = approvers.BindNotified(ctx, devices); err != nil {
-				j.logger.Warn("notice after a restart: approvers not read, devices without a phone get none", "id", o.id, "error", err)
-			}
-		}
-		var d decision
-		if err := json.Unmarshal([]byte(o.decision), &d); err != nil {
-			j.logger.Error("notice after a restart: journal decision unreadable, the notice names no agent or device", "id", o.id, "error", err)
-		}
-		// Nobody readable to tell counts as delivered, as for an unreadable column before:
-		// the error above is the only trace, the notice is not kept for ever.
-		delivered := len(devices) == 0
-		for _, dev := range devices {
-			if err := n.Send(ctx, dev.Channel, buildNotice(i18n.Pick(dev.Lang), o.notice, d, o.tag)); err != nil {
-				j.logger.Warn("notice after a restart not delivered", "approver", dev.UserID, "notify_service", dev.Address, "error", err)
-				continue
-			}
-			delivered = true
-		}
-		if !delivered {
-			continue // reached nobody: tried again after the next start
-		}
-		if _, err := j.db.ExecContext(ctx, `UPDATE approval_journal SET notice = '' WHERE id = ?`, o.id); err != nil {
-			return 0, fmt.Errorf("%w: %w", ErrJournal, err)
-		}
-	}
-	return len(list), nil
-}
-
-// buildNotice is the message that replaces a request's after a restart.
-func buildNotice(lang i18n.Lang, notice string, d decision, tag string) platform.Message {
-	agentName, device, action := "", "", ""
-	if d.Agent != nil {
-		agentName = sanitize(d.Agent.DisplayName, maxName)
-	}
-	if d.Request != nil {
-		device, action = sanitize(cmp.Or(d.Device, d.Request.Resource.EntityID), maxName), i18n.ActionName(lang, d.Request.Action)
-	}
-	args := i18n.Args{"agent": agentName, "device": device, "action": action}
-	if notice == noticeUnknown {
-		return platform.Message{Title: i18n.T(lang, i18n.ApprovalUnknownTitle, args), Body: i18n.T(lang, i18n.ApprovalUnknownMessage, args), Key: tag}
-	}
-	return platform.Message{Title: i18n.T(lang, i18n.ApprovalInterruptedTitle, args), Body: i18n.T(lang, i18n.ApprovalInterruptedMessage, args), Key: tag}
-}
-
-// Expire deletes requests that ended more than a day ago.
+// Expire deletes requests that ended more than a day ago, and warns of the notices among
+// them that were owed still.
 func (j *Journal) Expire(ctx context.Context) (int64, error) {
 	var n int64
+	var owed []string
 	err := j.inTx(ctx, func(tx *sql.Tx) error {
 		var err error
-		n, err = expire(ctx, tx, j.now())
+		n, owed, err = expire(ctx, tx, j.now())
 		return err
 	})
-	return n, err
+	if err != nil {
+		return 0, err
+	}
+	j.givenUp(owed)
+	return n, nil
 }
 
-func expire(ctx context.Context, tx *sql.Tx, now time.Time) (int64, error) {
-	res, err := tx.ExecContext(ctx, `DELETE FROM approval_journal WHERE state = ? AND ended_at < ?`, stateEnded, format(now.Add(-keepEnded)))
+// keptSince is since when a request must have ended for its row to be kept at now.
+func keptSince(now time.Time) string { return format(now.Add(-keepEnded)) }
+
+// expire deletes the requests that ended before keptSince; it returns how many, and the IDs
+// of those whose notice was owed (Journal.givenUp).
+func expire(ctx context.Context, tx *sql.Tx, now time.Time) (n int64, owed []string, err error) {
+	rs, err := tx.QueryContext(ctx, `DELETE FROM approval_journal WHERE state = ? AND ended_at < ? RETURNING id, notice`, stateEnded, keptSince(now))
 	if err != nil {
-		return 0, fmt.Errorf("%w: %w", ErrJournal, err)
+		return 0, nil, fmt.Errorf("%w: %w", ErrJournal, err)
 	}
-	n, _ := res.RowsAffected()
-	return n, nil
+	defer rs.Close()
+	for rs.Next() {
+		var id, notice string
+		if err := rs.Scan(&id, &notice); err != nil {
+			return 0, nil, fmt.Errorf("%w: %w", ErrJournal, err)
+		}
+		n++
+		if notice != "" {
+			owed = append(owed, id)
+		}
+	}
+	if err := rs.Err(); err != nil {
+		return 0, nil, fmt.Errorf("%w: %w", ErrJournal, err)
+	}
+	return n, owed, nil
 }
 
 func (j *Journal) inTx(ctx context.Context, fn func(*sql.Tx) error) error {

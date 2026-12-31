@@ -337,7 +337,7 @@ func TestUnreadableJournalDevices(t *testing.T) {
 	if _, err := je.journal.Recover(ctx, je.log); err != nil {
 		t.Fatal(err)
 	}
-	if n, err := je.journal.Announce(ctx, je.notifier, nil); err != nil || n != 2 {
+	if n, err := je.journal.Announce(ctx, je.notifier, nil); err != nil || n != 1 { // the other names nobody
 		t.Fatalf("Announce = %d, %v", n, err)
 	}
 	if s := je.notifier.next(t); s.service != "mobile_app_anna" || s.n.Key != tagPrefix+idExecuting {
