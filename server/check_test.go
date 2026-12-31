@@ -106,7 +106,7 @@ func TestTheCheckKeepsWhatLoadConfigReturns(t *testing.T) {
 		if err != nil {
 			t.Fatalf("%s: %v", name, err)
 		}
-		cfg.Mode, cfg.InPlatform, cfg.UIAddr, cfg.UIProxy = "app", true, ":8099", supervisorAddr
+		cfg.Mode, cfg.InPlatform, cfg.UIAddr, cfg.UIProxy = "app", true, ":8099", uiProxy
 		if got, err := cfg.checked(); err != nil || got != cfg {
 			t.Errorf("%s:\n%+v, want\n%+v; %v", name, got, cfg, err)
 		}

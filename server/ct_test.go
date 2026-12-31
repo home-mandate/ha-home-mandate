@@ -65,7 +65,7 @@ func TestCTLink(t *testing.T) {
 	if g.uiLink() != "" {
 		t.Fatal("no direct mode, no app")
 	}
-	g.page = homeAssistantPanel("abc_home_mandate")
+	g.page = panelOf("abc_home_mandate")
 	if g.uiLink() != "/app/abc_home_mandate" {
 		t.Fatalf("app: %q", g.uiLink())
 	}

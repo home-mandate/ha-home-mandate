@@ -37,8 +37,6 @@ func newCLI(t *testing.T) *cli {
 		t.Fatal(err)
 	}
 	return &cli{t: t, envVars: map[string]string{
-		"HM_HA_URL":   "ws://localhost:1/api/websocket",
-		"HM_HA_TOKEN": "test-token",
 		"HM_DATA_DIR": dir,
 		"HM_MCP_ADDR": "127.0.0.1:0",
 	}}
@@ -297,11 +295,11 @@ func TestCommandErrors(t *testing.T) {
 	}
 }
 
-func TestAdministrationNeedsNoHomeAssistantCredentials(t *testing.T) {
+func TestAdministrationNeedsTheDataDirectoryOnly(t *testing.T) {
 	c := newCLI(t)
-	c.envVars["HM_HA_URL"], c.envVars["HM_HA_TOKEN"] = "", ""
+	c.envVars = map[string]string{"HM_DATA_DIR": c.envVars["HM_DATA_DIR"]}
 	if code, _, stderr := c.run("", "agent", "list"); code != ExitOK {
-		t.Errorf("agent list without HA credentials: exit %d, %s", code, stderr)
+		t.Errorf("agent list with nothing else: exit %d, %s", code, stderr)
 	}
 	c.envVars["HM_DATA_DIR"] = "relative"
 	if code, _, stderr := c.run("", "agent", "list"); code != ExitFailure || !strings.Contains(stderr, "HM_DATA_DIR") {

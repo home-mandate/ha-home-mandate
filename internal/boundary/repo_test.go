@@ -12,9 +12,7 @@ import (
 // step of moving the core away from Home Assistant removes entries; the list is empty when
 // the core no longer needs the adapter (docs/ARCHITECTURE.md, "Boundaries"). Adding a file
 // is not the way to fix R1: use the platform package.
-var stillImportTheAdapter = []string{
-	"server/homeassistant_test.go", // the gateway's tests run on the real adapter over a fake Home Assistant
-}
+var stillImportTheAdapter = []string{}
 
 // TestRepository applies the boundaries to this repository.
 func TestRepository(t *testing.T) {

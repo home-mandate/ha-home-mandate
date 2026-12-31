@@ -19,11 +19,11 @@ import (
 // What the gateway hands from the configuration to the adapter and from the adapter to
 // the rest: each of these is one line that nothing else would miss.
 
-// uiRequest asks the UI's listener as the Supervisor does for the owner.
+// uiRequest asks the UI's listener as the platform's proxy does for the owner.
 func uiRequest(g *gateway, path string) *httptest.ResponseRecorder {
 	req := httptest.NewRequest(http.MethodGet, path, nil)
-	req.RemoteAddr = netip.AddrPortFrom(supervisorAddr, 1234).String()
-	req.Header.Set("X-Remote-User-Id", ownerID)
+	req.RemoteAddr = netip.AddrPortFrom(uiProxy, 1234).String()
+	req.Header.Set(fake.FrontendHeader, ownerID)
 	rec := httptest.NewRecorder()
 	g.api.Handler().ServeHTTP(rec, req)
 	return rec
@@ -32,7 +32,7 @@ func uiRequest(g *gateway, path string) *httptest.ResponseRecorder {
 // The UI behind the platform's own interface serves its one proxy, and nobody while that
 // is not known.
 func TestTheUIServesItsProxyOnly(t *testing.T) {
-	for proxy, want := range map[netip.Addr]int{supervisorAddr: http.StatusOK, {}: http.StatusForbidden, netip.MustParseAddr("172.30.40.2"): http.StatusForbidden} {
+	for proxy, want := range map[netip.Addr]int{uiProxy: http.StatusOK, {}: http.StatusForbidden, netip.MustParseAddr("172.30.40.2"): http.StatusForbidden} {
 		g, err := bareGateway(t, Config{InPlatform: true, UIProxy: proxy}, wholeAdapter())
 		if err != nil {
 			t.Fatal(err)
@@ -46,7 +46,7 @@ func TestTheUIServesItsProxyOnly(t *testing.T) {
 // The UI shows the operations the adapter names.
 func TestTheUIShowsTheOperationsOfTheAdapter(t *testing.T) {
 	f := newFakePlatform(t, func(f *fakePlatform) {
-		f.adapter.Offers.Operations, f.adapter.Offers.Frontend = []string{"wire.on", "wire.off"}, homeAssistantFrontend
+		f.adapter.Offers.Operations, f.adapter.Offers.Frontend = []string{"wire.on", "wire.off"}, fake.Frontend{}
 	})
 	var system struct {
 		HA struct {
@@ -88,7 +88,7 @@ func TestAnswersReachTheCertificateMonitoring(t *testing.T) {
 
 func wholeAdapter() *fake.Adapter {
 	return &fake.Adapter{ID: adapterName, Offers: platform.Parts{Executor: fake.NewExecutor(), Identity: fake.NewIdentity(nil, nil),
-		Notifier: &fake.Notifier{Adapter: adapterName}, Board: &fake.Board{}, Channels: fake.Channels{}, Frontend: homeAssistantFrontend,
+		Notifier: &fake.Notifier{Adapter: adapterName}, Board: &fake.Board{}, Channels: fake.Channels{}, Frontend: fake.Frontend{},
 		SignIn: func(string) (platform.SignIn, error) { return &fake.SignIn{}, nil },
 		Page:   func(string) string { return "" }, Operations: []string{"wire.on"}}}
 }
