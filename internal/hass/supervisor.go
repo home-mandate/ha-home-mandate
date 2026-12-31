@@ -76,9 +76,12 @@ func (s Supervisor) Addresses(ctx context.Context, browserURL string) (Addresses
 // Slug returns the app's slug, or "" when the Supervisor does not tell: a tap on a
 // notification then opens the Companion App, as before issue #49; the start goes on.
 func (s Supervisor) Slug(ctx context.Context, logger *slog.Logger) string {
-	ctx, cancel := context.WithTimeout(ctx, slugTimeout)
+	asking, cancel := context.WithTimeout(ctx, slugTimeout)
 	defer cancel()
-	slug, err := s.AppSlug(ctx, supervisorURL, s.Token, s.Plaintext)
+	slug, err := s.AppSlug(asking, supervisorURL, s.Token, s.Plaintext)
+	if err != nil && ctx.Err() != nil {
+		return "" // stopped during start-up
+	}
 	if err != nil {
 		logger.Warn("the app's slug is unknown; a tap on an approval notification opens the Companion App", "error", err)
 		return ""
@@ -91,13 +94,16 @@ func (s Supervisor) Slug(ctx context.Context, logger *slog.Logger) string {
 // address the UI trusts, the UI stays locked. A change in Home Assistant OS is noticed,
 // never followed blindly.
 func SupervisorAt(ctx context.Context, want netip.Addr, lookup func(context.Context, string) ([]netip.Addr, error), logger *slog.Logger) netip.Addr {
-	ctx, cancel := context.WithTimeout(ctx, supervisorLookup)
+	asking, cancel := context.WithTimeout(ctx, supervisorLookup)
 	defer cancel()
-	addrs, err := lookup(ctx, supervisorHost)
+	addrs, err := lookup(asking, supervisorHost)
 	for _, a := range addrs {
 		if err == nil && a.Unmap() == want {
 			return want
 		}
+	}
+	if ctx.Err() != nil {
+		return netip.Addr{} // stopped during start-up
 	}
 	logger.Error("the Supervisor is not at the address the UI trusts, the UI stays locked",
 		"expected", want.String(), "found", fmt.Sprint(addrs), "error", err)

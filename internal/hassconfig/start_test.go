@@ -27,6 +27,18 @@ type supervisor struct {
 	err  error  // of the question for the HTTP API
 	// asked are the tokens it was asked with.
 	asked []platform.Secret
+	// stop, if set, ends the start while the question named at is under way: like a real
+	// one, it then fails with what its context says.
+	stop context.CancelFunc
+	at   string // info, lookup or slug
+}
+
+// question is the question named what under way.
+func (s *supervisor) question(ctx context.Context, what string) error {
+	if s.stop != nil && s.at == what {
+		s.stop()
+	}
+	return ctx.Err()
 }
 
 // replace puts s in place of the Supervisor for the test.
@@ -34,17 +46,26 @@ func (s *supervisor) replace(t *testing.T) {
 	t.Helper()
 	lookup, info, slug := lookupHost, coreInfo, appSlug
 	t.Cleanup(func() { lookupHost, coreInfo, appSlug = lookup, info, slug })
-	lookupHost = func(context.Context, string) ([]netip.Addr, error) {
+	lookupHost = func(ctx context.Context, _ string) ([]netip.Addr, error) {
+		if err := s.question(ctx, "lookup"); err != nil {
+			return nil, err
+		}
 		if s.addr == "" {
 			return nil, errors.New("no such host")
 		}
 		return []netip.Addr{netip.MustParseAddr(s.addr)}, nil
 	}
-	coreInfo = func(_ context.Context, _ string, token platform.Secret, _ hass.Plaintext) (int, bool, error) {
+	coreInfo = func(ctx context.Context, _ string, token platform.Secret, _ hass.Plaintext) (int, bool, error) {
 		s.asked = append(s.asked, token)
+		if err := s.question(ctx, "info"); err != nil {
+			return 0, false, err
+		}
 		return 8123, false, s.err
 	}
-	appSlug = func(context.Context, string, platform.Secret, hass.Plaintext) (string, error) {
+	appSlug = func(ctx context.Context, _ string, _ platform.Secret, _ hass.Plaintext) (string, error) {
+		if err := s.question(ctx, "slug"); err != nil {
+			return "", err
+		}
 		return "abc_home_mandate", nil
 	}
 }
@@ -72,12 +93,18 @@ func TestAnUnreachableSupervisorStopsTheStart(t *testing.T) {
 	}
 }
 
+// A stop is no failure, also while a question is under way, and nothing is logged of it.
 func TestAStopDuringTheQuestionsIsNoFailure(t *testing.T) {
-	(&supervisor{addr: "172.30.32.2"}).replace(t)
-	ctx, cancel := context.WithCancel(t.Context())
-	cancel()
-	if _, adapter, code, log := connect(ctx, inApp, signInOptions); adapter != nil || code != server.ExitOK || log != "" {
-		t.Errorf("exit %d, log %s", code, log)
+	for _, at := range []string{"before", "info", "lookup", "slug"} {
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		if at == "before" {
+			cancel()
+		}
+		(&supervisor{addr: "172.30.32.2", stop: cancel, at: at}).replace(t)
+		if _, adapter, code, log := connect(ctx, inApp, signInOptions); adapter != nil || code != server.ExitOK || log != "" {
+			t.Errorf("%s: adapter %v, exit %d, log %s", at, adapter != nil, code, log)
+		}
 	}
 }
 

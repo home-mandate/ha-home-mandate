@@ -48,7 +48,9 @@ func restoredLimiter(ctx context.Context, log *audit.Log, now func() time.Time, 
 	limiter := ratelimit.New(now)
 	requests, err := log.RequestsSince(ctx, now().Add(-ratelimit.Window), pdp.RateKey)
 	if err != nil {
-		logger.Warn("cannot restore the rate limits from the audit log", "error", err)
+		if ctx.Err() == nil {
+			logger.Warn("cannot restore the rate limits from the audit log", "error", err)
+		}
 		return limiter
 	}
 	for key, times := range requests {
@@ -80,99 +82,21 @@ func reason(err error) string {
 
 // serve runs the gateway until ctx ends (Run).
 func (srv *Server) serve(ctx context.Context) int {
-	ctx, cancel := context.WithCancel(ctx)
-	defer cancel() // also stops what a failed start-up already started
-	cfg := srv.cfg
-	logger := slog.New(slog.NewJSONHandler(srv.stderr, &slog.HandlerOptions{Level: cfg.LogLevel}))
+	logger := slog.New(slog.NewJSONHandler(srv.stderr, &slog.HandlerOptions{Level: srv.cfg.LogLevel}))
 	offers, err := platform.CheckAdapter(srv.adapter)
 	if err != nil {
 		return startFailed(logger, "cannot start", err)
 	}
-	of := peopleOf{adapter: srv.adapter.Name()}
-	if offers.Channels != nil {
-		of.check = offers.Channels.CheckChannel
-	}
-	s, err := openStore(ctx, cfg.DataDir, of)
-	if ctx.Err() != nil {
-		return ExitOK // stopped during start-up
-	}
-	if err != nil {
-		return startFailed(logger, "cannot open the data store", err)
+	s, code := srv.open(ctx, offers, logger)
+	if s == nil {
+		return code
 	}
 	defer s.store.Close()
-	s.cfg, s.program = cfg, srv.program
-	if err := attachSigner(ctx, s, keyPath(cfg.DataDir, cfg.AuditKeyFile), true); err != nil {
-		return startFailed(logger, "cannot open the audit checkpoint key", err)
+	if code, ok := s.takeUp(ctx, logger); !ok {
+		return code
 	}
-	s.admission.SetLogger(logger)
-	if warning := rootWarning(cfg.InPlatform, os.Getuid()); warning != "" {
-		logger.Warn(warning)
-	}
-
-	// A log an earlier version wrote no longer verifies once the audit schema changed
-	// (sets of areas): it is archived unchanged next to the database and truncated.
-	var archive string
-	archived, err := s.log.ArchiveLegacy(ctx, func() (io.WriteCloser, error) {
-		w, name, err := newArchive(cfg.DataDir, time.Now())
-		archive = name
-		return w, err
-	}, audit.Actor{Kind: audit.ActorSystem, ID: "upgrade"})
-	if ctx.Err() != nil {
-		return ExitOK
-	}
-	if err != nil {
-		logger.Error("cannot archive the audit log of an earlier version", "error", err)
-	} else if archived > 0 {
-		logger.Warn("audit log of an earlier version archived and truncated", "entries", archived, "archive", archive)
-	}
-	// A stop signal during start-up cancels ctx and makes the step in progress fail; that
-	// is a clean stop, not a failed start.
-	r, err := s.log.Verify(ctx)
-	if ctx.Err() != nil {
-		return ExitOK
-	}
-	if err != nil || !r.Valid && r.Truncation != audit.TruncationUnanchored {
-		logger.Error("audit log is broken, not starting", "broken_at", r.BrokenAt, "truncation", r.Truncation, "error", err)
-		return ExitFailure
-	}
-	recordSettings(ctx, s.log, cfg, s.signer, logger)
-	if r.Truncation == audit.TruncationUnanchored {
-		// Without any checkpoint it cannot be told from a truncation of an old version; the
-		// UI shows it as a broken chain.
-		logger.Error("audit log beginning deleted without a verified checkpoint", "first_seq", r.FirstSeq)
-	}
-	n, err := s.log.IndexSearch(ctx)
-	if ctx.Err() != nil {
-		return ExitOK
-	}
-	if err != nil {
-		logger.Error("cannot index the audit log for the search", "error", err)
-		return ExitFailure
-	}
-	if n > 0 {
-		logger.Info("audit log indexed for the search", "entries", n)
-	}
-	// Approval requests a previous process left end before any agent can call.
-	s.journal = approval.NewJournal(s.store.DB(), logger)
-	err = recoverApprovals(ctx, s.journal, s.log, logger)
-	if ctx.Err() != nil {
-		return ExitOK
-	}
-	if err != nil {
-		logger.Error("cannot end the approval requests of the previous run, not starting", "error", err)
-		return ExitFailure
-	}
-	// Executions a previous process started without recording their end (SPEC-v0
-	// section 9): recorded as outcome_unknown before any agent can call.
-	s.intents = intent.New(s.store.DB(), logger)
-	err = recoverIntents(ctx, s.intents, s.log, logger)
-	if ctx.Err() != nil {
-		return ExitOK
-	}
-	if err != nil {
-		logger.Error("cannot record the executions of the previous run, not starting", "error", err)
-		return ExitFailure
-	}
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel() // also stops what a failed start-up already started
 	g, err := newGateway(ctx, s, srv.adapter, offers, logger)
 	if ctx.Err() != nil {
 		return ExitOK
@@ -181,6 +105,118 @@ func (srv *Server) serve(ctx context.Context) int {
 		return startFailed(logger, "cannot start", err)
 	}
 	return g.run(ctx)
+}
+
+// open opens the database and the key of the audit log's checkpoints; without a state the
+// start is over with code.
+//
+// A stop signal during the start ends ctx and makes the step in progress fail: that is a
+// clean stop, not a failed start. So every step here and in takeUp looks at ctx before it
+// looks at its error.
+func (srv *Server) open(ctx context.Context, offers platform.Parts, logger *slog.Logger) (s *state, code int) {
+	cfg := srv.cfg
+	of := peopleOf{adapter: srv.adapter.Name()}
+	if offers.Channels != nil {
+		of.check = offers.Channels.CheckChannel
+	}
+	s, err := openStore(ctx, cfg.DataDir, of)
+	if err != nil {
+		if ctx.Err() != nil {
+			return nil, ExitOK
+		}
+		return nil, startFailed(logger, "cannot open the data store", err)
+	}
+	s.cfg, s.program = cfg, srv.program
+	err = attachSigner(ctx, s, keyPath(cfg.DataDir, cfg.AuditKeyFile), true)
+	if err != nil || ctx.Err() != nil {
+		_ = s.store.Close()
+		if ctx.Err() != nil {
+			return nil, ExitOK
+		}
+		return nil, startFailed(logger, "cannot open the audit checkpoint key", err)
+	}
+	s.admission.SetLogger(logger)
+	if warning := rootWarning(cfg.InPlatform, os.Getuid()); warning != "" {
+		logger.Warn(warning)
+	}
+	return s, ExitOK
+}
+
+// takeUp checks the audit log and ends what a previous process left, before any agent can
+// call; if it is not ok, the start is over with code.
+func (s *state) takeUp(ctx context.Context, logger *slog.Logger) (code int, ok bool) {
+	if code, ok := s.checkLog(ctx, logger); !ok {
+		return code, false
+	}
+	// Approval requests a previous process left.
+	s.journal = approval.NewJournal(s.store.DB(), logger)
+	err := recoverApprovals(ctx, s.journal, s.log, logger)
+	if ctx.Err() != nil {
+		return ExitOK, false
+	}
+	if err != nil {
+		logger.Error("cannot end the approval requests of the previous run, not starting", "error", err)
+		return ExitFailure, false
+	}
+	// Executions a previous process started without recording their end (SPEC-v0
+	// section 9): recorded as outcome_unknown.
+	s.intents = intent.New(s.store.DB(), logger)
+	err = recoverIntents(ctx, s.intents, s.log, logger)
+	if ctx.Err() != nil {
+		return ExitOK, false
+	}
+	if err != nil {
+		logger.Error("cannot record the executions of the previous run, not starting", "error", err)
+		return ExitFailure, false
+	}
+	return ExitOK, true
+}
+
+// checkLog verifies the audit log and records in it what changed among the settings; if it
+// is not ok, the start is over with code.
+func (s *state) checkLog(ctx context.Context, logger *slog.Logger) (code int, ok bool) {
+	// A log an earlier version wrote no longer verifies once the audit schema changed
+	// (sets of areas): it is archived unchanged next to the database and truncated.
+	var archive string
+	archived, err := s.log.ArchiveLegacy(ctx, func() (io.WriteCloser, error) {
+		w, name, err := newArchive(s.cfg.DataDir, time.Now())
+		archive = name
+		return w, err
+	}, audit.Actor{Kind: audit.ActorSystem, ID: "upgrade"})
+	if ctx.Err() != nil {
+		return ExitOK, false
+	}
+	if err != nil {
+		logger.Error("cannot archive the audit log of an earlier version", "error", err)
+	} else if archived > 0 {
+		logger.Warn("audit log of an earlier version archived and truncated", "entries", archived, "archive", archive)
+	}
+	r, err := s.log.Verify(ctx)
+	if ctx.Err() != nil {
+		return ExitOK, false
+	}
+	if err != nil || !r.Valid && r.Truncation != audit.TruncationUnanchored {
+		logger.Error("audit log is broken, not starting", "broken_at", r.BrokenAt, "truncation", r.Truncation, "error", err)
+		return ExitFailure, false
+	}
+	recordSettings(ctx, s.log, s.cfg, s.signer, logger)
+	if r.Truncation == audit.TruncationUnanchored {
+		// Without any checkpoint it cannot be told from a truncation of an old version; the
+		// UI shows it as a broken chain.
+		logger.Error("audit log beginning deleted without a verified checkpoint", "first_seq", r.FirstSeq)
+	}
+	n, err := s.log.IndexSearch(ctx)
+	if ctx.Err() != nil {
+		return ExitOK, false
+	}
+	if err != nil {
+		logger.Error("cannot index the audit log for the search", "error", err)
+		return ExitFailure, false
+	}
+	if n > 0 {
+		logger.Info("audit log indexed for the search", "entries", n)
+	}
+	return ExitOK, true
 }
 
 // recoverApprovals ends what the approval journal holds of a previous process (SPEC-v0
@@ -195,7 +231,7 @@ func recoverApprovals(ctx context.Context, journal *approval.Journal, log *audit
 	if r.Interrupted > 0 || r.Unknown > 0 {
 		logger.Warn("approval requests ended by the restart", "waiting", r.Interrupted, "executing", r.Unknown)
 	}
-	if _, err := journal.Expire(ctx); err != nil {
+	if _, err := journal.Expire(ctx); err != nil && ctx.Err() == nil {
 		logger.Error("deleting ended approval requests failed", "error", err)
 	}
 	return nil

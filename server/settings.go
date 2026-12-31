@@ -14,7 +14,8 @@ import (
 // settings that come from the configuration (SPEC-v0 section 9.2): the key that signs
 // checkpoints and, in audit/v1, the public origin, remote access, whether unbound tokens
 // are refused and the trusted proxy. The time zone comes from Home Assistant
-// (gateway.recordTimeZone). A setting that cannot be recorded is logged and stays as it was.
+// (gateway.recordTimeZone). A setting that cannot be recorded is logged and stays as it was;
+// after a stop nothing is logged, and the next start records it.
 func recordSettings(ctx context.Context, log *audit.Log, cfg Config, signer *audit.Signer, logger *slog.Logger) {
 	kid := ""
 	if signer != nil {
@@ -33,7 +34,7 @@ func recordSettings(ctx context.Context, log *audit.Log, cfg Config, signer *aud
 		{audit.SettingRemoteAccess, remote},
 		{audit.SettingUnboundTokens, unbound},
 	} {
-		if err := log.RecordSetting(ctx, s.setting, s.value); err != nil {
+		if err := log.RecordSetting(ctx, s.setting, s.value); err != nil && ctx.Err() == nil {
 			logger.Warn("cannot record a change of a setting in the audit log", "setting", s.setting, "error", err)
 		}
 	}
@@ -41,7 +42,7 @@ func recordSettings(ctx context.Context, log *audit.Log, cfg Config, signer *aud
 	if cfg.Proxy.IsValid() {
 		proxies = append(proxies, cfg.Proxy.String())
 	}
-	if err := log.RecordSettings(ctx, audit.SettingTrustedProxy, proxies); err != nil {
+	if err := log.RecordSettings(ctx, audit.SettingTrustedProxy, proxies); err != nil && ctx.Err() == nil {
 		logger.Warn("cannot record a change of a setting in the audit log", "setting", audit.SettingTrustedProxy, "error", err)
 	}
 }

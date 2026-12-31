@@ -33,12 +33,12 @@ func Connect(ctx context.Context, e server.Env) (own server.Config, adapter plat
 	cfg, err := Load(e)
 	if err == nil {
 		cfg, err = appHomeAssistant(ctx, cfg, coreInfo)
+		if ctx.Err() != nil {
+			return own, nil, server.ExitOK // stopped during start-up
+		}
 	}
 	if err != nil {
 		return own, nil, server.StartFailed(e.Stderr, "cannot ask the Supervisor how Home Assistant is reached", err)
-	}
-	if ctx.Err() != nil {
-		return own, nil, server.ExitOK // stopped during start-up
 	}
 	logger := slog.New(slog.NewJSONHandler(e.Stderr, &slog.HandlerOptions{Level: cfg.LogLevel}))
 	cfg.UIProxy = trustedProxy(ctx, cfg, lookupHost, logger)
