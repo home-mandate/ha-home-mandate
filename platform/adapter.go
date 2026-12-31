@@ -73,7 +73,8 @@ type Host interface {
 // Adapter connects a platform to the core.
 type Adapter interface {
 	// Name names the adapter in its channels, answers and the logins of its people, e.g.
-	// "hass"; it never changes.
+	// "hass"; it never changes. It must equal the source people sign in with, which
+	// the gateway sets; otherwise the gateway does not start.
 	Name() string
 	// Parts are what the adapter offers. The core asks once, before Run; the parts are used
 	// from any goroutine, also before Run and after it returned, and then answer with an
@@ -81,13 +82,22 @@ type Adapter interface {
 	Parts() Parts
 	// Run connects to the platform and reports to h until ctx ends, and connects again
 	// whenever the connection is lost; it is called once. When ctx ends it stops reporting,
-	// ends its goroutines and returns. An error before that ends the gateway;
-	// ErrCredentialsRefused says why if the platform refuses the gateway for good.
+	// ends its goroutines and returns. The gateway waits for that only about one second and
+	// then goes on without it; nothing the adapter sends afterwards counts. An error before
+	// ctx ended ends the gateway; ErrCredentialsRefused says why if the platform refuses the
+	// gateway for good.
 	Run(ctx context.Context, h Host) error
 }
 
 // Parts are the interfaces of an adapter. Executor and Identity are required; without one of
 // the others (nil) the platform has none, and the core does without it.
+//
+// A method with a context may ask the platform and must return when its context ends: the
+// core goes on without its answer about one second later. While too many such calls have
+// not returned, the core makes no new ones; a command it did not hand over counts as not
+// sent. SignIn, Page and the methods without a context (SignIn.SignInURL,
+// ChannelDirectory.CheckChannel, Frontend.RequestUser) must answer at once, without asking
+// the platform: the core sets them no time limit.
 type Parts struct {
 	// Executor carries out commands.
 	Executor Executor

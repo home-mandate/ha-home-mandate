@@ -102,6 +102,8 @@ type ChannelStatus struct {
 // every channel it stores with it. Resolve tells of each stored channel of chs, all of
 // this adapter, what is behind it now (ChannelStatus), one status per channel in their
 // order; an error if it cannot ask the platform. All may be called from any goroutine.
+// CheckChannel answers at once from the channel alone, without asking the platform: the
+// core sets it no time limit.
 type ChannelDirectory interface {
 	Channels(ctx context.Context, household []HouseholdPerson) ([]ChannelCandidate, error)
 	CheckChannel(ch Channel) error
