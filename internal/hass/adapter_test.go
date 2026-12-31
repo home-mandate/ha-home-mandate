@@ -297,7 +297,7 @@ func TestAdapterParts(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := platform.CheckAdapter(a); err != nil || a.Name() != "hass" || a.cfg.RetryMin != time.Second {
+	if _, err := platform.CheckAdapter(a); err != nil || a.Name() != "hass" || a.cfg.RetryMin != time.Second {
 		t.Errorf("%s: %v, retry %v", a.Name(), err, a.cfg.RetryMin)
 	}
 	p := a.Parts()

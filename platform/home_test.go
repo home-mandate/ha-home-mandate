@@ -132,8 +132,8 @@ func TestCheckAdapterNamesTheMissingPart(t *testing.T) {
 	type executor struct{ Executor }
 	type identity struct{ Identity }
 	whole := Parts{Executor: executor{}, Identity: identity{}}
-	if err := CheckAdapter(partsAdapter{name: "hass", parts: whole}); err != nil {
-		t.Error(err)
+	if p, err := CheckAdapter(partsAdapter{name: "hass", parts: whole}); err != nil || p.Executor == nil || p.Identity == nil {
+		t.Errorf("%+v, %v", p, err)
 	}
 	for want, a := range map[string]Adapter{
 		"none":                  nil,
@@ -142,7 +142,7 @@ func TestCheckAdapterNamesTheMissingPart(t *testing.T) {
 		"knx has no identity":   partsAdapter{name: "knx", parts: Parts{Executor: executor{}}},
 		"incomplete adapter: n": partsAdapter{name: strings.Repeat("a", MaxTermLength+1), parts: whole},
 	} {
-		if err := CheckAdapter(a); !errors.Is(err, ErrIncompleteAdapter) || !strings.Contains(err.Error(), want) {
+		if _, err := CheckAdapter(a); !errors.Is(err, ErrIncompleteAdapter) || !strings.Contains(err.Error(), want) {
 			t.Errorf("%v, want %q", err, want)
 		}
 	}

@@ -102,7 +102,7 @@ func TestAdapterHasAName(t *testing.T) {
 		t.Errorf("name %q", n)
 	}
 	a := &Adapter{ID: "knx", Offers: platform.Parts{Executor: NewExecutor(), Identity: NewIdentity(nil, nil)}}
-	if err := platform.CheckAdapter(AdapterJSON(t, a)); err != nil || a.Name() != "knx" {
+	if _, err := platform.CheckAdapter(AdapterJSON(t, a)); err != nil || a.Name() != "knx" {
 		t.Errorf("%q: %v", a.Name(), err)
 	}
 	if p := AdapterJSON(t, &Adapter{}).Parts(); !reflect.DeepEqual(p, platform.Parts{}) {

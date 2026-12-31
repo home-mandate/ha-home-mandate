@@ -78,7 +78,8 @@ type gateway struct {
 // newGateway builds the gateway on adapter, which it does not start (run does). The core
 // learns of the platform only through the adapter's parts and what it tells the host.
 func newGateway(ctx context.Context, s *state, adapter platform.Adapter, logger *slog.Logger) (*gateway, error) {
-	if err := platform.CheckAdapter(adapter); err != nil {
+	offers, err := platform.CheckAdapter(adapter)
+	if err != nil {
 		return nil, err
 	}
 	if source := s.persons.SignInSource(); adapter.Name() != source {
@@ -87,7 +88,7 @@ func newGateway(ctx context.Context, s *state, adapter platform.Adapter, logger 
 	g := &gateway{state: s, logger: logger, adapter: adapter, catalog: catalog.New(logger)}
 	g.phones = newPhoneWatch(phoneLookEvery, g.lookAtPhones)
 	g.host = newCoreHost(adapter.Name(), g.catalog, logger)
-	g.parts = guarded(adapter.Parts(), g.host.gone)
+	g.parts = guarded(offers, g.host.gone)
 	g.page, g.notifier = g.parts.Page, g.parts.Notifier
 	if g.notifier == nil {
 		g.notifier = noNotifier{}

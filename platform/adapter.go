@@ -23,7 +23,8 @@ var ErrIncompleteAdapter = errors.New("platform: incomplete adapter")
 // update the host refuses as a whole makes it ask for a snapshot, which carries every
 // state. Status and States must not call back into the adapter: an adapter may call them
 // with its own locks held. Directory and Changed may take a while: the core stores what
-// they changed before it answers.
+// they changed before it answers, and it may call the adapter's Parts meanwhile, e.g. to
+// tell people of many renames (see Host).
 type DirectoryHost interface {
 	Status(Status)
 	Directory(Snapshot) Ack
@@ -32,8 +33,16 @@ type DirectoryHost interface {
 }
 
 // Host is the core as an adapter sees it, from the start of Run until Run returns; what
-// comes later is ignored. Its methods may be called from any goroutine. None of them calls
-// back into the adapter before it returns.
+// comes later is ignored. Its methods may be called from any goroutine.
+//
+// Directory and Changed may call the adapter's Parts before they return: Identity,
+// Channels and Notifier. An adapter must not call them from the goroutine that reads the
+// platform's messages, nor with a lock held that its Parts take: the call would wait for an
+// answer nobody reads until its time is over. It calls them from a goroutine of its own.
+// No other method calls the adapter before it returns: what follows from Status, States,
+// Home, Account, ChannelsChanged, Answered and Dismissed is done beside it, so they may
+// come from the reading goroutine, which Home can hold up while the core stores a new time
+// zone.
 //
 // The connection is told by Status. Its first Connected status says that answers, state
 // changes and changes of the channels are reported from now on: an adapter sends it once
@@ -104,22 +113,22 @@ type Parts struct {
 	Operations []string
 }
 
-// CheckAdapter returns nil if a has a name (printable ASCII without space within
-// MaxTermLength) and the required parts, else ErrIncompleteAdapter wrapped with what is
-// missing.
-func CheckAdapter(a Adapter) error {
+// CheckAdapter asks a for its parts and returns them if a has a name (printable ASCII
+// without space within MaxTermLength) and the required ones, else ErrIncompleteAdapter
+// wrapped with what is missing. The core uses the parts returned and asks for no others.
+func CheckAdapter(a Adapter) (Parts, error) {
 	if a == nil {
-		return fmt.Errorf("%w: none", ErrIncompleteAdapter)
+		return Parts{}, fmt.Errorf("%w: none", ErrIncompleteAdapter)
 	}
 	if !identifier(a.Name(), MaxTermLength) {
-		return fmt.Errorf("%w: name", ErrIncompleteAdapter)
+		return Parts{}, fmt.Errorf("%w: name", ErrIncompleteAdapter)
 	}
 	p := a.Parts()
 	switch {
 	case p.Executor == nil:
-		return fmt.Errorf("%w: %s has no executor", ErrIncompleteAdapter, a.Name())
+		return Parts{}, fmt.Errorf("%w: %s has no executor", ErrIncompleteAdapter, a.Name())
 	case p.Identity == nil:
-		return fmt.Errorf("%w: %s has no identity", ErrIncompleteAdapter, a.Name())
+		return Parts{}, fmt.Errorf("%w: %s has no identity", ErrIncompleteAdapter, a.Name())
 	}
-	return nil
+	return p, nil
 }
