@@ -28,7 +28,8 @@ var appSlug = hass.AppSlug
 // Connect reads the configuration from e, asks the Supervisor in app mode, and returns the
 // gateway's own configuration and the adapter of Home Assistant, not yet connected. The UI's
 // address in it is checked (trustedProxy). Without an adapter the start is over with code:
-// what kept it from going on is logged to e.Stderr, and nothing is if ctx ended.
+// what kept it from going on is logged to e.Stderr. A configuration that cannot be used is
+// reported in any case; after it was read, a stop (ctx ended) is ExitOK and logs nothing.
 func Connect(ctx context.Context, e server.Env) (own server.Config, adapter platform.Adapter, code int) {
 	cfg, err := Load(e)
 	if err != nil {

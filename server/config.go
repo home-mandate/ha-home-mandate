@@ -41,7 +41,9 @@ const (
 // and names the variables in its errors. An empty field gets the default of LoadConfig,
 // except CTWatch. Nothing checks Mode, InPlatform, AuditKeyFile, UIAddr and UIProxy.
 type Config struct {
-	// Mode names the way the gateway runs, for the UI and the log. Nothing depends on it.
+	// Mode names how the gateway runs, for the log and the UI. The UI has texts for
+	// "container" and shows those of the Home Assistant app for anything else. No behaviour
+	// of the gateway depends on it.
 	Mode string
 	// InPlatform says that the platform runs the gateway as one of its apps: the UI opens in
 	// the platform's own interface and is never served on the MCP listener, a certificate

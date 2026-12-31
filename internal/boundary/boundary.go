@@ -7,8 +7,8 @@
 //
 //   - R1: only the adapter itself and the directories that wire it up (cmd, e2e, tools and
 //     the adapter's configuration) import the adapter or its configuration. The package
-//     server, the gateway itself, belongs to the core. Files of the core that still do are listed one by one in
-//     Rules.Allowed; the list only shrinks.
+//     server, the gateway itself, belongs to the core. Files of the core that still do are
+//     listed one by one in Rules.Allowed; the list only shrinks.
 //   - R2: a listed file that no longer needs its entry (it does not import the adapter, it is
 //     gone, or another rule allows it) is reported, so the list cannot hide new imports.
 //   - R3: the platform package and the packages below it import nothing but the standard
