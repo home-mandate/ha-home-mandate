@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"maps"
 	"reflect"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -502,4 +503,43 @@ func TestHostDropsAnswersInTheNameOfAnotherAdapter(t *testing.T) {
 			t.Errorf("%q: log %s", other, log)
 		}
 	}
+}
+
+// A household that waited while the connection was lost and made again belongs to the
+// former one: the new connection still waits for its own.
+func TestHostDropsAHouseholdThatWaitedAcrossAReconnect(t *testing.T) {
+	h, w := watchedHost()
+	release, holds := make(chan struct{}), make(chan struct{})
+	var once sync.Once
+	h.zoneRead = func(context.Context, string) { once.Do(func() { close(holds); <-release }) }
+	tell(t, h, up())
+	var homes sync.WaitGroup
+	homes.Go(func() { h.Home(berlin) }) // holds the time zone up
+	<-holds
+	homes.Go(func() { h.Home(platform.Home{TimeZone: "UTC"}) }) // waits behind it
+	waitUntil(t, func() bool { return waitsForAMutex("(*coreHost).Home(") })
+	tell(t, h, down(), up(), account(hm))
+	close(release)
+	homes.Wait()
+	if _, ready, _ := w.told(); h.householdZone() != "" || len(ready) != 0 {
+		t.Errorf("time zone %q, ready %v on a connection that told none", h.householdZone(), ready)
+	}
+	if log := w.logs.String(); strings.Count(log, "level=DEBUG") != 1 || !strings.Contains(log, "earlier connection") {
+		t.Errorf("log %s", log)
+	}
+	tell(t, h, at(platform.Home{TimeZone: "UTC"}))
+	if _, ready, _ := w.told(); h.householdZone() != "UTC" || len(ready) != 1 {
+		t.Errorf("time zone %q, ready %v once told", h.householdZone(), ready)
+	}
+}
+
+// waitsForAMutex reports whether a goroutine that runs function waits for a mutex.
+func waitsForAMutex(function string) bool {
+	buf := make([]byte, 1<<20)
+	for _, g := range strings.Split(string(buf[:runtime.Stack(buf, true)]), "\n\n") {
+		if head, _, _ := strings.Cut(g, "\n"); strings.Contains(head, "Mutex.Lock") && strings.Contains(g, function) {
+			return true
+		}
+	}
+	return false
 }

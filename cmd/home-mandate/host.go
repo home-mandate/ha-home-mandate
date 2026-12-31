@@ -64,7 +64,7 @@ type coreHost struct {
 // connection is what the host knows of the current connection; the zero value is none.
 type connection struct {
 	up            bool
-	ctx           context.Context
+	ctx           context.Context // the connection's own, nil without one
 	end           context.CancelFunc
 	home, account bool // a usable time zone and a valid own account were told on this connection
 	ready         bool // coreHost.ready ran
@@ -184,13 +184,19 @@ func (h *coreHost) Home(home platform.Home) {
 		return
 	}
 	defer h.leave()
+	h.mu.Lock()
+	ctx := h.conn.ctx // before the wait: the connection may be another one after it
+	h.mu.Unlock()
+	if ctx == nil {
+		h.logger.Debug("the household came without a connection, ignored")
+		return
+	}
 	h.homeMu.Lock()
 	defer h.homeMu.Unlock()
 	home, rejected := platform.CheckHome(home)
-	ctx, ok := h.takeHome(home, rejected)
 	switch {
-	case !ok:
-		h.logger.Debug("the household came without a connection, ignored")
+	case !h.takeHome(ctx, home, rejected):
+		h.logger.Debug("the household came on an earlier connection, ignored")
 		return
 	case home.TimeZone == "":
 		h.logger.Warn("facts of the household outside the contract, left out; without a time zone requests are refused until a valid one comes", "fields", rejected)
@@ -203,12 +209,12 @@ func (h *coreHost) Home(home platform.Home) {
 	h.told(home.TimeZone == "")
 }
 
-// takeHome keeps home; false while there is no connection.
-func (h *coreHost) takeHome(home platform.Home, rejected []string) (context.Context, bool) {
+// takeHome keeps home, told on the connection of ctx; false once that is over.
+func (h *coreHost) takeHome(ctx context.Context, home platform.Home, rejected []string) bool {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	if !h.conn.up {
-		return nil, false
+	if h.conn.ctx != ctx {
+		return false
 	}
 	for field, keep := range map[string]func(){
 		platform.HomeLanguage: func() { home.Language = h.home.Language },
@@ -220,7 +226,7 @@ func (h *coreHost) takeHome(home platform.Home, rejected []string) (context.Cont
 		}
 	}
 	h.home, h.conn.home = home, home.TimeZone != ""
-	return h.conn.ctx, true
+	return true
 }
 
 // Account takes the gateway's own account. An invalid one is logged and not taken: until
