@@ -13,11 +13,11 @@ import (
 // SPEC-v0 section 11.1 item 10 (issue #27, layer 3): the state the request started from
 // decides at the execution, per the target-state table.
 func TestStateAtExecution(t *testing.T) {
-	dev := func(state string, attrs map[string]any) haDevice {
-		return haDevice{State: state, Attributes: attrs}
+	dev := func(state string, r readings) testDevice {
+		return testDevice{State: state, Readings: r}
 	}
 	// inFahrenheit is dev in a household that uses degrees Fahrenheit.
-	inFahrenheit := func(d haDevice) haDevice {
+	inFahrenheit := func(d testDevice) testDevice {
 		d.Unit = fahrenheit
 		return d
 	}
@@ -27,15 +27,15 @@ func TestStateAtExecution(t *testing.T) {
 		category, action string
 		call             plannedCall
 		recorded         string
-		now              haDevice
+		now              testDevice
 		want             string
 	}{
 		{"unchanged", "cover", "open", call(nil), "closed", dev("closed", nil), ""},
 		{"opened meanwhile", "cover", "open", call(nil), "closed", dev("open", nil), errAlreadyInState},
 		{"opening meanwhile", "gate", "open", call(nil), "closed", dev("opening", nil), errAlreadyInState},
 		// Partly open is not open: open_cover would open it fully.
-		{"partly open", "cover", "open", call(nil), "open", dev("open", map[string]any{"current_position": 50}), ""},
-		{"fully open", "cover", "open", call(nil), "closed", dev("open", map[string]any{"current_position": 100}), errAlreadyInState},
+		{"partly open", "cover", "open", call(nil), "open", dev("open", readings{"position": 50}), ""},
+		{"fully open", "cover", "open", call(nil), "closed", dev("open", readings{"position": 100}), errAlreadyInState},
 		{"closing meanwhile", "cover", "open", call(nil), "open", dev("closing", nil), errStateChanged},
 		{"other state", "cover", "close", call(nil), "open", dev("opening", nil), errStateChanged},
 		{"recorded already reached", "cover", "close", call(nil), "closed", dev("closed", nil), errAlreadyInState},
@@ -56,36 +56,36 @@ func TestStateAtExecution(t *testing.T) {
 		{"auto as auto", "climate", "set_mode", call(map[string]any{"mode": "auto"}), "off", dev("auto", nil), errAlreadyInState},
 		{"auto, now heating", "climate", "set_mode", call(map[string]any{"mode": "auto"}), "off", dev("heat", nil), errStateChanged},
 		{"temperature reached", "climate", "set_temperature", call(map[string]any{"temperature": int64(2150)}), "heat",
-			dev("heat", map[string]any{"temperature": 21.5}), errAlreadyInState},
+			dev("heat", readings{"setpoint": 21.5}), errAlreadyInState},
 		{"temperature reached, hundredths", "climate", "set_temperature", call(map[string]any{"temperature": int64(1999)}), "heat",
-			dev("heat", map[string]any{"temperature": 19.99}), errAlreadyInState},
+			dev("heat", readings{"setpoint": 19.99}), errAlreadyInState},
 		{"temperature in Fahrenheit reached", "climate", "set_temperature", call(map[string]any{"temperature_f": int64(7050)}), "heat",
-			inFahrenheit(dev("heat", map[string]any{"temperature": 70.5})), errAlreadyInState},
+			inFahrenheit(dev("heat", readings{"setpoint": 70.5})), errAlreadyInState},
 		{"temperature in Fahrenheit on a reading in Celsius", "climate", "set_temperature", call(map[string]any{"temperature_f": int64(7050)}), "heat",
-			dev("heat", map[string]any{"temperature": 70.5}), ""},
+			dev("heat", readings{"setpoint": 70.5}), ""},
 		{"temperature not reached", "climate", "set_temperature", call(map[string]any{"temperature": int64(2150)}), "heat",
-			dev("heat", map[string]any{"temperature": 20.0}), ""},
+			dev("heat", readings{"setpoint": 20.0}), ""},
 		{"temperature, mode changed", "climate", "set_temperature", call(map[string]any{"temperature": int64(2150)}), "heat",
-			dev("off", map[string]any{"temperature": 20.0}), errStateChanged},
+			dev("off", readings{"setpoint": 20.0}), errStateChanged},
 		{"range reached", "climate", "set_temperature", call(map[string]any{"temperature_low": int64(1800), "temperature_high": int64(2200)}), "heat_cool",
-			dev("heat_cool", map[string]any{"target_temp_low": 18.0, "target_temp_high": 22.0}), errAlreadyInState},
+			dev("heat_cool", readings{"setpoint_low": 18.0, "setpoint_high": 22.0}), errAlreadyInState},
 		{"range in Fahrenheit reached", "climate", "set_temperature", call(map[string]any{"temperature_low_f": int64(6400), "temperature_high_f": int64(7250)}), "heat_cool",
-			inFahrenheit(dev("heat_cool", map[string]any{"target_temp_low": 64.0, "target_temp_high": 72.5})), errAlreadyInState},
+			inFahrenheit(dev("heat_cool", readings{"setpoint_low": 64.0, "setpoint_high": 72.5})), errAlreadyInState},
 		{"range half reached", "climate", "set_temperature", call(map[string]any{"temperature_low": int64(1800), "temperature_high": int64(2200)}), "heat_cool",
-			dev("heat_cool", map[string]any{"target_temp_low": 18.0, "target_temp_high": 21.0}), ""},
+			dev("heat_cool", readings{"setpoint_low": 18.0, "setpoint_high": 21.0}), ""},
 		{"range without attributes", "climate", "set_temperature", call(map[string]any{"temperature_low": int64(1800), "temperature_high": int64(2200)}), "heat_cool",
-			dev("heat_cool", map[string]any{"temperature": 18.0}), ""},
+			dev("heat_cool", readings{"setpoint": 18.0}), ""},
 		{"position reached", "cover", "set_position", call(map[string]any{"position": int64(40)}), "open",
-			dev("open", map[string]any{"current_position": 40}), errAlreadyInState},
+			dev("open", readings{"position": 40}), errAlreadyInState},
 		{"position without attribute", "cover", "set_position", call(map[string]any{"position": int64(40)}), "open", dev("open", nil), ""},
 		{"volume reached", "media", "set_volume", call(map[string]any{"volume": int64(50)}), "playing",
-			dev("playing", map[string]any{"volume_level": 0.5}), errAlreadyInState},
+			dev("playing", readings{"volume": 50}), errAlreadyInState},
 		{"volume reached, odd percent", "media", "set_volume", call(map[string]any{"volume": int64(29)}), "playing",
-			dev("playing", map[string]any{"volume_level": 0.29}), errAlreadyInState},
+			dev("playing", readings{"volume": 29}), errAlreadyInState},
 		{"volume not reached", "media", "set_volume", call(map[string]any{"volume": int64(30)}), "playing",
-			dev("playing", map[string]any{"volume_level": 0.29}), ""},
+			dev("playing", readings{"volume": 29}), ""},
 		{"volume unchecked", "media", "set_volume", call(map[string]any{"volume": 0.5}), "playing",
-			dev("playing", map[string]any{"volume_level": 0.5}), ""},
+			dev("playing", readings{"volume": 50}), ""},
 		// No layer 3: stateless actions and unreliable values.
 		{"script", "script", "run", call(nil), "off", dev("on", nil), ""},
 		{"scene", "scene", "activate", call(nil), "2026-10-10T12:00:00", dev("2026-10-10T12:05:00", nil), ""},

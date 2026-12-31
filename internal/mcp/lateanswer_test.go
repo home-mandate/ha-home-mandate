@@ -5,17 +5,16 @@ package mcp
 import (
 	"context"
 	"database/sql"
-	"encoding/json"
 	"errors"
 	"testing"
 	"time"
 
 	"github.com/home-mandate/ha-home-mandate/internal/approval"
 	"github.com/home-mandate/ha-home-mandate/internal/audit"
-	"github.com/home-mandate/ha-home-mandate/internal/hass"
 	"github.com/home-mandate/ha-home-mandate/internal/people"
 	"github.com/home-mandate/ha-home-mandate/internal/testwait"
 	"github.com/home-mandate/ha-home-mandate/platform"
+	"github.com/home-mandate/ha-home-mandate/platform/fake"
 )
 
 // A confirmation that arrives after the request ended, by its timeout or because the
@@ -26,7 +25,7 @@ import (
 // testPersons are the persons in db, signed in through Home Assistant's adapter.
 func testPersons(t testing.TB, db *sql.DB) *people.Store {
 	t.Helper()
-	s, err := people.NewStore(db, people.StoreConfig{SignInSource: hass.AdapterName})
+	s, err := people.NewStore(db, people.StoreConfig{SignInSource: testAdapter})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -38,9 +37,9 @@ func testPersons(t testing.TB, db *sql.DB) *people.Store {
 func lateAnswerHarness(t *testing.T, maxTimeout time.Duration) (*harness, *approval.Service, *pushes) {
 	t.Helper()
 	h := newHarness(t, nil)
-	approvers := approval.NewApprovers(h.db, h.log, map[string]approval.ChannelCheck{hass.AdapterName: hass.CheckChannel}, testPersons(t, h.db))
+	approvers := approval.NewApprovers(h.db, h.log, map[string]approval.ChannelCheck{testAdapter: fake.Channels{}.CheckChannel}, testPersons(t, h.db))
 	if err := approvers.Put(context.Background(), approval.Approver{UserID: approverID, UI: true, UICritical: true,
-		Devices: []approval.Device{{Channel: platform.Channel{Adapter: hass.AdapterName, Kind: platform.ChannelPush, Address: "mobile_app_phone"}, Critical: true}}}, audit.Actor{Kind: audit.ActorUser, ID: admin.ID}); err != nil {
+		Devices: []approval.Device{{Channel: platform.Channel{Adapter: testAdapter, Kind: platform.ChannelPush, Address: "mobile_app_phone"}, Critical: true}}}, audit.Actor{Kind: audit.ActorUser, ID: admin.ID}); err != nil {
 		t.Fatal(err)
 	}
 	push := &pushes{}
@@ -70,8 +69,7 @@ func lateUnlock(t *testing.T, h *harness) (ref, row string) {
 func answerLate(t *testing.T, h *harness, svc *approval.Service, push *pushes, row string) {
 	t.Helper()
 	before := len(h.entries())
-	data, _ := json.Marshal(map[string]any{"action": "HM_APPROVE_" + push.nonce()})
-	hass.Answers(svc)(hass.Event{EventType: hass.EventMobileAppNotificationAction, Data: data, Context: hass.EventContext{UserID: approverID}})
+	push.approves(svc)
 	if _, err := svc.Answer(context.Background(), row, approverID, true); !errors.Is(err, approval.ErrNotPending) {
 		t.Errorf("late answer in the UI: %v", err)
 	}

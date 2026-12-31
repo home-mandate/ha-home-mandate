@@ -5,16 +5,15 @@ package mcp
 import (
 	"reflect"
 	"testing"
-	"time"
 
 	"github.com/home-mandate/ha-home-mandate/internal/catalog"
 	"github.com/home-mandate/ha-home-mandate/platform"
 	"github.com/home-mandate/ha-home-mandate/platform/fake/recorded"
 )
 
-// The recorded house and calls are the golden house and what the adapter makes of its
-// commands: the golden files can come from the record instead of the adapter.
-func TestTheRecordIsTheGoldenHouse(t *testing.T) {
+// The golden house is the house as the Home Assistant adapter reports it (platform/fake/recorded):
+// the golden files show what agents get of real states.
+func TestTheGoldenHouseIsTheRecordedOne(t *testing.T) {
 	house := recorded.House()
 	states := map[string]platform.State{}
 	for _, s := range house.States {
@@ -35,15 +34,6 @@ func TestTheRecordIsTheGoldenHouse(t *testing.T) {
 		}
 		if mustJSON(got) != mustJSON(want) || !reflect.DeepEqual(got.Caps, want.Caps) {
 			t.Errorf("%s: recorded %s\nwant %s", r.ID, mustJSON(got), mustJSON(want))
-		}
-	}
-	h := goldenHouse(t, nil)
-	for _, c := range recorded.Calls() {
-		before := len(h.ha.recorded())
-		r := h.adapter(h.ha).Execute(t.Context(), platform.Command{ID: "cmd-1", Target: c.Target, Action: c.Action, Params: c.Params, Deadline: time.Now().Add(time.Minute)})
-		calls := h.ha.recorded()[before:]
-		if want := []any{c.ServiceCall}; r.Outcome != platform.OutcomeDone || !reflect.DeepEqual(generic(t, calls), generic(t, want)) {
-			t.Errorf("%s %s: %+v %s, recorded %s", c.Target.ID, c.Action, r, mustJSON(calls), c.ServiceCall)
 		}
 	}
 }

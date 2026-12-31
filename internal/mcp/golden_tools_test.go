@@ -14,7 +14,8 @@ import (
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/home-mandate/ha-home-mandate/internal/approval"
-	"github.com/home-mandate/ha-home-mandate/internal/hass"
+	"github.com/home-mandate/ha-home-mandate/platform"
+	"github.com/home-mandate/ha-home-mandate/platform/fake/recorded"
 )
 
 // goldenActions are the actions the golden house allows on every device; ask and deny
@@ -36,41 +37,29 @@ func goldenHouseMandate(d map[string]any) {
 }
 
 // goldenDevices is a representative house: one device of every category with the
-// attributes Home Assistant reports, a few more locks for approval requests, and a switch
+// readings the Home Assistant adapter reports (TestTheGoldenHouseIsTheRecordedOne), a few more locks for approval requests, and a switch
 // the agent may not read.
-func goldenDevices() map[string]haDevice {
-	devices := []haDevice{
-		{EntityID: "light.kitchen", Category: "light", Areas: []string{"kitchen", "floor:ground"}, State: "on", Attributes: map[string]any{
-			"friendly_name": "Kitchen", "brightness": 180.0, "color_mode": "brightness", "supported_color_modes": []any{"brightness"}}},
-		{EntityID: "switch.pump", Category: "switch", Areas: []string{"garden"}, State: "off", Attributes: map[string]any{"friendly_name": "Pump"}},
-		{EntityID: "switch.secret", Category: "switch", State: "on", Attributes: map[string]any{"friendly_name": "Secret"}},
-		{EntityID: "climate.living_room", Category: "climate", State: "heat", Attributes: map[string]any{"friendly_name": "Living room",
-			"hvac_modes": []any{"off", "heat"}, "hvac_action": "heating", "current_temperature": 20.5, "temperature": 21.0,
-			"min_temp": 7.0, "max_temp": 35.0, "supported_features": 1.0}},
-		{EntityID: "cover.blinds", Category: "cover", Areas: []string{"kitchen", "floor:ground"}, State: "open", Attributes: map[string]any{
-			"friendly_name": "Blinds", "current_position": 60.0, "current_tilt_position": 20.0, "supported_features": 15.0}},
-		{EntityID: "cover.garage", Category: "gate", State: "closed", Attributes: map[string]any{"friendly_name": "Garage door",
-			"current_position": 0.0, "device_class": "garage", "supported_features": 3.0}},
-		{EntityID: "lock.front_door", Category: "lock", Areas: []string{"hallway", "floor:ground"}, State: "locked", Attributes: map[string]any{
-			"friendly_name": "Front door", "code_format": `^\d{4}$`, "changed_by": "Anna", "supported_features": 0.0}},
+func goldenDevices() map[string]testDevice {
+	devices := []testDevice{
+		{EntityID: "light.kitchen", Category: "light", Areas: []string{"kitchen", "floor:ground"}, State: "on", Name: "Kitchen", Readings: readings{"brightness": 70.58823529411765, "color_mode": "brightness"}, Caps: can("read", "set:brightness", "turn_off", "turn_on")},
+		{EntityID: "switch.pump", Category: "switch", Areas: []string{"garden"}, State: "off", Name: "Pump"},
+		{EntityID: "switch.secret", Category: "switch", State: "on", Name: "Secret"},
+		{EntityID: "climate.living_room", Category: "climate", State: "heat", Name: "Living room", Readings: readings{"action": "heating", "current_temperature": 20.5, "max_setpoint": 35, "min_setpoint": 7, "setpoint": 21}, Caps: can("read", "set_mode:off,heat", "set_temperature:setpoint")},
+		{EntityID: "cover.blinds", Category: "cover", Areas: []string{"kitchen", "floor:ground"}, State: "open", Name: "Blinds", Readings: readings{"position": 60, "current_tilt_position": 20}, Caps: can("close", "open", "read", "set_position", "stop")},
+		{EntityID: "cover.garage", Category: "gate", State: "closed", Name: "Garage door", Readings: readings{"class": "garage", "position": 0}, Caps: can("close", "open", "read")},
+		{EntityID: "lock.front_door", Category: "lock", Areas: []string{"hallway", "floor:ground"}, State: "locked", Name: "Front door", Readings: readings{"changed_by": "Anna", "code_format": "^\\d{4}$"}, Caps: can("lock", "read", "unlock")},
 		{EntityID: "lock.back_door", Category: "lock", Areas: []string{"garden"}, State: "locked"},
 		{EntityID: "lock.garden_gate", Category: "lock", Areas: []string{"garden"}, State: "locked"},
 		{EntityID: "lock.cellar", Category: "lock", State: "locked"},
-		{EntityID: "alarm_control_panel.home", Category: "alarm", State: "disarmed", Attributes: map[string]any{
-			"code_format": "number", "changed_by": "Anna", "code_arm_required": true, "supported_features": 3.0}},
-		{EntityID: "camera.porch", Category: "camera", Areas: []string{"porch"}, State: "idle", Attributes: map[string]any{
-			"entity_picture": "/api/camera_proxy/camera.porch?token=secret", "access_token": "secret", "frontend_stream_type": "hls"}},
-		{EntityID: "media_player.tv", Category: "media", State: "playing", Attributes: map[string]any{"friendly_name": "TV",
-			"volume_level": 0.4, "is_volume_muted": false, "media_title": "News", "entity_picture": "/api/media_player_proxy/media_player.tv?token=abc",
-			"supported_features": 16389.0}},
-		{EntityID: "sensor.temperature", Category: "sensor", State: "21.5", Attributes: map[string]any{"friendly_name": "Temperature",
-			"unit_of_measurement": "°C", "device_class": "temperature", "state_class": "measurement"}},
-		{EntityID: "scene.evening", Category: "scene", State: "unknown", Attributes: map[string]any{"friendly_name": "Evening",
-			"entity_id": []any{"light.kitchen"}}},
-		{EntityID: "script.goodnight", Category: "script", State: "off", Attributes: map[string]any{"friendly_name": "Good night"}},
-		{EntityID: "number.wallbox", Category: "other", State: "16", Attributes: map[string]any{"min": 6.0, "max": 32.0}},
+		{EntityID: "alarm_control_panel.home", Category: "alarm", State: "disarmed", Readings: readings{"changed_by": "Anna", "code_arm_required": true, "code_format": "number"}, Caps: can("arm:home,away", "disarm", "read")},
+		{EntityID: "camera.porch", Category: "camera", Areas: []string{"porch"}, State: "idle", Readings: readings{"access_token": "secret", "entity_picture": "/api/camera_proxy/camera.porch?token=secret", "frontend_stream_type": "hls"}},
+		{EntityID: "media_player.tv", Category: "media", State: "playing", Name: "TV", Readings: readings{"muted": false, "volume": 40, "entity_picture": "/api/media_player_proxy/media_player.tv?token=abc", "media_title": "News"}, Caps: can("pause", "play", "read", "set_volume")},
+		{EntityID: "sensor.temperature", Category: "sensor", State: "21.5", Name: "Temperature", StateUnit: "°C", Readings: readings{"class": "temperature", "state_class": "measurement"}},
+		{EntityID: "scene.evening", Category: "scene", State: "unknown", Name: "Evening"},
+		{EntityID: "script.goodnight", Category: "script", State: "off", Name: "Good night"},
+		{EntityID: "number.wallbox", Category: "other", State: "16", Readings: readings{"max": 32, "min": 6}},
 	}
-	out := map[string]haDevice{}
+	out := map[string]testDevice{}
 	for _, d := range devices {
 		out[d.EntityID] = d
 	}
@@ -106,7 +95,23 @@ func (h *harness) goldenCall(s *sdk.ClientSession, tool string, args map[string]
 		out["result"] = res
 	}
 	if calls := h.ha.recorded()[before:]; len(calls) > 0 {
-		out["ha_calls"] = calls
+		out["ha_calls"] = serviceCalls(h.t, calls)
+	}
+	return out
+}
+
+// serviceCalls are the service calls the Home Assistant adapter makes of commands, by its
+// record (platform/fake/recorded): the golden files show what reaches the platform. A
+// command the record does not have fails the test: record it with the adapter first.
+func serviceCalls(t testing.TB, commands []platform.Command) []any {
+	t.Helper()
+	out := make([]any, 0, len(commands))
+	for _, c := range commands {
+		call, ok := recorded.ServiceCall(c)
+		if !ok {
+			t.Fatalf("no recorded service call of %s %s %v", c.Target.ID, c.Action, c.Params)
+		}
+		out = append(out, call)
 	}
 	return out
 }
@@ -311,7 +316,7 @@ func TestGoldenApprovalAnswers(t *testing.T) {
 	waitFor(t, func() bool { return len(h.ha.recorded()) == 1 })
 	settled("executed/approval_status", executed)
 	call("executed/approval_cancel", "approval_cancel", map[string]any{"approval_id": executed})
-	got["executed/ha_calls"] = h.ha.recorded()
+	got["executed/ha_calls"] = serviceCalls(t, h.ha.recorded())
 
 	denied, id := ask("denied/perform_action", "lock.garden_gate")
 	f.end(id, approval.Result{Outcome: approval.OutcomeRejected, By: approverID, Via: approval.ViaPush, At: h.now.Now()})
@@ -319,7 +324,7 @@ func TestGoldenApprovalAnswers(t *testing.T) {
 	call("denied/approval_cancel", "approval_cancel", map[string]any{"approval_id": denied})
 
 	failed, id := ask("failed/perform_action", "lock.cellar")
-	h.ha.set(func(f *fakeHA) { f.err = &hass.CommandError{Code: "home_assistant_error", Message: "secret detail"} })
+	h.ha.set(func(f *fakeHA) { f.fails = refusedByPlatform })
 	f.end(id, approvedNow(h))
 	settled("failed/approval_status", failed)
 

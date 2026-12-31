@@ -17,19 +17,6 @@ var stillImportTheAdapter = []string{
 	"internal/catalog/catalog_test.go", // directory tests on hass.Directory: not people (step 6)
 	"internal/catalog/fuzz_test.go",
 	"internal/catalog/replay_test.go",
-	"internal/mcp/approve_test.go", // the MCP tests run the executor and directory of the adapter: not people (step 6)
-	"internal/mcp/directkey_fail_test.go",
-	"internal/mcp/directkey_test.go",
-	"internal/mcp/gateway_test.go",
-	"internal/mcp/golden_audit_test.go",
-	"internal/mcp/golden_tools_test.go",
-	"internal/mcp/intent_test.go",
-	"internal/mcp/journal_test.go",
-	"internal/mcp/lateanswer_test.go",
-	"internal/mcp/lostanswer_test.go",
-	"internal/mcp/pending_test.go",
-	"internal/mcp/support_test.go",
-	"internal/mcp/turnkey_test.go",
 	"server/command_test.go",       // the core's commands run on the adapter's executor (FuzzVocabularyParams)
 	"server/homeassistant_test.go", // the gateway's tests run on the real adapter over a fake Home Assistant
 }

@@ -4,13 +4,12 @@ package mcp
 
 import (
 	"context"
-	"fmt"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/home-mandate/ha-home-mandate/internal/approval"
-	"github.com/home-mandate/ha-home-mandate/internal/hass"
+	"github.com/home-mandate/ha-home-mandate/platform"
 )
 
 // Tests of a call that Home Assistant executes while its answer is lost: the connection
@@ -19,32 +18,36 @@ import (
 // does; a call that never went out is ha_unavailable.
 
 // lostAnswerHA lets every call reach Home Assistant (it is recorded) and then loses the
-// answer as hass.Client does: it returns err, or with err nil waits for the end of the
-// call's context (the CallTimeout of the gateway) and returns hass.ErrOutcomeUnknown with
-// its error.
+// answer: it answers with answer, or without one waits for the end of the command's time
+// (the CallTimeout of the gateway) and says outcome_unknown.
 type lostAnswerHA struct {
 	*fakeHA
-	err error
+	answer platform.Result
 }
 
-func (l *lostAnswerHA) CallService(ctx context.Context, call hass.ServiceCall) error {
-	if err := l.fakeHA.CallService(ctx, call); err != nil {
-		return err
+func (l *lostAnswerHA) carryOut(ctx context.Context, c platform.Command) platform.Result {
+	if r := l.fakeHA.carryOut(ctx, c); r.Outcome != platform.OutcomeDone {
+		return r
 	}
-	if l.err != nil {
-		return l.err
+	if l.answer.Outcome != "" {
+		return l.answer
 	}
 	<-ctx.Done()
-	return fmt.Errorf("%w: %w", hass.ErrOutcomeUnknown, ctx.Err())
+	return lostTo(ctx.Err())
+}
+
+// lostTo is the answer to a command that was sent before err ended the wait for its answer.
+func lostTo(err error) platform.Result {
+	return platform.Result{Outcome: platform.OutcomeUnknown, Detail: "secret detail: " + err.Error()}
 }
 
 // loseAnswers makes the gateway's calls to Home Assistant lose their answers (lostAnswerHA)
 // and sets its CallTimeout; before the first call.
-func (h *harness) loseAnswers(err error, callTimeout time.Duration) {
+func (h *harness) loseAnswers(answer platform.Result, callTimeout time.Duration) {
 	h.t.Helper()
 	h.gw.mu.Lock()
 	defer h.gw.mu.Unlock()
-	h.gw.cfg.HA = h.adapter(&lostAnswerHA{fakeHA: h.ha, err: err})
+	h.gw.cfg.HA = h.adapter(&lostAnswerHA{fakeHA: h.ha, answer: answer})
 	if callTimeout > 0 {
 		h.gw.cfg.CallTimeout = callTimeout
 	}
@@ -55,11 +58,11 @@ const shortCallTimeout = 50 * time.Millisecond
 
 // The ways an answer gets lost after the call went out.
 var lostAnswers = map[string]struct {
-	err     error
+	answer  platform.Result
 	timeout time.Duration
 }{
-	"disconnected after the call was sent":      {err: fmt.Errorf("%w: %w", hass.ErrOutcomeUnknown, hass.ErrDisconnected)},
-	"deadline exceeded after the call was sent": {err: fmt.Errorf("%w: %w", hass.ErrOutcomeUnknown, context.DeadlineExceeded)},
+	"disconnected after the call was sent":      {answer: answerLost},
+	"deadline exceeded after the call was sent": {answer: lostTo(context.DeadlineExceeded)},
 	"no answer within the CallTimeout":          {timeout: shortCallTimeout},
 }
 
@@ -73,7 +76,7 @@ func TestALostAnswerToADirectActionIsOutcomeUnknown(t *testing.T) {
 	for name, tc := range lostAnswers {
 		t.Run(name, func(t *testing.T) {
 			h := newHarness(t, nil)
-			h.loseAnswers(tc.err, tc.timeout)
+			h.loseAnswers(tc.answer, tc.timeout)
 			_, errText := h.call(h.session(), "perform_action", map[string]any{"entity_id": "light.kitchen", "action": "turn_on"})
 			if errText != errLostAnswer {
 				t.Errorf("perform_action = %q", errText)
@@ -98,7 +101,7 @@ func TestALostAnswerToAConfirmedActionIsOutcomeUnknown(t *testing.T) {
 	for name, tc := range lostAnswers {
 		t.Run(name, func(t *testing.T) {
 			h, f := heldHarness(t, nil)
-			h.loseAnswers(tc.err, tc.timeout)
+			h.loseAnswers(tc.answer, tc.timeout)
 			ref, _ := pendingUnlock(t, h, f)
 			id := f.heldIDs()[0]
 			f.end(id, approvedNow(h))
@@ -127,12 +130,11 @@ func TestALostAnswerToAConfirmedActionIsOutcomeUnknown(t *testing.T) {
 // A call that never went out (no connection, the context ended before the write) is
 // failed/ha_unavailable and the agent hears "failed", direct or confirmed.
 func TestACallNotSentIsHAUnavailable(t *testing.T) {
-	notSent := map[string]error{"no connection": hass.ErrDisconnected, "deadline before the write": context.DeadlineExceeded,
-		"cancelled before the write": context.Canceled}
-	for name, err := range notSent {
+	for name, failure := range map[string]platform.Result{"no connection": notConnected, "deadline before the write": notSent(context.DeadlineExceeded),
+		"cancelled before the write": notSent(context.Canceled)} {
 		t.Run("direct: "+name, func(t *testing.T) {
 			h := newHarness(t, nil)
-			h.ha.set(func(f *fakeHA) { f.err = err })
+			h.ha.set(func(f *fakeHA) { f.fails = failure })
 			_, errText := h.call(h.session(), "perform_action", map[string]any{"entity_id": "light.kitchen", "action": "turn_on"})
 			if errText != codeFailed {
 				t.Errorf("perform_action = %q", errText)
@@ -143,7 +145,7 @@ func TestACallNotSentIsHAUnavailable(t *testing.T) {
 		})
 		t.Run("confirmed: "+name, func(t *testing.T) {
 			h, f := heldHarness(t, nil)
-			h.ha.set(func(f *fakeHA) { f.err = err })
+			h.ha.set(func(f *fakeHA) { f.fails = failure })
 			ref, _ := pendingUnlock(t, h, f)
 			id := f.heldIDs()[0]
 			f.end(id, approvedNow(h))
@@ -158,17 +160,17 @@ func TestACallNotSentIsHAUnavailable(t *testing.T) {
 }
 
 // giveUpHA is Home Assistant with an agent that gives up during the call: the agent's
-// context ends (giveUp), and the call returns err as hass.Client does then, a bare context
-// error if it was not written yet, hass.ErrOutcomeUnknown with it if it was.
+// context ends (giveUp), and the answer is not_sent if the command was not written yet,
+// outcome_unknown if it was.
 type giveUpHA struct {
 	*fakeHA
 	giveUp func()
-	err    error
+	answer platform.Result
 }
 
-func (g giveUpHA) CallService(context.Context, hass.ServiceCall) error {
+func (g giveUpHA) carryOut(context.Context, platform.Command) platform.Result {
 	g.giveUp()
-	return g.err
+	return g.answer
 }
 
 // A direct call whose agent gave up after its turn and the checks, but before it was
@@ -180,21 +182,21 @@ func (g giveUpHA) CallService(context.Context, hass.ServiceCall) error {
 // the key is free again, only the audit's error differs.
 func TestACallTheAgentGaveUpBeforeItWasWrittenIsAbandoned(t *testing.T) {
 	for name, tc := range map[string]struct {
-		err     error
+		answer  platform.Result
 		code    string
 		keyKept bool
 	}{
-		"cancelled before the write": {context.Canceled, errAbandoned, false},
-		"deadline before the write":  {context.DeadlineExceeded, errAbandoned, false},
-		"cancelled after the write":  {fmt.Errorf("%w: %w", hass.ErrOutcomeUnknown, context.Canceled), approval.ErrorOutcomeUnknown, true},
-		"disconnected as it gave up": {hass.ErrDisconnected, errAbandoned, false},
+		"cancelled before the write": {notSent(context.Canceled), errAbandoned, false},
+		"deadline before the write":  {notSent(context.DeadlineExceeded), errAbandoned, false},
+		"cancelled after the write":  {lostTo(context.Canceled), approval.ErrorOutcomeUnknown, true},
+		"disconnected as it gave up": {notConnected, errAbandoned, false},
 	} {
 		t.Run(name, func(t *testing.T) {
 			h := newHarness(t, nil)
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
 			h.gw.mu.Lock()
-			h.gw.cfg.HA = h.adapter(giveUpHA{fakeHA: h.ha, giveUp: cancel, err: tc.err})
+			h.gw.cfg.HA = h.adapter(giveUpHA{fakeHA: h.ha, giveUp: cancel, answer: tc.answer})
 			h.gw.mu.Unlock()
 			d, err := h.gw.enforce(context.Background(), h.agent, h.gw.lookUp("light.kitchen"), "turn_on", nil, nil)
 			if err != nil {
@@ -225,7 +227,7 @@ func TestRepeatingADirectActionAfterALostAnswer(t *testing.T) {
 	for name, key := range map[string]string{"without a key": "", "with the same key": "lights-0001"} {
 		t.Run(name, func(t *testing.T) {
 			h := newHarness(t, nil)
-			h.loseAnswers(lostAnswers["disconnected after the call was sent"].err, 0)
+			h.loseAnswers(lostAnswers["disconnected after the call was sent"].answer, 0)
 			args := map[string]any{"entity_id": "light.kitchen", "action": "turn_on"}
 			if key != "" {
 				args["idempotency_key"] = key
@@ -259,7 +261,7 @@ func TestRepeatingAConfirmedActionAfterALostAnswer(t *testing.T) {
 	for name, withKey := range map[string]bool{"without a key": false, "with the same key": true} {
 		t.Run(name, func(t *testing.T) {
 			h, f := heldHarness(t, nil)
-			h.loseAnswers(lostAnswers["disconnected after the call was sent"].err, 0)
+			h.loseAnswers(lostAnswers["disconnected after the call was sent"].answer, 0)
 			args := map[string]any{"entity_id": "lock.front_door", "action": "unlock"}
 			if withKey {
 				args["idempotency_key"] = key

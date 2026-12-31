@@ -186,7 +186,7 @@ func FuzzGatewayRequest(f *testing.F) {
 			t.Fatalf("calls without a token: %+v", calls)
 		}
 		for _, c := range calls {
-			if !allowed[c.EntityID] {
+			if !allowed[c.Target.ID] {
 				t.Fatalf("call the mandate does not allow: %+v for %q", c, body)
 			}
 		}

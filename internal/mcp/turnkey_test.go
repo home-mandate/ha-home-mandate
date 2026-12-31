@@ -17,9 +17,9 @@ import (
 	"github.com/home-mandate/ha-home-mandate/internal/agent"
 	"github.com/home-mandate/ha-home-mandate/internal/approval"
 	"github.com/home-mandate/ha-home-mandate/internal/audit"
-	"github.com/home-mandate/ha-home-mandate/internal/hass"
 	"github.com/home-mandate/ha-home-mandate/internal/intent"
 	"github.com/home-mandate/ha-home-mandate/internal/pdp"
+	"github.com/home-mandate/ha-home-mandate/platform"
 )
 
 // Tests of the idempotency key of a direct action and the device's turn around the call
@@ -78,9 +78,9 @@ func TestAKeyOfACallThatWentOutKeepsItsOutcome(t *testing.T) {
 		fail  func(h *harness)
 		first string
 	}{
-		"Home Assistant refused": {fail: func(h *harness) { h.ha.set(func(f *fakeHA) { f.err = errors.New("service refused") }) },
+		"Home Assistant refused": {fail: func(h *harness) { h.ha.set(func(f *fakeHA) { f.fails = refusedByPlatform }) },
 			first: codeFailed},
-		"answer lost": {fail: func(h *harness) { h.loseAnswers(fmt.Errorf("%w: %w", hass.ErrOutcomeUnknown, hass.ErrDisconnected), 0) },
+		"answer lost": {fail: func(h *harness) { h.loseAnswers(answerLost, 0) },
 			first: errLostAnswer},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -91,7 +91,7 @@ func TestAKeyOfACallThatWentOutKeepsItsOutcome(t *testing.T) {
 			if _, errText := keyedTurnOn(h, "light.kitchen", directKey); errText != tc.first {
 				t.Fatalf("first call = %q", errText)
 			}
-			h.ha.set(func(f *fakeHA) { f.err = nil })
+			h.ha.set(func(f *fakeHA) { f.fails = platform.Result{} })
 			if _, errText := keyedTurnOn(h, "light.kitchen", directKey); !strings.HasPrefix(errText, tc.first+" (earlier result of ") {
 				t.Errorf("repeat = %q", errText)
 			}
@@ -440,7 +440,7 @@ func TestARefusedCallTheLogCannotRecordIsWrittenLater(t *testing.T) {
 	h := newHarness(t, nil)
 	auditor := &flakyAuditor{log: h.log}
 	h.url = h.serve(stopThenFail{auditor})
-	h.ha.set(func(f *fakeHA) { f.err = errors.New("service refused") })
+	h.ha.set(func(f *fakeHA) { f.fails = refusedByPlatform })
 	if errText := within(t, "perform_action", h.turnOn("light.kitchen")); errText != codeFailed {
 		t.Errorf("perform_action = %q", errText)
 	}
@@ -495,7 +495,7 @@ func TestADroppedEntryOfACallNotSentEndsItsIntent(t *testing.T) {
 	h := newHarness(t, nil)
 	auditor := &flakyAuditor{log: h.log}
 	h.url = h.serve(stopThenFail{auditor})
-	h.ha.set(func(f *fakeHA) { f.err = hass.ErrDisconnected })
+	h.ha.set(func(f *fakeHA) { f.fails = notConnected })
 	if errText := within(t, "perform_action", h.turnOn("light.kitchen")); errText != codeFailed {
 		t.Errorf("perform_action = %q", errText)
 	}
@@ -526,11 +526,11 @@ type panickingHA struct {
 	panicked atomic.Bool
 }
 
-func (p *panickingHA) CallService(ctx context.Context, call hass.ServiceCall) error {
+func (p *panickingHA) carryOut(ctx context.Context, c platform.Command) platform.Result {
 	if p.panicked.CompareAndSwap(false, true) {
 		panic("integration bug")
 	}
-	return p.fakeHA.CallService(ctx, call)
+	return p.fakeHA.carryOut(ctx, c)
 }
 
 // A panic during the call gives the device's turn back. platform.Dispatch catches it: the
@@ -696,9 +696,9 @@ func TestAConfirmationWaitingForItsTurnSeesTheDeviceChange(t *testing.T) {
 		deniedBy any
 		errCode  any
 	}{
-		"marked critical": {change: func(h *harness) { h.changeDevice("light.kitchen", func(d *haDevice) { d.Critical = true }) },
+		"marked critical": {change: func(h *harness) { h.changeDevice("light.kitchen", func(d *testDevice) { d.Critical = true }) },
 			answer: "denied: approval_stale", status: "denied", deniedBy: "approval", errCode: errApprovalStale},
-		"another category": {change: func(h *harness) { h.changeDevice("light.kitchen", func(d *haDevice) { d.Category = "switch" }) },
+		"another category": {change: func(h *harness) { h.changeDevice("light.kitchen", func(d *testDevice) { d.Category = "switch" }) },
 			answer: "denied: approval_stale", status: "denied", deniedBy: "approval", errCode: errApprovalStale},
 		"removed": {change: func(h *harness) { h.removeDevice("light.kitchen") },
 			answer: "failed: not_found", status: "failed", errCode: codeNotFound},
@@ -734,7 +734,7 @@ func TestAConfirmationWaitingForItsTurnSeesTheDeviceChange(t *testing.T) {
 			if answer := statusText(got, errText); answer != tc.answer {
 				t.Errorf("approval_status = %q, want %q", answer, tc.answer)
 			}
-			if calls := h.ha.recorded(); len(calls) != 1 || calls[0].Service != "turn_off" {
+			if calls := h.ha.recorded(); !sentOnly(calls, "light", "turn_off", "light.kitchen") {
 				t.Errorf("Home Assistant calls = %+v, want the slow turn_off only", calls)
 			}
 			// The slow command gives the turn back before it records its result, so its entry
@@ -766,7 +766,7 @@ func TestAStaleConfirmationIsRefusedBeforeTheDevicesTurn(t *testing.T) {
 	if errText != "" || out["status"] != statusPending {
 		t.Fatalf("perform_action = %v, %q", out, errText)
 	}
-	h.changeDevice("light.kitchen", func(d *haDevice) { d.Critical = true }) // while the human decides
+	h.changeDevice("light.kitchen", func(d *testDevice) { d.Critical = true }) // while the human decides
 	f.end(f.heldIDs()[0], approvedNow(h))
 	got, errText := settledStatus(t, h, out["approval_id"])
 	if answer := statusText(got, errText); answer != "denied: "+errApprovalStale {
@@ -782,7 +782,7 @@ func TestAStaleConfirmationIsRefusedBeforeTheDevicesTurn(t *testing.T) {
 	}
 	release()
 	within(t, "the slow command", off)
-	if calls := h.ha.recorded(); len(calls) != 1 || calls[0].Service != "turn_off" {
+	if calls := h.ha.recorded(); !sentOnly(calls, "light", "turn_off", "light.kitchen") {
 		t.Errorf("Home Assistant calls = %+v, want the slow turn_off only", calls)
 	}
 }
@@ -829,7 +829,7 @@ func TestADirectCommandWaitingForItsTurnSeesTheCategoryChange(t *testing.T) {
 	if errText := within(t, "close", closing); errText != "denied: mandate_changed" {
 		t.Errorf("close = %q", errText)
 	}
-	if calls := h.ha.recorded(); len(calls) != 1 || calls[0].Service != "stop_cover" {
+	if calls := h.ha.recorded(); len(calls) != 1 || calls[0].Action != "stop" {
 		t.Errorf("Home Assistant calls = %+v, want the slow stop only", calls)
 	}
 }
@@ -865,7 +865,7 @@ func TestADirectCommandWaitingForItsTurnSeesTheUnitChange(t *testing.T) {
 	if errText := within(t, "the second command", second); errText != codeUnavailable {
 		t.Errorf("second command = %q, want %q", errText, codeUnavailable)
 	}
-	if calls := h.ha.recorded(); len(calls) != 1 || calls[0].Data["temperature"] != 20.0 {
+	if calls := h.ha.recorded(); len(calls) != 1 || sentParam(calls[0], "temperature") != 2000.0 {
 		t.Errorf("Home Assistant calls = %+v, want the slow one at 20 only", calls)
 	}
 	// The slow command gives the turn back before it records its result: its entry may come last.
@@ -927,7 +927,7 @@ func TestNoDeviceOracleFromAStaleConfirmation(t *testing.T) {
 		answer string
 		code   string
 	}{
-		"marked critical": {change: func(h *harness) { h.changeDevice("light.kitchen", func(d *haDevice) { d.Critical = true }) },
+		"marked critical": {change: func(h *harness) { h.changeDevice("light.kitchen", func(d *testDevice) { d.Critical = true }) },
 			answer: codeFailed + ": " + errNotExecuted, code: errApprovalStale},
 		"removed": {change: func(h *harness) { h.removeDevice("light.kitchen") },
 			answer: codeFailed + ": " + codeNotFound, code: codeNotFound},

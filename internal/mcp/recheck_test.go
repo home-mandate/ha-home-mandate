@@ -124,7 +124,7 @@ func TestAConfirmationExpiringRightBeforeTheCall(t *testing.T) {
 
 // addLight adds a light the voice assistant may switch directly.
 func (h *harness) addLight(entityID string) {
-	h.addDevice(haDevice{EntityID: entityID, Category: "light", State: "off"})
+	h.addDevice(testDevice{EntityID: entityID, Category: "light", State: "off"})
 }
 
 // quiet fails the test if ch delivers within a short while: nothing is to happen.
@@ -256,7 +256,7 @@ func TestTwoConfirmationsAtOnceOpenTheGarageOnce(t *testing.T) {
 			"actions": []any{"open", "close"}, "decision": "ask"}}, d["rules"].([]any)...)
 	}
 	h := newHarness(t, rule)
-	h.addDevice(haDevice{EntityID: "cover.garage_door", Category: "cover", State: "closed"})
+	h.addDevice(testDevice{EntityID: "cover.garage_door", Category: "cover", State: "closed"})
 	f.journal, h.approver, h.approvalWait = h.journal, f, 50*time.Millisecond
 	h.url = h.serve(h.log)
 	other, err := h.agents.Register(context.Background(), "Second assistant", admin)

@@ -18,7 +18,6 @@ import (
 
 	"github.com/home-mandate/ha-home-mandate/internal/approval"
 	"github.com/home-mandate/ha-home-mandate/internal/audit"
-	"github.com/home-mandate/ha-home-mandate/internal/hass"
 )
 
 // Tests of the approval journal in the gateway (issue #27, SPEC-v0 section 11.1 item 9).
@@ -71,7 +70,7 @@ func TestEveryEndEndsTheJournalEntry(t *testing.T) {
 		"timeout":        {approval.Result{Outcome: approval.OutcomeTimeout, At: answeredAt}, nil, "denied"},
 		"invalid answer": {approval.Result{Outcome: approval.OutcomeInvalidResponse, By: "user-2", At: answeredAt}, nil, "denied"},
 		"call failed": {approval.Result{Outcome: approval.OutcomeApproved, By: approverID, At: answeredAt},
-			func(h *harness) { h.ha.set(func(f *fakeHA) { f.err = hass.ErrDisconnected }) }, "failed"},
+			func(h *harness) { h.ha.set(func(f *fakeHA) { f.fails = notConnected }) }, "failed"},
 		"mandate changed": {approval.Result{Outcome: approval.OutcomeApproved, By: approverID, At: answeredAt},
 			func(h *harness) { h.approver.(*fakeApprover).during = func() { h.revokeMandate() } }, "denied"},
 	} {

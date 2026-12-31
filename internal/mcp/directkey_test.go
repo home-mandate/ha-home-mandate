@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/home-mandate/ha-home-mandate/internal/hass"
+	"github.com/home-mandate/ha-home-mandate/platform"
 )
 
 // Tests of the idempotency key of a direct action (decision F1 of step 0c): the same key
@@ -60,13 +60,13 @@ func TestADirectActionWithAKeyIsExecutedOnce(t *testing.T) {
 // A call that went out, or may have, keeps its key with the outcome: a refusal by Home
 // Assistant (ha_error) and a lost answer (outcome_unknown).
 func TestARepeatedKeyGivesTheEarlierFailure(t *testing.T) {
-	for name, err := range map[string]error{
-		"refused by Home Assistant": &hass.CommandError{Code: "home_assistant_error", Message: "secret detail"},
-		"answer lost":               fmt.Errorf("%w: %w", hass.ErrOutcomeUnknown, hass.ErrDisconnected),
+	for name, answer := range map[string]platform.Result{
+		"refused by Home Assistant": refusedByPlatform,
+		"answer lost":               answerLost,
 	} {
 		t.Run(name, func(t *testing.T) {
 			h := newHarness(t, nil)
-			h.loseAnswers(err, 0)
+			h.loseAnswers(answer, 0)
 			first, errText := keyedTurnOn(h, "light.kitchen", directKey)
 			if errText == "" {
 				t.Fatalf("first call = %v", first)
@@ -83,18 +83,18 @@ func TestARepeatedKeyGivesTheEarlierFailure(t *testing.T) {
 	}
 }
 
-// A call to Home Assistant that failed before it was sent (the hass client's contract: an
-// error without hass.ErrOutcomeUnknown and no refusal by Home Assistant) releases its key:
+// A command the adapter says it did not send (not_sent: no connection, or its time was over
+// before) releases its key:
 // failed/ha_unavailable, and the same key executes once Home Assistant works.
 func TestAKeyOfACallThatWasNotSentIsReleased(t *testing.T) {
-	for name, err := range map[string]error{
-		"disconnected":      hass.ErrDisconnected,
-		"canceled":          context.Canceled,
-		"deadline exceeded": context.DeadlineExceeded,
+	for name, failure := range map[string]platform.Result{
+		"disconnected":      notConnected,
+		"canceled":          notSent(context.Canceled),
+		"deadline exceeded": notSent(context.DeadlineExceeded),
 	} {
 		t.Run(name, func(t *testing.T) {
 			h := newHarness(t, nil)
-			h.ha.set(func(f *fakeHA) { f.err = err })
+			h.ha.set(func(f *fakeHA) { f.fails = failure })
 			if _, errText := keyedTurnOn(h, "light.kitchen", directKey); errText != codeFailed {
 				t.Errorf("first call = %q", errText)
 			}
@@ -104,7 +104,7 @@ func TestAKeyOfACallThatWasNotSentIsReleased(t *testing.T) {
 			if _, kept, err := h.intents.Key(context.Background(), h.agent.ClientID, directKey, h.now.Now()); err != nil || kept {
 				t.Errorf("key kept = %v, %v", kept, err)
 			}
-			h.ha.set(func(f *fakeHA) { f.err = nil })
+			h.ha.set(func(f *fakeHA) { f.fails = platform.Result{} })
 			if out, errText := keyedTurnOn(h, "light.kitchen", directKey); errText != "" || out["status"] != statusExecuted {
 				t.Errorf("same key once Home Assistant works = %v, %q", out, errText)
 			}
@@ -115,18 +115,18 @@ func TestAKeyOfACallThatWasNotSentIsReleased(t *testing.T) {
 	}
 }
 
-// A call the hass client refuses itself (hass.ErrCommandNotAllowed, its allowlist) or cannot
-// encode (hass.ErrNotEncodable) never left the process: nothing was sent, so its key is
+// A command the adapter refuses itself (not on its allowlist, or one it cannot encode)
+// never left the process: nothing was sent, so its key is
 // released and the same key executes once the call goes through. The entry keeps the code
-// callFailure gives it (ha_error: refused, if by the client and not by Home Assistant).
+// callFailure gives it (ha_error: refused, if by the adapter and not by Home Assistant).
 func TestAKeyOfACallTheClientRefusedIsReleased(t *testing.T) {
-	for name, refusal := range map[string]error{
-		"not allowed":   fmt.Errorf("%w: service light.turn_on", hass.ErrCommandNotAllowed),
-		"not encodable": fmt.Errorf("%w: call_service: json: unsupported value: NaN", hass.ErrNotEncodable),
+	for name, refusal := range map[string]platform.Result{
+		"not allowed":   {Outcome: platform.OutcomeRefusedByAdapter, Detail: "not on the allowlist"},
+		"not encodable": {Outcome: platform.OutcomeRefusedByAdapter, Detail: "unsupported value: NaN"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			h := newHarness(t, nil)
-			h.ha.set(func(f *fakeHA) { f.err = refusal })
+			h.ha.set(func(f *fakeHA) { f.fails = refusal })
 			if _, errText := keyedTurnOn(h, "light.kitchen", directKey); errText != codeFailed {
 				t.Errorf("first call = %q", errText)
 			}
@@ -139,7 +139,7 @@ func TestAKeyOfACallTheClientRefusedIsReleased(t *testing.T) {
 			if h.intentCount() != 0 {
 				t.Errorf("%d intents left", h.intentCount())
 			}
-			h.ha.set(func(f *fakeHA) { f.err = nil })
+			h.ha.set(func(f *fakeHA) { f.fails = platform.Result{} })
 			if out, errText := keyedTurnOn(h, "light.kitchen", directKey); errText != "" || out["status"] != statusExecuted {
 				t.Errorf("same key once the call goes through = %v, %q", out, errText)
 			}
@@ -152,7 +152,7 @@ func TestAKeyOfACallTheClientRefusedIsReleased(t *testing.T) {
 
 func TestAKeyForAnotherDirectCallIsAConflict(t *testing.T) {
 	h, f := pendingHarness(t)
-	h.addDevice(haDevice{EntityID: "light.hall", Category: "light", Areas: []string{"hallway"}, State: "off"})
+	h.addDevice(testDevice{EntityID: "light.hall", Category: "light", Areas: []string{"hallway"}, State: "off"})
 	if _, errText := keyedTurnOn(h, "light.kitchen", directKey); errText != "" {
 		t.Fatal(errText)
 	}
