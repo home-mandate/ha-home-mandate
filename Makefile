@@ -27,6 +27,7 @@ FUZZ_TARGETS := \
 	internal/hass:FuzzPhoneView \
 	internal/hass:FuzzStateOf \
 	internal/hass:FuzzEvents \
+	internal/hass:FuzzCommandCalls \
 	platform:FuzzSnapshot \
 	platform:FuzzApply \
 	platform:FuzzStates \
@@ -39,7 +40,7 @@ FUZZ_TARGETS := \
 	internal/mcp:FuzzAgentName \
 	internal/mcp:FuzzAgentNameOracle \
 	internal/mcp:FuzzReadView \
-	server:FuzzVocabularyParams \
+	internal/mcp:FuzzVocabularyParams \
 	internal/api:FuzzWriteRequests \
 	internal/pdp:FuzzEvaluationEndpoint \
 	internal/oauth:FuzzEndpoints \

@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-package server
+package mcp
 
 import (
 	"bytes"
-	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"maps"
 	"reflect"
@@ -16,56 +16,13 @@ import (
 
 	"github.com/home-mandate/spec/evaluator"
 
-	"github.com/home-mandate/ha-home-mandate/internal/hass"
-	"github.com/home-mandate/ha-home-mandate/internal/mcp"
 	"github.com/home-mandate/ha-home-mandate/platform"
 )
 
-// The core's command and the adapter's mapping together against the call before them
-// (oldcall_test.go): this package is the one that may import both, as serve wires them.
-
-// equivalenceEntities is an entity of each category, of the domain Home Assistant gives it.
-var equivalenceEntities = map[string]string{
-	"light": "light.kitchen", "switch": "switch.pump", "climate": "climate.hall", "cover": "cover.blinds", "gate": "cover.garage",
-	"lock": "lock.front", "alarm": "alarm_control_panel.home", "camera": "camera.porch", "media": "media_player.radio",
-	"sensor": "sensor.x", "scene": "scene.evening", "script": "script.wake", "other": "number.wallbox",
-}
-
-// recordedCall records the service call the adapter makes and does nothing.
-type recordedCall struct{ calls []hass.ServiceCall }
-
-func (r *recordedCall) CallService(_ context.Context, call hass.ServiceCall) error {
-	r.calls = append(r.calls, call)
-	return nil
-}
-
-func (r *recordedCall) Connected() bool { return true }
-
-// oneResource is the directory of one entity, with the HVAC modes of its caps (nil: they
-// do not say).
-type oneResource struct {
-	id, category, identity string
-	modes                  []string
-}
-
-func (o oneResource) Resource(id string) (string, string, bool) {
-	return o.category, o.identity, id == o.id
-}
-
-func (o oneResource) Modes(id, action string) []string {
-	if id != o.id || action != "set_mode" {
-		return nil
-	}
-	return o.modes
-}
-
-// wire is a service call as the client sends it: no data is empty data.
-func wire(domain, service, entityID string, data map[string]any) hass.ServiceCall {
-	if data == nil {
-		data = map[string]any{}
-	}
-	return hass.ServiceCall{Domain: domain, Service: service, EntityID: entityID, Data: data}
-}
+// The core's plan and command against the service call the core made before commands
+// (oldcall_test.go). commandOf says which command stands for an old call; the adapter
+// makes exactly that call of it (hass.FuzzCommandCalls, with the same commandOf and the
+// same inputs), so that both together do what the core did alone.
 
 // errorClass is the code an error starts with: what the agent is told before the colon.
 func errorClass(err error) string {
@@ -85,8 +42,8 @@ func capsOf(category, action string, modes []string) map[string]platform.ActionC
 // equivalence compares, for one request of an agent by the names before (#238 step 4), the
 // old core with the core now given the same request by the names of the vocabulary (asNew):
 // "" if they agree, else what differs. They agree if they refuse alike, or take the request
-// with the same parameters of the evaluation and the same fingerprint, and the command the
-// adapter carries out is exactly the old service call. color_temp_kelvin is evaluated now
+// with the same parameters of the evaluation and the same fingerprint, and the command
+// stands for exactly the old service call. color_temp_kelvin is evaluated now
 // and was not (S4-F1); heat_cool is auto in the fingerprint now and was heat_cool (S4-F2).
 func equivalence(t *testing.T, category, action string, params map[string]any, unit string, modes []string) string {
 	t.Helper()
@@ -94,10 +51,10 @@ func equivalence(t *testing.T, category, action string, params map[string]any, u
 	if !ok {
 		return ""
 	}
-	entity := equivalenceEntities[category]
+	entity := fuzzEntities[category]
 	old, oldErr := oldPlanFor(entity, category, action, params, unit, modes)
 	target := platform.Target{ID: entity, Identity: "reg-1", Category: category}
-	plan, err := mcp.PlanFor(target, capsOf(category, action, modes), action, newParams, unit, time.Now().Add(time.Minute))
+	plan, err := PlanFor(target, capsOf(category, action, modes), action, newParams, unit, time.Now().Add(time.Minute))
 	switch {
 	case oldErr != nil && err == nil:
 		return "accepted " + fmt.Sprint(newParams) + ", refused before: " + oldErr.Error()
@@ -115,7 +72,7 @@ func equivalence(t *testing.T, category, action string, params map[string]any, u
 	if hvac, _ := params["hvac_mode"].(string); hvac != "heat_cool" && plan.Fingerprint != old.fingerprint {
 		return "fingerprint " + plan.Fingerprint + ", before " + old.fingerprint
 	}
-	return sameCall(t, plan.Command, old.call, entity, category, unit, modes)
+	return sameCommand(plan.Command, old.call, target, action, unit)
 }
 
 // sameEvaluation compares the parameters of the evaluation: color_temp_kelvin is new among
@@ -138,29 +95,49 @@ func sameEvaluation(old, now map[string]evaluator.Value, params map[string]any) 
 	return ""
 }
 
-// sameCall carries out the command by the adapter and compares its service call with the
-// old one.
-func sameCall(t *testing.T, c platform.Command, old oldServiceCall, entity, category, unit string, modes []string) string {
-	t.Helper()
+// sameCommand compares the command with the one that stands for the old call.
+func sameCommand(c platform.Command, old oldServiceCall, target platform.Target, action, unit string) string {
 	if err := platform.CheckCommand(c, oldVocabularyOf{}, time.Now()); err != nil {
 		return "invalid command: " + err.Error()
 	}
-	rec := &recordedCall{}
-	e := hass.NewExecutor(hass.ExecutorConfig{Calls: rec, Resources: oneResource{entity, category, "reg-1", modes},
-		TemperatureUnit: func() string { return unit }})
-	r := e.Execute(t.Context(), c)
-	if r.Outcome != platform.OutcomeDone || len(rec.calls) != 1 {
-		return "the adapter answered " + string(r.Outcome) + ": " + r.Detail
-	}
-	got := rec.calls[0]
-	got = wire(got.Domain, got.Service, got.EntityID, got.Data)
-	want := wire(old.Domain, old.Service, old.EntityID, old.Data)
-	if !reflect.DeepEqual(got, want) {
-		gotJSON, _ := json.Marshal(got)
-		wantJSON, _ := json.Marshal(want)
-		return "sends " + string(gotJSON) + ", before " + string(wantJSON)
+	if want := commandOf(old, target, action, unit); !reflect.DeepEqual(
+		platform.Command{Target: c.Target, Action: c.Action, Params: c.Params}, want) {
+		return fmt.Sprintf("commands %+v, want %+v for the call before", c, want)
 	}
 	return ""
+}
+
+// commandOf is the command that stands for the service call old, made for action on target:
+// each value under its name in the vocabulary (oldCommandNames), a number as the whole
+// number of its steps, heat_cool as auto, and the arming mode, which ends the service. A
+// copy of commandOf in internal/hass; nothing here may change.
+func commandOf(old oldServiceCall, target platform.Target, action, unit string) platform.Command {
+	c := platform.Command{Target: target, Action: action}
+	data := old.Data
+	if mode, ok := strings.CutPrefix(old.Service, "alarm_arm_"); ok {
+		data = map[string]any{"mode": mode}
+	}
+	for agentName, value := range data {
+		if c.Params == nil {
+			c.Params = map[string]platform.Value{}
+		}
+		n := oldCommandNames[target.Category][action][agentName]
+		name := n.name
+		if unit == fahrenheit && n.fahrenheit != "" {
+			name = n.fahrenheit
+		}
+		if n.steps == 0 {
+			text, _ := value.(string)
+			if agentName == "hvac_mode" && text == "heat_cool" {
+				text = "auto"
+			}
+			c.Params[name] = platform.Value{Kind: platform.KindText, Text: text}
+			continue
+		}
+		steps, _ := oldExactSteps(value, n.steps)
+		c.Params[name] = platform.Value{Kind: platform.KindNumber, Number: float64(steps)}
+	}
+	return c
 }
 
 // oldVocabularyOf is the old vocabulary's categories and actions for CheckCommand.
@@ -205,12 +182,12 @@ func modesOf(mask uint8) []string {
 
 // FuzzVocabularyParams: every request of an agent by the names before (#238 step 4), sent
 // by the names and in the units of the vocabulary (asNew), is taken or refused as before,
-// with the same parameters of the evaluation and the same fingerprint, and the adapter
-// makes exactly the service call the core made before (S4-F1). It replaces
+// with the same parameters of the evaluation and the same fingerprint, and the command
+// stands for exactly the service call the core made before (S4-F1). It replaces
 // FuzzCommandEquivalence, which sent the old names to the core now.
 func FuzzVocabularyParams(f *testing.F) {
 	actions := equivalenceActions()
-	units := []string{"°C", oldFahrenheit, "", "K"}
+	units := []string{"°C", fahrenheit, "", "K"}
 	for _, seed := range []string{
 		`{}`, `null`, `{"brightness_pct":40}`, `{"brightness_pct":40.0,"color_temp_kelvin":2700}`, `{"brightness_pct":0}`,
 		`{"brightness_pct":100}`, `{"brightness_pct":1e2}`, `{"color_temp_kelvin":6500}`, `{"temperature":21.5}`,
@@ -251,34 +228,27 @@ func FuzzVocabularyParams(f *testing.F) {
 	})
 }
 
-// planOf is the core's plan of a request by the names of the vocabulary, and the service
-// call the adapter makes of its command on a thermostat with modes.
-func planOf(t *testing.T, category, action string, params map[string]any, unit string, modes []string) (mcp.Plan, hass.ServiceCall) {
+// planOf is the core's plan of a request by the names of the vocabulary on a thermostat
+// with modes.
+func planOf(t *testing.T, category, action string, params map[string]any, unit string, modes []string) Plan {
 	t.Helper()
-	entity := equivalenceEntities[category]
-	target := platform.Target{ID: entity, Identity: "reg-1", Category: category}
-	plan, err := mcp.PlanFor(target, capsOf(category, action, modes), action, params, unit, time.Now().Add(time.Minute))
+	target := platform.Target{ID: fuzzEntities[category], Identity: "reg-1", Category: category}
+	plan, err := PlanFor(target, capsOf(category, action, modes), action, params, unit, time.Now().Add(time.Minute))
 	if err != nil {
 		t.Fatalf("%s %s %v: %v", category, action, params, err)
 	}
-	rec := &recordedCall{}
-	e := hass.NewExecutor(hass.ExecutorConfig{Calls: rec, Resources: oneResource{entity, category, "reg-1", modes},
-		TemperatureUnit: func() string { return unit }})
-	if r := e.Execute(t.Context(), plan.Command); r.Outcome != platform.OutcomeDone || len(rec.calls) != 1 {
-		t.Fatalf("the adapter answered %s: %s", r.Outcome, r.Detail)
-	}
-	return plan, rec.calls[0]
+	return plan
 }
 
 // The requests FuzzVocabularyParams leaves out (S4-F2): auto on a thermostat that offers
-// heat_cool is heat_cool now, also where it offers auto too (until home-mandate/spec#263),
-// and was auto, or refused without auto. heat_cool is auto in the fingerprint now: a
+// heat_cool is taken now, and the adapter makes heat_cool of it (the same test in
+// internal/hass), also where it offers auto too (until home-mandate/spec#263); it was auto,
+// or refused without auto. heat_cool is auto in the fingerprint now: a
 // repeat of a heat_cool request from before the update is a new request.
 func TestAutoOnAThermostatWithHeatCool(t *testing.T) {
 	for _, modes := range [][]string{{"heat_cool"}, {"heat_cool", "auto"}, {"off", "heat_cool", "auto", "heat"}} {
-		_, call := planOf(t, "climate", "set_mode", map[string]any{"mode": "auto"}, "°C", modes)
-		if call.Service != "set_hvac_mode" || call.Data["hvac_mode"] != "heat_cool" {
-			t.Errorf("auto on %v sends %+v, want heat_cool", modes, call)
+		if got := planOf(t, "climate", "set_mode", map[string]any{"mode": "auto"}, "°C", modes).Command.Params["mode"].Text; got != "auto" {
+			t.Errorf("auto on %v commands %q", modes, got)
 		}
 		old, err := oldPlanFor("climate.hall", "climate", "set_mode", map[string]any{"hvac_mode": "auto"}, "°C", modes)
 		if slices.Contains(modes, "auto") && (err != nil || old.call.Data["hvac_mode"] != "auto") {
@@ -289,11 +259,11 @@ func TestAutoOnAThermostatWithHeatCool(t *testing.T) {
 		}
 	}
 	for _, modes := range [][]string{nil, {"auto"}, {"off", "auto"}} {
-		if _, call := planOf(t, "climate", "set_mode", map[string]any{"mode": "auto"}, "°C", modes); call.Data["hvac_mode"] != "auto" {
-			t.Errorf("auto on %v sends %+v, want auto", modes, call)
+		if got := planOf(t, "climate", "set_mode", map[string]any{"mode": "auto"}, "°C", modes).Command.Params["mode"].Text; got != "auto" {
+			t.Errorf("auto on %v commands %q", modes, got)
 		}
 	}
-	plan, _ := planOf(t, "climate", "set_mode", map[string]any{"mode": "auto"}, "°C", []string{"heat_cool"})
+	plan := planOf(t, "climate", "set_mode", map[string]any{"mode": "auto"}, "°C", []string{"heat_cool"})
 	old, err := oldPlanFor("climate.hall", "climate", "set_mode", map[string]any{"hvac_mode": "heat_cool"}, "°C", []string{"heat_cool"})
 	if err != nil || old.fingerprint == plan.Fingerprint {
 		t.Errorf("heat_cool before: %q, %v; now %q: want another fingerprint", old.fingerprint, err, plan.Fingerprint)
@@ -301,7 +271,7 @@ func TestAutoOnAThermostatWithHeatCool(t *testing.T) {
 }
 
 // The oracle compares what it should: a request taken before and now has the same
-// fingerprint, evaluation and call, and a changed one tells.
+// fingerprint, evaluation and command, and a changed one tells.
 func TestTheOracleSeesADifference(t *testing.T) {
 	cases := []struct {
 		category, action string
@@ -309,7 +279,7 @@ func TestTheOracleSeesADifference(t *testing.T) {
 		unit             string
 	}{
 		{"light", "set", map[string]any{"brightness_pct": json.Number("40")}, "°C"},
-		{"climate", "set_temperature", map[string]any{"temperature": json.Number("21.5")}, oldFahrenheit},
+		{"climate", "set_temperature", map[string]any{"temperature": json.Number("21.5")}, fahrenheit},
 		{"climate", "set_temperature", map[string]any{"target_temp_low": json.Number("18"), "target_temp_high": json.Number("22.25")}, "°C"},
 		{"media", "set_volume", map[string]any{"volume_level": json.Number("0.33")}, ""},
 		{"alarm", "arm", map[string]any{"mode": "night"}, "°C"},
@@ -319,19 +289,23 @@ func TestTheOracleSeesADifference(t *testing.T) {
 		if diff := equivalence(t, c.category, c.action, c.params, c.unit, nil); diff != "" {
 			t.Errorf("%s %s %v: %s", c.category, c.action, c.params, diff)
 		}
-		old, err := oldPlanFor(equivalenceEntities[c.category], c.category, c.action, c.params, c.unit, nil)
+		old, err := oldPlanFor(fuzzEntities[c.category], c.category, c.action, c.params, c.unit, nil)
 		newParams, _ := asNew(c.category, c.action, c.params, c.unit, nil)
-		plan, _ := planOf(t, c.category, c.action, newParams, c.unit, nil)
+		plan := planOf(t, c.category, c.action, newParams, c.unit, nil)
 		if err != nil || old.fingerprint == "" || old.fingerprint != plan.Fingerprint || len(plan.Parameters) == 0 {
 			t.Errorf("%s %s %v: before %q, %v; now %q, %v", c.category, c.action, c.params, old.fingerprint, err, plan.Fingerprint, plan.Parameters)
 		}
 	}
-	// The same request with another value is another call: the oracle tells.
-	if diff := sameCall(t, platform.Command{ID: "cmd_x", Target: platform.Target{ID: "light.kitchen", Identity: "reg-1", Category: "light"},
-		Action: "set", Params: map[string]platform.Value{"brightness": {Kind: platform.KindNumber, Number: 41}}, Deadline: time.Now().Add(time.Minute)},
-		oldServiceCall{Domain: "light", Service: "turn_on", EntityID: "light.kitchen", Data: map[string]any{"brightness_pct": 40}},
-		"light.kitchen", "light", "°C", nil); diff == "" {
-		t.Error("another brightness is the same call")
+	// The same request with another value is another command: the oracle tells.
+	lamp := platform.Target{ID: "light.kitchen", Identity: "reg-1", Category: "light"}
+	if diff := sameCommand(platform.Command{ID: "cmd_x", Target: lamp, Action: "set", Params: map[string]platform.Value{"brightness": {Kind: platform.KindNumber, Number: 41}},
+		Deadline: time.Now().Add(time.Minute)}, oldServiceCall{Domain: "light", Service: "turn_on", EntityID: "light.kitchen", Data: map[string]any{"brightness_pct": 40}},
+		lamp, "set", "°C"); diff == "" {
+		t.Error("another brightness is the same command")
+	}
+	// The classes an agent is refused with are the ones of before, by their text.
+	if got := errors.Join(errInvalidParams, errNotSupported, errTemperatureUnitUnknown).Error(); got != "invalid_params\nnot_supported\ntemperature_unit_unknown" {
+		t.Errorf("classes %q", got)
 	}
 	if diff := sameEvaluation(map[string]evaluator.Value{"brightness": evaluator.IntegerValue(40)},
 		map[string]evaluator.Value{"brightness": evaluator.IntegerValue(41)}, nil); diff == "" {

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-package server
+package mcp
 
 import (
 	"encoding/json"
@@ -18,7 +18,7 @@ import (
 // (#238 step 4), frozen as it was at 705c03b: the parameters of the evaluation
 // (evaluationParameterOf), the fingerprint (commandNames) and the check of an HVAC mode
 // against the device's modes (canDo). FuzzVocabularyParams holds the core against it, with
-// oldBuildCall for the service call. Nothing here may change.
+// oldBuildCall for the command. Nothing here may change.
 
 // errOldTemperatureUnitUnknown is errTemperatureUnitUnknown as it was.
 var errOldTemperatureUnitUnknown = errors.New("temperature_unit_unknown")
@@ -43,9 +43,9 @@ var oldEvaluationParameterOf = map[string]map[string]map[string]oldEvaluationPar
 	"light": {"set": {"brightness_pct": {name: "brightness", scale: 1}}},
 	"climate": {
 		"set_temperature": {
-			"temperature":      {scale: 100, perUnit: map[string]string{"°C": "temperature", oldFahrenheit: "temperature_f"}},
-			"target_temp_low":  {scale: 100, perUnit: map[string]string{"°C": "temperature_low", oldFahrenheit: "temperature_low_f"}},
-			"target_temp_high": {scale: 100, perUnit: map[string]string{"°C": "temperature_high", oldFahrenheit: "temperature_high_f"}},
+			"temperature":      {scale: 100, perUnit: map[string]string{"°C": "temperature", fahrenheit: "temperature_f"}},
+			"target_temp_low":  {scale: 100, perUnit: map[string]string{"°C": "temperature_low", fahrenheit: "temperature_low_f"}},
+			"target_temp_high": {scale: 100, perUnit: map[string]string{"°C": "temperature_high", fahrenheit: "temperature_high_f"}},
 		},
 		"set_mode": {"hvac_mode": {name: "mode", values: oldHvacModes}},
 	},
@@ -96,7 +96,7 @@ type oldPlan struct {
 func oldPlanFor(entityID, category, action string, params map[string]any, unit string, modes []string) (oldPlan, error) {
 	spec, ok := oldSpecFor(category, action, unit)
 	if !ok || action == "read" {
-		return oldPlan{}, fmt.Errorf("%w: action %q", errOldInvalidParams, action)
+		return oldPlan{}, fmt.Errorf("%w: action %q", errInvalidParams, action)
 	}
 	if err := oldCheckTemperatureUnit(category, action, params, unit); err != nil {
 		return oldPlan{}, err
@@ -115,7 +115,7 @@ func oldPlanFor(entityID, category, action string, params map[string]any, unit s
 	}
 	if category == "climate" && action == "set_mode" && modes != nil {
 		if mode, _ := data["hvac_mode"].(string); !slices.Contains(modes, mode) {
-			return oldPlan{}, errOldNotSupported
+			return oldPlan{}, errNotSupported
 		}
 	}
 	fp, err := oldFingerprint(entityID, category, action, data, unit)
@@ -134,7 +134,7 @@ func oldCheckTemperatureUnit(category, action string, params map[string]any, uni
 		if unit == "" {
 			return errOldTemperatureUnitUnknown
 		}
-		return fmt.Errorf("%w: %s cannot be checked in a household that uses %s", errOldInvalidParams, callName, unit)
+		return fmt.Errorf("%w: %s cannot be checked in a household that uses %s", errInvalidParams, callName, unit)
 	}
 	return nil
 }
@@ -152,7 +152,7 @@ func oldEvaluationParameters(category, action string, data map[string]any, unit 
 			s, _ := value.(string)
 			mapped, ok := p.values[s]
 			if !ok {
-				return nil, fmt.Errorf("%w: %s has no value of the vocabulary", errOldInvalidParams, callName)
+				return nil, fmt.Errorf("%w: %s has no value of the vocabulary", errInvalidParams, callName)
 			}
 			v = evaluator.StringValue(mapped)
 		} else {
@@ -187,7 +187,7 @@ func oldFingerprint(entityID, category, action string, data map[string]any, unit
 			return "", fmt.Errorf("parameter %q of %s %s has no name in the vocabulary", agentName, category, action)
 		}
 		name := n.name
-		if unit == oldFahrenheit && n.fahrenheit != "" {
+		if unit == fahrenheit && n.fahrenheit != "" {
 			name = n.fahrenheit
 		}
 		if n.steps == 0 {

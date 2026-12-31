@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-package server
+package hass
 
 import (
 	"encoding/json"
@@ -15,10 +15,10 @@ import (
 )
 
 // The core's call before commands (#238 step 3), frozen as it was in v0.1.6: buildCall made
-// a service call of Home Assistant on its own. FuzzVocabularyParams holds the core's
-// command and the adapter's mapping against it: together they must make exactly this call.
-// A copy of internal/mcp/oldcall_test.go without the digest, its errors and constants
-// frozen with it; nothing here may change.
+// a service call of Home Assistant on its own. FuzzCommandCalls holds the
+// executor against it: of the command that stands for a call (commandOf) it must make
+// exactly this call. A copy of internal/mcp/oldcall_test.go without the digest, its errors
+// and constants frozen with it; nothing here may change.
 
 var (
 	errOldInvalidParams = errors.New("invalid_params")
