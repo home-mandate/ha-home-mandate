@@ -37,7 +37,7 @@ FUZZ_TARGETS := \
 	internal/mcp:FuzzAgentName \
 	internal/mcp:FuzzAgentNameOracle \
 	internal/mcp:FuzzReadView \
-	cmd/home-mandate:FuzzVocabularyParams \
+	server:FuzzVocabularyParams \
 	internal/api:FuzzWriteRequests \
 	internal/pdp:FuzzEvaluationEndpoint \
 	internal/oauth:FuzzEndpoints \

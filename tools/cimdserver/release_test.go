@@ -86,7 +86,7 @@ func TestNoReleaseSourceSetsTheTrustedCAs(t *testing.T) {
 		}
 	}
 	// The walk saw the binary's sources, so a green result is no empty search.
-	for _, want := range []string{"cmd/home-mandate/serve.go", "internal/oauth/cimd.go", "Dockerfile"} {
+	for _, want := range []string{"cmd/home-mandate/main.go", "server/serve.go", "internal/oauth/cimd.go", "Dockerfile"} {
 		if !found[want] {
 			t.Errorf("%s was not checked", want)
 		}

@@ -32,6 +32,20 @@ var stillImportTheAdapter = []string{
 	"internal/mcp/pending_test.go",
 	"internal/mcp/support_test.go",
 	"internal/mcp/turnkey_test.go",
+	// The gateway and its command line came here as they were (#238 step 7b); what knows the
+	// adapter leaves the package again when the configuration is split.
+	"server/adapter_test.go",
+	"server/checkpoints_test.go",
+	"server/cli.go",
+	"server/cli_test.go",
+	"server/command_test.go",
+	"server/commandline_test.go",
+	"server/ct_test.go",
+	"server/gateway_test.go",
+	"server/homeassistant.go",
+	"server/notices_test.go",
+	"server/serve_test.go",
+	"server/wiring_test.go",
 }
 
 // TestRepository applies the boundaries to this repository.
