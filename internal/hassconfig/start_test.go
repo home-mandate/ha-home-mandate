@@ -7,10 +7,12 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"maps"
 	"net/netip"
 	"slices"
 	"strings"
+	"syscall"
 	"testing"
 
 	"github.com/home-mandate/ha-home-mandate/internal/hass"
@@ -25,6 +27,9 @@ const signInOptions = `{"tls_certfile":"","tls_keyfile":"","approval_timeout_sec
 type supervisor struct {
 	addr string // of the host supervisor; "" if the lookup fails
 	err  error  // of the question for the HTTP API
+	tls  bool   // whether Home Assistant speaks TLS there
+	// slugErr is the error of the question for the slug.
+	slugErr error
 	// asked are the tokens it was asked with.
 	asked []platform.Secret
 	// stop, if set, ends the start while the question named at is under way: like a real
@@ -60,13 +65,13 @@ func (s *supervisor) replace(t *testing.T) {
 		if err := s.question(ctx, "info"); err != nil {
 			return 0, false, err
 		}
-		return 8123, false, s.err
+		return 8123, s.tls, s.err
 	}
 	appSlug = func(ctx context.Context, _ string, _ platform.Secret, _ hass.Plaintext) (string, error) {
 		if err := s.question(ctx, "slug"); err != nil {
 			return "", err
 		}
-		return "abc_home_mandate", nil
+		return "abc_home_mandate", s.slugErr
 	}
 }
 
@@ -80,17 +85,28 @@ func connect(ctx context.Context, vars map[string]string, options string) (serve
 
 var inApp = map[string]string{"SUPERVISOR_TOKEN": "s"}
 
+// What the Supervisor's API failed with is logged as it is: no file is involved, whatever
+// kind of error it is, so the hint how to make one readable has no place here.
 func TestAnUnreachableSupervisorStopsTheStart(t *testing.T) {
-	(&supervisor{addr: "172.30.32.2", err: errors.New("supervisor unreachable")}).replace(t)
-	_, adapter, code, log := connect(t.Context(), inApp, signInOptions)
-	var entry struct{ Level, Msg, Error string }
+	for _, err := range []error{errors.New("supervisor unreachable"), fmt.Errorf("supervisor: %w", syscall.EACCES)} {
+		(&supervisor{addr: "172.30.32.2", err: err}).replace(t)
+		_, adapter, code, log := connect(t.Context(), inApp, signInOptions)
+		entry := onlyLine(t, log)
+		if adapter != nil || code != server.ExitFailure || entry.Level != "ERROR" ||
+			entry.Msg != "cannot ask the Supervisor how Home Assistant is reached" || entry.Error != err.Error() {
+			t.Errorf("exit %d, log %s", code, log)
+		}
+	}
+}
+
+type logLine struct{ Level, Msg, Error string }
+
+func onlyLine(t *testing.T, log string) (entry logLine) {
+	t.Helper()
 	if err := json.Unmarshal([]byte(log), &entry); err != nil || strings.Count(log, "\n") != 1 {
 		t.Fatalf("not one JSON line: %q (%v)", log, err)
 	}
-	if adapter != nil || code != server.ExitFailure || entry.Level != "ERROR" ||
-		entry.Msg != "cannot ask the Supervisor how Home Assistant is reached" || entry.Error != "supervisor unreachable" {
-		t.Errorf("exit %d, log %s", code, log)
-	}
+	return entry
 }
 
 // A stop is no failure, also while a question is under way, and nothing is logged of it.
@@ -104,6 +120,27 @@ func TestAStopDuringTheQuestionsIsNoFailure(t *testing.T) {
 		(&supervisor{addr: "172.30.32.2", stop: cancel, at: at}).replace(t)
 		if _, adapter, code, log := connect(ctx, inApp, signInOptions); adapter != nil || code != server.ExitOK || log != "" {
 			t.Errorf("%s: adapter %v, exit %d, log %s", at, adapter != nil, code, log)
+		}
+	}
+}
+
+// What the household has to change is logged as its configuration: Home Assistant speaks TLS
+// and ha_browser_url names no host.
+func TestABrowserURLWithoutAHostIsAnInvalidConfiguration(t *testing.T) {
+	(&supervisor{addr: "172.30.32.2", tls: true}).replace(t)
+	_, adapter, code, log := connect(t.Context(), inApp, strings.Replace(signInOptions, "https://ha.example.org", "https://:8123", 1))
+	if entry := onlyLine(t, log); adapter != nil || code != server.ExitFailure || entry.Msg != "invalid configuration" || entry.Error != hass.ErrBrowserURL.Error() {
+		t.Errorf("exit %d, log %s", code, log)
+	}
+}
+
+// The log level of the configuration counts before the gateway runs, too.
+func TestTheLogLevelCountsDuringTheQuestions(t *testing.T) {
+	for level, want := range map[string]bool{"info": true, "warning": true, "error": false} {
+		(&supervisor{addr: "172.30.32.2", slugErr: errors.New("refused")}).replace(t)
+		_, adapter, _, log := connect(t.Context(), inApp, strings.Replace(signInOptions, `"log_level":"info"`, `"log_level":"`+level+`"`, 1))
+		if got := strings.Contains(log, "the app's slug is unknown"); adapter == nil || got != want {
+			t.Errorf("%s: warned %t, want %t: %s", level, got, want, log)
 		}
 	}
 }

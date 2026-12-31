@@ -31,14 +31,19 @@ var appSlug = hass.AppSlug
 // what kept it from going on is logged to e.Stderr, and nothing is if ctx ended.
 func Connect(ctx context.Context, e server.Env) (own server.Config, adapter platform.Adapter, code int) {
 	cfg, err := Load(e)
-	if err == nil {
-		cfg, err = appHomeAssistant(ctx, cfg, coreInfo)
-		if ctx.Err() != nil {
-			return own, nil, server.ExitOK // stopped during start-up
-		}
-	}
 	if err != nil {
-		return own, nil, server.StartFailed(e.Stderr, "cannot ask the Supervisor how Home Assistant is reached", err)
+		return own, nil, server.StartFailed(e.Stderr, "cannot read the configuration", err)
+	}
+	cfg, err = appHomeAssistant(ctx, cfg, coreInfo)
+	switch {
+	case ctx.Err() != nil:
+		return own, nil, server.ExitOK // stopped during start-up
+	case errors.Is(err, server.ErrInvalidConfig):
+		return own, nil, server.StartFailed(e.Stderr, "invalid configuration", err)
+	case err != nil:
+		// Not StartFailed: no file is involved, so its hint about permissions would mislead.
+		slog.New(slog.NewJSONHandler(e.Stderr, nil)).Error("cannot ask the Supervisor how Home Assistant is reached", "error", err)
+		return own, nil, server.ExitFailure
 	}
 	logger := slog.New(slog.NewJSONHandler(e.Stderr, &slog.HandlerOptions{Level: cfg.LogLevel}))
 	cfg.UIProxy = trustedProxy(ctx, cfg, lookupHost, logger)

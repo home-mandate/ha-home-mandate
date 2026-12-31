@@ -126,7 +126,7 @@ func (srv *Server) serve(ctx context.Context) int {
 func (srv *Server) open(ctx context.Context, cfg Config, offers platform.Parts, logger *slog.Logger) (s *state, code int) {
 	of := peopleOf{adapter: srv.adapter.Name()}
 	if offers.Channels != nil {
-		of.check = offers.Channels.CheckChannel
+		of.check = guardedChannels{ChannelDirectory: offers.Channels}.CheckChannel // its error reaches the log
 	}
 	s, err := openStore(ctx, cfg.DataDir, of)
 	if err != nil {
