@@ -214,8 +214,9 @@ address, so the UI is locked otherwise. The adapter is made before the database 
 and connects only in `Run`, which a gateway does once. A stop during the start is no
 failure: every step looks at the context before it looks at its error. The administration
 commands get the adapter's name and its check of a channel, not the adapter; their data
-directory and the key of the audit log must be the gateway's (`CommandLine.DataDir`);
-`approver add` still names Home Assistant's phones.
+directory and the key of the audit log must be the gateway's (`CommandLine.DataDir`). Why
+`approver add` refuses a device is the text of that check: the core does not know what the
+platform's devices are called.
 
 Since step 7c no test of the core runs on the adapter of Home Assistant. A test has its place
 by what it proves:

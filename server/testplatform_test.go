@@ -44,13 +44,10 @@ var phoneAddress = regexp.MustCompile(`^mobile_app_[a-z0-9_]+$`)
 
 // checkPhone admits the platform's phones only.
 func checkPhone(ch platform.Channel) error {
-	if err := platform.CheckChannel(ch); err != nil {
-		return err
-	}
 	if ch.Adapter != adapterName || ch.Kind != platform.ChannelPush || !phoneAddress.MatchString(ch.Address) {
 		return fmt.Errorf("%w: no phone of the test platform", platform.ErrInvalidChannel)
 	}
-	return nil
+	return platform.CheckChannel(ch)
 }
 
 // phoneChannel is a phone as the command line stores it.

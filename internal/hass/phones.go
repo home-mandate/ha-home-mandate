@@ -127,22 +127,20 @@ func (Phones) CheckChannel(ch platform.Channel) error {
 
 // CheckChannel is Phones.CheckChannel: platform.CheckChannel, this adapter and kind push,
 // an address ValidNotifyService admits, and a binding of the form of a registry ID or
-// none. Errors wrap platform.ErrInvalidChannel.
+// none. Errors wrap platform.ErrInvalidChannel; the one for the address is shown to the
+// person who typed it (approver add), also for an empty one.
 func CheckChannel(ch platform.Channel) error {
-	if err := platform.CheckChannel(ch); err != nil {
-		return err
-	}
 	switch {
 	case ch.Adapter != AdapterName:
 		return fmt.Errorf("%w: adapter", platform.ErrInvalidChannel)
 	case ch.Kind != platform.ChannelPush:
 		return fmt.Errorf("%w: kind", platform.ErrInvalidChannel)
 	case !ValidNotifyService(ch.Address):
-		return fmt.Errorf("%w: address: a notify service of the Companion App (mobile_app_…)", platform.ErrInvalidChannel)
+		return fmt.Errorf("%w: not a notify service of the Companion App like mobile_app_pixel_9", platform.ErrInvalidChannel)
 	case ch.Binding != "" && !deviceIDPattern.MatchString(ch.Binding):
 		return fmt.Errorf("%w: binding: an ID of the device registry", platform.ErrInvalidChannel)
 	}
-	return nil
+	return platform.CheckChannel(ch)
 }
 
 // deviceIDPattern admits the IDs of Home Assistant's device registry (32 hex digits so

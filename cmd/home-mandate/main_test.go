@@ -260,14 +260,19 @@ func TestTheCommandsKnowHomeAssistant(t *testing.T) {
 		args   []string
 		code   int
 		stdout string
+		stderr string // its first line
 	}{
-		{[]string{"-version"}, server.ExitOK, "home-mandate 1.2.3-test\n"},
-		{[]string{"approver", "add", "u1", "persistent_notification"}, server.ExitUsage, ""},
-		{[]string{"approver", "add", "u1", "mobile_app_pixel_9"}, server.ExitOK, ""},
-		{[]string{"approver", "list"}, server.ExitOK, "u1\tnotify.mobile_app_pixel_9\thousehold\t-\n"},
+		{[]string{"-version"}, server.ExitOK, "home-mandate 1.2.3-test\n", ""},
+		{[]string{"approver", "add", "u1", "persistent_notification"}, server.ExitUsage, "",
+			`home-mandate: "persistent_notification" cannot be added: not a notify service of the Companion App like mobile_app_pixel_9`},
+		{[]string{"approver", "add", "u1", ""}, server.ExitUsage, "",
+			`home-mandate: "" cannot be added: not a notify service of the Companion App like mobile_app_pixel_9`},
+		{[]string{"approver", "add", "u1", "mobile_app_pixel_9"}, server.ExitOK, "", ""},
+		{[]string{"approver", "list"}, server.ExitOK, "u1\tnotify.mobile_app_pixel_9\thousehold\t-\n", ""},
 	} {
 		e, stdout, stderr := c.env("")
-		if code := commandLine(e).Run(t.Context(), tc.args); code != tc.code || stdout.String() != tc.stdout {
+		code := commandLine(e).Run(t.Context(), tc.args)
+		if first, _, _ := strings.Cut(stderr.String(), "\n"); code != tc.code || stdout.String() != tc.stdout || first != tc.stderr {
 			t.Errorf("%v: exit %d, %q, %s", tc.args, code, stdout, stderr)
 		}
 	}
