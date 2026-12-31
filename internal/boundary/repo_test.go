@@ -13,7 +13,6 @@ import (
 // the core no longer needs the adapter (docs/ARCHITECTURE.md, "Boundaries"). Adding a file
 // is not the way to fix R1: use the platform package.
 var stillImportTheAdapter = []string{
-	"internal/api/harness_test.go", // the API's tests run on the real adapter (hass.Identity, Phones, Ingress) over a fake Home Assistant
 	"server/command_test.go",       // the core's commands run on the adapter's executor (FuzzVocabularyParams)
 	"server/homeassistant_test.go", // the gateway's tests run on the real adapter over a fake Home Assistant
 }

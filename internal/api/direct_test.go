@@ -17,6 +17,7 @@ import (
 	"github.com/coder/websocket"
 
 	"github.com/home-mandate/ha-home-mandate/platform"
+	"github.com/home-mandate/ha-home-mandate/platform/fake"
 )
 
 const publicURL = "https://hm.example.org:8765"
@@ -205,7 +206,7 @@ func TestDirectSignInRefusals(t *testing.T) {
 			return d.send(b, http.MethodGet, "/ui/signin/callback?code=code-admin&code=code-anna&state="+url.QueryEscape(to.Query().Get("state")), nil).Header().Get("Location")
 		}, signInFailed},
 		{"Home Assistant cannot say who is an administrator", func(d *direct, b *browser) string {
-			d.ha.set(func(f *fakeHA) { f.usersErr = errors.New("down") })
+			d.home.set(func(f *testHome) { f.personsErr = errors.New("down") })
 			return d.signInWith(b, "code-admin")
 		}, signInFailed},
 	} {
@@ -229,13 +230,13 @@ func TestDirectModeNeverTrustsProxyHeaders(t *testing.T) {
 	d := newDirect(t)
 	b := newBrowser()
 	b.addr = supervisorAddr + ":40404" // even from the Supervisor's address
-	r := d.api(b, http.MethodGet, "/session", func(r *http.Request) { r.Header.Set("X-Remote-User-Id", adminID) })
+	r := d.api(b, http.MethodGet, "/session", func(r *http.Request) { r.Header.Set(fake.FrontendHeader, adminID) })
 	if r.Code != http.StatusUnauthorized {
 		t.Errorf("X-Remote-User-Id without a session = %d, want 401", r.Code)
 	}
 	// And Ingress stays as it was: the session cookie is no user there.
 	d.signInWith(b, "code-admin")
-	res := d.do(http.MethodGet, "/api/session", nil, header("X-Remote-User-Id", ""),
+	res := d.do(http.MethodGet, "/api/session", nil, header(fake.FrontendHeader, ""),
 		func(r *http.Request) { r.AddCookie(&http.Cookie{Name: uiCookie, Value: b.cookies[uiCookie].Value}) })
 	if res.code != http.StatusUnauthorized {
 		t.Errorf("session cookie behind Ingress = %d, want 401", res.code)
@@ -271,7 +272,7 @@ func TestDirectSessionEnds(t *testing.T) {
 		d := newDirect(t)
 		b := newBrowser()
 		d.signInWith(b, "code-anna")
-		d.ha.set(func(f *fakeHA) { f.users[1].GroupIDs = []string{"system-users"} })
+		d.home.set(func(f *testHome) { f.persons[1].Admin = false })
 		d.now.Add(usersTTL + time.Second)
 		if r := d.api(b, http.MethodGet, "/session", nil); r.Code != http.StatusForbidden {
 			t.Errorf("after the rights were withdrawn = %d, want 403", r.Code)
@@ -760,7 +761,7 @@ func TestDirectEventStreamEndsWhenAdministratorRightsAreWithdrawn(t *testing.T) 
 	if _, _, err := conn.Read(ctx); err != nil {
 		t.Fatalf("first event: %v", err)
 	}
-	d.ha.set(func(f *fakeHA) { f.users[1].GroupIDs = []string{"system-users"} })
+	d.home.set(func(f *testHome) { f.persons[1].Admin = false })
 	d.now.Add(usersTTL + time.Second/2) // the session stays live; only the rights are gone
 	for {
 		_, _, err := conn.Read(ctx)
@@ -801,7 +802,7 @@ func TestDirectSignInWithAnInvalidName(t *testing.T) {
 
 func TestDirectSignInOfAnInactiveUser(t *testing.T) {
 	d := newDirect(t)
-	d.ha.set(func(f *fakeHA) { f.users[1].IsActive = false })
+	d.home.set(func(f *testHome) { f.persons[1].Active, f.persons[1].Admin = false, false })
 	b := newBrowser()
 	if got := d.signInWith(b, "code-anna"); got != signInDenied || b.cookies[uiCookie] != nil {
 		t.Errorf("inactive administrator ended at %q", got)
@@ -817,7 +818,7 @@ func TestDirectPrefixTricksAndBearerTokens(t *testing.T) {
 		"/ui/x/../api/session", "/ui/%2e%2e/ui/api/session", "/ui/API/session"} {
 		r := d.send(b, http.MethodGet, target, func(r *http.Request) {
 			r.Header.Set("Authorization", "Bearer hm_at_"+strings.Repeat("a", 43))
-			r.Header.Set("X-Remote-User-Id", adminID)
+			r.Header.Set(fake.FrontendHeader, adminID)
 		})
 		if r.Code == http.StatusOK && strings.Contains(r.Body.String(), "csrf_token") {
 			t.Errorf("%s: a session without signing in", target)

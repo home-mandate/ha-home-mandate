@@ -57,10 +57,10 @@ func TestSession(t *testing.T) {
 	}
 	// Before Home Assistant answered: UTC, and the ID when the name is unknown.
 	h.status.TimeZone = ""
-	h.ha.set(func(f *fakeHA) {
-		noName := f.users[0] // the owner, without a name
-		noName.ID, noName.Name = "noname0000000000000000000000000", ""
-		f.users = append(f.users, noName)
+	h.home.set(func(f *testHome) {
+		noName := f.persons[0] // the owner, without a name
+		noName.Subject, noName.Name = "noname0000000000000000000000000", ""
+		f.persons = append(f.persons, noName)
 	})
 	h.now.Add(usersTTL)
 	h.ok(http.MethodGet, "/api/session", nil, &s, as("noname0000000000000000000000000"))
@@ -105,7 +105,7 @@ func TestSystem(t *testing.T) {
 	h.ok(http.MethodGet, "/api/system", nil, &sys)
 	if sys.Mode != "app" || sys.Version != "0.1.0" || sys.Commit != "abc123" || sys.ServerTime != "2026-10-03T10:00:00.000Z" ||
 		sys.RetentionDays != 30 || !sys.HA.Connected || *sys.HA.Since != "2026-10-03T09:00:00.000Z" || *sys.HA.Version != "2026.9.4" ||
-		*sys.HA.UserName != "Home-Mandate" || !slices.Contains(sys.HA.Commands, "config/auth/list") ||
+		*sys.HA.UserName != "Home-Mandate" || !slices.Contains(sys.HA.Commands, "home.read") ||
 		*sys.MCPURL != "https://hm.example.org:8765/mcp" || !sys.TLS.Present || *sys.TLS.ValidUntil != "2027-01-01T10:00:00.000Z" ||
 		sys.EmergencyStop.Active || sys.EmergencyStop.Since != nil || !sys.Chain.Valid || sys.Chain.CheckedAt != nil ||
 		sys.ApproversConfigured != 1 || sys.ClockBehind || sys.ApprovalTimeoutSeconds != 300 {

@@ -38,7 +38,7 @@ func TestAuditModeIsProposedConfirmedAndTold(t *testing.T) {
 		!strings.Contains(string(detail.Pending.Document), `"enforce":false`) || detail.Pending.ProposedBy != adminID {
 		t.Fatalf("after proposing: %+v pending %+v", detail.Summary, detail.Pending)
 	}
-	if sent := h.ha.sent(); len(sent) != 1 || !strings.HasPrefix(sent[0], "mobile_app_pixel_9|Home-Mandate: Probebetrieb vorgeschlagen|") ||
+	if sent := h.home.sent(); len(sent) != 1 || !strings.HasPrefix(sent[0], "mobile_app_pixel_9|Home-Mandate: Probebetrieb vorgeschlagen|") ||
 		!strings.Contains(sent[0], detail.Pending.Digest[:19]) {
 		t.Errorf("notifications after proposing = %v", sent)
 	}
@@ -68,7 +68,7 @@ func TestAuditModeIsProposedConfirmedAndTold(t *testing.T) {
 	if detail.Summary.Digest != pending || !detail.Summary.AuditMode || detail.Summary.AuditModePending || detail.Pending != nil {
 		t.Fatalf("after confirming: %+v", detail.Summary)
 	}
-	if sent := h.ha.sent(); len(sent) != 2 || !strings.HasPrefix(sent[1], "mobile_app_pixel_9|Home-Mandate: Probebetrieb aktiv|") {
+	if sent := h.home.sent(); len(sent) != 2 || !strings.HasPrefix(sent[1], "mobile_app_pixel_9|Home-Mandate: Probebetrieb aktiv|") {
 		t.Errorf("notifications after confirming = %v", sent)
 	}
 
@@ -156,7 +156,7 @@ func TestAuditModeNoticeEdges(t *testing.T) {
 	h.srv.cfg.Approvers = nil
 	info, _ := h.srv.cfg.Mandates.Get(context.Background(), m.ID)
 	h.srv.tellApprovers(context.Background(), info, []byte(`{}`), i18n.AuditModeActiveTitle, i18n.AuditModeActiveMessage, adminID)
-	if sent := h.ha.sent(); len(sent) != 0 {
+	if sent := h.home.sent(); len(sent) != 0 {
 		t.Errorf("notifications = %v", sent)
 	}
 }
@@ -166,13 +166,13 @@ func TestAuditModeNoticeEdges(t *testing.T) {
 // (SPEC-v0 section 11.6 item 4, issue #171).
 func TestTheOnlyAdministratorConfirmsTheirOwnProposal(t *testing.T) {
 	h := newHarness(t)
-	h.ha.mu.Lock()
-	for i := range h.ha.users {
-		if h.ha.users[i].ID == annaID {
-			h.ha.users[i].IsActive = false
+	h.home.mu.Lock()
+	for i := range h.home.persons {
+		if h.home.persons[i].Subject == annaID {
+			h.home.persons[i].Active, h.home.persons[i].Admin = false, false
 		}
 	}
-	h.ha.mu.Unlock()
+	h.home.mu.Unlock()
 	voice := h.admit("Voice")
 	m := h.mandateOf(voice.ClientID)
 	trial := draft(t)

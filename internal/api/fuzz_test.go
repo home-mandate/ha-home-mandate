@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"github.com/home-mandate/ha-home-mandate/platform/fake"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -115,7 +116,7 @@ func FuzzWriteRequests(f *testing.F) {
 			return
 		}
 		req.RemoteAddr = remote
-		req.Header.Set("X-Remote-User-Id", adminID)
+		req.Header.Set(fake.FrontendHeader, adminID)
 		if method != http.MethodGet {
 			req.Header.Set("Content-Type", "application/json")
 			req.Header.Set("Sec-Fetch-Site", "same-origin")

@@ -206,7 +206,7 @@ func TestAuditModeNoticeNamesTheProposerAndLogsUnreached(t *testing.T) {
 	doc := []byte(`{"approval":{"approvers":["` + annaID + `"]}}`)
 	h.srv.tellApprovers(context.Background(), info, doc, i18n.AuditModeProposedTitle, i18n.AuditModeProposedMessage, adminID)
 	h.srv.tellApprovers(context.Background(), info, doc, i18n.AuditModeProposedTitle, i18n.AuditModeProposedMessage, "u-unknown")
-	sent := h.ha.sent()
+	sent := h.home.sent()
 	if len(sent) != 2 || !strings.Contains(sent[0], "Markus wants to switch") || !strings.Contains(sent[1], "u-unknown wants to switch") {
 		t.Errorf("notifications = %v", sent)
 	}
@@ -214,7 +214,7 @@ func TestAuditModeNoticeNamesTheProposerAndLogsUnreached(t *testing.T) {
 	if n := log.count(unreached); n != 0 || log.count("approvers not read for the audit mode notice") != 0 {
 		t.Errorf("reached, yet logged: %v", log.messages)
 	}
-	h.ha.set(func(f *fakeHA) { f.notifyErr = map[string]error{"mobile_app_pixel_9": errHA} })
+	h.home.set(func(f *testHome) { f.notifyErr = map[string]error{"mobile_app_pixel_9": errPlatform} })
 	h.srv.tellApprovers(context.Background(), info, doc, i18n.AuditModeProposedTitle, i18n.AuditModeProposedMessage, adminID)
 	if n := log.count(unreached); n != 1 {
 		t.Errorf("unreached logged %d times", n)
@@ -413,11 +413,11 @@ func TestAuditModeIsToldAfterItsBrowserWentAway(t *testing.T) {
 	trial["enforce"] = false
 	var detail wireMandateDetail
 	h.ok(http.MethodPut, "/api/mandates/"+m.ID, update("Voice", trial, m.Digest, true), &detail)
-	before := len(h.ha.sent())
+	before := len(h.home.sent())
 	gone, cancel := context.WithCancel(context.Background())
 	cancel()
 	h.srv.proposed(gone, m.ID, adminID)
-	if n := len(h.ha.sent()) - before; n != 2 {
+	if n := len(h.home.sent()) - before; n != 2 {
 		t.Errorf("proposed: %d devices told, want 2", n)
 	}
 	h.ok(http.MethodPost, "/api/mandates/"+m.ID+"/audit-mode/confirm", map[string]any{"digest": detail.Pending.Digest}, nil, as(annaID))
@@ -425,10 +425,10 @@ func TestAuditModeIsToldAfterItsBrowserWentAway(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	h.ha.set(func(f *fakeHA) { f.notifyErr = map[string]error{"mobile_app_old_phone": errHA} })
-	before = len(h.ha.sent())
+	h.home.set(func(f *testHome) { f.notifyErr = map[string]error{"mobile_app_old_phone": errPlatform} })
+	before = len(h.home.sent())
 	h.srv.confirmed(gone, info, annaID)
-	if n := len(h.ha.sent()) - before; n != 1 {
+	if n := len(h.home.sent()) - before; n != 1 {
 		t.Errorf("confirmed: %d devices told, want the one that is reached", n)
 	}
 	if n := log.count("audit mode notice not delivered"); n != 1 {

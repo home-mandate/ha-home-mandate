@@ -17,6 +17,7 @@ import (
 
 	"github.com/home-mandate/ha-home-mandate/internal/approval"
 	"github.com/home-mandate/ha-home-mandate/internal/audit"
+	"github.com/home-mandate/ha-home-mandate/platform/fake"
 )
 
 // wsServer serves the API as the Supervisor would reach it.
@@ -36,7 +37,7 @@ type stream struct {
 
 func (h *harness) connect(srv *httptest.Server, user string, hdr map[string]string) (*stream, *http.Response, error) {
 	h.t.Helper()
-	headers := http.Header{"X-Remote-User-Id": {user}, "Origin": {"https://ha.example.org"}, "Sec-Fetch-Site": {"same-origin"}}
+	headers := http.Header{fake.FrontendHeader: {user}, "Origin": {"https://ha.example.org"}, "Sec-Fetch-Site": {"same-origin"}}
 	for k, v := range hdr {
 		if v == "" {
 			headers.Del(k)
@@ -240,7 +241,7 @@ func TestEventStreamChecksTheAdministratorAgain(t *testing.T) {
 	srv := h.wsServer()
 	s := h.open(srv, annaID)
 	s.until("system") // heartbeat
-	h.ha.set(func(f *fakeHA) { f.users[1].GroupIDs = nil })
+	h.home.set(func(f *testHome) { f.persons[1].Admin = false })
 	h.now.Add(usersTTL)
 	for {
 		e, code := s.next()
@@ -253,7 +254,7 @@ func TestEventStreamChecksTheAdministratorAgain(t *testing.T) {
 	}
 	// Home Assistant down: try again later, not "forbidden for good".
 	s = h.open(srv, adminID)
-	h.ha.set(func(f *fakeHA) { f.usersErr = errHA })
+	h.home.set(func(f *testHome) { f.personsErr = errPlatform })
 	h.now.Add(usersTTL)
 	for {
 		e, code := s.next()
@@ -318,7 +319,7 @@ func TestEventStreamWithoutSystemStatus(t *testing.T) {
 	h := newHarness(t)
 	srv := h.wsServer()
 	req, _ := http.NewRequest(http.MethodGet, srv.URL+"/api/events", nil)
-	req.Header = http.Header{"X-Remote-User-Id": {adminID}, "Origin": {"https://ha.example.org"}, "Sec-Fetch-Site": {"same-origin"}}
+	req.Header = http.Header{fake.FrontendHeader: {adminID}, "Origin": {"https://ha.example.org"}, "Sec-Fetch-Site": {"same-origin"}}
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
 		t.Fatal(err)
@@ -389,7 +390,7 @@ func TestPublishSkipsWhatCannotBeSent(t *testing.T) {
 		t.Error("broken system status sent")
 	default:
 	}
-	if errors.Is(nil, errHA) {
+	if errors.Is(nil, errPlatform) {
 		t.Fatal("unreachable")
 	}
 }

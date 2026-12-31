@@ -56,10 +56,10 @@ func TestApproverDeviceStates(t *testing.T) {
 		t.Error("binding changed the version")
 	}
 	// Renamed in the app (F3), a twin of the Mac, the old phone still waits.
-	h.ha.set(func(f *fakeHA) {
-		f.devices[0].Name = "Markus iPhone"
-		f.services = append(f.services, "mobile_app_markus_iphone")
-		f.addPhone("dev-mac-2", "MacBook-Pro")
+	h.home.set(func(f *testHome) {
+		f.renamePhone("dev-iphone", "Markus iPhone", "mobile_app_markus_iphone")
+		f.addresses = append(f.addresses, "mobile_app_markus_iphone")
+		f.addPhone("dev-mac-2", "MacBook-Pro", "mobile_app_macbook_pro")
 	})
 	h.freshPhones()
 	got, after := storedDevices(t, h, adminID)
@@ -72,7 +72,7 @@ func TestApproverDeviceStates(t *testing.T) {
 		t.Error("the version changed without a change of the approvers")
 	}
 	// Removed.
-	h.ha.set(func(f *fakeHA) { f.devices = f.devices[1:] })
+	h.home.set(func(f *testHome) { f.removePhone("dev-iphone") })
 	h.freshPhones()
 	if got, _ := storedDevices(t, h, adminID); got != `[{"service":"mobile_app_iphone_von_markus","critical":true,"state":"missing","name":null,"binding":"dev-iphone"},`+
 		`{"service":"mobile_app_macbook_pro","critical":false,"state":"ambiguous","name":"Arbeits-Mac \u003cb\u003e","blocked_by":"dev-mac-2","binding":"dev-mac"},`+
@@ -104,9 +104,9 @@ func TestAChangedPhoneIsChosenAgainInOneChange(t *testing.T) {
 	h := newHarness(t)
 	h.putApprover(approval.Approver{UserID: adminID, Devices: []approval.Device{{Channel: boundPhone("mobile_app_iphone_von_markus", "dev-iphone"), Critical: true},
 		{Channel: boundPhone("mobile_app_macbook_pro", "dev-mac")}}})
-	h.ha.set(func(f *fakeHA) {
-		f.renamePhone("dev-iphone", "Markus iPhone")
-		f.services = append(f.services, "mobile_app_markus_iphone")
+	h.home.set(func(f *testHome) {
+		f.renamePhone("dev-iphone", "Markus iPhone", "mobile_app_markus_iphone")
+		f.addresses = append(f.addresses, "mobile_app_markus_iphone")
 	})
 	h.freshPhones()
 	var list wireApproverList
@@ -133,11 +133,11 @@ func TestAPhoneRenamedToTheNameOfAGoneOneTakesBothPlaces(t *testing.T) {
 		h := newHarness(t)
 		h.putApprover(approval.Approver{UserID: adminID, Devices: []approval.Device{{Channel: boundPhone("mobile_app_iphone_von_markus", "dev-iphone")},
 			{Channel: boundPhone("mobile_app_macbook_pro", "dev-mac"), Critical: true}}})
-		h.ha.set(func(f *fakeHA) {
+		h.home.set(func(f *testHome) {
 			if gone {
 				f.removePhone("dev-iphone")
 			}
-			f.renamePhone("dev-mac", "iPhone von Markus")
+			f.renamePhone("dev-mac", "Arbeits-Mac <b>", "mobile_app_iphone_von_markus")
 		})
 		h.freshPhones()
 		var list wireApproverList
@@ -176,7 +176,7 @@ func choose(service string, critical bool, binding string) map[string]any {
 // a person.
 func TestPutApproverBindsTheCandidate(t *testing.T) {
 	h := newHarness(t)
-	h.ha.set(func(f *fakeHA) { f.addPhone("dev-mac-2", "MacBook Pro") })
+	h.home.set(func(f *testHome) { f.addPhone("dev-mac-2", "MacBook Pro", "mobile_app_macbook_pro") })
 	h.putApprover(approval.Approver{UserID: annaID, Devices: []approval.Device{{Channel: boundPhone("mobile_app_macbook_pro", "dev-mac"), Critical: true}}})
 	var list wireApproverList
 	h.ok(http.MethodGet, "/api/approvers", nil, &list)
@@ -230,9 +230,9 @@ func TestPutApproverBindsTheCandidate(t *testing.T) {
 	}
 	// Anna's Pixel is renamed in the app: kept as stored, it cannot be stored twice under
 	// its new service as well.
-	h.ha.set(func(f *fakeHA) {
-		f.devices[2].Name = "Annas Pixel"
-		f.services = append(f.services, "mobile_app_annas_pixel")
+	h.home.set(func(f *testHome) {
+		f.renamePhone("dev-pixel", "Annas Pixel", "mobile_app_annas_pixel")
+		f.addresses = append(f.addresses, "mobile_app_annas_pixel")
 	})
 	h.freshPhones()
 	if r := put(annaID, dev("mobile_app_pixel_9", true), dev("mobile_app_annas_pixel", true)); r.errCode() != codeInvalidInput || r.field() != "/devices" {
@@ -240,7 +240,7 @@ func TestPutApproverBindsTheCandidate(t *testing.T) {
 	}
 	// Another phone has the Pixel's old service now. While the stored device cannot be
 	// checked, choosing it is a conflict; once it shows changed, the new phone replaces it.
-	h.ha.set(func(f *fakeHA) { f.addPhone("dev-pixel-new", "Pixel 9") })
+	h.home.set(func(f *testHome) { f.addPhone("dev-pixel-new", "Pixel 9", "mobile_app_pixel_9") })
 	h.freshPhones()
 	h.failResolve()
 	if r := put(annaID, choose("mobile_app_pixel_9", true, "dev-pixel-new")); r.errCode() != codeConflict {
@@ -270,7 +270,7 @@ func TestPutApproverBindsTheCandidate(t *testing.T) {
 		t.Errorf("replaced %+v", ch)
 	}
 	// Markus's iPhone is gone and a new one of the same name registered: it replaces it.
-	h.ha.set(func(f *fakeHA) { f.replacePhone("dev-iphone", "dev-iphone-2") })
+	h.home.set(func(f *testHome) { f.replacePhone("dev-iphone", "dev-iphone-2") })
 	h.freshPhones()
 	if got, _ := storedDevices(t, h, adminID); got != `[{"service":"mobile_app_iphone_von_markus","critical":true,"state":"missing","name":null,"binding":"dev-iphone"}]` {
 		t.Errorf("gone: %s", got)
@@ -284,10 +284,10 @@ func TestPutApproverBindsTheCandidate(t *testing.T) {
 	if out := h.logs.String(); !strings.Contains(out, "old_binding=dev-iphone new_binding=dev-iphone-2") {
 		t.Errorf("an only device replaced, not logged:\n%s", out)
 	}
-	// The same for a phone renamed to a name whose service Home-Mandate does not send to.
-	h.ha.set(func(f *fakeHA) {
-		f.renamePhone("dev-iphone-2", strings.Repeat("a", 60))
-		f.addPhone("dev-iphone-3", "iPhone von Markus")
+	// The same for a phone renamed to a name whose service the platform does not offer.
+	h.home.set(func(f *testHome) {
+		f.renamePhone("dev-iphone-2", strings.Repeat("a", 60), "mobile_app_not_offered")
+		f.addPhone("dev-iphone-3", "iPhone von Markus", "mobile_app_iphone_von_markus")
 	})
 	h.freshPhones()
 	if r := put(adminID, choose("mobile_app_iphone_von_markus", true, "dev-iphone-3")); r.code != http.StatusOK {
@@ -332,9 +332,9 @@ func TestChangeOfTheListKeepsThePhones(t *testing.T) {
 	pixel, gone := boundPhone("mobile_app_pixel_9", "dev-pixel"), boundPhone("mobile_app_gone", "dev-gone")
 	h.putApprover(approval.Approver{UserID: adminID, Devices: []approval.Device{{Channel: iphone, Critical: true}, {Channel: mac}, {Channel: pixel},
 		{Channel: gone}, {Channel: phone("mobile_app_kuchen_ipad"), NeedsChoice: true}}})
-	h.ha.set(func(f *fakeHA) {
+	h.home.set(func(f *testHome) {
 		f.replacePhone("dev-iphone", "dev-iphone-2")
-		f.addPhone("dev-mac-2", "MacBook Pro")
+		f.addPhone("dev-mac-2", "MacBook Pro", "mobile_app_macbook_pro")
 		f.replacePhone("dev-pixel", "dev-pixel-2")
 	})
 	h.freshPhones()
@@ -394,7 +394,7 @@ func TestRemovingAndAddingADeviceChoosesItsPhone(t *testing.T) {
 	h := newHarness(t)
 	h.putApprover(approval.Approver{UserID: adminID, Devices: []approval.Device{{Channel: boundPhone("mobile_app_iphone_von_markus", "dev-iphone")},
 		{Channel: boundPhone("mobile_app_macbook_pro", "dev-mac")}}})
-	h.ha.set(func(f *fakeHA) { f.replacePhone("dev-iphone", "dev-iphone-2") })
+	h.home.set(func(f *testHome) { f.replacePhone("dev-iphone", "dev-iphone-2") })
 	h.freshPhones()
 	for _, devices := range [][]map[string]any{
 		{dev("mobile_app_macbook_pro", false)},
@@ -412,15 +412,14 @@ func TestRemovingAndAddingADeviceChoosesItsPhone(t *testing.T) {
 	}
 }
 
-// While Home Assistant starts, a device without a phone is unknown and stays without a
+// While the platform starts, a device without a phone is unknown and stays without a
 // decision; once it has started the device is bound. After the start a service without a
 // phone needs a choice for good.
-func TestDevicesWaitForHomeAssistantToStart(t *testing.T) {
+func TestDevicesWaitForThePlatformToStart(t *testing.T) {
 	h := newHarness(t)
 	h.putApprover(approval.Approver{UserID: adminID, Devices: []approval.Device{{Channel: phone("mobile_app_iphone_von_markus")},
 		{Channel: phone("mobile_app_old_phone")}, {Channel: boundPhone("mobile_app_pixel_9", "dev-pixel")}}})
-	var services []string
-	h.ha.set(func(f *fakeHA) { services, f.services, f.state = f.services, nil, "STARTING" })
+	h.home.set(func(f *testHome) { f.starting = true })
 	h.freshPhones()
 	before := len(h.logs.String())
 	if got, _ := storedDevices(t, h, adminID); got != `[{"service":"mobile_app_iphone_von_markus","critical":false,"state":"unknown","name":null},`+
@@ -430,7 +429,7 @@ func TestDevicesWaitForHomeAssistantToStart(t *testing.T) {
 	if out := h.logs.String()[before:]; strings.Contains(out, "level=WARN") {
 		t.Errorf("warnings while starting:\n%s", out)
 	}
-	h.ha.set(func(f *fakeHA) { f.services, f.state = services, "RUNNING" })
+	h.home.set(func(f *testHome) { f.starting = false })
 	h.freshPhones()
 	if got, _ := storedDevices(t, h, adminID); got != `[{"service":"mobile_app_iphone_von_markus","critical":false,"state":"ok","name":"iPhone von Markus","binding":"dev-iphone"},`+
 		`{"service":"mobile_app_old_phone","critical":false,"state":"needs_choice","name":null},{"service":"mobile_app_pixel_9","critical":false,"state":"ok","name":"Pixel 9","binding":"dev-pixel"}]` {
@@ -445,7 +444,7 @@ func TestTestNotificationTellsEachDevice(t *testing.T) {
 	h := newHarness(t)
 	h.putApprover(approval.Approver{UserID: adminID, Devices: []approval.Device{{Channel: phone("mobile_app_iphone_von_markus"), Critical: true},
 		{Channel: phone("mobile_app_old_phone")}}})
-	h.ha.set(func(f *fakeHA) {
+	h.home.set(func(f *testHome) {
 		f.notifyErr = map[string]error{"mobile_app_old_phone": fmt.Errorf("%w: unbound", platform.ErrUnreachableChannel)}
 	})
 	r := h.do(http.MethodPost, "/api/approvers/"+adminID+"/test", nil)
@@ -454,14 +453,14 @@ func TestTestNotificationTellsEachDevice(t *testing.T) {
 		t.Errorf("test = %d %s\nwant %s", r.code, r.body, want)
 	}
 	h.now.Add(testPeriodApprover)
-	h.ha.set(func(f *fakeHA) {
+	h.home.set(func(f *testHome) {
 		f.notifyErr["mobile_app_iphone_von_markus"] = fmt.Errorf("%w: missing", platform.ErrUnreachableChannel)
 	})
 	if r := h.do(http.MethodPost, "/api/approvers/"+adminID+"/test", nil); r.errCode() != codeUnavailable || r.reason() != "not_reachable" {
 		t.Errorf("none reachable = %d %s", r.code, r.body)
 	}
 	h.now.Add(testPeriodApprover)
-	h.ha.set(func(f *fakeHA) { f.notifyErr["mobile_app_iphone_von_markus"] = errHA })
+	h.home.set(func(f *testHome) { f.notifyErr["mobile_app_iphone_von_markus"] = errPlatform })
 	if r := h.do(http.MethodPost, "/api/approvers/"+adminID+"/test", nil); r.errCode() != codeUnavailable || r.reason() != "delivery_failed" {
 		t.Errorf("delivery failed = %d %s", r.code, r.body)
 	}
