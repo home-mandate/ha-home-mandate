@@ -56,6 +56,7 @@ type gateway struct {
 
 	bellClean sync.Once
 	announce  sync.Once
+	unsettled sync.Once // the log says once that a stop left something unsettled (settle)
 	// background holds announcements started by the adapter's messages; they read the
 	// database, so run waits for them before it returns.
 	background sync.WaitGroup

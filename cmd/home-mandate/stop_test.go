@@ -109,7 +109,7 @@ func TestTheWaitForTheAdapterCountsForTheRestOfTheStop(t *testing.T) {
 // An error Run returns during the stop is in the log, unless it only says that it was
 // stopped.
 func TestTheStopLogsWhyTheAdapterFailed(t *testing.T) {
-	const msg = `"level":"WARN","msg":"the platform's adapter ended with an error at the stop","adapter":"hass","error":"lost the wire"`
+	const msg = `"level":"WARN","msg":"the platform's adapter ended with an error at the stop","adapter":"hass","error":"lost the wire`
 	for name, tc := range map[string]struct {
 		err  error
 		want int
@@ -118,6 +118,7 @@ func TestTheStopLogsWhyTheAdapterFailed(t *testing.T) {
 		"stopped":             {fmt.Errorf("fake: %w", context.Canceled), 0},
 		"none":                {nil, 0},
 		"credentials refused": {fake.Refused(), 0},
+		"hostile text":        {errHostile, 1},
 	} {
 		t.Run(name, func(t *testing.T) {
 			s := &endsWith{err: tc.err}
@@ -132,8 +133,71 @@ func TestTheStopLogsWhyTheAdapterFailed(t *testing.T) {
 			if name == "credentials refused" {
 				want = exitFailure
 			}
-			if log := logs.String(); code != want || strings.Count(log, msg) != tc.want || tc.want == 0 && strings.Contains(log, "ended with an error") {
+			if log := logs.String(); code != want || strings.Count(log, msg) != tc.want || !fitForTheLog(log) || tc.want == 0 && strings.Contains(log, "ended with an error") {
 				t.Errorf("exit code %d, log %s", code, log)
+			}
+		})
+	}
+}
+
+// errHostile is an error of an adapter with a bidi override, a line break and more text
+// than the log takes.
+var errHostile = errors.New("lost the wire\u202e\n" + strings.Repeat("x", 5000))
+
+// fitForTheLog reports whether nothing of errHostile but its harmless beginning is in log.
+func fitForTheLog(log string) bool {
+	return !strings.Contains(log, "\u202e") && !strings.Contains(log, `\u202e`) && !strings.Contains(log, strings.Repeat("x", maxFailureShown))
+}
+
+// What could not be settled until the end of the stop is in the log, once: the last look
+// tells it if the first one did not, or there was none because the adapter ended itself.
+func TestTheStopTellsOnceOfWhatIsNotSettled(t *testing.T) {
+	for name, end := range map[string]func(*fakePlatform){
+		"stopped":          func(f *fakePlatform) { f.stop() },
+		"the adapter ends": func(f *fakePlatform) { f.adapter.End(errors.New("lost the wire")) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			release, begun := make(chan struct{}), make(chan struct{})
+			t.Cleanup(func() { close(release) })
+			f := newFakePlatform(t, func(f *fakePlatform) {
+				f.executor.After = func(context.Context, platform.Command) { close(begun); <-release }
+			})
+			f.admit()
+			f.connects()
+			f.asks("lock.front", "unlock")
+			f.press(f.question(1))
+			select {
+			case <-begun:
+			case <-time.After(testwait.Long):
+				t.Fatal("not executed")
+			}
+			// Nothing can be written meanwhile, so the end of the command is not recorded.
+			held, err := f.state.store.DB().Begin()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := held.Exec(`UPDATE audit_log SET entry = entry WHERE seq = -1`); err != nil {
+				t.Fatal(err)
+			}
+			const msg = "approval requests still being settled at the stop"
+			ended := make(chan struct{})
+			go func() {
+				defer close(ended)
+				defer func() { _ = held.Rollback() }()
+				start := time.Now()
+				for time.Since(start) < shutdownTimeout+clearDrain+shutdownTimeout+stopSlack {
+					if name == "the adapter ends" && strings.Contains(f.logs.String(), msg) {
+						return
+					}
+					time.Sleep(20 * time.Millisecond)
+				}
+			}()
+			end(f)
+			<-ended
+			f.ended()
+			if n := strings.Count(f.logs.String(), msg); n != 1 {
+				t.Errorf("told %d times, log %s", n, f.logs)
 			}
 		})
 	}

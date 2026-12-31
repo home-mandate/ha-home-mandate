@@ -478,13 +478,14 @@ func TestTheGatewayEndsWithItsAdapter(t *testing.T) {
 	}{
 		"credentials refused": {fake.Refused(), `"level":"ERROR","msg":"Home Assistant rejected the access token"}`},
 		"an error":            {errors.New("lost the wire"), `"level":"ERROR","msg":"the platform's adapter ended, stopping","adapter":"hass","error":"ended by itself: lost the wire"}`},
+		"hostile text":        {errHostile, `"level":"ERROR","msg":"the platform's adapter ended, stopping","adapter":"hass","error":"ended by itself: lost the wire `},
 		"no error":            {nil, `"level":"ERROR","msg":"the platform's adapter ended, stopping","adapter":"hass","error":"ended by itself"}`},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newFakePlatform(t, nil)
 			f.connects()
 			f.adapter.End(tc.err)
-			if code := f.ended(); code != exitFailure || strings.Count(f.logs.String(), tc.want) != 1 {
+			if code := f.ended(); code != exitFailure || strings.Count(f.logs.String(), tc.want) != 1 || !fitForTheLog(f.logs.String()) {
 				t.Errorf("exit code %d, log %s", code, f.logs)
 			}
 			f.quietStore()

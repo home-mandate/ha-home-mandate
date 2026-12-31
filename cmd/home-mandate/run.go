@@ -130,7 +130,7 @@ func (g *gateway) run(ctx context.Context) int {
 	// What was being settled fails now and is recorded, beside the servers: a client that
 	// does not end its request takes no time from it.
 	var last sync.WaitGroup
-	last.Go(func() { g.mcp.Close(time.Until(deadline)) })
+	last.Go(func() { g.settle(time.Until(deadline)) })
 	last.Go(func() { g.stopServers(deadline) }) // after it no request of an agent or the UI is under way
 	last.Wait()
 	wg.Wait()           // nothing may use the database after this returns
@@ -140,7 +140,7 @@ func (g *gateway) run(ctx context.Context) int {
 		g.logger.Error("Home Assistant rejected the access token")
 		return exitFailure
 	case errors.Is(err, errAdapterEnded):
-		g.logger.Error("the platform's adapter ended, stopping", "adapter", g.adapter.Name(), "error", err)
+		g.logger.Error("the platform's adapter ended, stopping", "adapter", g.adapter.Name(), "error", shownFailure(err))
 		return exitFailure
 	case serveFailed.Load():
 		return exitFailure
@@ -198,9 +198,7 @@ func (g *gateway) runAdapter(ctx context.Context) (deadline time.Time, err error
 	}
 	// Executions of confirmed actions under way finish while the platform is there;
 	// requests that end from now on are left to the next start (recovery).
-	if !g.mcp.Close(shutdownTimeout) {
-		g.logger.Warn("approval requests still being settled at the stop; the next start records them")
-	}
+	g.settle(shutdownTimeout)
 	if !g.approvals.Drain(clearDrain) {
 		g.logger.Warn("notifications of ended approval requests not all removed before the stop")
 	}
@@ -215,11 +213,21 @@ func (g *gateway) runAdapter(ctx context.Context) (deadline time.Time, err error
 	}
 }
 
+// settle waits at most timeout until everything a person confirmed is settled and lets
+// nothing new begin. If something is left, the log says so, once for the whole stop.
+func (g *gateway) settle(timeout time.Duration) {
+	if !g.mcp.Close(timeout) {
+		g.unsettled.Do(func() {
+			g.logger.Warn("approval requests still being settled at the stop; the next start records them")
+		})
+	}
+}
+
 // atTheStop returns the error Run returned while the gateway stops, and logs one that says
 // more than that it was stopped; run reports refused credentials itself.
 func (g *gateway) atTheStop(err error) error {
 	if err != nil && !errors.Is(err, context.Canceled) && !errors.Is(err, platform.ErrCredentialsRefused) {
-		g.logger.Warn("the platform's adapter ended with an error at the stop", "adapter", g.adapter.Name(), "error", err)
+		g.logger.Warn("the platform's adapter ended with an error at the stop", "adapter", g.adapter.Name(), "error", shownFailure(err))
 	}
 	return err
 }
