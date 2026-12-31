@@ -148,6 +148,8 @@ type Journal struct {
 	logger *slog.Logger
 
 	notices noticeLog
+	// noticeTimeout is noticeTimeout; tests shorten it.
+	noticeTimeout time.Duration
 }
 
 // NewJournal returns the journal on db (opened by internal/store).
@@ -155,7 +157,7 @@ func NewJournal(db *sql.DB, logger *slog.Logger) *Journal {
 	if logger == nil {
 		logger = slog.New(slog.DiscardHandler)
 	}
-	return &Journal{db: db, now: time.Now, logger: logger}
+	return &Journal{db: db, now: time.Now, logger: logger, noticeTimeout: noticeTimeout}
 }
 
 // SetClock replaces the clock, for tests.
@@ -178,11 +180,13 @@ func (j *Journal) Open(ctx context.Context, o Opened) error {
 	if err != nil {
 		return fmt.Errorf("%w: %w", ErrJournal, err)
 	}
-	return j.inTx(ctx, func(tx *sql.Tx) error {
-		if _, err := expire(ctx, tx, j.now()); err != nil {
+	var owed []string
+	err = j.inTx(ctx, func(tx *sql.Tx) error {
+		var err error
+		if _, owed, err = expire(ctx, tx, j.now()); err != nil {
 			return err
 		}
-		_, err := tx.ExecContext(ctx, `INSERT INTO approval_journal (id, client_id, entity_id, action, params_digest, created_at,
+		_, err = tx.ExecContext(ctx, `INSERT INTO approval_journal (id, client_id, entity_id, action, params_digest, created_at,
 			expires_at, state, tag, notified, decision, agent_ref, state_before, idempotency_key)
 			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 			o.ID, o.Request.ClientID, o.Request.EntityID, o.Request.Action, o.Request.Record.ParamsDigest, format(o.Created),
@@ -190,6 +194,11 @@ func (j *Journal) Open(ctx context.Context, o Opened) error {
 			o.Request.Record.IdempotencyKey)
 		return err
 	})
+	if err != nil {
+		return err
+	}
+	j.givenUp(owed)
+	return nil
 }
 
 // Delivered replaces the devices of a request, entered as planned, by those it reached.
@@ -549,24 +558,48 @@ func recoveryEntry(r row, now time.Time) (audit.Entry, string, error) {
 	return e, noticeUnknown, nil
 }
 
-// Expire deletes requests that ended more than a day ago.
+// Expire deletes requests that ended more than a day ago, and warns of the notices among
+// them that were owed still.
 func (j *Journal) Expire(ctx context.Context) (int64, error) {
 	var n int64
+	var owed []string
 	err := j.inTx(ctx, func(tx *sql.Tx) error {
 		var err error
-		n, err = expire(ctx, tx, j.now())
+		n, owed, err = expire(ctx, tx, j.now())
 		return err
 	})
-	return n, err
+	if err != nil {
+		return 0, err
+	}
+	j.givenUp(owed)
+	return n, nil
 }
 
-func expire(ctx context.Context, tx *sql.Tx, now time.Time) (int64, error) {
-	res, err := tx.ExecContext(ctx, `DELETE FROM approval_journal WHERE state = ? AND ended_at < ?`, stateEnded, format(now.Add(-keepEnded)))
+// keptSince is since when a request must have ended for its row to be kept at now.
+func keptSince(now time.Time) string { return format(now.Add(-keepEnded)) }
+
+// expire deletes the requests that ended before keptSince; it returns how many, and the IDs
+// of those whose notice was owed (Journal.givenUp).
+func expire(ctx context.Context, tx *sql.Tx, now time.Time) (n int64, owed []string, err error) {
+	rs, err := tx.QueryContext(ctx, `DELETE FROM approval_journal WHERE state = ? AND ended_at < ? RETURNING id, notice`, stateEnded, keptSince(now))
 	if err != nil {
-		return 0, fmt.Errorf("%w: %w", ErrJournal, err)
+		return 0, nil, fmt.Errorf("%w: %w", ErrJournal, err)
 	}
-	n, _ := res.RowsAffected()
-	return n, nil
+	defer rs.Close()
+	for rs.Next() {
+		var id, notice string
+		if err := rs.Scan(&id, &notice); err != nil {
+			return 0, nil, fmt.Errorf("%w: %w", ErrJournal, err)
+		}
+		n++
+		if notice != "" {
+			owed = append(owed, id)
+		}
+	}
+	if err := rs.Err(); err != nil {
+		return 0, nil, fmt.Errorf("%w: %w", ErrJournal, err)
+	}
+	return n, owed, nil
 }
 
 func (j *Journal) inTx(ctx context.Context, fn func(*sql.Tx) error) error {
