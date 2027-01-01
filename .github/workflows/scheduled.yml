@@ -198,13 +198,13 @@ jobs:
       - id: list
         run: echo "targets=$(make -s mutation-targets)" >> "$GITHUB_OUTPUT"
 
-  # One job per package, so that the slowest (api, mcp) set the time, not the sum. At most four
+  # One job per package, so that the slowest (mcp, server) set the time, not the sum. At most four
   # at a time: the organization runs 20 jobs at the same time at most.
   mutation:
     name: Mutation tests (${{ matrix.target }})
     needs: mutation-targets
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    timeout-minutes: 180 # mcp and server take more than an hour
     strategy:
       fail-fast: false
       max-parallel: 4

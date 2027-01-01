@@ -178,16 +178,22 @@ conformance:
 # tests; a mutant no test notices "lived". Each package must kill at least its minimum share of
 # the covered mutants: at least 90 % per package (MUTATION_PKGS=pkg:min picks some). They run
 # every Sunday (scheduled.yml) and for a release candidate (release.yml), one job per package,
-# not in pull requests. The package server is left out: its tests start whole gateways, and a
-# run (score 92 %) takes nearly the hour a job has.
+# not in pull requests.
 MUTATION_PKGS ?= intent:90 audit:90 mandate:90 dpop:90 pdp:90 untrusted:90 approval:90 \
-	agent:90 admission:90 catalog:90 oauth:90 api:90 mcp:90 hass:90 hassconfig:90 platform:90 people:90
+	agent:90 admission:90 catalog:90 oauth:90 api:90 mcp:90 hass:90 hassconfig:90 platform:90 people:90 \
+	server:90
+# The address space each process of a mutation run may use, in KiB (ulimit -v). A mutant can make
+# a loop allocate without end: with the limit its test fails and the mutant counts as killed;
+# without it, it takes the machine's memory and ends the whole run. The tests themselves need
+# more than 2 GiB of address space (not of memory).
+MUTATION_MEMORY ?= 4194304
 
 ## mutation: the mutation tests of MUTATION_PKGS. Gremlins does not reliably enforce a threshold
 ## with its exit code, so awk checks the score; without a higher timeout coefficient, mutants
 ## time out when the build cache is warm. Every package runs; it fails at the end if any was low.
 mutation:
-	@failed=; for spec in $(MUTATION_PKGS); do \
+	@ulimit -v $(MUTATION_MEMORY) || { echo "make mutation: cannot limit the memory of a process" >&2; exit 1; }; \
+	failed=; for spec in $(MUTATION_PKGS); do \
 		pkg=./internal/$${spec%%:*}; [ -d $$pkg ] || pkg=./$${spec%%:*}; min=$${spec#*:}; \
 		GOFLAGS=-count=1 go run $(GREMLINS) unleash -S lt --timeout-coefficient 20 $$pkg | tee mutation.out; \
 		awk -v min=$$min -v pkg=$$pkg '/^Test efficacy:/ { sub("%", "", $$3); found = 1; \
