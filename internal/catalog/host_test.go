@@ -348,6 +348,37 @@ func TestADirectoryFromBeforeALossIsNotUsed(t *testing.T) {
 	}
 }
 
+// A clock of the adapter that runs ahead makes no directory newer than its message: it
+// counts neither on the next connection nor longer than MaxAge.
+func TestADirectoryFromTheFutureCountsAsOfNow(t *testing.T) {
+	now := time.Now()
+	c := New(nil)
+	c.now = func() time.Time { return now }
+	s := hostHouse()
+	s.Started = now.Add(24 * time.Hour)
+	c.Status(platform.Status{Connected: true})
+	c.Directory(s)
+	if !c.Ready() {
+		t.Fatal("not usable at first")
+	}
+	now = now.Add(MaxAge)
+	if !c.Ready() {
+		t.Error("not usable for MaxAge")
+	}
+	now = now.Add(time.Second)
+	if c.Ready() || c.Readable() {
+		t.Error("usable for longer than MaxAge")
+	}
+	c.Directory(s)
+	now = now.Add(time.Second)
+	c.Status(platform.Status{})
+	now = now.Add(time.Second)
+	c.Status(platform.Status{Connected: true})
+	if c.Ready() || c.Readable() {
+		t.Error("usable on the next connection")
+	}
+}
+
 // A snapshot brings all states: a resource without one in it is no device until a state
 // comes, also if it had one before.
 func TestASnapshotReplacesAllStates(t *testing.T) {

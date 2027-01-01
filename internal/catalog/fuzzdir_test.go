@@ -151,6 +151,8 @@ func (m *dirModel) started() time.Time {
 	switch m.next() % 4 {
 	case 0:
 		return m.start
+	case 1:
+		return m.clock.Add(time.Hour) // the adapter's clock runs ahead
 	}
 	return m.clock
 }
@@ -160,6 +162,9 @@ func (m *dirModel) take(s platform.Snapshot) {
 	if _, _, err := platform.Check(s, vocabularyV0()); err != nil {
 		m.refused = true
 		return
+	}
+	if s.Started.After(m.clock) {
+		s.Started = m.clock
 	}
 	m.taken, m.refused, m.removed = &s, false, false
 }

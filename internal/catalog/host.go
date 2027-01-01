@@ -291,6 +291,10 @@ func (c *Catalog) take(s platform.Snapshot) platform.Ack {
 	}
 	c.has, c.needFull, c.rev, c.removed = true, false, checked.Rev, false
 	c.loaded = checked.Started
+	// Of an adapter whose clock runs ahead: nothing is newer than its message.
+	if now := c.now(); c.loaded.After(now) {
+		c.loaded = now
+	}
 	c.markBehindLocked()
 	c.sent, c.base = s, true
 	for id := range c.stateRejections {

@@ -250,6 +250,25 @@ func TestAStaleDirectory(t *testing.T) {
 			w.agent.reads("light.hall")
 			w.livesOn()
 		},
+		"clock runs ahead": func(w *world) {
+			s := w.house()
+			s.Started = time.Now().Add(24 * time.Hour)
+			w.send(fake.Step{Snapshot: &s})
+			w.agent.asks("light.hall", "turn_off") // as of now
+			w.passes(directoryLasts + time.Minute)
+			w.agent.asks("light.hall", "turn_off")
+			w.agent.reads("light.hall")
+			s = w.house()
+			s.Started = time.Now().Add(24 * time.Hour)
+			w.send(fake.Step{Snapshot: &s})
+			w.passes(time.Second)
+			w.send(fake.Step{Status: &platform.Status{}})
+			w.passes(time.Second)
+			w.send(connected(0)...)
+			w.agent.asks("light.hall", "turn_off")
+			w.agent.reads("light.hall")
+			w.livesOn()
+		},
 		"events were missed": func(w *world) { // on the same connection
 			now := w.house()
 			w.send(fake.Step{Status: &platform.Status{Connected: true, Behind: now.Rev, Missed: now.Rev}})

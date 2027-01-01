@@ -91,7 +91,8 @@ type Update struct {
 // one that is behind. A status while not connected, and the first one after, count as
 // such a change as well, also from an adapter that leaves Missed out. Whatever the numbers
 // say, the core waits for a snapshot or update whose Started is not before the connection:
-// not before the first status with Connected after one without, or after none.
+// not before the first status with Connected after one without, or after none. Started in
+// the future counts as the time the message came.
 //
 // NoAnswers says that this connection does not report what people answer on their devices,
 // e.g. because the platform refused the events; the first status of a connection counts.

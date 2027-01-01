@@ -120,6 +120,9 @@ func (d *toldDirectory) take(list []platform.Resource, areas map[string]bool, re
 		d.needFull = true
 		return true
 	}
+	if time.Until(loaded) > 0 {
+		loaded = time.Now() // nobody reads in the future
+	}
 	d.needFull, d.gone, d.rev, d.loaded, d.areas = false, false, rev, loaded, areas
 	d.sent, d.good = map[string]platform.Resource{}, map[string]platform.Resource{}
 	for _, r := range list {
