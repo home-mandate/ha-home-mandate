@@ -261,7 +261,8 @@ device without an agent.
     "Approval request ended" once Home Assistant is connected again. If the phone's notify
     service is missing then, Home-Mandate logs `notice after a restart not delivered`, keeps
     the notice for a day and tries it again at the next connection to Home Assistant or
-    change of a phone there; a service that only appears later is not noticed by itself.
+    change of a phone there; a service that appears more than about a minute after that is
+    not noticed by itself.
     Notices that reached nobody within the day are logged as
     `notices after a restart given up`. An answer given in between does not count. The agent
     may ask again. The audit log shows the request as "Ended by a restart, not executed"

@@ -195,9 +195,10 @@ administrator chooses it again. The settings say so at the device, with its new 
 gets nothing, and the gateway logs a warning. Open the person in the settings and choose
 **Use again** at the device: Home-Mandate names the phone and its new service and asks
 you to check that it is this person's. From then on it gets the requests again, critical
-ones as before. The button appears once Home Assistant offers the new service, a few
-seconds after the rename. If you give the phone its old name back in the app instead, it gets the
-requests again without a new choice. A name you give the device in Home Assistant
+ones as before. The button appears once Home Assistant offers the new service, usually a
+few seconds after the rename; Home-Mandate looks for it for a little over a minute. If you
+give the phone its old name back in the app instead, it gets the requests again without a
+new choice. A name you give the device in Home Assistant
 (Settings, Devices) changes nothing.
 
 **Two phones with the same name.** If two devices register with the same name, for
@@ -254,7 +255,8 @@ without reloading the page:
 | The phone is no longer in Home Assistant, or disabled there | `missing` | Choose another phone, or switch it on again in Home Assistant |
 | Another phone has the same or nearly the same name | `ambiguous` | Rename one of them in the app, or remove the old registration |
 | The phone now reports a different name | `changed` | Use again |
-| The service is not a Companion App phone | `no_device`, `needs_choice` | Choose another phone |
+| The service is not a Companion App phone | `no_device` | Choose another phone |
+| The service is not a Companion App phone, or that phone is disabled in Home Assistant | `needs_choice` | Choose another phone, or switch it on again in Home Assistant and choose it here |
 | Home Assistant offers no notifications for the phone | `unsupported` | Allow notifications in the app, or choose another phone |
 | Home-Mandate could not match the device to exactly one phone | `needs_choice` | Choose another phone |
 | Home Assistant is not answering or is still starting | `unknown` | Wait; Home-Mandate looks again by itself |
