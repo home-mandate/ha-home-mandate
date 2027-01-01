@@ -14,7 +14,7 @@ GITLEAKS    := github.com/zricethezav/gitleaks/v8@v8.28.0
 GREMLINS    := github.com/go-gremlins/gremlins/cmd/gremlins@v0.6.0
 
 # Fuzz targets as package:target, one for every parser of input from outside (docs/TESTING.md
-# section 1); FUZZTIME each (15 s in pull requests, 10 min twice a week for the corpus, longer
+# section 1); FUZZTIME each (15 s in pull requests, about 8 min twice a week for the corpus, longer
 # for a release candidate).
 FUZZTIME     ?= 10m
 FUZZ_TARGETS := \

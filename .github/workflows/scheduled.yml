@@ -6,13 +6,15 @@ name: Scheduled
 #     if main changed, every job of ci.yml and integration.yml on main. A pull request runs
 #     only the jobs of its scope (.github/scope.rules); this run shows the next morning if
 #     the rules skipped too much.
-#   - Wednesday and Saturday: every fuzz target for ten minutes, starting from what earlier
-#     runs found. The corpus is kept in the Actions cache (unused entries are dropped after
-#     seven days, hence twice a week), and pull requests and the release start from it.
+#   - Wednesday and Saturday: every fuzz target for the same share of five hours, starting
+#     from what earlier runs found. The corpus is kept in the Actions cache (unused entries
+#     are dropped after seven days, hence twice a week), and pull requests and the release
+#     start from it.
 #   - Sunday: the mutation tests (make mutation, MUTATION_PKGS in the Makefile): tests that no
 #     longer notice a change to the code they cover. A release candidate runs them too.
 # Long fuzzing by the calendar is gone: a release candidate is fuzzed long, not a date.
-# A failure opens an issue, or comments on the open one; main itself is never changed.
+# A failure, also a job that ran out of time, opens an issue, or comments on the open one;
+# main itself is never changed.
 on:
   schedule:
     - cron: "17 2 * * *" # security and the full run, every night
@@ -132,7 +134,7 @@ jobs:
     name: Fuzz (corpus)
     if: github.event.schedule == '41 3 * * 3,6' || inputs.what == 'fuzz'
     runs-on: ubuntu-24.04
-    timeout-minutes: 240
+    timeout-minutes: 350 # the five hours of BUDGET and building each target; GitHub ends a job after 360
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -149,8 +151,10 @@ jobs:
           path: ${{ steps.corpus.outputs.dir }}
           key: fuzz-corpus-v1-${{ github.run_id }}
           restore-keys: fuzz-corpus-v1-
-      - name: Every target for ten minutes
+      # A share of a fixed budget, so that a new target never makes the job run out of time.
+      - name: Every target for its share of the time
         env:
+          BUDGET: 18000 # seconds
           DIR: ${{ steps.corpus.outputs.dir }}
         run: |
           set -uo pipefail
@@ -158,12 +162,14 @@ jobs:
           inputs() { { find "$DIR" -type f 2> /dev/null || true; } | wc -l; }
           before=$(inputs)
           failed=""
-          for target in $(make -s fuzz-targets | jq -r '.[]'); do
+          targets=$(make -s fuzz-targets) || exit 1
+          share=$((BUDGET / $(jq length <<< "$targets")))
+          for target in $(jq -r '.[]' <<< "$targets"); do
             echo "::group::$target"
-            make fuzz FUZZ_TARGETS="$target" FUZZTIME=10m || failed="$failed $target"
+            make fuzz FUZZ_TARGETS="$target" FUZZTIME="${share}s" || failed="$failed $target"
             echo "::endgroup::"
           done
-          echo "Corpus: $before inputs before, $(inputs) after." >> "$GITHUB_STEP_SUMMARY"
+          echo "$share seconds per target. Corpus: $before inputs before, $(inputs) after." >> "$GITHUB_STEP_SUMMARY"
           if [ "$before" = 0 ]; then
             echo "::warning::no corpus in the cache, this run started from the seeds"
           fi
@@ -224,7 +230,8 @@ jobs:
   report:
     name: Report a failure
     needs: [branches, security, main-changed, full-ci, full-integration, corpus, mutation-targets, mutation]
-    if: failure() && github.event_name == 'schedule'
+    # A job that runs out of time counts as cancelled, not as failed.
+    if: always() && github.event_name == 'schedule' && (contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled'))
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
@@ -249,7 +256,7 @@ jobs:
               gh issue create --title "$title" --body "The scheduled run failed: $RUN"
             fi
           }
-          case "$SECURITY" in *failure*) report security ;; esac
-          case "$FULL" in *failure*) report "full run of main" ;; esac
-          case "$FUZZING" in *failure*) report fuzzing ;; esac
-          case "$MUTATION" in *failure*) report "mutation tests" ;; esac
+          case "$SECURITY" in *failure* | *cancelled*) report security ;; esac
+          case "$FULL" in *failure* | *cancelled*) report "full run of main" ;; esac
+          case "$FUZZING" in *failure* | *cancelled*) report fuzzing ;; esac
+          case "$MUTATION" in *failure* | *cancelled*) report "mutation tests" ;; esac
