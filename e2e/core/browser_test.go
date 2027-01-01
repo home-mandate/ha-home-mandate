@@ -5,6 +5,7 @@
 package core
 
 import (
+	"context"
 	"crypto/sha256"
 	"crypto/tls"
 	"encoding/base64"
@@ -12,7 +13,9 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"syscall"
 	"testing"
+	"time"
 
 	"github.com/home-mandate/ha-home-mandate/platform/fake/house"
 )
@@ -26,6 +29,9 @@ const playwrightOutput = "test-results-core"
 // to do is checked here.
 func TestInTheBrowser(t *testing.T) {
 	if os.Getenv("E2E_PLAYWRIGHT") == "" {
+		if os.Getenv("CI") != "" {
+			t.Fatal("E2E_PLAYWRIGHT is not set: on CI this test never skips")
+		}
 		t.Skip("set E2E_PLAYWRIGHT=1 (docs/TESTING.md section 3)")
 	}
 	approver := uiApprover(t)
@@ -33,11 +39,18 @@ func TestInTheBrowser(t *testing.T) {
 	newAgent(t, "Browser probe").ready(t)
 	before := len(commandsTo(t, house.KitchenLamp))
 
-	cmd := exec.Command("pnpm", "exec", "playwright", "test", "-c", "playwright.live.config.ts", "--output", playwrightOutput, "e2e-live/core.spec.ts")
+	ctx, cancel := context.WithDeadline(t.Context(), browserDeadline(t))
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "pnpm", "exec", "playwright", "test", "-c", "playwright.live.config.ts", "--output", playwrightOutput, "e2e-live/core.spec.ts")
 	cmd.Dir = filepath.Join("..", "..", "web")
 	cmd.Env = append(os.Environ(), "HM_LIVE_PUBLIC="+env.public, "HM_LIVE_USER="+house.Other, "HM_LIVE_PASSWORD="+env.password,
 		"HM_LIVE_DEVICE="+house.KitchenLamp, "HM_LIVE_TEMPLATE="+mandate, "HM_LIVE_SPKI="+spkiHash(t),
 		"NODE_EXTRA_CA_CERTS="+filepath.Join(env.certs, "ca.pem"))
+	// pnpm starts Playwright, and that its workers and browsers: they end together, or the
+	// output stays open and the test waits for it.
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
+	cmd.WaitDelay = shortly
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		t.Fatalf("playwright: %v\n%s", err, out)
@@ -54,6 +67,18 @@ func TestInTheBrowser(t *testing.T) {
 	if now := commandsTo(t, house.KitchenLamp); len(now) != before+2 {
 		t.Errorf("commands = %q, want two after the first %d", now, before)
 	}
+}
+
+// browserDeadline is when the browser has to be done: early enough before the limit of the
+// whole run (go test -timeout), which ends the test without tidying up.
+func browserDeadline(t *testing.T) time.Time {
+	t.Helper()
+	const longest, rest = 5 * time.Minute, 30 * time.Second
+	at := time.Now().Add(longest)
+	if end, ok := t.Deadline(); ok && end.Add(-rest).Before(at) {
+		return end.Add(-rest)
+	}
+	return at
 }
 
 // approvedBy replaces the approvers of a mandate: setApproval gives all of it one object.

@@ -211,9 +211,9 @@ jobs:
           path: ~/.cache/ms-playwright
           key: playwright-${{ runner.os }}-${{ steps.playwright.outputs.version }}
       - run: cd web && pnpm exec playwright install --with-deps chromium
-      - run: make e2e-core E2E_CORE_RUN="$RUN"
+      - run: make "$TARGET"
         env:
-          RUN: ${{ contains(fromJSON(needs.scope.outputs.scopes), 'go') && '.' || 'InTheBrowser|ZZ' }}
+          TARGET: ${{ contains(fromJSON(needs.scope.outputs.scopes), 'go') && 'e2e-core' || 'e2e-core-web' }}
 
   # A change to the gateway runs every scenario, in two jobs (make e2e-part): the long tests
   # and the browser tests in part 1, all others in part 2. A change to the UI alone runs, in

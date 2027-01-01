@@ -84,7 +84,7 @@ VERSION ?= dev
 COMMIT  ?= $(shell git rev-parse --short=12 HEAD 2>/dev/null || echo unknown)
 GOARCHES := amd64 arm64
 
-.PHONY: check test cover cover-part covercheck vet staticcheck vulncheck actionlint secrets mutation mutation-targets conformance fuzz fuzz-targets build image webui web-install web-check web-conformance web-e2e e2e e2e-ui e2e-core e2e-update slow slow-e2e e2e-part
+.PHONY: check test cover cover-part covercheck vet staticcheck vulncheck actionlint secrets mutation mutation-targets conformance fuzz fuzz-targets build image webui web-install web-check web-conformance web-e2e e2e e2e-ui e2e-core e2e-core-web e2e-update slow slow-e2e e2e-part
 
 ## check: everything that must be green before a commit
 check: vet staticcheck cover vulncheck actionlint secrets conformance
@@ -132,11 +132,14 @@ cover-part:
 covercheck:
 	go run ./tools/covercheck $(foreach p,$(COVER_PROFILES),-profile $(p)) $(COVER_FLAGS)
 
+## vet, staticcheck: the E2E tests as well, which only the build tag e2e shows
 vet:
 	go vet ./...
+	go vet -tags e2e ./e2e/...
 
 staticcheck:
 	go run $(STATICCHECK) ./...
+	go run $(STATICCHECK) -tags e2e ./e2e/...
 
 vulncheck:
 	go run $(GOVULNCHECK) ./...
@@ -265,9 +268,21 @@ e2e-ui:
 ## gateway on a house for tests, as a process; E2E_PLAYWRIGHT=1 adds the browser (needs make
 ## web-install and Playwright's Chromium, builds the UI); E2E_CORE_RUN picks tests by name
 E2E_CORE_RUN ?= .
+E2E_CORE = cd e2e/core && go test -tags e2e -count=1 -timeout 10m -v
 e2e-core:
 	$(if $(E2E_PLAYWRIGHT),$(MAKE) webui)
-	cd e2e/core && go test -tags e2e -count=1 -timeout 10m -v -run '$(E2E_CORE_RUN)' .
+	$(E2E_CORE) -run '$(E2E_CORE_RUN)' .
+
+## e2e-core-web: the tests of e2e/core that load the UI, in a browser, and the checks of the
+## whole run, as the CI runs them for a change to the UI alone. A test that is no longer
+## there is an error: otherwise nothing would run and the check would be green.
+E2E_CORE_WEB_TESTS := TestInTheBrowser TestZZLogsContainNoSecrets TestZZTheHouseKeepsTheContract
+e2e-core-web:
+	@for name in $(E2E_CORE_WEB_TESTS); do \
+		grep -q "^func $$name(t \*testing.T)" e2e/core/*_test.go || { echo "make e2e-core-web: no test $$name in e2e/core/" >&2; exit 2; }; \
+	done
+	$(MAKE) webui
+	E2E_PLAYWRIGHT=1 && export E2E_PLAYWRIGHT && $(E2E_CORE) -run '$(call e2e_alternatives,$(E2E_CORE_WEB_TESTS))' .
 
 ## e2e-part: make e2e-ui for one part (PART=1 or 2), as the CI runs them. Not through a
 ## second make: it would read the "$|" in the pattern as one of its variables.
