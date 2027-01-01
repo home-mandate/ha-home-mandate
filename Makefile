@@ -84,7 +84,7 @@ VERSION ?= dev
 COMMIT  ?= $(shell git rev-parse --short=12 HEAD 2>/dev/null || echo unknown)
 GOARCHES := amd64 arm64
 
-.PHONY: check test cover cover-part covercheck vet staticcheck vulncheck actionlint secrets mutation mutation-targets conformance fuzz fuzz-targets build image webui web-install web-check web-conformance web-e2e e2e e2e-ui e2e-update slow slow-e2e e2e-part
+.PHONY: check test cover cover-part covercheck vet staticcheck vulncheck actionlint secrets mutation mutation-targets conformance fuzz fuzz-targets build image webui web-install web-check web-conformance web-e2e e2e e2e-ui e2e-core e2e-update slow slow-e2e e2e-part
 
 ## check: everything that must be green before a commit
 check: vet staticcheck cover vulncheck actionlint secrets conformance
@@ -260,6 +260,14 @@ E2E_RUN ?= .
 E2E_UI = cd e2e && E2E_PLAYWRIGHT=1 go test -tags e2e -count=1 -timeout 30m -v
 e2e-ui:
 	$(E2E_UI) -run '$(E2E_RUN)' .
+
+## e2e-core: the scenarios without Home Assistant and without a container (e2e/core): the
+## gateway on a house for tests, as a process; E2E_PLAYWRIGHT=1 adds the browser (needs make
+## web-install and Playwright's Chromium, builds the UI); E2E_CORE_RUN picks tests by name
+E2E_CORE_RUN ?= .
+e2e-core:
+	$(if $(E2E_PLAYWRIGHT),$(MAKE) webui)
+	cd e2e/core && go test -tags e2e -count=1 -timeout 10m -v -run '$(E2E_CORE_RUN)' .
 
 ## e2e-part: make e2e-ui for one part (PART=1 or 2), as the CI runs them. Not through a
 ## second make: it would read the "$|" in the pattern as one of its variables.
