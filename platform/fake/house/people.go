@@ -71,13 +71,22 @@ func (i identity) HouseholdPersons(ctx context.Context) ([]platform.HouseholdPer
 
 // reachable is nil while the house answers questions.
 func (h *House) reachable(ctx context.Context) error {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.reached(ctx)
+}
+
+// reached is reachable with h.mu held.
+func (h *House) reached(ctx context.Context) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	if !h.connected {
+	if h.away() {
 		return ErrAway
 	}
 	return nil
 }
+
+// away tells whether nobody reaches the house: its connection is lost, or it does not run.
+// h.mu is held.
+func (h *House) away() bool { return !h.connected || h.host == nil }

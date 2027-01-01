@@ -7,7 +7,6 @@ package core
 import (
 	"encoding/json"
 	"net/http"
-	"slices"
 	"strings"
 	"testing"
 
@@ -35,6 +34,7 @@ func TestScenario15SwitchesAroundAnEmergencyStop(t *testing.T) {
 }
 
 func TestScenario15ApproverSaysYesThenNo(t *testing.T) {
+	log := markLog(t)
 	a := newAgent(t, "Household answers", asks(house.HallLamp))
 	s := a.ready(t)
 	state := stateOf(t, house.HallLamp)
@@ -43,27 +43,22 @@ func TestScenario15ApproverSaysYesThenNo(t *testing.T) {
 	press(t, house.Approver, yes.approve)
 	expectExecuted(t, s.settled(t, await(t, called)))
 	shows(t, house.HallLamp, strings.TrimPrefix(toggle(state), "turn_"))
-	eventually(t, "the answered request to leave the phone", func() bool { return !onPhone(t, yes) })
+	eventually(t, "the answered request to leave the phone", func() bool { return !theHouse(t).onPhone(yes) })
 
 	state, before := stateOf(t, house.HallLamp), commandsTo(t, house.HallLamp)
 	called = s.start(house.HallLamp, toggle(state))
-	press(t, house.Approver, requestOf(t, a.name).deny)
+	no := requestOf(t, a.name)
+	press(t, house.Approver, yes.approve) // the choice of the request answered before
+	press(t, house.Approver, no.deny)
 	expectError(t, s.settled(t, await(t, called)), "denied: approval_rejected")
 	expectUntouched(t, house.HallLamp, state, before)
-	expectLogged(t, field("entity_id", house.HallLamp), field("outcome", "rejected"), field("by", env.ids[house.Approver]), field("status", "denied"))
-}
-
-// onPhone tells whether the notification of r is still shown.
-func onPhone(t *testing.T, r request) bool {
-	t.Helper()
-	return slices.ContainsFunc(theHouse(t).Notifications, func(n house.Notification) bool {
-		return n.Shown && n.Phone == r.Phone && n.Message.Key == r.Message.Key
-	})
+	log.expect(t, 1, field("entity_id", house.HallLamp), field("outcome", "rejected"), field("by", env.ids[house.Approver]), field("status", "denied"))
 }
 
 // The lamp is marked critical while the request waits: the yes was given for something else.
 // Nothing is executed, and the history of approvals and the log say so.
 func TestScenario15DeviceBecomesCriticalWhileARequestWaits(t *testing.T) {
+	log := markLog(t)
 	a := newAgent(t, "Household critical", asks(house.HallLamp), patient)
 	s := a.ready(t)
 	ui := uiSignIn(t, house.Approver)
@@ -80,7 +75,7 @@ func TestScenario15DeviceBecomesCriticalWhileARequestWaits(t *testing.T) {
 		t.Errorf("after the yes: %v, %q", r.out, r.err)
 	}
 	expectUntouched(t, house.HallLamp, state, before)
-	expectLogged(t, field("entity_id", house.HallLamp), field("outcome", "approved"), field("status", "denied"), field("error", "approval_stale"))
+	log.expect(t, 1, field("entity_id", house.HallLamp), field("outcome", "approved"), field("status", "denied"), field("error", "approval_stale"))
 	var approvals struct {
 		History []struct {
 			EntityID string `json:"entity_id"`
@@ -138,10 +133,10 @@ func TestDismissedRequestComesBack(t *testing.T) {
 	called := s.start(house.HallLamp, toggle(stateOf(t, house.HallLamp)))
 	n := requestOf(t, a.name)
 	tell(t, "/dismiss", map[string]string{"user": house.Approver, "key": n.Message.Key})
-	if onPhone(t, n) {
+	if theHouse(t).onPhone(n) {
 		t.Fatal("still shown after the dismissal")
 	}
-	eventually(t, "the request to come back", func() bool { return onPhone(t, n) })
+	eventually(t, "the request to come back", func() bool { return theHouse(t).onPhone(n) })
 	press(t, house.Approver, n.approve)
 	expectExecuted(t, s.settled(t, await(t, called)))
 }
@@ -149,6 +144,7 @@ func TestDismissedRequestComesBack(t *testing.T) {
 // What changes in the house reaches the agents: names, a device out of reach, and a device
 // that refuses a command.
 func TestTheHouseChanges(t *testing.T) {
+	log := markLog(t)
 	s := newAgent(t, "House watcher", allows(house.KitchenLamp)).ready(t)
 	listed := func(text string) func() bool {
 		return func() bool {
@@ -177,6 +173,6 @@ func TestTheHouseChanges(t *testing.T) {
 	if r := s.perform(house.KitchenLamp, toggle(state)); !strings.HasPrefix(r.err, "failed") {
 		t.Errorf("a command the house refused: %v, %q", r.out, r.err)
 	}
-	expectLogged(t, field("entity_id", house.KitchenLamp), field("status", "failed"))
+	log.expect(t, 1, field("entity_id", house.KitchenLamp), field("status", "failed"))
 	expectExecuted(t, s.perform(house.KitchenLamp, toggle(state)))
 }

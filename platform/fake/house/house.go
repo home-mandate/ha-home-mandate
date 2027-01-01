@@ -6,7 +6,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"maps"
 	"reflect"
 	"slices"
 	"sync"
@@ -61,8 +60,9 @@ type House struct {
 
 	fault    Fault
 	release  chan struct{} // closed by Release
+	lost     chan struct{} // closed when the connection ends, a new one for each
 	seen     map[string]bool
-	commands []platform.Command
+	calls    []*Call
 	phone    notifications
 	board    board
 	rejected []platform.Rejection
@@ -85,7 +85,7 @@ func New(o Options) (*House, error) {
 		return nil, err
 	}
 	return &House{signIn: page, connected: true, rev: 1, areas: areas(), devices: devices(), wake: make(chan struct{}, 1),
-		release: make(chan struct{}), seen: map[string]bool{}, news: make(chan struct{})}, nil
+		release: make(chan struct{}), lost: make(chan struct{}), seen: map[string]bool{}, news: make(chan struct{})}, nil
 }
 
 // Name returns the adapter's name.
@@ -113,6 +113,10 @@ func (h *House) Run(ctx context.Context, host platform.Host) error {
 		h.mu.Lock()
 		defer h.mu.Unlock()
 		h.host = nil
+		if h.connected {
+			close(h.lost)
+			h.lost = make(chan struct{})
+		}
 	}()
 	for {
 		select {
@@ -244,6 +248,7 @@ func (h *House) Disconnect() error {
 		return ErrAway
 	}
 	h.connected = false
+	close(h.lost)
 	h.rev++
 	if h.host != nil {
 		h.host.Status(platform.Status{Behind: h.rev, Missed: h.rev})
@@ -259,6 +264,7 @@ func (h *House) Reconnect() error {
 	if h.connected {
 		return ErrConnected
 	}
+	h.lost = make(chan struct{})
 	h.connect()
 	return nil
 }
@@ -368,17 +374,6 @@ func (h *House) States() map[string]platform.State {
 	out := make(map[string]platform.State, len(h.devices))
 	for _, d := range h.devices {
 		out[d.ID] = d.report()
-	}
-	return out
-}
-
-// Commands are the commands the house was sent, in order, also those that failed.
-func (h *House) Commands() []platform.Command {
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	out := slices.Clone(h.commands)
-	for i := range out {
-		out[i].Params = maps.Clone(out[i].Params)
 	}
 	return out
 }

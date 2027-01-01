@@ -21,79 +21,123 @@ type Fault string
 const (
 	// FaultFail: the device refuses, nothing changes.
 	FaultFail Fault = "fail"
-	// FaultHang: the device acts, but the answer does not come until Release or the end of
-	// the command, which is then unknown.
+	// FaultHang: the device acts, but the answer does not come until Release. If the command
+	// or the connection ends before, its outcome is unknown.
 	FaultHang Fault = "hang"
 )
 
 // ErrUnknownFault refuses a fault that is none of these.
 var ErrUnknownFault = errors.New("house: unknown fault")
 
+// Call is one command the core handed to the house.
+type Call struct {
+	Command platform.Command `json:"command"`
+	// Sent: the house has the command, whatever became of it. Without it the executor
+	// refused the command (also one it got twice) or its time was over: nothing the core
+	// should ever let happen while the house is there.
+	Sent bool `json:"sent"`
+	// Outcome and Detail are the answer, empty as long as there is none.
+	Outcome platform.Outcome `json:"outcome"`
+	Detail  string           `json:"detail"`
+}
+
 // executor carries out commands in the house (platform.Executor).
 type executor struct{ h *House }
 
 // Execute checks c as the contract wants and carries it out at most once: never after its
-// deadline or the end of ctx.
+// deadline or the end of ctx. Every call is kept with its answer (Calls).
 func (e executor) Execute(ctx context.Context, c platform.Command) platform.Result {
 	h := e.h
 	h.mu.Lock()
-	release, result := h.execute(ctx, c)
+	c.Params = maps.Clone(c.Params) // the core's own, which it may change
+	call := &Call{Command: c}
+	h.calls = append(h.calls, call)
+	sent, hangs, result := h.execute(ctx, c)
+	call.Sent = sent
+	if !hangs {
+		call.Outcome, call.Detail = result.Outcome, result.Detail
+	}
+	release, lost := h.release, h.lost
+	h.changed()
 	h.mu.Unlock()
-	if release == nil {
+	if !hangs {
 		return result
 	}
 	ctx, cancel := context.WithDeadline(ctx, c.Deadline)
 	defer cancel()
 	select {
 	case <-release:
-		return result
+	case <-lost:
+		result = platform.Result{Outcome: platform.OutcomeUnknown, Detail: "the connection was lost before the answer"}
 	case <-ctx.Done():
-		return platform.Result{Outcome: platform.OutcomeUnknown, Detail: "the house did not answer in time"}
+		result = platform.Result{Outcome: platform.OutcomeUnknown, Detail: "the house did not answer in time"}
 	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	call.Outcome, call.Detail = result.Outcome, result.Detail
+	h.changed()
+	return result
 }
 
-// execute carries out c; h.mu is held. With a channel the answer is result once it closes.
-func (h *House) execute(ctx context.Context, c platform.Command) (release <-chan struct{}, result platform.Result) {
-	answer := func(outcome platform.Outcome, detail string) (<-chan struct{}, platform.Result) {
-		return nil, platform.Result{Outcome: outcome, Detail: detail}
+// execute carries out c; h.mu is held. It tells whether the house has the command, and
+// whether its answer, result, has to wait.
+func (h *House) execute(ctx context.Context, c platform.Command) (sent, hangs bool, result platform.Result) {
+	refused := func(why string) (bool, bool, platform.Result) {
+		return false, false, platform.Result{Outcome: platform.OutcomeRefusedByAdapter, Detail: why}
 	}
 	switch {
 	case ctx.Err() != nil || !time.Now().Before(c.Deadline):
-		return answer(platform.OutcomeNotSent, "the time of the command is over")
-	case !h.connected:
-		return answer(platform.OutcomeNotSent, "the house is away")
+		return false, false, platform.Result{Outcome: platform.OutcomeNotSent, Detail: "the time of the command is over"}
+	case h.away():
+		return false, false, platform.Result{Outcome: platform.OutcomeNotSent, Detail: "the house is away"}
 	}
 	if err := platform.CheckCommand(c, vocabulary{}, time.Now()); err != nil {
-		return answer(platform.OutcomeRefusedByAdapter, err.Error())
+		return refused(err.Error())
 	}
 	if h.seen[c.ID] {
-		return answer(platform.OutcomeRefusedByAdapter, "a command with this ID was sent already")
+		return refused("a command with this ID was sent already")
 	}
 	d := h.device(c.Target.ID)
 	if d == nil || d.Identity != c.Target.Identity || d.Category != c.Target.Category {
-		return answer(platform.OutcomeRefusedByAdapter, "the target is another device")
+		return refused("the target is another device")
 	}
 	apply, err := effect(d, c)
 	if err != nil {
-		return answer(platform.OutcomeRefusedByAdapter, err.Error())
+		return refused(err.Error())
 	}
 	// From here on the command is sent: the house has it.
-	c.Params = maps.Clone(c.Params)
 	h.seen[c.ID] = true
-	h.commands = append(h.commands, c)
-	h.changed()
 	fault := h.fault
 	h.fault = ""
 	if d.unavailable || fault == FaultFail {
-		return answer(platform.OutcomeRefusedByPlatform, "the device does not answer")
+		return true, false, platform.Result{Outcome: platform.OutcomeRefusedByPlatform, Detail: "the device does not answer"}
 	}
 	apply()
 	h.reportState(d)
-	done := platform.Result{Outcome: platform.OutcomeDone}
-	if fault == FaultHang {
-		return h.release, done
+	return true, fault == FaultHang, platform.Result{Outcome: platform.OutcomeDone}
+}
+
+// Calls are all commands the core handed to the house, in order, also those it refused.
+func (h *House) Calls() []Call {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	out := make([]Call, len(h.calls))
+	for i, call := range h.calls {
+		out[i] = *call
+		out[i].Command.Params = maps.Clone(call.Command.Params)
 	}
-	return nil, done
+	return out
+}
+
+// Commands are the commands the house was sent, in order, also those that failed.
+func (h *House) Commands() []platform.Command {
+	var out []platform.Command
+	for _, call := range h.Calls() {
+		if call.Sent {
+			out = append(out, call.Command)
+		}
+	}
+	return out
 }
 
 // number is the whole number c gives for the parameter name, within min and max.

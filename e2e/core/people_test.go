@@ -97,6 +97,9 @@ func (b *browser) do(c *http.Client, req *http.Request) page {
 		b.t.Fatal(err)
 	}
 	defer resp.Body.Close()
+	for _, cookie := range resp.Cookies() { // the sessions of the UI, the pages and the house
+		env.secrets.add(cookie.Value)
+	}
 	body, err := io.ReadAll(resp.Body)
 	if err != nil {
 		b.t.Fatal(err)
@@ -134,6 +137,7 @@ func (b *browser) token(p page) string {
 	if m == nil {
 		b.t.Fatalf("no CSRF token in page %d:\n%s", p.status, p.body)
 	}
+	env.secrets.add(m[1])
 	return m[1]
 }
 
@@ -155,9 +159,11 @@ func (b *browser) signIn(to page, user string) page {
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	back := b.do(&http.Client{Timeout: shortly, CheckRedirect: b.c.CheckRedirect}, req)
 	path, ours := strings.CutPrefix(back.location, env.public)
-	if back.status != http.StatusSeeOther || !ours {
+	callback, err := url.Parse(path)
+	if back.status != http.StatusSeeOther || !ours || err != nil || callback.Query().Get("code") == "" {
 		b.t.Fatalf("sign-in of %s at the house = %d %q", user, back.status, back.location)
 	}
+	env.secrets.add(callback.Query().Get("code"), callback.Query().Get("state"))
 	return b.get(path)
 }
 

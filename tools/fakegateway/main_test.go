@@ -10,13 +10,14 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/home-mandate/ha-home-mandate/internal/testwait"
-	"github.com/home-mandate/ha-home-mandate/platform/fake/house"
 	"github.com/home-mandate/ha-home-mandate/server"
 )
 
@@ -56,6 +57,8 @@ func settings(t *testing.T) map[string]string {
 // with the context.
 func TestServe(t *testing.T) {
 	vars, logs := settings(t), &lockedBuffer{}
+	last := filepath.Join(t.TempDir(), "house.json")
+	vars[envLastView] = last
 	out, stdout := io.Pipe()
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
@@ -100,6 +103,11 @@ func TestServe(t *testing.T) {
 	if c := <-code; c != server.ExitOK {
 		t.Errorf("exit code %d\n%s", c, logs)
 	}
+	// The house as it was at the end.
+	var end View
+	if data, err := os.ReadFile(last); err != nil || json.Unmarshal(data, &end) != nil || len(end.States) != len(v.States) {
+		t.Errorf("last view: %v, %+v", err, end)
+	}
 	if _, kept := vars[envPassword]; kept {
 		t.Error("the password stays in the environment")
 	}
@@ -136,9 +144,6 @@ func TestTheControlPortAlsoListensOnIPv6Loopback(t *testing.T) {
 	}
 	if err == nil { // a machine without IPv6 fails on its own
 		_ = ln.Close()
-	}
-	if house.Name == "hass" {
-		t.Error("the house has the name of Home Assistant's adapter")
 	}
 }
 

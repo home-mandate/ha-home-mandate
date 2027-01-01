@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/home-mandate/ha-home-mandate/platform/fake/house"
@@ -34,7 +35,7 @@ func TestScenario11RestartKeepsTheData(t *testing.T) {
 		return content{withoutActivity(t, agents.body), mandates.body, lines(auditLog(t), `"`)}
 	}
 	before := snapshot()
-	restart(t, (*gateway).terminate)
+	restart(t, stopped)
 	s := a.ready(t)
 	after := snapshot()
 	if after.agents != before.agents {
@@ -68,10 +69,7 @@ func withoutActivity(t *testing.T, agents string) string {
 }
 
 // ends are the two ways the gateway ends while something is under way.
-var ends = []struct {
-	signal string
-	end    func(*gateway) error
-}{{"SIGTERM", (*gateway).terminate}, {"SIGKILL", (*gateway).kill}}
+var ends = []way{stopped, killed}
 
 // A request waits for its answer when the gateway ends: nothing is executed after the start,
 // the old choices do nothing, and the agent, the log and the phone say that it has ended.
@@ -82,20 +80,24 @@ func TestRestartWhileARequestIsOpen(t *testing.T) {
 			a := newAgent(t, "Open at "+signal, asks(house.HallLamp), patient)
 			s := a.ready(t)
 			id := pending(t, s.perform(house.HallLamp, toggle(stateOf(t, house.HallLamp))))
-			requestOf(t, a.name)
+			n := requestOf(t, a.name)
+			commands := commandsTo(t, house.HallLamp)
 			interrupted := func() int {
 				return len(lines(auditLog(t), field("entity_id", house.HallLamp), field("outcome", "cancelled"), field("cause", "interrupted")))
 			}
 			before := interrupted()
-			restart(t, way.end)
+			old := restart(t, way)
+			if now := old.commandsTo(house.HallLamp); !slices.Equal(now, commands) {
+				t.Errorf("commands up to the end = %q, want %q", now, commands)
+			}
 			s = a.ready(t)
 			expectError(t, s.outcome(t, id), "denied: approval_interrupted")
-			if signal == "SIGKILL" { // a gateway that stops in order tells the phone before
-				if n := titled(t, "Approval request ended"); len(n.Message.Choices) != 0 {
-					t.Errorf("the replacement has choices: %+v", n.Message.Choices)
-				}
-			}
+			// Also a gateway that stops in order leaves an open request to the next start, which
+			// then can say that nobody's answer was taken (docs/ARCHITECTURE.md, Shutdown).
+			expectToldOfTheEnd(t, n, "Approval request ended")
+			answerAnyway(t, house.Approver, n.approve)
 			expectNothingSent(t, house.HallLamp)
+			expectError(t, s.outcome(t, id), "denied: approval_interrupted")
 			if now := interrupted(); now != before+1 {
 				t.Errorf("%d interrupted entries, want one more than %d", now, before)
 			}
@@ -103,9 +105,19 @@ func TestRestartWhileARequestIsOpen(t *testing.T) {
 	}
 }
 
+// expectToldOfTheEnd waits until the phone heard what became of r, from the gateway that
+// started again. The message replaces the request on the phone: it has the same key.
+func expectToldOfTheEnd(t *testing.T, r request, title string) {
+	t.Helper()
+	n := notified(t, title, func(n house.Notification) bool { return n.Phone == r.Phone && n.Message.Key == r.Message.Key })
+	if !strings.HasPrefix(n.Message.Title, title) || len(n.Message.Choices) != 0 {
+		t.Errorf("the message in place of the request = %+v, want %q without choices", n.Message, title)
+	}
+}
+
 // The gateway ends in the middle of a confirmed command, which the house got but did not
-// answer. Whether it was executed is unknown: the agent, the log and the approver hear that,
-// and the command is not sent again.
+// answer. Whether it was executed is unknown: the agent and the log say that, after
+// a kill the approver is asked to check, and the command is not sent again.
 func TestRestartInTheMiddleOfACommand(t *testing.T) {
 	for _, way := range ends {
 		signal := way.signal
@@ -128,14 +140,20 @@ func TestRestartInTheMiddleOfACommand(t *testing.T) {
 			log := auditLog(t)
 			unknownBefore, executed := unknown(log), len(lines(log, field("entity_id", house.HallLamp), field("status", "executed")))
 
-			restart(t, way.end)
+			old := restart(t, way)
+			if now := old.commandsTo(house.HallLamp); !slices.Equal(now, append(before, action)) {
+				t.Errorf("commands up to the end = %q, want one %s after %q", now, action, before)
+			}
 			s = a.ready(t)
 			expectError(t, s.outcome(t, id), "failed: outcome_unknown")
-			if signal == "SIGKILL" {
-				if n := titled(t, "Please check"); len(n.Message.Choices) != 0 {
-					t.Errorf("the replacement has choices: %+v", n.Message.Choices)
+			if signal == stopped.signal { // it settled the command itself: the request had left the phone
+				if old.onPhone(n) {
+					t.Errorf("the phone still shows the request at the end: %+v", old.Notifications)
 				}
+			} else {
+				expectToldOfTheEnd(t, n, "Please check")
 			}
+			answerAnyway(t, house.Approver, n.approve) // answered already, before the start
 			expectNothingSent(t, house.HallLamp)
 			log = auditLog(t)
 			if now := unknown(log); now != unknownBefore+1 {
@@ -156,13 +174,18 @@ func TestRestartAfterACommandTheAgentHasNotHeardOf(t *testing.T) {
 	executed := func() int {
 		return len(lines(cli(t, "", "audit", "export"), field("entity_id", house.HallLamp), field("status", "executed")))
 	}
-	before := executed()
+	before, commands := executed(), len(commandsTo(t, house.HallLamp))
 	id := pending(t, s.perform(house.HallLamp, toggle(stateOf(t, house.HallLamp))))
-	press(t, house.Approver, requestOf(t, a.name).approve)
+	n := requestOf(t, a.name)
+	press(t, house.Approver, n.approve)
 	eventually(t, "the execution in the log", func() bool { return executed() == before+1 })
-	restart(t, (*gateway).kill)
+	old := restart(t, killed)
+	if now := old.commandsTo(house.HallLamp); len(now) != commands+1 {
+		t.Errorf("commands = %q, want one after the first %d", now, commands)
+	}
 	s = a.ready(t)
 	expectExecuted(t, s.outcome(t, id))
+	answerAnyway(t, house.Approver, n.approve)
 	expectNothingSent(t, house.HallLamp)
 	auditLog(t)
 	if now := executed(); now != before+1 {
@@ -183,10 +206,14 @@ func TestRestartInTheMiddleOfADirectCommand(t *testing.T) {
 			s := a.ready(t)
 			before := commandsTo(t, house.HallLamp)
 			tell(t, "/next", map[string]string{"fault": string(house.FaultHang)})
-			called := s.start(house.HallLamp, toggle(stateOf(t, house.HallLamp)))
+			action := toggle(stateOf(t, house.HallLamp))
+			called := s.start(house.HallLamp, action)
 			underWay(t, house.HallLamp, len(before))
 			unknownBefore := unknown(auditLog(t))
-			restart(t, way.end)
+			old := restart(t, way)
+			if now := old.commandsTo(house.HallLamp); !slices.Equal(now, append(before, action)) {
+				t.Errorf("commands up to the end = %q, want one %s after %q", now, action, before)
+			}
 			if r := await(t, called); r.err == "" || (signal == "SIGTERM" && r.err != "failed: outcome_unknown") {
 				t.Errorf("result = %v, %q", r.out, r.err)
 			}

@@ -15,11 +15,8 @@ import (
 // phoneOf is the channel of the phone of subject as the house offers it.
 func phoneOf(t *testing.T, subject string) platform.Channel {
 	t.Helper()
-	h, err := house.New(house.Options{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	list, err := h.Parts().Channels.Channels(t.Context(), nil)
+	_, _, parts := running(t, house.Options{})
+	list, err := parts.Channels.Channels(t.Context(), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -127,12 +124,28 @@ func TestMessagesAndAnswers(t *testing.T) {
 			t.Errorf("%s: %v", name, tc.got)
 		}
 	}
+	// An answer as it is, also to a message this house never had: the phone kept it from the
+	// time before the gateway started again.
+	c.mu.Lock()
+	c.answers = nil
+	c.mu.Unlock()
+	if err := errors.Join(h.Answer(house.Approver, "yes_9"), h.Answer("nobody", "yes_2")); err != nil {
+		t.Fatal(err)
+	}
+	c.mu.Lock()
+	if want := []platform.Answer{{Adapter: "house", User: house.Approver, Choice: "yes_9"}, {Adapter: "house", User: "nobody", Choice: "yes_2"}}; !slices.Equal(c.answers, want) {
+		t.Errorf("answers %+v, want %+v", c.answers, want)
+	}
+	c.mu.Unlock()
 	send(question("k4", "yes_5"))
 	if err := h.Disconnect(); err != nil {
 		t.Fatal(err)
 	}
 	if err := h.Press(house.Approver, "yes_5"); !errors.Is(err, house.ErrAway) {
 		t.Errorf("press while away: %v", err)
+	}
+	if err := h.Answer(house.Approver, "yes_5"); !errors.Is(err, house.ErrAway) {
+		t.Errorf("answer while away: %v", err)
 	}
 	if err := h.Dismiss(house.Approver, "k4"); !errors.Is(err, house.ErrAway) {
 		t.Errorf("dismissal while away: %v", err)
@@ -174,21 +187,27 @@ func TestMessagesThatAreRefused(t *testing.T) {
 func TestChannelsAreResolvedByAddressAndBinding(t *testing.T) {
 	_, _, parts := running(t, house.Options{})
 	ch := phoneOf(t, house.Other)
-	unbound, moved, none := ch, ch, ch
-	unbound.Binding, moved.Binding, none.Address = "", "x", "phone_x"
-	got, err := parts.Channels.Resolve(t.Context(), []platform.Channel{ch, unbound, moved, none})
-	if err != nil {
-		t.Fatal(err)
+	with := func(address, binding string) platform.Channel {
+		c := ch
+		c.Address, c.Binding = address, binding
+		return c
 	}
-	var states []platform.ChannelState
-	for _, s := range got {
-		states = append(states, s.State)
-	}
-	if want := []platform.ChannelState{platform.ChannelOK, platform.ChannelOK, platform.ChannelMissing, platform.ChannelNoDevice}; !slices.Equal(states, want) {
-		t.Errorf("states %v, want %v", states, want)
-	}
-	if got[1].Channel != ch {
-		t.Errorf("an unbound channel resolves to %+v", got[1].Channel)
+	for name, tc := range map[string]struct {
+		ask, now platform.Channel
+		want     platform.ChannelState
+	}{
+		"bound":                     {ch, ch, platform.ChannelOK},
+		"not bound":                 {with(ch.Address, ""), ch, platform.ChannelOK},
+		"not bound, no such phone":  {with("phone_x", ""), with("phone_x", ""), platform.ChannelNoDevice},
+		"the phone is gone":         {with("phone_x", "x"), with("phone_x", "x"), platform.ChannelMissing},
+		"another phone took over":   {with(ch.Address, "x"), with(ch.Address, "x"), platform.ChannelMissing},
+		"the phone has a new name":  {with("phone_x", ch.Binding), ch, platform.ChannelChanged},
+		"two phones swapped theirs": {with(house.PhoneOf(house.Plain), ch.Binding), ch, platform.ChannelChanged},
+	} {
+		got, err := parts.Channels.Resolve(t.Context(), []platform.Channel{tc.ask})
+		if err != nil || len(got) != 1 || got[0].State != tc.want || got[0].Channel != tc.now {
+			t.Errorf("%s: %+v, %v, want %s at %+v", name, got, err, tc.want, tc.now)
+		}
 	}
 	foreign := ch
 	foreign.Adapter = "other"

@@ -312,6 +312,77 @@ func TestTheHouseRefusesWhatTheContractRefuses(t *testing.T) {
 	if n := len(h.Commands()); n != 1 {
 		t.Errorf("%d commands reached the house, want 1", n)
 	}
+	// Every call is kept with its outcome, also those the house refused: a test sees what the
+	// core asked for too often or wrongly.
+	calls, again := h.Calls(), 0
+	for _, call := range calls[1:] {
+		if call.Sent || (call.Outcome != platform.OutcomeRefusedByAdapter && call.Outcome != platform.OutcomeNotSent) || call.Detail == "" {
+			t.Errorf("call = %+v", call)
+		}
+		if call.Command.ID == sent.ID {
+			again++
+		}
+	}
+	if len(calls) != 15 || !calls[0].Sent || calls[0].Outcome != platform.OutcomeDone || again != 1 {
+		t.Errorf("%d calls, the first %+v, %d repeated", len(calls), calls[0], again)
+	}
+}
+
+// A command under way when the connection is lost has no answer any more, whatever happens
+// later: nobody knows whether it was carried out.
+func TestAHangingCommandWhoseConnectionIsLost(t *testing.T) {
+	h, c, parts := running(t, house.Options{})
+	if err := h.Next(house.FaultHang); err != nil {
+		t.Fatal(err)
+	}
+	answer, cmd := make(chan platform.Result, 1), c.command(house.FrontDoor, "unlock", nil)
+	go func() { answer <- parts.Executor.Execute(t.Context(), cmd) }()
+	c.reads(house.FrontDoor, "state", text("unlocked"))
+	if calls := h.Calls(); len(calls) != 1 || !calls[0].Sent || calls[0].Outcome != "" {
+		t.Errorf("calls while it hangs = %+v", calls)
+	}
+	if err := h.Disconnect(); err != nil {
+		t.Fatal(err)
+	}
+	if r := <-answer; r.Outcome != platform.OutcomeUnknown {
+		t.Errorf("after the loss = %+v", r)
+	}
+	if calls := h.Calls(); calls[0].Outcome != platform.OutcomeUnknown {
+		t.Errorf("calls = %+v", calls)
+	}
+	if err := h.Reconnect(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// Before Run and after it every part answers with an error, and nothing is sent.
+func TestAHouseThatDoesNotRun(t *testing.T) {
+	h, err := house.New(house.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	parts := h.Parts()
+	silent := func(when string) {
+		t.Helper()
+		if _, err := parts.Identity.Persons(t.Context()); !errors.Is(err, house.ErrAway) {
+			t.Errorf("persons %s: %v", when, err)
+		}
+		if _, err := parts.Channels.Channels(t.Context(), nil); !errors.Is(err, house.ErrAway) {
+			t.Errorf("channels %s: %v", when, err)
+		}
+		if r := parts.Executor.Execute(t.Context(), platform.Command{ID: "c", Deadline: time.Now().Add(long)}); r.Outcome != platform.OutcomeNotSent {
+			t.Errorf("command %s = %+v", when, r)
+		}
+	}
+	silent("before Run")
+	c := &core{t: t}
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan error, 1)
+	go func() { done <- h.Run(ctx, c) }()
+	c.until("directory", func() bool { return len(c.dir.Resources) > 0 })
+	cancel()
+	<-done
+	silent("after Run")
 }
 
 func TestTheNextCommandCanFailOrHang(t *testing.T) {

@@ -49,6 +49,7 @@ func TestTheControlPortMovesTheHouse(t *testing.T) {
 		{"/next", `{"fault":"explode"}`, http.StatusConflict},
 		{"/release", `{}`, http.StatusNoContent},
 		{"/press", `{"user":"admin-approver","choice":"x"}`, http.StatusConflict},
+		{"/answer", `{"user":"admin-approver","choice":"x"}`, http.StatusConflict}, // it does not run
 		{"/dismiss", `{"user":"admin-approver","key":"x"}`, http.StatusConflict},
 		{"/disconnect", `{}`, http.StatusNoContent},
 		{"/disconnect", `{}`, http.StatusConflict},

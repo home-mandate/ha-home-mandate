@@ -30,9 +30,11 @@ func TestZZLogsContainNoSecrets(t *testing.T) {
 	}
 }
 
-// The house keeps the contract of the platform: the gateway never refused anything of it.
+// The house and the gateway keep the contract of the platform: nothing the house reported was
+// refused, and no command was one it does not take. This is the last house; those before it
+// were checked as they ended (restart).
 func TestZZTheHouseKeepsTheContract(t *testing.T) {
-	if r := theHouse(t).Rejected; len(r) != 0 {
-		t.Errorf("rejected: %+v", r)
+	if err := theHouse(t).wrong(); err != nil {
+		t.Error(err)
 	}
 }

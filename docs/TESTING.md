@@ -185,9 +185,15 @@ with it; the tests above stay the ones of the released program with a real Home 
   127.0.0.0/8 on the loopback interface, as Linux has it.
 - **House:** its control port, on loopback only, presses the choices of notifications as one of
   the three people (same names as above), loses and restores the connection, renames devices,
-  lets a command fail or hang and tells the states, the commands it got and the notifications
-  on the phones. The house lives in the process: after a restart it is a new one, so every
-  command it has is one the gateway sent after the start.
+  lets a command fail or hang, reports an answer to a message it never had (a phone that
+  missed a restart) and tells the states, the notifications on the phones and every command
+  the gateway handed to it, also one it did not take, as one that came twice. The house lives
+  in the process: after a restart it is a new one, so every command it has is one the gateway
+  sent after the start. Before each restart and at the end the tests ask the old house whether
+  anything was wrong: something the gateway refused of it, or a command it did not take.
+  Stopped in order, the process writes its house to a file, so that this covers the stop too.
+- **Audit log:** the tests share one log. A test marks the place before it does something and
+  counts only what was written since (`markLog`), so an entry of another test never counts.
 - **People:** the sign-in page of the house, for the UI in direct mode and for the pages of the
   authorization server. The approver is chosen in the UI's API as a person does it. People have
   the gateway's own IDs (`hm-person-…`), which Home Assistant's people do not.
@@ -196,8 +202,9 @@ with it; the tests above stay the ones of the released program with a real Home 
   and no test may switch that off; it runs with Home Assistant (`web/e2e-live/oauth.spec.ts`).
 - **Browser:** with `E2E_PLAYWRIGHT=1` (needs `make web-install` and Playwright's Chromium; builds
   the UI) `web/e2e-live/core.spec.ts` in German and English: sign-in, pairing in the UI and on
-  the pairing page, approving a request, emergency stop and lifting it. Its output folder is
-  `web/test-results-core`.
+  the pairing page, approving a request, emergency stop and lifting it, signing out. Its output
+  folder is `web/test-results-core`. `make e2e-core-web` runs this test and the checks of the
+  whole run alone, as the CI does for a change to the UI; on the CI it never skips.
 
 Which of the scenarios below run here:
 
@@ -208,9 +215,10 @@ Which of the scenarios below run here:
 | 15 | `TestScenario15…` |
 | 16 | no: it is about Home Assistant's names and units; the core's side is tested in `internal/mcp` |
 | Platform away and back while a request waits | `TestPlatformAwayAndBackAsksAgain`: asks again with a note, the answer counts once |
-| The gateway ends (SIGTERM, SIGKILL) while a request waits, in the middle of a command (confirmed or not), and after a command the agent has not heard of | `TestRestart…`: never sent twice, `outcome_unknown` or `approval_interrupted` for the agent and in the log, chain valid |
+| The gateway ends (SIGTERM, SIGKILL) while a request waits, in the middle of a command (confirmed or not), and after a command the agent has not heard of | `TestRestart…`: never sent twice, `outcome_unknown` or `approval_interrupted` for the agent and in the log, chain valid; a choice from before the restart does nothing; the phone hears that an open request ended, and after a kill to check the device |
+| Signing out of the UI | `TestSigningOutEndsTheSession`, and in the browser: the session ends at the gateway, also for a copy of the cookie; another browser stays signed in |
 | An answer in the UI, a dismissed request, renames, a device out of reach, a command that fails | `TestApprovalAnsweredInTheUI`, `TestDismissedRequestComesBack`, `TestTheHouseChanges` |
-| No secret in the logs, nothing of the house refused by the gateway | `TestZZ…` |
+| No secret in the logs (the gateway's and those of the administration commands), nothing of the house refused by the gateway, no command refused by the house | `TestZZ…` |
 
 ### Mandatory E2E scenarios
 

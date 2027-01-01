@@ -13,6 +13,8 @@
 //	HOUSE_SIGNIN_ADDR   listen address of the sign-in page, loopback only (127.0.0.1:0)
 //	HOUSE_STDIN         "hold": it stops once its standard input ends, so that it never
 //	                    outlives the test that started it
+//	HOUSE_LAST_VIEW     a file it writes the house to (View, as JSON) after the gateway has
+//	                    stopped in order: what happened up to the end
 //
 // Once both listen, it prints one line of JSON with their addresses on stdout (Addresses).
 // What the control port takes is in control.go.
@@ -42,6 +44,7 @@ const (
 	envControl  = "HOUSE_CONTROL_ADDR"
 	envSignIn   = "HOUSE_SIGNIN_ADDR"
 	envStdin    = "HOUSE_STDIN"
+	envLastView = "HOUSE_LAST_VIEW"
 	stdinHolds  = "hold"
 	anyPort     = "127.0.0.1:0"
 
@@ -63,7 +66,7 @@ func commandLine(e server.Env) server.CommandLine {
 		Serve: func(ctx context.Context) int {
 			code, err := serve(ctx, e)
 			if err != nil {
-				return server.StartFailed(e.Stderr, "start the house", err)
+				return server.StartFailed(e.Stderr, "run the house", err)
 			}
 			return code
 		}}
@@ -122,7 +125,22 @@ func serve(ctx context.Context, e server.Env) (int, error) {
 	if err := json.NewEncoder(e.Stdout).Encode(Addresses{Control: control.Addr().String(), SignIn: signIn.Addr().String()}); err != nil {
 		return 0, err
 	}
-	return server.New(cfg, h, program, e.Stderr).Run(ctx), nil
+	code := server.New(cfg, h, program, e.Stderr).Run(ctx)
+	if name := e.Getenv(envLastView); name != "" {
+		if err := writeView(name, h); err != nil {
+			return 0, err
+		}
+	}
+	return code, nil
+}
+
+// writeView writes the house as it is to the file name.
+func writeView(name string, h *house.House) error {
+	data, err := json.Marshal(viewOf(h))
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(name, data, 0o600)
 }
 
 // errNotLoopback refuses an address others could reach: whoever reaches the control port

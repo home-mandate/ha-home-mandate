@@ -93,7 +93,13 @@ func runAll(m *testing.M) (code int, err error) {
 	if env.gw, err = startGateway(); err != nil {
 		return 1, err
 	}
-	defer func() { err = errors.Join(err, env.gw.terminate()) }()
+	defer func() {
+		ended := env.gw.terminate()
+		if ended == nil {
+			_, ended = env.gw.lastHouse()
+		}
+		err = errors.Join(err, ended)
+	}()
 	return m.Run(), nil
 }
 
@@ -134,21 +140,23 @@ func certificates(dir string) error {
 		os.WriteFile(filepath.Join(dir, "key.pem"), pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: keyDER}), 0o600))
 }
 
-// cli runs an administration command on the gateway's data, beside the running gateway.
+// cli runs an administration command on the gateway's data, beside the running gateway. What
+// it says on stderr counts as a log of the run, whether it succeeds or not.
 func cli(t *testing.T, stdin string, args ...string) string {
 	t.Helper()
 	cmd := exec.Command(env.program, args...)
 	cmd.Env = settings()
 	cmd.Stdin = strings.NewReader(stdin)
-	out, err := cmd.Output()
-	if err != nil {
-		var exit *exec.ExitError
-		if errors.As(err, &exit) {
-			err = fmt.Errorf("%w: %s", err, exit.Stderr)
-		}
-		t.Fatalf("%s: %v", strings.Join(args, " "), err)
+	var stdout, stderr strings.Builder
+	cmd.Stdout, cmd.Stderr = &stdout, &stderr
+	err := cmd.Run()
+	if stderr.Len() > 0 {
+		env.logs.add(stderr.String())
 	}
-	return string(out)
+	if err != nil {
+		t.Fatalf("%s: %v: %s", strings.Join(args, " "), err, &stderr)
+	}
+	return stdout.String()
 }
 
 // auditLog verifies the chain and returns the exported log.
@@ -178,11 +186,26 @@ func lines(log string, parts ...string) []string {
 // field is the JSON member name with the text value, as the audit log has it.
 func field(name, value string) string { return `"` + name + `":"` + value + `"` }
 
-// expectLogged fails unless the verified audit log has an entry with all parts.
-func expectLogged(t *testing.T, parts ...string) {
+// auditMark is a place in the audit log. The tests share one log, and each has entries like
+// those of others: a test marks the place before it does something and then counts only
+// what was written since.
+type auditMark int
+
+func markLog(t *testing.T) auditMark {
 	t.Helper()
-	if len(lines(auditLog(t), parts...)) == 0 {
-		t.Errorf("no entry in the audit log with %s", strings.Join(parts, " "))
+	return auditMark(len(entries(auditLog(t))))
+}
+
+// entries are the lines of an exported log.
+func entries(log string) []string { return lines(log, `"`) }
+
+// expect fails unless the verified audit log has exactly n entries with all parts since the
+// mark.
+func (m auditMark) expect(t *testing.T, n int, parts ...string) {
+	t.Helper()
+	since := strings.Join(entries(auditLog(t))[m:], "\n")
+	if found := lines(since, parts...); len(found) != n {
+		t.Errorf("%d entries in the audit log with %s, want %d; since the mark:\n%s", len(found), strings.Join(parts, " "), n, since)
 	}
 }
 

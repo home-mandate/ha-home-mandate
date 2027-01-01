@@ -23,6 +23,7 @@ import (
 // Scenario 1: an agent is paired by code with the voice assistant mandate and switches a
 // light; it is executed and logged.
 func TestScenario01VoiceAssistantSwitchesALight(t *testing.T) {
+	log := markLog(t)
 	a := newAgent(t, "Voice assistant")
 	s := a.ready(t)
 	action := toggle(stateOf(t, house.KitchenLamp))
@@ -37,8 +38,8 @@ func TestScenario01VoiceAssistantSwitchesALight(t *testing.T) {
 		r := s.call("get_state", map[string]any{"entity_id": house.KitchenLamp})
 		return text(r.out, "state") == strings.TrimPrefix(action, "turn_")
 	})
-	expectLogged(t, field("entity_id", house.KitchenLamp), field("status", "executed"), field("action", action))
-	expectLogged(t, field("event", "agent.registered"), field("display_name", a.name), field("id", env.ids[house.Approver]))
+	log.expect(t, 1, field("entity_id", house.KitchenLamp), field("status", "executed"), field("action", action))
+	log.expect(t, 1, field("event", "agent.registered"), field("display_name", a.name), field("id", env.ids[house.Approver]))
 }
 
 // lockedDoor puts the front door back to locked: no mandate of these tests allows that, so an
@@ -54,6 +55,7 @@ func lockedDoor(t *testing.T) {
 
 // Scenario 2: open the door => request => admin-approver confirms => executed, once.
 func TestScenario02ApprovedDoorOpens(t *testing.T) {
+	log := markLog(t)
 	a := newAgent(t, "Door helper")
 	s := a.ready(t)
 	lockedDoor(t)
@@ -70,12 +72,13 @@ func TestScenario02ApprovedDoorOpens(t *testing.T) {
 	if now := commandsTo(t, house.FrontDoor); !slices.Equal(now, append(before, "unlock")) {
 		t.Errorf("commands = %q, want one unlock after %q", now, before)
 	}
-	expectLogged(t, field("entity_id", house.FrontDoor), field("outcome", "approved"), field("by", env.ids[house.Approver]), field("status", "executed"))
+	log.expect(t, 1, field("entity_id", house.FrontDoor), field("outcome", "approved"), field("by", env.ids[house.Approver]), field("status", "executed"))
 }
 
 // Scenario 3: no answer => the call returns the pending result after HM_APPROVAL_WAIT,
 // approval_status then the denial after the timeout of the mandate; the door stays closed.
 func TestScenario03NoAnswerKeepsTheDoorClosed(t *testing.T) {
+	log := markLog(t)
 	a := newAgent(t, "Impatient")
 	s := a.ready(t)
 	lockedDoor(t)
@@ -92,13 +95,14 @@ func TestScenario03NoAnswerKeepsTheDoorClosed(t *testing.T) {
 		t.Errorf("timed out after %s, want 10 s", took)
 	}
 	expectUntouched(t, house.FrontDoor, "locked", before)
-	expectLogged(t, field("entity_id", house.FrontDoor), field("outcome", "timeout"), field("denied_by", "approval"))
+	log.expect(t, 1, field("entity_id", house.FrontDoor), field("outcome", "timeout"), field("denied_by", "approval"))
 }
 
 // Scenario 4: an answer of admin-other, an administrator who is no approver => discarded and
 // denied, an "invalid approval" in the log, and the approver is warned. Who is refused is
 // named as the person they are, as everyone else.
 func TestScenario04AnswerFromANonApprover(t *testing.T) {
+	log := markLog(t)
 	a := newAgent(t, "Forged answer")
 	s := a.ready(t)
 	lockedDoor(t)
@@ -112,7 +116,7 @@ func TestScenario04AnswerFromANonApprover(t *testing.T) {
 		t.Errorf("warning = %+v", warning.Message)
 	}
 	expectUntouched(t, house.FrontDoor, "locked", before)
-	expectLogged(t, field("entity_id", house.FrontDoor), field("outcome", "invalid_response"), field("by", env.ids[house.Other]))
+	log.expect(t, 1, field("entity_id", house.FrontDoor), field("outcome", "invalid_response"), field("by", env.ids[house.Other]))
 }
 
 // Scenario 5: the camera is denied and looks like a device that does not exist.
@@ -165,6 +169,7 @@ func stop(ui *browser, active, revokeTokens bool) {
 // them carry on. With the tokens revoked only new tokens work after it: the administrator
 // reconnects the agent to its entry, with the same client ID and mandate.
 func TestScenario07EmergencyStop(t *testing.T) {
+	log := markLog(t)
 	a, b := newAgent(t, "Stop A"), newAgent(t, "Stop B")
 	sa, sb := a.ready(t), b.ready(t)
 	ui := uiSignIn(t, house.Approver)
@@ -221,14 +226,15 @@ func TestScenario07EmergencyStop(t *testing.T) {
 	if now := a.id(t, ui); now != id {
 		t.Errorf("client ID after the reconnect %s, want %s", now, id)
 	}
-	for _, event := range []string{"emergency_stop.activated", "emergency_stop.released", "agent.reconnected"} {
-		expectLogged(t, field("event", event))
+	for event, n := range map[string]int{"emergency_stop.activated": 2, "emergency_stop.released": 2, "agent.reconnected": 1} {
+		log.expect(t, n, field("event", event))
 	}
 }
 
 // Scenario 8: above the rate limit of the mandate requests are refused from request n+1 on,
 // and that is logged.
 func TestScenario08RateLimit(t *testing.T) {
+	log := markLog(t)
 	newAgent(t, "Probe").ready(t) // with an agent of its own: list_devices counts too
 	s := newAgent(t, "Limited", func(d map[string]any) { d["limits"] = map[string]any{"max_actions_per_hour": 3} }).connect(t)
 	read := map[string]any{"entity_id": house.HallLamp}
@@ -238,12 +244,13 @@ func TestScenario08RateLimit(t *testing.T) {
 		}
 	}
 	expectError(t, s.call("get_state", read), "rate_limited")
-	expectLogged(t, field("denied_by", "rate_limit"))
+	log.expect(t, 1, field("denied_by", "rate_limit"))
 }
 
 // Scenario 9: outside the mandate's time window a request is denied. No test clock: the window
 // is set from the household's real time (the house is in Europe/Berlin).
 func TestScenario09TimeWindow(t *testing.T) {
+	log := markLog(t)
 	berlin, err := time.LoadLocation("Europe/Berlin")
 	if err != nil {
 		t.Fatal(err)
@@ -261,13 +268,14 @@ func TestScenario09TimeWindow(t *testing.T) {
 		t.Errorf("outside the window: %v", r.out)
 	}
 	expectUntouched(t, house.HallLamp, state, before)
-	expectLogged(t, field("entity_id", house.HallLamp), field("reason", "no_match"), field("status", "denied"))
+	log.expect(t, 1, field("entity_id", house.HallLamp), field("reason", "no_match"), field("status", "denied"))
 	// The same rule inside its window: it was the window that denied.
 	expectExecuted(t, open.connect(t).perform(house.HallLamp, toggle(state)))
 }
 
 // Scenario 10: user-plain, no administrator, cannot admit an agent and not open the UI.
 func TestScenario10PlainUserCannotAdmit(t *testing.T) {
+	log := markLog(t)
 	mandate := template(t)
 	a := &agent{name: "Not allowed", c: newClient()}
 	p := a.requestPairing(t)
@@ -277,7 +285,7 @@ func TestScenario10PlainUserCannotAdmit(t *testing.T) {
 	if code := a.poll(t, p); code != "authorization_pending" {
 		t.Errorf("tokens = %q", code)
 	}
-	expectLogged(t, field("event", "auth.rejected"), field("error", "not_admin"), field("id", env.ids[house.Plain]))
+	log.expect(t, 1, field("event", "auth.rejected"), field("error", "not_admin"), field("id", env.ids[house.Plain]))
 	b := newBrowser(t)
 	if back := b.signIn(b.get("/ui/signin"), house.Plain); back.location != "/ui/#/signin?error=denied" {
 		t.Errorf("user-plain sent to %q in the UI", back.location)
@@ -289,6 +297,7 @@ func TestScenario10PlainUserCannotAdmit(t *testing.T) {
 
 // Scenario 12: the platform is away => a clear error; nothing is queued and executed later.
 func TestScenario12PlatformUnreachable(t *testing.T) {
+	log := markLog(t)
 	s := newAgent(t, "Outage").ready(t)
 	state, before := stateOf(t, house.HallLamp), commandsTo(t, house.HallLamp)
 	tell(t, "/disconnect", none{})
@@ -304,8 +313,7 @@ func TestScenario12PlatformUnreachable(t *testing.T) {
 	// Commands go out in order: after this one, one that had waited would be there.
 	expectExecuted(t, s.perform(house.KitchenLamp, toggle(stateOf(t, house.KitchenLamp))))
 	expectUntouched(t, house.HallLamp, state, before)
-	log := auditLog(t)
-	refused := lines(log, field("entity_id", house.HallLamp), field("status", "failed"), "unavailable")
+	refused := lines(strings.Join(entries(auditLog(t))[log:], "\n"), field("entity_id", house.HallLamp), field("status", "failed"), "unavailable")
 	if len(refused) < 2 {
 		t.Errorf("the refusals are not in the audit log: %q", refused)
 	}
@@ -314,6 +322,7 @@ func TestScenario12PlatformUnreachable(t *testing.T) {
 // Scenario 13: two agents ask to open the garage door, which shows that it is closed; both are
 // confirmed: it opens once, the second finds it open.
 func TestScenario13GarageDoorOpensOnce(t *testing.T) {
+	log := markLog(t)
 	garage := first(ruleFor(house.GarageDoor, "ask", "open", "close"))
 	a, b := newAgent(t, "Garage A", garage, patient), newAgent(t, "Garage B", garage, patient)
 	sa, sb := a.ready(t), b.ready(t)
@@ -338,12 +347,13 @@ func TestScenario13GarageDoorOpensOnce(t *testing.T) {
 	if now := commandsTo(t, house.GarageDoor); !slices.Equal(now, []string{"open"}) {
 		t.Errorf("commands = %q, want one open", now)
 	}
-	expectLogged(t, field("entity_id", house.GarageDoor), field("error", "already_in_state"), field("outcome", "approved"))
+	log.expect(t, 1, field("entity_id", house.GarageDoor), field("error", "already_in_state"), field("outcome", "approved"))
 }
 
 // A request answered in the UI by another approver, who has no phone: the door moves only
 // after the answer, and the log names the person and the way.
 func TestApprovalAnsweredInTheUI(t *testing.T) {
+	log := markLog(t)
 	other := uiApprover(t)
 	ui := uiSignIn(t, house.Other)
 	a := newAgent(t, "Asks in the UI", func(d map[string]any) {
@@ -374,7 +384,7 @@ func TestApprovalAnsweredInTheUI(t *testing.T) {
 	}
 	expectExecuted(t, s.settled(t, await(t, called)))
 	shows(t, house.FrontDoor, "unlocked")
-	expectLogged(t, field("entity_id", house.FrontDoor), field("via", "ui"), field("by", other), field("status", "executed"))
+	log.expect(t, 1, field("entity_id", house.FrontDoor), field("via", "ui"), field("by", other), field("status", "executed"))
 }
 
 // openRequest is the ID of the open request for device that the person of ui may answer, empty

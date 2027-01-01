@@ -7,6 +7,8 @@ package core
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"slices"
@@ -22,9 +24,42 @@ import (
 // houseView is what the control port of tools/fakegateway tells of the house (View there).
 type houseView struct {
 	States        map[string]platform.State `json:"states"`
-	Commands      []platform.Command        `json:"commands"`
+	Calls         []house.Call              `json:"calls"`
 	Notifications []house.Notification      `json:"notifications"`
 	Rejected      []platform.Rejection      `json:"rejected"`
+}
+
+// wrong is what must never happen in a house, whatever a test does: the gateway refused
+// something the house reported, or handed it a command the house did not take, as one that
+// was sent before. A house lives as long as its gateway: every restart asks this of the old
+// one, and the last test of the last one.
+func (v houseView) wrong() error {
+	var errs []error
+	if len(v.Rejected) > 0 {
+		errs = append(errs, fmt.Errorf("the gateway refused of the house: %+v", v.Rejected))
+	}
+	for _, c := range v.Calls {
+		if !c.Sent {
+			errs = append(errs, fmt.Errorf("a command the house did not take: %+v", c))
+		}
+	}
+	return errors.Join(errs...)
+}
+
+// commandsTo are the actions the gateway told the house to carry out on device, in order. One
+// that the house did not take is there as well, with the reason.
+func (v houseView) commandsTo(device string) []string {
+	actions := []string{}
+	for _, c := range v.Calls {
+		switch {
+		case c.Command.Target.ID != device:
+		case c.Sent:
+			actions = append(actions, c.Command.Action)
+		default:
+			actions = append(actions, fmt.Sprintf("%s (%s: %s)", c.Command.Action, c.Outcome, c.Detail))
+		}
+	}
+	return actions
 }
 
 var control = &http.Client{Timeout: testwait.Long}
@@ -76,16 +111,16 @@ func stateOf(t *testing.T, device string) string {
 	return theHouse(t).States[device].Readings["state"].Value.Text
 }
 
-// commandsTo are the actions the house was told to carry out on device, in order.
 func commandsTo(t *testing.T, device string) []string {
 	t.Helper()
-	actions := []string{}
-	for _, c := range theHouse(t).Commands {
-		if c.Target.ID == device {
-			actions = append(actions, c.Action)
-		}
-	}
-	return actions
+	return theHouse(t).commandsTo(device)
+}
+
+// answerAnyway reports a choice as the phone of user that missed the restart of the gateway:
+// the house does not ask whether the choice was ever shown.
+func answerAnyway(t *testing.T, user, choice string) {
+	t.Helper()
+	tell(t, "/answer", map[string]string{"user": user, "choice": choice})
 }
 
 // expectUntouched fails unless device is in state and got no command after the first before.
@@ -140,6 +175,13 @@ const (
 type request struct {
 	house.Notification
 	approve, deny string // the choices
+}
+
+// onPhone tells whether the phone still asks for r.
+func (v houseView) onPhone(r request) bool {
+	return slices.ContainsFunc(v.Notifications, func(n house.Notification) bool {
+		return n.Shown && n.Phone == r.Phone && n.Message.Key == r.Message.Key && len(n.Message.Choices) > 0
+	})
 }
 
 // requestOf waits for the request of the agent named name on the approver's phone.

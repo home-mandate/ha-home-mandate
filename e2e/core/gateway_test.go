@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"strconv"
@@ -103,13 +104,15 @@ type gateway struct {
 	control string    // the house's control port
 	ended   chan struct{}
 	err     error // of Wait, once ended is closed
+	// last is the file the process writes its house to when it stops in order.
+	last string
 }
 
 // startGateway starts the program and waits until it listens.
 func startGateway() (*gateway, error) {
-	g := &gateway{ended: make(chan struct{})}
+	g := &gateway{ended: make(chan struct{}), last: env.data + "-house-" + randomHex(4) + ".json"}
 	g.cmd = exec.Command(env.program, "serve")
-	g.cmd.Env = append(settings(), "HOUSE_PASSWORD="+env.password, "HOUSE_STDIN=hold")
+	g.cmd.Env = append(settings(), "HOUSE_PASSWORD="+env.password, "HOUSE_STDIN=hold", "HOUSE_LAST_VIEW="+g.last)
 	stdin, err1 := g.cmd.StdinPipe()
 	stdout, err2 := g.cmd.StdoutPipe()
 	stderr, err3 := g.cmd.StderrPipe()
@@ -217,17 +220,46 @@ func (g *gateway) kill() error {
 	return err
 }
 
-// restart ends the gateway with end and starts it again on the same data. The house is a new
-// one: nobody told it anything yet.
-func restart(t *testing.T, end func(*gateway) error) {
+// lastHouse is the house as it was when the process had stopped in order. What happened in it
+// up to the end must have been right (houseView.wrong).
+func (g *gateway) lastHouse() (houseView, error) {
+	var v houseView
+	data, err := os.ReadFile(g.last)
+	if err != nil {
+		return v, err
+	}
+	return v, errors.Join(json.Unmarshal(data, &v), v.wrong())
+}
+
+// way is how the gateway ends.
+type way struct {
+	signal string
+	end    func(*gateway) error
+}
+
+var (
+	stopped = way{"SIGTERM", (*gateway).terminate}
+	killed  = way{"SIGKILL", (*gateway).kill}
+)
+
+// restart ends the gateway and starts it again on the same data. The house is a new one:
+// nobody told it anything yet. The old one goes with its process, so it is checked here; it
+// is returned as it was at the end, or, if the process was killed, just before.
+func restart(t *testing.T, w way) houseView {
 	t.Helper()
-	endErr := end(env.gw)
+	old := theHouse(t)
+	wrong := old.wrong()
+	endErr := w.end(env.gw)
+	if w.signal == stopped.signal && endErr == nil {
+		old, wrong = env.gw.lastHouse()
+	}
 	next, err := startGateway()
 	if err != nil {
-		t.Fatal(errors.Join(endErr, err)) // the tests after it fail as well: nothing runs
+		t.Fatal(errors.Join(wrong, endErr, err)) // the tests after it fail as well: nothing runs
 	}
 	env.gw = next
-	if endErr != nil {
-		t.Fatal(endErr)
+	if err := errors.Join(wrong, endErr); err != nil {
+		t.Fatal(err)
 	}
+	return old
 }

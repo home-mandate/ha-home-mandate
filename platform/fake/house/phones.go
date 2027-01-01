@@ -102,10 +102,24 @@ func (h *House) Press(subject, choice string) error {
 	if i < 0 {
 		return ErrUnknownChoice
 	}
-	if !h.connected || h.host == nil {
+	if h.away() {
 		return ErrAway // the answer is lost
 	}
 	h.phone.hide(PhoneOf(subject), h.phone[i].Message.Key)
+	h.host.Answered(platform.Answer{Adapter: Name, User: subject, Choice: choice})
+	h.changed()
+	return nil
+}
+
+// Answer reports an answer as it is, without a look at the phones or the people: also one to
+// a message this house never had, as from a phone that kept it while the gateway started
+// again.
+func (h *House) Answer(subject, choice string) error {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.away() {
+		return ErrAway
+	}
 	h.host.Answered(platform.Answer{Adapter: Name, User: subject, Choice: choice})
 	h.changed()
 	return nil
@@ -122,7 +136,7 @@ func (h *House) Dismiss(subject, key string) error {
 	if !slices.ContainsFunc(h.phone, func(n Notification) bool { return n.Shown && n.Phone == PhoneOf(subject) && n.Message.Key == key }) {
 		return ErrNotShown
 	}
-	if !h.connected || h.host == nil {
+	if h.away() {
 		return ErrAway
 	}
 	h.phone.hide(PhoneOf(subject), key)
@@ -134,52 +148,41 @@ func (h *House) Dismiss(subject, key string) error {
 // notifier delivers messages to the phones (platform.Notifier).
 type notifier struct{ h *House }
 
-// reach finds the phone of ch: the channel must be one of the house, bound to the phone that
-// has its address.
-func (n notifier) reach(ctx context.Context, ch platform.Channel) (phone, error) {
+// deliver lets edit change the messages on the phone of ch, whose address it gets: the
+// channel must be one of the house, bound to the phone that has its address.
+func (n notifier) deliver(ctx context.Context, ch platform.Channel, edit func(address string)) error {
 	if err := checkChannel(ch); err != nil {
-		return phone{}, err
+		return err
 	}
-	if err := n.h.reachable(ctx); err != nil {
-		return phone{}, fmt.Errorf("%w: %w", platform.ErrUncheckedChannel, err)
+	n.h.mu.Lock()
+	defer n.h.mu.Unlock()
+	if err := n.h.reached(ctx); err != nil {
+		return fmt.Errorf("%w: %w", platform.ErrUncheckedChannel, err)
 	}
-	p, ok := phoneAt(ch)
-	if !ok || ch.Binding != p.binding {
-		return phone{}, platform.ErrUnreachableChannel
+	if p, ok := phoneAt(ch); !ok || ch.Binding != p.binding {
+		return platform.ErrUnreachableChannel
 	}
-	return p, nil
+	edit(ch.Address)
+	n.h.changed()
+	return nil
 }
 
 func (n notifier) Send(ctx context.Context, ch platform.Channel, m platform.Message) error {
 	if err := platform.CheckMessage(m); err != nil {
 		return err
 	}
-	p, err := n.reach(ctx, ch)
-	if err != nil {
-		return err
-	}
 	m.Choices = slices.Clone(m.Choices)
-	n.h.mu.Lock()
-	defer n.h.mu.Unlock()
-	n.h.phone.hide(p.address, m.Key)
-	n.h.phone = append(n.h.phone, Notification{Phone: p.address, Message: m, Shown: true})
-	n.h.changed()
-	return nil
+	return n.deliver(ctx, ch, func(address string) {
+		n.h.phone.hide(address, m.Key)
+		n.h.phone = append(n.h.phone, Notification{Phone: address, Message: m, Shown: true})
+	})
 }
 
 func (n notifier) Clear(ctx context.Context, ch platform.Channel, key string) error {
 	if key == "" {
 		return fmt.Errorf("%w: key", platform.ErrInvalidMessage)
 	}
-	p, err := n.reach(ctx, ch)
-	if err != nil {
-		return err
-	}
-	n.h.mu.Lock()
-	defer n.h.mu.Unlock()
-	n.h.phone.hide(p.address, key)
-	n.h.changed()
-	return nil
+	return n.deliver(ctx, ch, func(address string) { n.h.phone.hide(address, key) })
 }
 
 // checkChannel is the check without asking the house: a push channel of this adapter.
@@ -227,17 +230,29 @@ func (c channels) Resolve(ctx context.Context, chs []platform.Channel) ([]platfo
 		if err := checkChannel(ch); err != nil {
 			return nil, err
 		}
-		p, ok := phoneAt(ch)
-		switch {
-		case !ok:
-			out[i] = platform.ChannelStatus{Channel: ch, State: platform.ChannelNoDevice}
-		case ch.Binding != "" && ch.Binding != p.binding:
-			out[i] = platform.ChannelStatus{Channel: ch, State: platform.ChannelMissing}
-		default:
-			out[i] = platform.ChannelStatus{Channel: p.channel(), State: platform.ChannelOK, Name: p.name}
-		}
+		out[i] = status(ch)
 	}
 	return out, nil
+}
+
+// status is what is behind ch now: a bound channel stands for its phone, whatever the
+// address; one without a binding for the phone at the address.
+func status(ch platform.Channel) platform.ChannelStatus {
+	if ch.Binding == "" {
+		if p, ok := phoneAt(ch); ok {
+			return platform.ChannelStatus{Channel: p.channel(), State: platform.ChannelOK, Name: p.name}
+		}
+		return platform.ChannelStatus{Channel: ch, State: platform.ChannelNoDevice}
+	}
+	list := phones()
+	i := slices.IndexFunc(list, func(p phone) bool { return p.binding == ch.Binding })
+	switch {
+	case i < 0:
+		return platform.ChannelStatus{Channel: ch, State: platform.ChannelMissing}
+	case !platform.SameDevice(list[i].channel(), ch):
+		return platform.ChannelStatus{Channel: list[i].channel(), State: platform.ChannelChanged, Name: list[i].name}
+	}
+	return platform.ChannelStatus{Channel: list[i].channel(), State: platform.ChannelOK, Name: list[i].name}
 }
 
 // board are the hints shown in the house itself, by key.
@@ -261,11 +276,11 @@ func (b hints) Clear(ctx context.Context, key string) error {
 }
 
 func (b hints) change(ctx context.Context, edit func(board)) error {
-	if err := b.h.reachable(ctx); err != nil {
-		return err
-	}
 	b.h.mu.Lock()
 	defer b.h.mu.Unlock()
+	if err := b.h.reached(ctx); err != nil {
+		return err
+	}
 	if b.h.board == nil {
 		b.h.board = board{}
 	}

@@ -17,18 +17,24 @@ const maxControlBytes = 64 << 10
 
 // View is what the control port tells of the house (GET /house).
 type View struct {
-	States        map[string]platform.State   `json:"states"`
-	Commands      []platform.Command          `json:"commands"`
+	States map[string]platform.State `json:"states"`
+	// Calls are all commands the core handed to the house, also those it refused.
+	Calls         []house.Call                `json:"calls"`
 	Notifications []house.Notification        `json:"notifications"`
 	Board         map[string]platform.Message `json:"board"`
 	// Rejected is what the core refused of the house: nothing, unless one of them is wrong.
 	Rejected []platform.Rejection `json:"rejected"`
 }
 
+func viewOf(h *house.House) View {
+	return View{States: h.States(), Calls: h.Calls(), Notifications: h.Notifications(), Board: h.Board(), Rejected: h.Rejected()}
+}
+
 // newControl is the control port of h:
 //
 //	GET  /house          the house now (View)
 //	POST /press          {"user","choice"}        a person makes a choice of a notification
+//	POST /answer         {"user","choice"}        an answer as it is, also to a message this house never had
 //	POST /dismiss        {"user","key"}           a person removes a notification
 //	POST /disconnect     {}                       the connection is lost
 //	POST /reconnect      {}                       it is back
@@ -44,10 +50,10 @@ func newControl(h *house.House) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /house", func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(View{States: h.States(), Commands: h.Commands(), Notifications: h.Notifications(),
-			Board: h.Board(), Rejected: h.Rejected()}) // the test went away
+		_ = json.NewEncoder(w).Encode(viewOf(h)) // an error: the test went away
 	})
 	handle(mux, "/press", func(in struct{ User, Choice string }) error { return h.Press(in.User, in.Choice) })
+	handle(mux, "/answer", func(in struct{ User, Choice string }) error { return h.Answer(in.User, in.Choice) })
 	handle(mux, "/dismiss", func(in struct{ User, Key string }) error { return h.Dismiss(in.User, in.Key) })
 	handle(mux, "/disconnect", func(struct{}) error { return h.Disconnect() })
 	handle(mux, "/reconnect", func(struct{}) error { return h.Reconnect() })
