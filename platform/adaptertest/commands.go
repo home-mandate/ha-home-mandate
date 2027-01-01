@@ -250,23 +250,21 @@ func (e *env) toldTruthfully(before int, outcomes <-chan platform.Outcome) {
 	}
 }
 
-// everyCall executes c and then makes every other call of the parts, all within the time of
-// a command, and reports whether each of them returned.
+// everyCall executes c and then makes every other call of the parts, and reports whether each
+// of them returned before its context ended.
 func (e *env) everyCall(c platform.Command, outcomes chan<- platform.Outcome) bool {
-	ctx, cancel := context.WithTimeout(context.Background(), commandTime)
-	defer cancel()
-	returned := func(what string, call func()) bool {
-		if within(commandTime+prompt, call) {
-			return true
+	returned := func(what string, fn func(context.Context)) bool {
+		late, _ := answer(e.left(callTime), func(ctx context.Context) error { fn(ctx); return nil })
+		if late != "" {
+			e.Errorf("%s %s", what, late)
 		}
-		e.Errorf("%s did not return within %v, %v after its context ended", what, commandTime+prompt, prompt)
-		return false
+		return late == ""
 	}
-	if !returned("Execute", func() { outcomes <- e.parts.Executor.Execute(ctx, c).Outcome }) {
+	if !returned("Execute", func(ctx context.Context) { outcomes <- e.parts.Executor.Execute(ctx, c).Outcome }) {
 		return false
 	}
 	for what, call := range e.questions() {
-		if !returned(what, func() { _ = call(ctx) }) { // what it answers is the business of the other checks
+		if !returned(what, func(ctx context.Context) { _ = call(ctx) }) { // what it answers is the business of the other checks
 			return false
 		}
 	}

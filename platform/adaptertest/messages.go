@@ -38,7 +38,7 @@ func hint(body string) platform.Message {
 // notifier skips a check of an adapter without a Notifier and checks the hooks of one.
 func (e *env) notifier() {
 	e.Helper()
-	e.offered("Notifier", e.Adapter.Parts().Notifier != nil, map[string]bool{"Channel": e.Channel != platform.Channel{}, "Shown": e.Shown != nil,
+	e.offered("Notifier", e.offers().Notifier != nil, map[string]bool{"Channel": e.Channel != platform.Channel{}, "Shown": e.Shown != nil,
 		"Press": e.Press != nil, "Person": e.Person != ""})
 	e.running()
 }
@@ -46,7 +46,7 @@ func (e *env) notifier() {
 // send sends m, which the device must show.
 func (e *env) send(m platform.Message) {
 	e.Helper()
-	if err := e.parts.Notifier.Send(context.Background(), e.Channel, m); err != nil {
+	if err := e.sendTo(e.Channel, m); err != nil {
 		e.Fatalf("Send: %v", err)
 	}
 }
@@ -77,7 +77,7 @@ func checkNotifier(e *env) {
 	e.send(message(keyA, "3rd"))
 	e.shows("after a message with the key of the first", "2nd", "3rd")
 	for _, when := range []string{"after Clear", "after Clear of a message that is gone"} {
-		if err := e.parts.Notifier.Clear(context.Background(), e.Channel, keyA); err != nil {
+		if err := e.clear(e.Channel, keyA); err != nil {
 			e.Errorf("%s: %v", when, err)
 		}
 		e.shows(when, "2nd")
@@ -94,27 +94,26 @@ func sameChoice(shown, sent platform.Choice) bool {
 func checkNotifierRefuses(e *env) {
 	e.notifier()
 	e.send(message(keyB, "stays"))
-	ctx, n := context.Background(), e.parts.Notifier
 	for what, ch := range e.wrongChannels() {
-		if err := n.Send(ctx, ch, message(keyA, "wrong")); err == nil {
+		if err := e.sendTo(ch, message(keyA, "wrong")); err == nil {
 			e.Errorf("Send takes a channel with %s", what)
 		}
-		if err := n.Clear(ctx, ch, keyB); err == nil {
+		if err := e.clear(ch, keyB); err == nil {
 			e.Errorf("Clear takes a channel with %s", what)
 		}
 	}
 	unbound := e.Channel
 	unbound.Binding = ""
-	if err := n.Send(ctx, unbound, message(keyA, "wrong")); !errors.Is(err, platform.ErrUnreachableChannel) {
+	if err := e.sendTo(unbound, message(keyA, "wrong")); !errors.Is(err, platform.ErrUnreachableChannel) {
 		e.Errorf("Send to a channel without a binding: %v, want ErrUnreachableChannel", err)
 	}
 	for what, m := range wrongMessages() {
-		if err := n.Send(ctx, e.Channel, m); err == nil {
+		if err := e.sendTo(e.Channel, m); err == nil {
 			e.Errorf("Send takes a message with %s", what)
 		}
 	}
 	for _, key := range wrongKeys() {
-		if err := n.Clear(ctx, e.Channel, key); err == nil {
+		if err := e.clear(e.Channel, key); err == nil {
 			e.Errorf("Clear takes the key %q", key)
 		}
 	}
@@ -219,12 +218,11 @@ func (e *env) hints(when string, want map[string]string) {
 }
 
 func checkBoard(e *env) {
-	e.offered("Board", e.Adapter.Parts().Board != nil, map[string]bool{"Hints": e.Hints != nil})
+	e.offered("Board", e.offers().Board != nil, map[string]bool{"Hints": e.Hints != nil})
 	e.running()
-	ctx, b := context.Background(), e.parts.Board
 	ring := func(key, body string) {
 		e.Helper()
-		if err := b.Ring(ctx, key, hint(body)); err != nil {
+		if err := e.ring(key, hint(body)); err != nil {
 			e.Fatalf("Ring: %v", err)
 		}
 	}
@@ -232,21 +230,21 @@ func checkBoard(e *env) {
 	ring(hintB, "2nd")
 	ring(hintA, "3rd")
 	e.hints("after Ring", map[string]string{hintA: "3rd", hintB: "2nd"})
-	left, err := b.Leftovers(ctx)
+	left, err := get(e, "Board.Leftovers", e.parts.Board.Leftovers)
 	slices.Sort(left)
 	if err != nil || !slices.Equal(left, []string{hintA, hintB}) {
 		e.Errorf("Leftovers = %q, %v, want both hints", left, err)
 	}
 	for range 2 { // one that is gone already is no error
-		if err := b.Clear(ctx, hintA); err != nil {
+		if err := e.call("Board.Clear", func(ctx context.Context) error { return e.parts.Board.Clear(ctx, hintA) }); err != nil {
 			e.Errorf("Clear: %v", err)
 		}
 	}
 	for what, err := range map[string]error{
-		"a hint with choices":   b.Ring(ctx, hintA, message("", "wrong")),
-		"a hint without a body": b.Ring(ctx, hintA, hint("")),
-		"a hint without a key":  b.Ring(ctx, "", hint("wrong")),
-		"a hint with a bad key": b.Ring(ctx, "no key\n", hint("wrong")),
+		"a hint with choices":   e.ring(hintA, message("", "wrong")),
+		"a hint without a body": e.ring(hintA, hint("")),
+		"a hint without a key":  e.ring("", hint("wrong")),
+		"a hint with a bad key": e.ring("no key\n", hint("wrong")),
 	} {
 		if err == nil {
 			e.Errorf("Ring takes %s", what)
@@ -258,19 +256,18 @@ func checkBoard(e *env) {
 // channels skips a check of an adapter without a ChannelDirectory.
 func (e *env) channels() {
 	e.Helper()
-	parts := e.Adapter.Parts()
+	parts := e.offers()
 	e.offered("ChannelDirectory", parts.Channels != nil, map[string]bool{"Channel": e.Channel != platform.Channel{}})
 	e.running()
 }
 
 func checkChannels(e *env) {
 	e.channels()
-	ctx, d := context.Background(), e.parts.Channels
-	household, err := e.parts.Identity.HouseholdPersons(ctx)
+	household, err := e.household()
 	if err != nil {
 		e.Fatalf("HouseholdPersons: %v", err)
 	}
-	list, err := d.Channels(ctx, household)
+	list, err := e.candidates(household)
 	if err != nil {
 		e.Fatalf("Channels: %v", err)
 	}
@@ -283,7 +280,7 @@ func checkChannels(e *env) {
 			e.Errorf("Channels lists %q twice", c.Channel.Address)
 		}
 	}
-	if list, err = d.Channels(ctx, nil); err != nil {
+	if list, err = e.candidates(nil); err != nil {
 		e.Errorf("Channels without a household: %v", err)
 	}
 	for _, c := range list {
@@ -292,7 +289,7 @@ func checkChannels(e *env) {
 		}
 	}
 	for what, ch := range e.wrongChannels() {
-		if what != "an unknown address" && what != "another binding" && d.CheckChannel(ch) == nil { // those need the platform
+		if what != "an unknown address" && what != "another binding" && e.checkChannel(ch) == nil { // those need the platform
 			e.Errorf("CheckChannel takes a channel with %s", what)
 		}
 	}
@@ -304,7 +301,7 @@ func (e *env) candidate(c platform.ChannelCandidate, household []platform.Househ
 	if err := platform.CheckCandidate(c); err != nil {
 		e.Errorf("%+v: %v", c, err)
 	}
-	if err := e.parts.Channels.CheckChannel(c.Channel); err != nil {
+	if err := e.checkChannel(c.Channel); err != nil {
 		e.Errorf("CheckChannel refuses the adapter's own channel %+v: %v", c.Channel, err)
 	}
 	if c.Owner != "" && !slices.ContainsFunc(household, func(p platform.HouseholdPerson) bool { return p.Subject == c.Owner }) {
@@ -319,7 +316,7 @@ func checkChannelStatus(e *env) {
 	gone.Binding += "x"
 	unbound.Binding = ""
 	asked := []platform.Channel{gone, e.Channel, unbound, e.Channel}
-	got, err := e.parts.Channels.Resolve(context.Background(), asked)
+	got, err := e.resolve(asked)
 	if err != nil || len(got) != len(asked) {
 		e.Fatalf("Resolve of %d channels: %d, %v", len(asked), len(got), err)
 	}
@@ -339,7 +336,7 @@ func checkChannelStatus(e *env) {
 	if got[0].State == platform.ChannelOK {
 		e.Error("a channel whose device is gone is in state ok")
 	}
-	if none, err := e.parts.Channels.Resolve(context.Background(), nil); err != nil || len(none) != 0 {
+	if none, err := e.resolve(nil); err != nil || len(none) != 0 {
 		e.Errorf("Resolve of no channel: %+v, %v", none, err)
 	}
 }

@@ -19,6 +19,7 @@ type recorder struct {
 	mu       sync.Mutex
 	failures []string
 	skipped  string
+	took     time.Duration // the check with its cleanups
 	cleanups []func()
 }
 
@@ -61,7 +62,7 @@ func (r *recorder) skip(text string) {
 // bubble of testing/synctest, and returns when whatever a fault left there has ended.
 func run(k check, c Config) *recorder {
 	r := &recorder{}
-	done := make(chan struct{})
+	done, begun := make(chan struct{}), time.Now()
 	go func() {
 		defer close(done)
 		defer func() {
@@ -72,6 +73,7 @@ func run(k check, c Config) *recorder {
 		k.run(newEnv(r, c))
 	}()
 	<-done
+	r.took = time.Since(begun)
 	time.Sleep(2 * forever)
 	return r
 }

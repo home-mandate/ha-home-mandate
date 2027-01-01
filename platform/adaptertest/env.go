@@ -23,6 +23,7 @@ type env struct {
 	ended      chan struct{} // closed when Run returned
 	runErr     error         // what Run returned, once ended is closed
 	commands   int           // for the IDs of the commands
+	end        time.Time     // when the time of the check is over
 }
 
 func newEnv(t testing.TB, c Config) *env {
@@ -37,14 +38,14 @@ func newEnv(t testing.TB, c Config) *env {
 			t.Fatalf("adaptertest: Platform.%s is missing", hook)
 		}
 	}
-	return &env{TB: t, Platform: p, vocabulary: c.Vocabulary, core: newCore(c.Vocabulary)}
+	return &env{TB: t, Platform: p, vocabulary: c.Vocabulary, core: newCore(c.Vocabulary), end: time.Now().Add(checkTime)}
 }
 
-// ask takes the adapter's parts. Without the required ones only the check required_parts
+// take takes the adapter's parts. Without the required ones only the check required_parts
 // fails; the others cannot run.
-func (e *env) ask() {
+func (e *env) take() {
 	e.Helper()
-	parts := e.Adapter.Parts()
+	parts := e.offers()
 	if parts.Executor == nil || parts.Identity == nil {
 		e.Skip("the adapter lacks a required part: see required_parts")
 	}
@@ -54,7 +55,7 @@ func (e *env) ask() {
 // start runs the adapter until the end of the check.
 func (e *env) start() {
 	e.Helper()
-	e.ask()
+	e.take()
 	ctx, cancel := context.WithCancel(context.Background())
 	e.cancel, e.ended = cancel, make(chan struct{})
 	go func() {
@@ -96,7 +97,7 @@ func (e *env) running() {
 // wait waits until cond holds for what the core got.
 func (e *env) wait(what string, cond func(*core) bool) {
 	e.Helper()
-	limit := time.NewTimer(long)
+	limit := time.NewTimer(e.left(long))
 	defer limit.Stop()
 	for {
 		news, ok := e.core.look(cond)
@@ -116,7 +117,7 @@ func (e *env) wait(what string, cond func(*core) bool) {
 // eventually waits until cond holds for the platform.
 func (e *env) eventually(what string, cond func() bool) {
 	e.Helper()
-	for end := time.Now().Add(long); !cond(); time.Sleep(poll) {
+	for end := time.Now().Add(e.left(long)); !cond(); time.Sleep(poll) {
 		e.runs()
 		if time.Now().After(end) {
 			e.Fatalf("the platform did not get %s", what)
@@ -195,6 +196,7 @@ func (e *env) execute(ctx context.Context, c platform.Command) execution {
 // outcome waits for the answer to x for at most limit.
 func (e *env) outcome(x execution, limit time.Duration) platform.Outcome {
 	e.Helper()
+	limit = e.left(limit)
 	timer := time.NewTimer(limit)
 	defer timer.Stop()
 	select {

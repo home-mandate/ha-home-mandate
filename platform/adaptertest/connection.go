@@ -14,7 +14,7 @@ import (
 // The checks of the adapter as a whole: its parts, and what it reports on its connections.
 
 func checkName(e *env) {
-	name := e.Adapter.Name()
+	name := e.name()
 	// CheckChannel takes an adapter's name under the rule CheckAdapter has for it.
 	ch := platform.Channel{Adapter: name, Kind: platform.ChannelPush, Address: "a"}
 	if err := platform.CheckChannel(ch); err != nil {
@@ -22,20 +22,23 @@ func checkName(e *env) {
 	}
 	e.start()
 	e.settle()
-	if again := e.Adapter.Name(); again != name {
+	if again := e.name(); again != name {
 		e.Errorf("the name was %q and is %q now: it must never change", name, again)
 	}
 }
 
 func checkRequiredParts(e *env) {
-	if _, err := platform.CheckAdapter(e.Adapter); errors.Is(err, platform.ErrIncompleteAdapter) && err.Error() != platform.ErrIncompleteAdapter.Error()+": name" {
+	e.name()
+	e.offers()
+	err := e.call("Name or Parts", func(context.Context) error { _, err := platform.CheckAdapter(e.Adapter); return err })
+	if errors.Is(err, platform.ErrIncompleteAdapter) && err.Error() != platform.ErrIncompleteAdapter.Error()+": name" {
 		e.Error(err)
 	}
 }
 
 // Before Run nobody is connected: the parts say so at once.
 func checkBeforeRun(e *env) {
-	e.ask()
+	e.take()
 	e.partsFail()
 	if n := e.Commands(); n != 0 {
 		e.Errorf("the platform got %d commands before Run", n)
@@ -45,7 +48,8 @@ func checkBeforeRun(e *env) {
 // partsFail checks that the parts answer without a connection with an error, and at once.
 func (e *env) partsFail() {
 	e.Helper()
-	ctx := context.Background()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel() // for a call that still waits
 	var refused bool
 	if e.promptly("Execute without a connection", func() { refused = !e.parts.Executor.Execute(ctx, e.command(commandTime)).Outcome.Sent() }) && !refused {
 		e.Error("Execute without a connection says that the command may have been sent")
@@ -222,9 +226,10 @@ func checkPartsDuringDirectory(e *env) {
 	asked := make(chan error, 1)
 	e.core.read(func(c *core) {
 		c.during = func() {
-			ctx, cancel := context.WithTimeout(context.Background(), prompt)
-			defer cancel()
-			_, err := e.parts.Identity.Persons(ctx)
+			late, err := answer(prompt, func(ctx context.Context) error { _, err := e.parts.Identity.Persons(ctx); return err })
+			if late != "" {
+				err = errors.New("it " + late)
+			}
 			select {
 			case asked <- err:
 			default: // the first answer counts
@@ -232,7 +237,7 @@ func checkPartsDuringDirectory(e *env) {
 		}
 	})
 	e.start()
-	limit := time.NewTimer(long)
+	limit := time.NewTimer(e.left(long))
 	defer limit.Stop()
 	select {
 	case err := <-asked:
@@ -272,9 +277,11 @@ func checkEndOfRun(e *env) {
 func checkPartsAway(e *env) {
 	e.running()
 	e.lose()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel() // for a call that still waits
 	for what, call := range e.questions() {
 		var err error
-		if !e.promptly(what+" while the connection is lost", func() { err = call(context.Background()) }) {
+		if !e.promptly(what+" while the connection is lost", func() { err = call(ctx) }) {
 			continue
 		}
 		if err == nil {

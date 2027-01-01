@@ -17,6 +17,13 @@
 // parameters of a command after Execute returned. A part that is offered without the other
 // hooks its checks need fails them.
 //
+// No call into the adapter keeps a check for ever. One that does not return in time, also one
+// that returns only when its context ends, fails the check with the name of the call and ends
+// it: a hanging call costs each check that makes it about 12 seconds. No check takes longer
+// than three minutes, whatever the adapter does, so a run takes at most three minutes times
+// the number of checks, divided by how many run side by side (-parallel). The end that go test
+// sets itself (-timeout, ten minutes) is far off for an adapter that works.
+//
 // What the checks cannot see is left to the adapter's own tests: that Home and Account
 // were read on the connection they are sent on, that the directory is complete, and that
 // the texts and values of commands mean on the platform what they mean in the vocabulary.
@@ -113,6 +120,14 @@ const (
 	prompt = 2 * time.Second
 	// poll is how often a check looks at a hook that cannot tell of a change.
 	poll = 2 * time.Millisecond
+	// callTime is the time a call of a part has.
+	callTime = 10 * time.Second
+	// checkTime is the time all a check waits for has together, so that one that is always
+	// just in time does not go on for ever either.
+	checkTime = 2 * time.Minute
+	// checkMost is how long a check may take: its time, the calls that must not wait, and the
+	// wait for the end of Run.
+	checkMost = 3 * time.Minute
 	// commandTime is the time a command has.
 	commandTime = 10 * time.Second
 	// shortTime is the time a command has whose end a check waits for: long enough to reach
