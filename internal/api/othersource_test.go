@@ -220,3 +220,41 @@ func TestConfirmingAuditModeLogsWhyItIsRefused(t *testing.T) {
 		t.Errorf("not logged:\n%s", logs)
 	}
 }
+
+// Without the persons nobody can tell whose session it is: the sign-out is refused and says
+// so, and the session stays, as the page still shows it.
+func TestDirectSignOutWithoutThePersons(t *testing.T) {
+	h := newOtherSourceHarness(t)
+	h.direct, h.publicURL = &fakeSignIn{codes: map[string]string{"code-admin": adminID}}, publicURL
+	h.build()
+	d := &direct{harness: h, d: h.srv.DirectHandler()}
+	b := newBrowser()
+	d.signInWith(b, "code-admin")
+	token := b.cookies[uiCookie].Value
+	h.srv.cfg.Persons = nil
+	if r := d.send(b, http.MethodPost, "/ui/signout", nil); r.Code != http.StatusServiceUnavailable {
+		t.Errorf("sign-out = %d %s, want 503", r.Code, r.Body)
+	}
+	if !h.srv.ui.valid(token) {
+		t.Error("the refused sign-out ended the session")
+	}
+	if logs := h.logs.String(); !strings.Contains(logs, "sign-out refused") {
+		t.Errorf("not logged:\n%s", logs)
+	}
+}
+
+// Someone of whom nobody can tell whether they are the own account is taken for it.
+func TestAnUnclearOwnAccountFailsClosed(t *testing.T) {
+	h := newOtherSourceHarness(t)
+	markus := h.candidateOf("Markus M.")
+	if h.srv.isOwnAccount(t.Context(), markus) {
+		t.Fatal("a person is taken for the own account")
+	}
+	h.srv.cfg.Persons = nil
+	if !h.srv.isOwnAccount(t.Context(), markus) {
+		t.Error("not taken for the own account")
+	}
+	if logs := h.logs.String(); !strings.Contains(logs, "taken as it") {
+		t.Errorf("not logged:\n%s", logs)
+	}
+}
