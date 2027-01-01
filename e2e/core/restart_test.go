@@ -95,8 +95,14 @@ func TestRestartWhileARequestIsOpen(t *testing.T) {
 			// Also a gateway that stops in order leaves an open request to the next start, which
 			// then can say that nobody's answer was taken (docs/ARCHITECTURE.md, Shutdown).
 			expectToldOfTheEnd(t, n, "Approval request ended")
+			// The old choice does nothing, also not for the same request made again.
+			again := s.start(house.HallLamp, "turn_on")
+			open := requestOf(t, a.name)
 			answerAnyway(t, house.Approver, n.approve)
 			expectNothingSent(t, house.HallLamp)
+			press(t, house.Approver, open.deny)
+			expectError(t, s.settled(t, await(t, again)), "denied: approval_rejected")
+			expectUntouched(t, house.HallLamp, "off", []string{})
 			expectError(t, s.outcome(t, id), "denied: approval_interrupted")
 			if now := interrupted(); now != before+1 {
 				t.Errorf("%d interrupted entries, want one more than %d", now, before)
