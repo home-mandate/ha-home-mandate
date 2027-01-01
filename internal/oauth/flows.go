@@ -106,7 +106,19 @@ func (s *Server) authorize(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.setCookie(w, id)
-	http.Redirect(w, r, s.cfg.SignIn.SignInURL(sess.haState), http.StatusFound)
+	s.toSignIn(w, r, sess.haState)
+}
+
+// toSignIn sends the browser to the platform's sign-in with state. Without a page to go to
+// nobody can sign in.
+func (s *Server) toSignIn(w http.ResponseWriter, r *http.Request, state string) {
+	page := s.cfg.SignIn.SignInURL(state)
+	if page == "" {
+		s.warn("the platform has no sign-in page")
+		s.fail(w, r, http.StatusBadGateway, i18n.PageSignInFailed)
+		return
+	}
+	http.Redirect(w, r, page, http.StatusFound)
 }
 
 // redirectError sends the browser back to the agent with an error (RFC 6749 section

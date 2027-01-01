@@ -266,7 +266,7 @@ func (s *Server) pairPage(w http.ResponseWriter, r *http.Request) {
 	if !found || ps.user == nil {
 		nonce := newSecret()
 		s.setCookie(w, nonce)
-		http.Redirect(w, r, s.cfg.SignIn.SignInURL(s.pairState(nonce, s.cfg.Now().Add(sessionTTL))), http.StatusFound)
+		s.toSignIn(w, r, s.pairState(nonce, s.cfg.Now().Add(sessionTTL)))
 		return
 	}
 	if ps.failures >= pairSessionMax || s.pairingLocked() {

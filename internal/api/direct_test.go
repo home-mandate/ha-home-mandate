@@ -879,3 +879,18 @@ func TestDirectRequestLinkKeepsItsTarget(t *testing.T) {
 		t.Errorf("POST = %d", r.Code)
 	}
 }
+
+// noPage is a sign-in without a page to send the browser to.
+type noPage struct{ *fakeSignIn }
+
+func (noPage) SignInURL(string) string { return "" }
+
+// Without a sign-in page of the platform the browser comes back to the UI, which says that
+// the sign-in failed.
+func TestDirectSignInWithoutAPageFails(t *testing.T) {
+	d := newDirect(t)
+	d.srv.cfg.Direct = noPage{d.signIn}
+	if res := d.send(newBrowser(), http.MethodGet, "/ui/signin", nil); res.Code != http.StatusSeeOther || res.Header().Get("Location") != signInFailed {
+		t.Errorf("sign-in = %d to %q", res.Code, res.Header().Get("Location"))
+	}
+}

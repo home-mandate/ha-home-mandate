@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net/http"
 	"runtime/debug"
 	"sync"
 	"time"
@@ -42,6 +43,8 @@ var (
 	errNotCalled = fmt.Errorf("%w: not called", errAdapterGone)
 	// errNoReturn: a call into the adapter ended its goroutine.
 	errNoReturn = errors.New("the platform's adapter did not return")
+	// errPanicked: a call into the adapter panicked.
+	errPanicked = errors.New("the platform's adapter panicked")
 	// errNotDone: a command ended otherwise than done; its result says how.
 	errNotDone = errors.New("the command was not done")
 	// errNoNotifier: the platform delivers no messages.
@@ -55,9 +58,15 @@ var (
 // new call is made. An adapter that keeps to the contract is not changed by it, except that
 // its errors are given on fit for the log (adapterError).
 //
+// A call that panics is an error of that one call (errPanicked), its stack in the log: one
+// broken part must not end the gateway, and with it the stop, the other parts and, as a
+// message that is owed is sent again after the next start, that start as well. A panic in
+// a goroutine of the adapter's own, Run included, cannot be caught here and still ends the
+// process.
+//
 // Not bounded are the calls the contract wants answered at once, without the platform:
 // Parts.SignIn and Parts.Page, SignIn.SignInURL, ChannelDirectory.CheckChannel and
-// Frontend.RequestUser.
+// Frontend.RequestUser. A panic there counts as the answer that lets nobody in (atOnce).
 type guard struct {
 	gone   context.Context
 	logger *slog.Logger
@@ -86,17 +95,47 @@ func (g *guard) parts(p platform.Parts) platform.Parts {
 	if p.Channels != nil {
 		p.Channels = guardedChannels{p.Channels, g}
 	}
+	if p.Frontend != nil {
+		p.Frontend = guardedFrontend{p.Frontend, g}
+	}
+	if page := p.Page; page != nil {
+		p.Page = func(path string) (link string) {
+			_ = g.atOnce("page", func() error { link = page(path); return nil })
+			return link // "" after a panic: the UI is not there
+		}
+	}
 	if signIn := p.SignIn; signIn != nil {
-		p.SignIn = func(callback string) (platform.SignIn, error) {
-			s, err := signIn(callback)
+		p.SignIn = func(callback string) (s platform.SignIn, err error) {
+			err = g.atOnce("make a sign-in", func() error { s, err = signIn(callback); return err })
 			if err != nil {
-				return nil, fitForLog(err)
+				return nil, err
 			}
 			return guardedSignIn{s, g}, nil
 		}
 	}
 	return p
 }
+
+// atOnce makes a call the contract wants answered at once, in the caller's goroutine. Its
+// error is fit for the log; a panic is one.
+func (g *guard) atOnce(name string, call func() error) (err error) {
+	defer func() {
+		if v := recover(); v != nil {
+			g.logPanic(name, v)
+			err = panicError(v)
+		}
+	}()
+	return fitForLog(call())
+}
+
+// logPanic logs that the call name panicked with v; called while v is recovered, so that
+// the stack is the adapter's.
+func (g *guard) logPanic(name string, v any) {
+	g.logger.Error("the platform's adapter panicked", "call", name, "panic", shownFailure(v), "stack", string(debug.Stack()))
+}
+
+// panicError is the error of a call that panicked with v, fit for the log.
+func panicError(v any) error { return fmt.Errorf("%w: %s", errPanicked, shownFailure(v)) }
 
 // admit tells whether the call name may be made: nil, or why not. Nothing of a refused call
 // reaches the adapter.
@@ -137,8 +176,8 @@ type pending[T any] struct {
 }
 
 // within calls call, named name in the log, and returns its answer, or errAdapterGone once
-// ctx or gone and then adapterGrace have passed. A panic of call goes on in the caller's
-// goroutine; the log has its stack.
+// ctx or gone and then adapterGrace have passed. A panic of call is errPanicked; the log has
+// its stack.
 func within[T any](ctx context.Context, g *guard, name string, call func(ctx context.Context) (T, error)) (T, error) {
 	var none T
 	if err := g.admit(name); err != nil {
@@ -173,7 +212,7 @@ func (p *pending[T]) run(ctx context.Context, call func(ctx context.Context) (T,
 	defer func() {
 		if !a.returned {
 			if a.panicked = recover(); a.panicked != nil {
-				p.g.logger.Error("the platform's adapter panicked", "call", p.name, "panic", shownFailure(a.panicked), "stack", string(debug.Stack()))
+				p.g.logPanic(p.name, a.panicked)
 			}
 		}
 		p.deliver(a)
@@ -242,11 +281,11 @@ func fitForLog(err error) error {
 }
 
 // take returns the answer to the caller; what the adapter says of a failure comes out fit
-// for the log, also in a panic.
+// for the log, also of a panic.
 func (a answer[T]) take() (T, error) {
 	switch {
 	case a.panicked != nil:
-		panic(shownFailure(a.panicked))
+		return a.value, panicError(a.panicked)
 	case !a.returned:
 		return a.value, errNoReturn
 	}
@@ -337,9 +376,9 @@ func (d guardedChannels) Channels(ctx context.Context, household []platform.Hous
 	})
 }
 
-// CheckChannel is not bounded (guard); only its error is made fit for the log.
+// CheckChannel is not bounded (guard). After a panic the adapter does not take ch.
 func (d guardedChannels) CheckChannel(ch platform.Channel) error {
-	return fitForLog(d.ChannelDirectory.CheckChannel(ch))
+	return d.g.atOnce("check channel", func() error { return d.ChannelDirectory.CheckChannel(ch) })
 }
 
 func (d guardedChannels) Resolve(ctx context.Context, chs []platform.Channel) ([]platform.ChannelStatus, error) {
@@ -355,6 +394,23 @@ type guardedSignIn struct {
 
 func (s guardedSignIn) Complete(ctx context.Context, code string) (platform.Person, error) {
 	return within(ctx, s.g, "sign in", func(ctx context.Context) (platform.Person, error) { return s.SignIn.Complete(ctx, code) })
+}
+
+// SignInURL is not bounded (guard); "" after a panic: there is no page to sign in on.
+func (s guardedSignIn) SignInURL(state string) (url string) {
+	_ = s.g.atOnce("sign-in url", func() error { url = s.SignIn.SignInURL(state); return nil })
+	return url
+}
+
+type guardedFrontend struct {
+	platform.Frontend
+	g *guard
+}
+
+// RequestUser is not bounded (guard); nobody after a panic.
+func (f guardedFrontend) RequestUser(r *http.Request) (subject string, ok bool) {
+	_ = f.g.atOnce("request user", func() error { subject, ok = f.Frontend.RequestUser(r); return nil })
+	return subject, ok
 }
 
 // noNotifier is the notifier of a platform without notifications: no message arrives, and

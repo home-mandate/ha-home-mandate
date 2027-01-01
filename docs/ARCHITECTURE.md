@@ -192,8 +192,12 @@ reports goes to `coreHost` (`server/host.go`), which keeps this order:
 Every call into the adapter that asks the platform ends for the core at most a second after
 its context or the adapter (`guard.go`); once the adapter has ended none is made. The others
 (`Parts.SignIn`, `Parts.Page`, `SignInURL`, `CheckChannel`, `RequestUser`) are not bounded:
-the contract wants them answered at once, without the platform. How a call the core stopped
-waiting for ends is logged, a panic with the adapter's stack. While 32 of these calls left
+the contract wants them answered at once, without the platform. A panic in any of these
+calls is an error of that one call, logged with the adapter's stack: the command counts as
+`outcome_unknown`, the message as not delivered, nobody is signed in or an administrator.
+One broken part therefore ends neither the gateway nor, by a message owed after a restart,
+the next start. A panic in `Run` or in a goroutine the adapter started ends the process. How
+a call the core stopped waiting for ends is logged. While 32 of these calls left
 behind have not returned the core makes no new one, and a command counts as not sent;
 removing messages has a reserve of 32 more. Calls still waited for do not count, so an
 adapter that hangs can hold 32 plus the calls under way at that moment. At the stop the executions under way settle (at most five seconds) and

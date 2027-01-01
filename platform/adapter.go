@@ -99,6 +99,10 @@ type Adapter interface {
 // sent. SignIn, Page and the methods without a context (SignIn.SignInURL,
 // ChannelDirectory.CheckChannel, Frontend.RequestUser) must answer at once, without asking
 // the platform: the core sets them no time limit.
+//
+// A call of the core that panics fails, and only that call: it counts as an error, a command
+// as unknown, and a call without an error as no answer (no page, no user, no link). A panic
+// in a goroutine the adapter started, or in Run, cannot be caught and ends the gateway.
 type Parts struct {
 	// Executor carries out commands.
 	Executor Executor
