@@ -199,18 +199,33 @@ type Server struct {
 	lastSeen int64 // newest audit seq announced by the tail
 
 	// hooks run what other packages report (new requests, written entries) one after the
-	// other, outside their callers: an agent's request never waits for the UI.
-	hooks chan func()
+	// other, outside their callers: an agent's request never waits for the UI. closing ends
+	// them, and closed says that the last one is over (Close).
+	hooks   chan func()
+	closing context.CancelFunc
+	closed  chan struct{}
 }
 
 // hookQueue bounds the work waiting for the UI; beyond it an announcement is dropped (the
 // UI reloads on every reconnect and its lists are always read from the server).
 const hookQueue = 256
 
-func (s *Server) runHooks() {
-	for fn := range s.hooks {
-		fn()
+func (s *Server) runHooks(ctx context.Context) {
+	defer close(s.closed)
+	for ctx.Err() == nil {
+		select {
+		case fn := <-s.hooks:
+			fn()
+		case <-ctx.Done():
+		}
 	}
+}
+
+// Close ends what the API does outside its requests, and waits for an announcement under
+// way: afterwards none uses the database any more. Those still in the queue are left out.
+func (s *Server) Close() {
+	s.closing()
+	<-s.closed
 }
 
 // later queues fn for the hook worker without blocking.
@@ -241,11 +256,12 @@ func New(cfg Config) *Server {
 	}
 	key := make([]byte, 32)
 	_, _ = rand.Read(key) // crypto/rand.Read never fails (Go ≥ 1.24)
+	ctx, closing := context.WithCancel(context.Background())
 	s := &Server{cfg: cfg, people: cfg.People, csrfKey: key, limits: newLimits(cfg.Now), hub: newHub(),
 		chain: &chainStatus{}, answers: newWaiters(), ui: newUISessions(cfg.Now), signing: make(chan struct{}, signInAtOnce),
-		hooks: make(chan func(), hookQueue)}
+		hooks: make(chan func(), hookQueue), closing: closing, closed: make(chan struct{})}
 	s.mux = s.routes()
-	go s.runHooks() // lives as long as the process
+	go s.runHooks(ctx) // until Close
 	return s
 }
 
