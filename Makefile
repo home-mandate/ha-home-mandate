@@ -13,9 +13,9 @@ ACTIONLINT  := github.com/rhysd/actionlint/cmd/actionlint@v1.7.12
 GITLEAKS    := github.com/zricethezav/gitleaks/v8@v8.28.0
 GREMLINS    := github.com/go-gremlins/gremlins/cmd/gremlins@v0.6.0
 
-# Fuzz targets as package:target, one for every parser of input from outside (docs/TESTING.md
-# section 1); FUZZTIME each (15 s in pull requests, about 8 min twice a week for the corpus, longer
-# for a release candidate).
+# Fuzz targets as package:target, one for every parser of input from outside and one for the
+# whole gateway on a hostile adapter (docs/TESTING.md section 1); FUZZTIME each (15 s in pull
+# requests, about 8 min twice a week for the corpus, longer for a release candidate).
 FUZZTIME     ?= 10m
 FUZZ_TARGETS := \
 	internal/hass:FuzzDecodeMessage \
@@ -54,7 +54,14 @@ FUZZ_TARGETS := \
 	internal/catalog:FuzzEvents \
 	internal/catalog:FuzzDirectory \
 	internal/approval:FuzzDecodeNotified \
-	internal/untrusted:FuzzClean
+	internal/untrusted:FuzzClean \
+	server:FuzzAdapter
+
+# One input of these targets is a whole life of the gateway (about 0.1 s), and which code runs
+# depends on the order of its goroutines too: to make each new input as small as it gets, as Go
+# does by default, would take all of the time. A failing input is made smaller all the same, with
+# a few tries.
+FUZZ_SLOW := server:FuzzAdapter
 
 # Coverage thresholds per package (docs/TESTING.md section 2). The strict packages are
 # enforced as soon as their directory exists.
@@ -162,8 +169,9 @@ fuzz:
 	*) echo "make fuzz: FUZZ_PART=$(FUZZ_PART) is not k/n" >&2; exit 2 ;; esac; \
 	i=0; for spec in $(FUZZ_TARGETS); do \
 		i=$$((i + 1)); [ $$(( (i - 1) % n + 1 )) -eq "$$k" ] || continue; \
-		pkg=$${spec%%:*}; target=$${spec#*:}; \
-		go test ./$$pkg/ -run '^$$' -fuzz "^$$target\$$" -fuzztime $(FUZZTIME) || exit 1; \
+		pkg=$${spec%%:*}; target=$${spec#*:}; few=; \
+		case " $(FUZZ_SLOW) " in *" $$spec "*) few="-fuzzminimizetime 5x" ;; esac; \
+		go test ./$$pkg/ -run '^$$' -fuzz "^$$target\$$" -fuzztime $(FUZZTIME) $$few || exit 1; \
 	done
 
 ## fuzz-targets: FUZZ_TARGETS as a JSON array, for the matrix of the long runs
