@@ -291,6 +291,16 @@ func newPhoneBook(read phoneRead) *phoneBook {
 // invalidate drops the view: the registry or the connection changed.
 func (b *phoneBook) invalidate() { b.drop(true) }
 
+// lost is invalidate for the end of the connection, which also ends the looks still to
+// come: the next connection is told of.
+func (b *phoneBook) lost() {
+	b.mu.Lock()
+	b.looks = 0
+	b.lookAgain(0, false)
+	b.mu.Unlock()
+	b.invalidate()
+}
+
 // drop is invalidate for a change; without one it only makes the phones be read again.
 func (b *phoneBook) drop(change bool) {
 	b.mu.Lock()

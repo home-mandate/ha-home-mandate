@@ -181,11 +181,14 @@ func (s *Server) approverList(ctx context.Context) (wireApproverList, error) {
 	if err != nil {
 		return wireApproverList{}, err
 	}
-	list, err := s.cfg.Approvers.List(ctx)
+	// The version first: a change between the two then makes the next one a conflict. The
+	// other way round the old list would come with the new version, and a change based on it
+	// would replace the one nobody saw.
+	version, err := s.cfg.Approvers.Version(ctx)
 	if err != nil {
 		return wireApproverList{}, err
 	}
-	version, err := s.cfg.Approvers.Version(ctx)
+	list, err := s.cfg.Approvers.List(ctx)
 	if err != nil {
 		return wireApproverList{}, err
 	}

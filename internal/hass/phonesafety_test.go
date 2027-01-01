@@ -379,6 +379,22 @@ func TestTheNextLookForAServiceStaysUntilItOrTheEndOfTheConnection(t *testing.T)
 	}
 }
 
+// The end of the connection ends the looks also if nobody reads the phones after it.
+func TestTheEndOfTheConnectionEndsTheLooks(t *testing.T) {
+	r := phoneReading{devices: []Device{app(Device{ID: "dev-pixel", Name: "Pixel 9"})}}
+	b := newPhoneBook(func(context.Context) (phoneReading, error) { return r, nil })
+	b.unsettledTTL = 100 * time.Millisecond
+	var told atomic.Int32
+	b.onChange = func() { told.Add(1) }
+	b.invalidate()
+	_, _ = b.current(context.Background())
+	b.lost()
+	time.Sleep(3 * b.unsettledTTL)
+	if n := told.Load(); n != 2 { // of the change and of the loss
+		t.Errorf("told %d times, want 2", n)
+	}
+}
+
 // A view that may miss a service is kept only a short time: registering one fires no event
 // of the registry.
 func TestViewWithoutAServiceIsReadAgainSoon(t *testing.T) {

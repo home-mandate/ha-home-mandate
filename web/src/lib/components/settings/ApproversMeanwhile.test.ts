@@ -121,6 +121,21 @@ describe('the focus when a person cannot be removed', () => {
     expect(document.activeElement).toBe(remove('Markus'));
   });
 
+  it('says so again if it fails again', async () => {
+    const api = await start();
+    api.deleteApprover = async () => Promise.reject(new ApiError('internal', 500));
+    await fireEvent.click(remove('Markus'));
+    await waitFor(() => expect(alertOf(card('Markus'))).toContain('wasn’t saved'));
+    let fail = () => {};
+    const again = vi.fn(() => new Promise<never>((_, no) => (fail = () => no(new ApiError('internal', 500)))));
+    api.deleteApprover = again;
+    await fireEvent.click(remove('Markus'));
+    await waitFor(() => expect(again).toHaveBeenCalledTimes(1));
+    expect(alertOf(card('Markus'))).toBe('');
+    fail();
+    await waitFor(() => expect(alertOf(card('Markus'))).toContain('wasn’t saved'));
+  });
+
   it('goes back to it after the question', async () => {
     const api = await start();
     api.deleteApprover = async () => Promise.reject(new ApiError('conflict', 409));

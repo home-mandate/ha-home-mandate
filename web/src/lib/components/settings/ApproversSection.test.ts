@@ -78,13 +78,13 @@ describe('the state of each device', () => {
   it('says why a device waits for a choice when its service is no phone or that of a disabled one, and still offers the choice', async () => {
     await start();
     const line = device('Alex', 'mobile_app_command_line');
-    expect(description(line)).toBe('“mobile_app_command_line” is not a Companion App phone, or that phone is disabled in Home Assistant. Requests are not sent to it.');
+    expect(description(line)).toBe('No Companion App phone can be used for “mobile_app_command_line”: there is none, or it is disabled in Home Assistant. Requests are not sent to it.');
     expect(button(line, 'Choose another phone')).toBeTruthy();
     cleanup();
     setLocale('de', { reload: false });
     await start();
     expect(description(device('Alex', 'mobile_app_command_line'))).toBe(
-      '„mobile_app_command_line“ ist kein Telefon der Companion App, oder es ist in Home Assistant deaktiviert. Rückfragen gehen nicht daran.',
+      'Für „mobile_app_command_line“ gibt es kein nutzbares Telefon der Companion App: Es gibt keines, oder es ist in Home Assistant deaktiviert. Rückfragen gehen nicht daran.',
     );
   });
 

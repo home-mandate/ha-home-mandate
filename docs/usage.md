@@ -256,7 +256,7 @@ without reloading the page:
 | Another phone has the same or nearly the same name | `ambiguous` | Rename one of them in the app, or remove the old registration |
 | The phone now reports a different name | `changed` | Use again |
 | The service is not a Companion App phone | `no_device` | Choose another phone |
-| The service is not a Companion App phone, or that phone is disabled in Home Assistant | `needs_choice` | Choose another phone, or switch it on again in Home Assistant and choose it here |
+| No Companion App phone can be used for the service: there is none, or it is disabled in Home Assistant | `needs_choice` | Choose another phone, or switch it on again in Home Assistant and choose it here |
 | Home Assistant offers no notifications for the phone | `unsupported` | Allow notifications in the app, or choose another phone |
 | Home-Mandate could not match the device to exactly one phone | `needs_choice` | Choose another phone |
 | Home Assistant is not answering or is still starting | `unknown` | Wait; Home-Mandate looks again by itself |

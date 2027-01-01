@@ -86,7 +86,7 @@ type phoneLooks struct {
 }
 
 // differs takes over what a look found (list, and the phones offered for a choice as
-// offeredPhones gives them, nil if they were not asked for: anyWaiting) and reports whether
+// offeredPhones gives them, nil if they were not asked for: mayChoose) and reports whether
 // that is something else than the look before found: another state, name or binding of a
 // device, other devices, or other phones to choose, e.g. a renamed one under its new
 // service or name. The first look differs if there is a device or a phone.
@@ -103,11 +103,11 @@ func (l *phoneLooks) differs(list []approval.Approver, offered map[string]string
 	return changed
 }
 
-// anyWaiting tells whether anyone may wait for a phone to choose: for a device of list that
+// mayChoose tells whether anyone may be waiting to choose a phone: for a device of list that
 // gets nothing until then, or in the settings, which offer the phones for a person or a
 // device to add at any time, also while nobody has a device. Only while a device is unknown
 // and none waits nobody does: the adapter cannot be asked, for the phones to choose neither.
-func anyWaiting(list []approval.Approver) bool {
+func mayChoose(list []approval.Approver) bool {
 	unknown := false
 	for _, ap := range list {
 		for _, d := range ap.Devices {
