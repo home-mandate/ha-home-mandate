@@ -560,6 +560,9 @@ func TestALookDoesNotOutwaitItsConnection(t *testing.T) {
 	case <-time.After(testwait.Long):
 		t.Error("the look waits though its connection has ended")
 	}
+	if !strings.Contains(je.logs.String(), "left to the next one") {
+		t.Errorf("log = %s", je.logs.String())
+	}
 	close(release)
 	<-first
 	<-later

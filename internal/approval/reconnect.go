@@ -116,6 +116,7 @@ func (s *Service) catchUp(wait context.Context) bool {
 	case s.catching <- struct{}{}:
 		defer func() { <-s.catching }()
 	case <-wait.Done():
+		s.cfg.Logger.Debug("a connection ended before its turn to ask open approval requests again; left to the next one")
 		return false
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), deliverTimeout)
