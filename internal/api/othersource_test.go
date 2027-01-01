@@ -3,6 +3,7 @@
 package api
 
 import (
+	"encoding/json"
 	"errors"
 	"net/http"
 	"slices"
@@ -165,5 +166,57 @@ func TestTheOwnAccountNeverApproves(t *testing.T) {
 				t.Errorf("the own account stored again = %d %s", r.code, r.body)
 			}
 		})
+	}
+}
+
+// Signing out ends the session for the people of every source, and needs the database no
+// more than the session itself: the token the page has names the person.
+func TestDirectSignOutOfEverySource(t *testing.T) {
+	for name, build := range sources {
+		t.Run(name, func(t *testing.T) {
+			h := build(t)
+			h.direct, h.publicURL = &fakeSignIn{codes: map[string]string{"code-admin": adminID}}, publicURL
+			h.build()
+			d := &direct{harness: h, d: h.srv.DirectHandler()}
+			b := newBrowser()
+			d.signInWith(b, "code-admin")
+			var session wireSession
+			if err := json.Unmarshal(d.api(b, http.MethodGet, "/session", nil).Body.Bytes(), &session); err != nil || session.CSRFToken == "" {
+				t.Fatalf("session = %+v, %v", session, err)
+			}
+			write := func(csrf string) func(*http.Request) {
+				return func(r *http.Request) {
+					r.Header.Set("Sec-Fetch-Site", "same-origin")
+					r.Header.Set("X-HM-CSRF", csrf)
+				}
+			}
+			if r := d.send(b, http.MethodPost, "/ui/signout", write(h.srv.csrfToken("someone-else", h.now.Now()))); r.Code != http.StatusForbidden {
+				t.Errorf("sign-out with a token of someone else = %d", r.Code)
+			}
+			token := b.cookies[uiCookie].Value
+			_ = h.st.Close()
+			if r := d.send(b, http.MethodPost, "/ui/signout", write(session.CSRFToken)); r.Code != http.StatusNoContent {
+				t.Fatalf("sign-out = %d %s", r.Code, r.Body)
+			}
+			if b.cookies[uiCookie] != nil || h.srv.ui.valid(token) {
+				t.Error("the session outlived the sign-out")
+			}
+		})
+	}
+}
+
+// Who cannot be told apart from the only administrator may not confirm their own proposal,
+// and the log says why.
+func TestConfirmingAuditModeLogsWhyItIsRefused(t *testing.T) {
+	h := newOtherSourceHarness(t)
+	admin := h.signedInAs(adminID)
+	a := h.admit("Voice")
+	id := h.mandateOf(a.ClientID).ID
+	_ = h.st.Close()
+	if r := h.do(http.MethodPost, "/api/mandates/"+id+"/audit-mode/confirm", map[string]any{"digest": "sha256:" + strings.Repeat("0", 64)}, admin); r.code < 400 {
+		t.Errorf("confirmed without the database: %d %s", r.code, r.body)
+	}
+	if logs := h.logs.String(); !strings.Contains(logs, "not known whether there is another administrator") {
+		t.Errorf("not logged:\n%s", logs)
 	}
 }

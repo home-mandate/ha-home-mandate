@@ -63,6 +63,10 @@ func (s *Server) confirmAuditMode(r *request) (any, error) {
 	// The proposer confirms only when no other administrator could (SPEC-v0 section 11.6
 	// item 4); if that cannot be checked, another administrator has to.
 	other, otherErr := s.otherAdmin(r.Context(), r.user)
+	if otherErr != nil {
+		s.cfg.Logger.Warn("not known whether there is another administrator; the proposer may not confirm audit mode",
+			"mandate", id, "by", r.user, "error", otherErr)
+	}
 	info, err := s.cfg.Mandates.ConfirmAuditMode(r.Context(), id, in.Digest, s.actor(r), otherErr == nil && !other)
 	if err != nil {
 		return nil, mandateError(err, "", nil)
