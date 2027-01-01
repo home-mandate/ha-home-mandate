@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -344,7 +345,8 @@ func TestAHangingCommandWhoseConnectionIsLost(t *testing.T) {
 	if err := h.Disconnect(); err != nil {
 		t.Fatal(err)
 	}
-	if r := <-answer; r.Outcome != platform.OutcomeUnknown {
+	// The loss ends it, not the command's deadline.
+	if r := <-answer; r.Outcome != platform.OutcomeUnknown || !strings.Contains(r.Detail, "connection was lost") {
 		t.Errorf("after the loss = %+v", r)
 	}
 	if calls := h.Calls(); calls[0].Outcome != platform.OutcomeUnknown {

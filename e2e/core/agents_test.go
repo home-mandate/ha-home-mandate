@@ -197,16 +197,18 @@ func newAgent(t *testing.T, name string, edits ...func(map[string]any)) *agent {
 	return a
 }
 
-// id is the client ID the gateway gave a, from the UI.
+// id is the client ID the gateway gave a, from the UI, as long as a is not revoked: an
+// earlier agent of the same name may be (go test -count).
 func (a *agent) id(t *testing.T, ui *browser) string {
 	t.Helper()
 	var agents []struct {
-		ClientID    string `json:"client_id"`
-		DisplayName string `json:"display_name"`
+		ClientID    string  `json:"client_id"`
+		DisplayName string  `json:"display_name"`
+		RevokedAt   *string `json:"revoked_at"`
 	}
 	ui.ok(http.MethodGet, "agents", nil, &agents)
 	for _, known := range agents {
-		if known.DisplayName == a.name {
+		if known.DisplayName == a.name && known.RevokedAt == nil {
 			return known.ClientID
 		}
 	}
