@@ -249,12 +249,15 @@ func (s *Server) isAdmin(ctx context.Context, subject string) (bool, error) {
 
 // stillAdmin checks that subject is an administrator now, at the sign-in and again before
 // a consent or a pairing is carried out. If not, the session ends and the answer is
-// written: 403 for no administrator (audited), 502 if the check fails (fail closed).
+// written: 403 for no administrator (audited), 502 if the check fails (fail closed). If the
+// request itself ended meanwhile, nothing was found out: it is refused and the session stays.
 func (s *Server) stillAdmin(w http.ResponseWriter, r *http.Request, id, subject string) bool {
 	admin, err := s.isAdmin(r.Context(), subject)
 	if err != nil {
 		s.warn("administrator check failed, sign-in refused", "error", err)
-		s.endSession(w, id)
+		if r.Context().Err() == nil {
+			s.endSession(w, id)
+		}
 		s.fail(w, r, http.StatusBadGateway, i18n.PageSignInFailed)
 		return false
 	}
