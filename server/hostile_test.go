@@ -13,6 +13,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/home-mandate/ha-home-mandate/internal/people"
 	"github.com/home-mandate/ha-home-mandate/platform"
 	"github.com/home-mandate/ha-home-mandate/platform/fake"
 )
@@ -542,6 +543,9 @@ func TestAFlood(t *testing.T) {
 			w.livesOn()
 		}
 	}
+	accounts := func(_ *world, i int) fake.Step {
+		return account(platform.Account{Subject: fmt.Sprintf("svc-%d", i)})
+	}
 	scripts := map[string]func(*world){
 		"of states": flood(flooded, func(_ *world, i int) fake.Step {
 			return fake.Step{States: &platform.StateUpdate{States: []platform.State{{ID: fmt.Sprintf("light.%d", i), Available: true}}}}
@@ -576,7 +580,15 @@ func TestAFlood(t *testing.T) {
 		"of households": flood(flooded, func(_ *world, i int) fake.Step {
 			return at(platform.Home{TimeZone: []string{"UTC", "Europe/Berlin"}[i%2], Language: "de"})
 		}),
-		"of accounts": flood(flooded, func(_ *world, i int) fake.Step { return account(platform.Account{Subject: fmt.Sprintf("svc-%d", i)}) }),
+		"of accounts": flood(flooded, accounts),
+		// Every announcement of a new account asks for its name and waits: one goroutine for
+		// each message would be there for all of them.
+		"of accounts while the people do not answer": func(w *world) {
+			w.parts.identity.set(fake.HostileIdentities(worldIdentity(), w.released)["hangs"])
+			w.passes(people.TTL + time.Second)
+			flood(flooded, accounts)(w)
+			w.reached(&w.parts.identity, "Persons")
+		},
 	}
 	for _, name := range slices.Sorted(maps.Keys(scripts)) { // one by one: goroutines and memory are those of the process
 		t.Run(name, func(t *testing.T) {
