@@ -111,6 +111,7 @@ func stateOf(t *testing.T, device string) string {
 	return theHouse(t).States[device].Readings["state"].Value.Text
 }
 
+// commandsTo is that of the house now (houseView.commandsTo).
 func commandsTo(t *testing.T, device string) []string {
 	t.Helper()
 	return theHouse(t).commandsTo(device)
