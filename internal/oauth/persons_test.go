@@ -112,3 +112,44 @@ func TestAnAdministratorOfAnotherSourceAdmitsAsTheirPerson(t *testing.T) {
 		t.Errorf("created by %q, want %q (%v)", a.CreatedBy, want, err)
 	}
 }
+
+// An account without administrator rights is refused under the ID of its person, also one
+// who was a person already; an account of no person is marked as one, so that a subject with
+// the form of a person's ID never stands for that person, and becomes none.
+func TestARefusedAccountOfAnotherSourceIsNoPerson(t *testing.T) {
+	h := newHarness(t)
+	st, err := store.Open(context.Background(), filepath.Join(t.TempDir(), "persons.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+	persons, err := people.NewStore(st.DB(), people.StoreConfig{SignInSource: "house"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.server.cfg.Persons = persons
+	_, challenge := pkce()
+	refuse := func() {
+		t.Helper()
+		b := h.browser()
+		if back := b.signIn(b.get(authorizeQuery(challenge, nil)), "plain-code"); back.status != http.StatusForbidden {
+			t.Fatalf("sign-in of no administrator = %d", back.status)
+		}
+	}
+	refuse()
+	if log := h.auditLog(); !strings.Contains(log, `"id":"account:u-plain"`) || strings.Contains(log, `"id":"u-plain"`) {
+		t.Errorf("audit log:\n%s", log)
+	}
+	var n int
+	if err := st.DB().QueryRow(`SELECT count(*) FROM persons`).Scan(&n); err != nil || n != 0 {
+		t.Errorf("%d persons (%v) after a refusal", n, err)
+	}
+	id, err := persons.EnsureSignIn(context.Background(), "u-plain", people.SightingHousehold)
+	if err != nil {
+		t.Fatal(err)
+	}
+	refuse()
+	if log := h.auditLog(); !strings.Contains(log, `"id":"`+id+`"`) {
+		t.Errorf("audit log does not name the person %s:\n%s", id, log)
+	}
+}

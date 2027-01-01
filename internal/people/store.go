@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"sync"
 	"time"
 
@@ -149,16 +150,9 @@ func (s *Store) Ensure(ctx context.Context, login Login, how Sighting) (string, 
 	if !login.valid() || !how.valid() {
 		return "", ErrInvalidLogin
 	}
-	if id, ok := s.remembered(login); ok {
-		return id, nil
-	}
-	id, err := s.find(ctx, s.db, login)
-	if err == nil {
-		s.remember(login, id)
-		return id, nil
-	}
-	if !errors.Is(err, sql.ErrNoRows) {
-		return "", err
+	id, err := s.personOf(ctx, login)
+	if err == nil || !errors.Is(err, sql.ErrNoRows) {
+		return id, err
 	}
 	tx, err := s.db.BeginTx(ctx, nil) // immediate: two sightings of a login never both write
 	if err != nil {
@@ -219,6 +213,65 @@ func (s *Store) SignInSubject(ctx context.Context, id string) (string, error) {
 		return id, nil
 	}
 	return s.subjectOf(ctx, s.db, id)
+}
+
+// HoldsSignIn tells whether the person id holds the login of subject, an account of the
+// sign-in source: whether they are Home-Mandate's own account, which never approves. It
+// makes nobody a person; an error means it cannot be told, which callers take as yes. An
+// empty subject, an account not known yet, is nobody's. The IDs of LegacySource are its
+// subjects, compared without the database.
+func (s *Store) HoldsSignIn(ctx context.Context, id, subject string) (bool, error) {
+	if subject == "" {
+		return false, nil
+	}
+	if s.cfg.SignInSource == LegacySource {
+		return id == subject, nil
+	}
+	holder, err := s.personOf(ctx, Login{Source: s.cfg.SignInSource, Subject: subject})
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	return err == nil && holder == id, err
+}
+
+// accountPrefix starts the name of an account without a person (ActorID): with its colon no
+// subject and so no ID of a person (platform.ValidSubject).
+const accountPrefix = "account:"
+
+// ActorID names in the audit log whoever login belongs to, without making them a person:
+// someone refused stays none. It is the ID of their person; for an account of no person, or
+// if that cannot be read (with the error), its subject marked as an account. An account of
+// LegacySource is named by its subject, the ID its person has or would have.
+func (s *Store) ActorID(ctx context.Context, login Login) (string, error) {
+	if login.Source == LegacySource && login.valid() && !strings.HasPrefix(login.Subject, IDPrefix) {
+		return login.Subject, nil
+	}
+	id, err := s.personOf(ctx, login)
+	if errors.Is(err, sql.ErrNoRows) {
+		return accountPrefix + login.Subject, nil
+	}
+	if err != nil {
+		return accountPrefix + login.Subject, err
+	}
+	return id, nil
+}
+
+// SignInActorID is ActorID of a subject of the sign-in source.
+func (s *Store) SignInActorID(ctx context.Context, subject string) (string, error) {
+	return s.ActorID(ctx, Login{Source: s.cfg.SignInSource, Subject: subject})
+}
+
+// personOf returns the person of a stored login, sql.ErrNoRows if there is none.
+func (s *Store) personOf(ctx context.Context, login Login) (string, error) {
+	if id, ok := s.remembered(login); ok {
+		return id, nil
+	}
+	id, err := s.find(ctx, s.db, login)
+	if err != nil {
+		return "", err
+	}
+	s.remember(login, id)
+	return id, nil
 }
 
 // subjectOf reads the subject of the person id; their first one, should they have several.

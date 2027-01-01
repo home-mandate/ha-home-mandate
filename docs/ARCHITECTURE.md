@@ -121,9 +121,14 @@ the logins the migration made for every approver); a person of any other source 
 the gateway makes (`hm-person-` and 32 hexadecimal digits). Inside the gateway, in mandates,
 in the API and in the log a person is always named by this ID; the platform is asked by the
 subject (`people.Store.SignInSubject`), so that approvers and admissions work for a source
-of any name (step 8a). Only someone who is refused (an answer of someone who may not answer,
-a sign-in without administrator rights) is named by the subject the platform reports: a
-refusal makes nobody a person. Persons appear on first sighting: an administrator the
+of any name (step 8a). Someone who is refused (an answer of someone who may not
+answer, a sign-in without administrator rights) is named the same way in the audit log, but
+a refusal makes nobody a person: an account of no person is `account:` and its subject, which
+no person's ID can be (`people.Store.ActorID`). Home-Mandate's own account on the platform
+never approves, whichever person holds it (`people.Store.HoldsSignIn`, one check for
+requests, answers, the approvers' list and the certificate monitoring); of whom it cannot be
+told counts as the own account. The command line does not know that account, as it runs
+without the platform: an approver it adds is refused when they are asked or answer. Persons appear on first sighting: an administrator the
 sign-in names for a request of the UI (Ingress and direct mode) or who signs in at the
 authorization server, the household listed as candidates for approvers, an approver
 added (API and `approver add`); every approver is a person (foreign key). The gateway has

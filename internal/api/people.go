@@ -52,6 +52,20 @@ func (s *Server) subjectOf(ctx context.Context, id string) (string, error) {
 	return s.cfg.Persons.SignInSubject(ctx, id)
 }
 
+// isOwnAccount tells whether the person id is Home-Mandate's own account on the platform,
+// which never approves. Someone of whom that cannot be told is taken for it (fail closed).
+func (s *Server) isOwnAccount(ctx context.Context, id string) bool {
+	own, err := false, errNoPersons
+	if s.cfg.Persons != nil {
+		own, err = s.cfg.Persons.HoldsSignIn(ctx, id, s.cfg.Status().ServiceUser)
+	}
+	if err != nil {
+		s.cfg.Logger.Error("not known whether a person is Home-Mandate's own account, taken as it", "user_id", id, "error", err)
+		return true
+	}
+	return own
+}
+
 // householdPeople are the people of the household: candidates for approvers.
 type householdPeople struct {
 	people []wirePerson // sorted by user ID

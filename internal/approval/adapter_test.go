@@ -77,7 +77,7 @@ func TestRequestIsAMessageOfTheContract(t *testing.T) {
 func TestAnswerFromAnotherAdapterIsInvalid(t *testing.T) {
 	e := newAdapterEnv(t)
 	e.svc.Answered(platform.Answer{Adapter: "open hab\nlevel=ERROR", User: u1, Choice: e.delivery.Message.Choices[0].ID})
-	if res := result(t, e.pending); res.Outcome != OutcomeInvalidResponse || res.By != u1 {
+	if res := result(t, e.pending); res.Outcome != OutcomeInvalidResponse || res.By != "account:"+u1 {
 		t.Errorf("result = %+v", res)
 	}
 	if logs := e.logs.String(); !strings.Contains(logs, "reason=adapter_not_used") || !strings.Contains(logs, "adapter=unknown") ||

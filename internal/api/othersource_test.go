@@ -3,18 +3,20 @@
 package api
 
 import (
+	"errors"
 	"net/http"
 	"slices"
 	"strings"
 	"testing"
 
 	"github.com/home-mandate/ha-home-mandate/internal/approval"
+	"github.com/home-mandate/ha-home-mandate/internal/audit"
 	"github.com/home-mandate/ha-home-mandate/internal/people"
 )
 
 // newOtherSourceHarness is the API of a gateway whose people sign in with another source
 // than Home Assistant's: their persons have IDs of the gateway's own.
-func newOtherSourceHarness(t *testing.T) *harness {
+func newOtherSourceHarness(t testing.TB) *harness {
 	t.Helper()
 	h := newHarness(t)
 	persons, err := people.NewStore(h.st.DB(), people.StoreConfig{SignInSource: "house"})
@@ -29,7 +31,7 @@ func newOtherSourceHarness(t *testing.T) *harness {
 }
 
 // personOf is the ID of the person the candidates name name.
-func personOf(t *testing.T, list wireApproverList, name string) string {
+func personOf(t testing.TB, list wireApproverList, name string) string {
 	t.Helper()
 	i := slices.IndexFunc(list.Candidates.People, func(p wirePerson) bool { return p.Name == name })
 	if i < 0 {
@@ -107,5 +109,61 @@ func TestApproverOfAnotherSourceAnswersInTheUI(t *testing.T) {
 	go h.do(http.MethodPost, "/api/approvals/"+id+"/answer", map[string]any{"approve": true}, admin)
 	if res := <-done; res.Outcome != approval.OutcomeApproved || res.By != markus {
 		t.Errorf("result = %+v, want the approval of %s", res, markus)
+	}
+}
+
+// sources are gateways whose people sign in with Home Assistant, whose IDs are its
+// subjects, and with another source, whose IDs are the gateway's own.
+var sources = map[string]func(testing.TB) *harness{"Home Assistant": newHarness, "another source": newOtherSourceHarness}
+
+// candidateOf is the person the candidates name name, asked for as an administrator who
+// stays one.
+func (h *harness) candidateOf(name string) string {
+	h.t.Helper()
+	var list wireApproverList
+	h.ok(http.MethodGet, "/api/approvers", nil, &list)
+	return personOf(h.t, list, name)
+}
+
+// Home-Mandate's own account never approves, whoever it is: also when it becomes the one
+// of someone set up as approver, and alike for every source. A request they got before
+// shows them nothing and takes no answer of theirs, the next one asks them no more, the
+// preview calls them what they are, and they cannot be stored again.
+func TestTheOwnAccountNeverApproves(t *testing.T) {
+	for name, build := range sources {
+		t.Run(name, func(t *testing.T) {
+			h := build(t)
+			markus := h.candidateOf("Markus M.")
+			admin := h.signedInAs(adminID)
+			h.ok(http.MethodPut, "/api/approvers/"+markus, putBody(nil, true, false, nil), nil, admin)
+			h.withPlaceholder()
+			id, _ := h.ask(lightRequest(markus))
+			var page wireApprovalPage
+			if h.ok(http.MethodGet, "/api/approvals/"+id, nil, &page, admin); page.Status != pageOpen {
+				t.Fatalf("page of the approver = %+v", page)
+			}
+
+			h.status.ServiceUser = adminID
+			page = wireApprovalPage{}
+			if h.ok(http.MethodGet, "/api/approvals/"+id, nil, &page, admin); page.Status != pageUnavailable || page.Request != nil {
+				t.Errorf("page of the own account = %+v", page)
+			}
+			if r := h.do(http.MethodPost, "/api/approvals/"+id+"/answer", map[string]any{"approve": true}, admin); r.code != http.StatusNotFound {
+				t.Errorf("answer of the own account = %d %s, want 404", r.code, r.body)
+			}
+			if !h.approvals.IsOpen(id) {
+				t.Error("the answer of the own account ended the request")
+			}
+			if _, err := h.approvals.Start(t.Context(), lightRequest(markus)); !errors.Is(err, approval.ErrNoApprover) {
+				t.Errorf("request to the own account only: %v, want ErrNoApprover", err)
+			}
+			preview, err := h.srv.ApproversPreview(t.Context(), "hm-voice-cautious", audit.Actor{Kind: audit.ActorUser, ID: markus})
+			if err != nil || len(preview.People) != 1 || !preview.People[0].Service || preview.People[0].Normal != approval.ReachNone {
+				t.Errorf("preview = %+v, %v", preview, err)
+			}
+			if r := h.do(http.MethodPut, "/api/approvers/"+markus, putBody(nil, true, false, nil), admin); r.field() != "/user_id" {
+				t.Errorf("the own account stored again = %d %s", r.code, r.body)
+			}
+		})
 	}
 }

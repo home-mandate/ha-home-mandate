@@ -168,6 +168,25 @@ type fakeApprovers struct {
 	// their login of Home Assistant's adapter, as for the persons migration 0027 made.
 	logins    people.Logins
 	loginsErr error
+	// holdsErr is the failure to tell who holds an account.
+	holdsErr error
+}
+
+// ActorID is as people.Store.ActorID for Home Assistant's adapter.
+func (f *fakeApprovers) ActorID(_ context.Context, adapter, subject string) (string, error) {
+	if adapter != approval.LegacyAdapter {
+		return "account:" + subject, nil
+	}
+	return subject, nil
+}
+
+// HoldsLogin is as people.Store.HoldsSignIn: by the logins, or without them by the ID.
+func (f *fakeApprovers) HoldsLogin(_ context.Context, person, subject string) (bool, error) {
+	if f.logins == nil || f.holdsErr != nil {
+		return person == subject, f.holdsErr
+	}
+	holder, ok := f.logins.Person(approval.LegacyAdapter, subject)
+	return ok && holder == person, nil
 }
 
 func (f *fakeApprovers) List(context.Context) ([]approval.Approver, error) { return f.list, f.err }
@@ -883,7 +902,7 @@ func TestApplicable(t *testing.T) {
 func TestDefaultsOfNew(t *testing.T) {
 	s, _ := newStore(t)
 	w := New(Config{Name: watchedName, Store: s})
-	if w.cfg.Language() != i18n.Default || w.confirmTimeout() != defaultConfirmTimeout || w.link() != "" || w.serviceUser() != "" ||
+	if w.cfg.Language() != i18n.Default || w.confirmTimeout() != defaultConfirmTimeout || w.link() != "" || w.isOwnAccount(context.Background(), "u") ||
 		w.userName(context.Background(), "u") != "u" || w.isAdmin(context.Background(), "u") {
 		t.Fatal("defaults")
 	}

@@ -315,7 +315,9 @@ func onOff(on bool) string {
 // devices here keeps it. The command line runs without Home Assistant: the devices given
 // replace the person's devices without a binding, also one bound before (e.g. for a
 // replacement phone of the same name); the gateway binds each at its first resolution
-// if exactly one phone has its service.
+// if exactly one phone has its service. Without the platform nobody here knows which account
+// is Home-Mandate's own either: adding it is not refused, but it is never asked and no
+// answer of it counts (approval.Service).
 func approverCommand(ctx context.Context, c CommandLine, args []string) int {
 	switch {
 	case (len(args) == 3 || len(args) == 4) && args[0] == "add":

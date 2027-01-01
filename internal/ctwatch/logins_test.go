@@ -116,3 +116,63 @@ func TestAcknowledgementRecipientWithoutALoginIsLogged(t *testing.T) {
 		t.Errorf("not logged as expected:\n%s", logs)
 	}
 }
+
+// Home-Mandate's own account is neither told of an alarm nor asked nor heard, whatever ID
+// its person has: here anna's login became the own account.
+func TestTheOwnAccountOfAnotherIDNeverConfirms(t *testing.T) {
+	h := newHarness(t)
+	h.appr.list = h.appr.list[:2] // anna and ben
+	h.appr.logins = people.Logins{{Source: approval.LegacyAdapter, Subject: "anna-login"}: "anna", {Source: approval.LegacyAdapter, Subject: "ben"}: "ben"}
+	pending, cert := ackFor(t, h)
+	press := action(t, h.ha.takePushes()[0], actionYes)
+	h.w.cfg.ServiceUser = func() string { return "anna-login" }
+	if err := h.w.AnswerAck(context.Background(), pending.ID, "anna", true); !errors.Is(err, ErrNotApprover) {
+		t.Errorf("answer of the own account in the UI = %v", err)
+	}
+	h.w.Answered(pressed("anna-login", press))
+	waitFor(t, func() bool { return strings.Contains(h.logs.String(), "not acknowledged") })
+	if acks, _ := h.store.Acks(context.Background()); len(acks) != 0 {
+		t.Fatal("acknowledged by the own account")
+	}
+	// Only anna may confirm, so that nobody is left to ask.
+	if _, err := h.w.RequestAck(context.Background(), cert.Digest, "ben"); !errors.Is(err, ErrNoApprover) {
+		t.Errorf("RequestAck = %v, want ErrNoApprover", err)
+	}
+	h.spotter.add(foreign("b", t0, t0.Add(90*24*time.Hour)))
+	h.clock.advance(Interval)
+	h.round()
+	if p := h.ha.takePushes(); len(p) != 1 || p[0].service != "mobile_app_pixel" {
+		t.Errorf("told of an alarm: %+v, want ben alone", p)
+	}
+}
+
+// While it cannot be told who the own account is, nobody is asked, nobody confirms and
+// nobody is told; the alarm is told later.
+func TestAnUnclearOwnAccountIsNotTold(t *testing.T) {
+	h := newHarness(t)
+	pending, cert := ackFor(t, h)
+	h.ha.takePushes()
+	h.appr.holdsErr = errors.New("database closed")
+	if err := h.w.AnswerAck(context.Background(), pending.ID, "anna", true); !errors.Is(err, ErrNotApprover) {
+		t.Errorf("answer in the UI = %v", err)
+	}
+	h.clock.advance(time.Hour) // the confirmation has ended
+	if _, err := h.w.RequestAck(context.Background(), cert.Digest, "anna"); !errors.Is(err, ErrNoApprover) {
+		t.Errorf("RequestAck = %v, want ErrNoApprover", err)
+	}
+	h.spotter.add(foreign("b", t0, t0.Add(90*24*time.Hour)))
+	h.clock.advance(Interval)
+	h.round()
+	if p := h.ha.takePushes(); len(p) != 0 {
+		t.Errorf("told: %+v", p)
+	}
+	if logs := h.logs.String(); !strings.Contains(logs, "not known whether") || !strings.Contains(logs, "user_id=anna") {
+		t.Errorf("not logged:\n%s", logs)
+	}
+	h.appr.holdsErr = nil
+	h.clock.advance(Interval)
+	h.round()
+	if p := h.ha.takePushes(); len(p) != 2 {
+		t.Errorf("told once it is known: %+v, want anna and ben", p)
+	}
+}

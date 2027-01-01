@@ -97,7 +97,7 @@ func TestScenario03NoAnswerKeepsTheDoorClosed(t *testing.T) {
 
 // Scenario 4: an answer of admin-other, an administrator who is no approver => discarded and
 // denied, an "invalid approval" in the log, and the approver is warned. Who is refused is
-// named as the platform reports them: no person of the gateway stands for them.
+// named as the person they are, as everyone else.
 func TestScenario04AnswerFromANonApprover(t *testing.T) {
 	a := newAgent(t, "Forged answer")
 	s := a.ready(t)
@@ -108,11 +108,11 @@ func TestScenario04AnswerFromANonApprover(t *testing.T) {
 	press(t, house.Other, n.approve)
 	expectError(t, s.settled(t, await(t, called)), "denied: approval_invalid")
 	warning := titled(t, "Warning: unauthorised answer")
-	if len(warning.Message.Choices) != 0 || !strings.Contains(warning.Message.Body, house.Other) {
+	if len(warning.Message.Choices) != 0 || !strings.Contains(warning.Message.Body, env.ids[house.Other]) {
 		t.Errorf("warning = %+v", warning.Message)
 	}
 	expectUntouched(t, house.FrontDoor, "locked", before)
-	expectLogged(t, field("entity_id", house.FrontDoor), field("outcome", "invalid_response"), field("by", house.Other))
+	expectLogged(t, field("entity_id", house.FrontDoor), field("outcome", "invalid_response"), field("by", env.ids[house.Other]))
 }
 
 // Scenario 5: the camera is denied and looks like a device that does not exist.
@@ -277,7 +277,7 @@ func TestScenario10PlainUserCannotAdmit(t *testing.T) {
 	if code := a.poll(t, p); code != "authorization_pending" {
 		t.Errorf("tokens = %q", code)
 	}
-	expectLogged(t, field("event", "auth.rejected"), field("error", "not_admin"), field("id", house.Plain))
+	expectLogged(t, field("event", "auth.rejected"), field("error", "not_admin"), field("id", env.ids[house.Plain]))
 	b := newBrowser(t)
 	if back := b.signIn(b.get("/ui/signin"), house.Plain); back.location != "/ui/#/signin?error=denied" {
 		t.Errorf("user-plain sent to %q in the UI", back.location)

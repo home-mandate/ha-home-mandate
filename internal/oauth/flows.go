@@ -209,6 +209,19 @@ func (s *Server) ensurePerson(ctx context.Context, subject string) (string, erro
 	return s.cfg.Persons.EnsureSignIn(ctx, subject, people.SightingSignIn)
 }
 
+// actorID names subject of the sign-in source, who was refused, in the audit log: a refusal
+// makes nobody a person (people.Store ActorID).
+func (s *Server) actorID(ctx context.Context, subject string) string {
+	if s.cfg.Persons == nil {
+		return loggable("")
+	}
+	id, err := s.cfg.Persons.SignInActorID(ctx, subject)
+	if err != nil {
+		s.warn("not known whose account was refused", "user_id", loggable(subject), "error", err)
+	}
+	return id
+}
+
 // errNoAdministratorCheck is the failure of a server without Config.Admins: nobody signs
 // in, and the log says why.
 var errNoAdministratorCheck = errors.New("oauth: no administrator check")
@@ -233,7 +246,7 @@ func (s *Server) stillAdmin(w http.ResponseWriter, r *http.Request, id, subject 
 		return false
 	}
 	if !admin {
-		s.rejectUser(r.Context(), subject, "not_admin")
+		s.rejectUser(r.Context(), s.actorID(r.Context(), subject), "not_admin")
 		s.endSession(w, id)
 		s.fail(w, r, http.StatusForbidden, i18n.PageNotAdmin)
 		return false

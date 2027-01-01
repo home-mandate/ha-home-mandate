@@ -178,7 +178,7 @@ func TestRequestsGoOverTheAdaptersOfTheDevices(t *testing.T) {
 		t.Fatalf("no second request in %+v", sent)
 	}
 	other.Press(svc, u1, sent[second], 0)
-	if res := result(t, p); res.Outcome != OutcomeInvalidResponse || res.By != u1 {
+	if res := result(t, p); res.Outcome != OutcomeInvalidResponse || res.By != "account:"+u1 {
 		t.Errorf("answer from the device's adapter, which is not the sign-in source = %+v", res)
 	}
 }

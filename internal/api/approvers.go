@@ -284,7 +284,7 @@ func (s *Server) putApprover(r *request) (any, error) {
 		return nil, unavailableOr(err)
 	}
 	person := slices.IndexFunc(cand.People, func(p wirePerson) bool { return p.UserID == id })
-	if person < 0 || id == s.cfg.Status().ServiceUser {
+	if person < 0 || s.isOwnAccount(r.Context(), id) {
 		return nil, failField(codeInvalidInput, "/user_id")
 	}
 	ap, err := approverOf(id, in.Devices, in.UI, in.UICritical, in.Language, cand.Devices, stored)

@@ -300,6 +300,24 @@ func (a *Approvers) Logins(ctx context.Context, ids []string) (people.Logins, er
 	return a.persons.SignInLogins(ctx, ids)
 }
 
+// HoldsLogin tells whether person signs in as the platform's account subject (people.Store
+// HoldsSignIn): the one check whether someone is Home-Mandate's own account.
+func (a *Approvers) HoldsLogin(ctx context.Context, person, subject string) (bool, error) {
+	if a.persons == nil {
+		return false, ErrNoPersons
+	}
+	return a.persons.HoldsSignIn(ctx, person, subject)
+}
+
+// ActorID is the name of the account subject of adapter in the audit log (people.Store
+// ActorID): their person's ID, or one no person has.
+func (a *Approvers) ActorID(ctx context.Context, adapter, subject string) (string, error) {
+	if a.persons == nil {
+		return unknownUser, ErrNoPersons
+	}
+	return a.persons.ActorID(ctx, people.Login{Source: adapter, Subject: subject})
+}
+
 // Put adds or replaces an approver with all their channels; by made the change.
 func (a *Approvers) Put(ctx context.Context, ap Approver, by audit.Actor) error {
 	return a.PutIf(ctx, ap, "", by)
@@ -447,6 +465,16 @@ func (a *Approvers) List(ctx context.Context) ([]Approver, error) {
 		a.resolve(ctx, l, resolvers, log)
 	}
 	return l, nil
+}
+
+// logger is where the approvers warn: nowhere before SetResolver.
+func (a *Approvers) logger() *slog.Logger {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.log == nil {
+		return slog.New(slog.DiscardHandler)
+	}
+	return a.log
 }
 
 // SetResolver lets List ask adapter about its stored channels with r, logging to logger
