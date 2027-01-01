@@ -16,6 +16,9 @@
 //     server and platform alone, as they will have to once the core is another module.
 //   - R6: nothing imports a package below a directory the go tool ignores in patterns
 //     (testdata, _x, .x): it builds, but its own imports are not read here.
+//   - R7: the core's own tests and tools below directories that may import the adapter (the
+//     end-to-end tests without Home Assistant, the program they run) belong to the core:
+//     they import neither the adapter nor what may import it.
 //
 // Test files count like any other: the tests move with their packages. R2 was the check of
 // a list of files excepted from R1, which is gone.
@@ -44,11 +47,12 @@ type Rules struct {
 	Leaf         string   // directory of the platform package
 	Gateway      string   // directory of the package that runs the core, e.g. server
 	Wiring       []string // directories that build the program of Gateway and Adapter; R5
+	CoreOnly     []string // directories below AdapterUsers that belong to the core; R7
 }
 
 // Violation is a file that crosses a boundary.
 type Violation struct {
-	Rule   string // R1, R3, R4, R5 or R6
+	Rule   string // R1, R3, R4, R5, R6 or R7
 	File   string // relative to the root, with slashes
 	Import string // the import that crosses it
 }
@@ -61,6 +65,8 @@ func (v Violation) String() string {
 		return v.Rule + ": " + v.File + " imports " + v.Import + "; the platform package imports only the standard library"
 	case "R5":
 		return v.Rule + ": " + v.File + " imports " + v.Import + "; the program uses the core through the packages server and platform only"
+	case "R7":
+		return v.Rule + ": " + v.File + " imports " + v.Import + "; the tests and tools that move with the core know no Home Assistant"
 	case "R6":
 		return v.Rule + ": " + v.File + " imports " + v.Import + "; the imports of a package below testdata, _x or .x are not checked"
 	default:
@@ -75,7 +81,7 @@ func Check(root string, r Rules) ([]Violation, error) {
 	if r.Module == "" || r.Adapter == "" || r.Leaf == "" || r.Gateway == "" || len(r.Wiring) == 0 {
 		return nil, errors.New("boundary: Module, Adapter, Leaf, Gateway and Wiring are required")
 	}
-	for _, dir := range append([]string{r.Adapter, r.Leaf, r.Gateway}, r.Wiring...) {
+	for _, dir := range slices.Concat([]string{r.Adapter, r.Leaf, r.Gateway}, r.Wiring, r.CoreOnly) {
 		if info, err := os.Stat(filepath.Join(root, filepath.FromSlash(dir))); err != nil || !info.IsDir() {
 			return nil, fmt.Errorf("boundary: %s is not a directory below %s", dir, root)
 		}
@@ -137,6 +143,10 @@ func (r Rules) file(rel string, imports []string) []Violation {
 			if within(imp, r.Module) && !r.forWiring(imp) {
 				found = append(found, Violation{Rule: "R5", File: rel, Import: imp})
 			}
+		case r.coreOnly(dir):
+			if r.adapterSide(imp) {
+				found = append(found, Violation{Rule: "R7", File: rel, Import: imp})
+			}
 		case r.usesAdapter(dir):
 		case r.adapterSide(imp):
 			found = append(found, Violation{Rule: "R1", File: rel, Import: imp})
@@ -155,6 +165,11 @@ func (r Rules) usesAdapter(dir string) bool {
 	return slices.ContainsFunc(r.AdapterUsers, func(u string) bool { return within(dir, u) })
 }
 
+// coreOnly reports whether dir belongs to the core although it lies below AdapterUsers.
+func (r Rules) coreOnly(dir string) bool {
+	return slices.ContainsFunc(r.CoreOnly, func(c string) bool { return within(dir, c) })
+}
+
 // unread reports whether an import is a package of the module that Check skips.
 func (r Rules) unread(imp string) bool {
 	dir, ok := strings.CutPrefix(imp, r.Module+"/")
@@ -164,7 +179,7 @@ func (r Rules) unread(imp string) bool {
 // adapterSide reports whether an import is the adapter or what may import it.
 func (r Rules) adapterSide(imp string) bool {
 	dir, ok := strings.CutPrefix(imp, r.Module+"/")
-	return ok && (within(dir, r.Adapter) || r.wires(dir) || r.usesAdapter(dir))
+	return ok && (within(dir, r.Adapter) || r.wires(dir) || r.usesAdapter(dir) && !r.coreOnly(dir))
 }
 
 // forAdapter reports whether the adapter may import imp: itself and the platform package,
