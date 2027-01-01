@@ -353,7 +353,7 @@ func (g *gateway) connectHost() {
 	}
 	h.channelsChanged = g.phones.changed
 	h.zoneRead = g.recordTimeZone
-	h.ready = g.connected
+	h.ready, h.disconnected = g.connected, g.approvals.Disconnected
 	h.changed = func() { g.background.Go(g.api.SystemChanged) }
 }
 

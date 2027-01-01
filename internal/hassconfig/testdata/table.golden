@@ -91,12 +91,8 @@ error config: invalid configuration: HM_HA_TOKEN_FILE is readable by group or ot
 reason HM_HA_TOKEN_FILE is readable by group or others; make it readable by its owner only (chmod 600)
 
 ## HM_HA_TOKEN_FILE="/f/token-write" HM_HA_TOKEN -
-mode=container data=/data ha=ws://127.0.0.1:8123/api/websocket token=[redacted] tls=false mcp=127.0.0.1:8765 proxy= ingress= public= approval=2m0s wait=45s log=INFO dpop=off ct=true ct_key=false
-mode=container data=/data cert= key= mcp=127.0.0.1:8765 proxy=invalid IP pdp= public=
-ui= ui_proxy=invalid IP timeout=2m0s wait=45s log=INFO dpop=off ct=true ct_key=
-ha=ws://127.0.0.1:8123/api/websocket token="from-file" (9) plaintext=[] invalid Prefix roots=false
-ha_browser=http://127.0.0.1:8123 ha_http=http://127.0.0.1:8123 ha_user=ws://127.0.0.1:8123/api/websocket ha_name=
-unset=[]
+error config: invalid configuration: HM_HA_TOKEN_FILE is writable by group or others; make it writable by its owner only (chmod 600)
+reason HM_HA_TOKEN_FILE is writable by group or others; make it writable by its owner only (chmod 600)
 
 ## HM_HA_TOKEN_FILE="/f/empty" HM_HA_TOKEN -
 error config: invalid configuration: HM_HA_TOKEN or HM_HA_TOKEN_FILE is required

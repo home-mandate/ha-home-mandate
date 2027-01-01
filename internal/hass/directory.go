@@ -113,6 +113,8 @@ type Directory struct {
 	// connected is set by Reconnected and cleared by Disconnected; false until the
 	// subscriptions of the first connection are confirmed.
 	connected bool
+	// answers: the connection reports what people answer (platform.Status.NoAnswers).
+	answers bool
 	// conn counts the connections (Reconnected), since is when the last one was
 	// confirmed, and startedConn is the connection on which Home Assistant was seen
 	// started: until it is conn, a fetch waits (awaitStart).
@@ -184,7 +186,7 @@ func (d *Directory) Attach(h platform.DirectoryHost) {
 }
 
 func (d *Directory) statusLocked() platform.Status {
-	return platform.Status{Connected: d.connected, Behind: d.changes, Missed: d.missed}
+	return platform.Status{Connected: d.connected, Behind: d.changes, Missed: d.missed, NoAnswers: d.connected && !d.answers}
 }
 
 // learn runs fn under the lock; if it reports a change, the count grows and the host
@@ -231,17 +233,18 @@ func (d *Directory) Disconnected() {
 // Reconnected is called once the subscriptions of a new connection, also the first,
 // are confirmed: a fetch that started before may lack the changes made until then, so
 // it counts as a change, and a fetch is requested. Home Assistant may have restarted
-// meanwhile: the fetch waits until it has started again (awaitStart).
+// meanwhile: the fetch waits until it has started again (awaitStart). answers says whether
+// the connection reports what people answer on their phones.
 //
 // ctx is the connection's and ends before Disconnected is called for it. Once it has
 // ended, Reconnected does nothing and returns false: the two may come from different
 // goroutines, and a connection that is lost must not end up as the current one.
-func (d *Directory) Reconnected(ctx context.Context) bool {
+func (d *Directory) Reconnected(ctx context.Context, answers bool) bool {
 	up := d.learnLoss(func() bool {
 		if ctx.Err() != nil {
 			return false
 		}
-		d.connected = true
+		d.connected, d.answers = true, answers
 		d.conn++
 		d.since = d.now()
 		return true

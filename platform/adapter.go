@@ -47,8 +47,9 @@ type DirectoryHost interface {
 // The connection is told by Status. Its first Connected status says that answers, state
 // changes and changes of the channels are reported from now on: an adapter sends it once
 // its subscriptions are confirmed and before it reads anything again, so that nothing
-// falls between. Requests the core made before then ask their approvers again. A status
-// that is not connected ends the connection for the core at once.
+// falls between. Requests the core made before then ask their approvers again, unless the
+// status says that answers do not arrive (NoAnswers). A status that is not connected ends
+// the connection for the core at once.
 //
 // On every connection the adapter then sends Home and Account, in any order and beside the
 // directory, each as soon as it was read: the core decides nothing before it has a time

@@ -70,7 +70,7 @@ func recordedDirectory(t *testing.T) (*Directory, platform.Snapshot) {
 	r := &recorder{}
 	d := NewDirectory(DirectoryConfig{Source: recordedSource(), TemperatureUnit: func() string { return "°C" }})
 	d.Attach(r)
-	d.Reconnected(t.Context())
+	d.Reconnected(t.Context(), true)
 	if err := d.Refresh(t.Context()); err != nil {
 		t.Fatal(err)
 	}

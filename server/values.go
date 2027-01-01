@@ -34,7 +34,8 @@ func ReadSecret(e Env, setting string) (platform.Secret, error) {
 	return platform.Secret(value), nil
 }
 
-// secretFile reads a secret from a regular file that neither group nor others can read;
+// secretFile reads a secret from a regular file that neither group nor others can read or
+// write to;
 // option names the variable that pointed to it.
 func secretFile(e Env, option, file string) (platform.Secret, error) {
 	info, err := e.Stat(file)
@@ -46,6 +47,9 @@ func secretFile(e Env, option, file string) (platform.Secret, error) {
 	}
 	if info.Mode().Perm()&0o044 != 0 {
 		return "", invalid("%s is readable by group or others; make it readable by its owner only (chmod 600)", option)
+	}
+	if info.Mode().Perm()&0o022 != 0 {
+		return "", invalid("%s is writable by group or others; make it writable by its owner only (chmod 600)", option)
 	}
 	data, err := e.ReadFile(file)
 	if err != nil {

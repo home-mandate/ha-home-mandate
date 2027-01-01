@@ -77,6 +77,14 @@ func (c *Client) SubscribeEvents(ctx context.Context, eventType string, need Nee
 	return nil, err
 }
 
+// Active reports whether Home Assistant confirmed the subscription on the current
+// connection. While one is being confirmed (Run, before OnConnect) it may be early.
+func (s *Subscription) Active() bool {
+	s.c.mu.Lock()
+	defer s.c.mu.Unlock()
+	return s.c.conn != nil && s.gen == s.c.gen
+}
+
 // Unsubscribe ends the subscription. It is safe to call more than once.
 func (s *Subscription) Unsubscribe(ctx context.Context) error {
 	c := s.c
