@@ -59,7 +59,6 @@ func withoutActivity(t *testing.T, agents string) string {
 	for _, a := range list {
 		delete(a, "requests_today")
 		delete(a, "actions_last_hour")
-		delete(a, "last_seen_at")
 	}
 	out, err := json.Marshal(list)
 	if err != nil {
