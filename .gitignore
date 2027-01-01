@@ -18,6 +18,7 @@ node_modules/
 web/dist/
 web/coverage/
 web/test-results/
+web/test-results-core/
 web/playwright-report/
 web/dist-pseudo/
 web/dist-mock/

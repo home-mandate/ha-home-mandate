@@ -344,16 +344,8 @@ func TestScenario13GarageDoorOpensOnce(t *testing.T) {
 // A request answered in the UI by another approver, who has no phone: the door moves only
 // after the answer, and the log names the person and the way.
 func TestApprovalAnsweredInTheUI(t *testing.T) {
-	household(t)
+	other := uiApprover(t)
 	ui := uiSignIn(t, house.Other)
-	other := env.ids[house.Other]
-	var list approvers
-	ui.ok(http.MethodGet, "approvers", nil, &list)
-	change := map[string]any{"devices": []any{}, "ui": true, "ui_critical": true, "base_version": list.Version}
-	ui.ok(http.MethodPut, "approvers/"+other, change, nil)
-	if p := ui.api(http.MethodPut, "approvers/"+other, change); p.status != http.StatusConflict {
-		t.Errorf("a change based on the old list = %d %s", p.status, p.body)
-	}
 	a := newAgent(t, "Asks in the UI", func(d map[string]any) {
 		settings := map[string]any{"timeout": "PT30S", "approvers": []any{other}}
 		d["rules"] = []any{map[string]any{"id": "r-locks", "resource": map[string]any{"category": "lock"}, "actions": []any{"unlock", "read"},
