@@ -300,6 +300,24 @@ func (a *Approvers) Logins(ctx context.Context, ids []string) (people.Logins, er
 	return a.persons.SignInLogins(ctx, ids)
 }
 
+// HoldsLogin tells whether person signs in as the platform's account subject (people.Store
+// HoldsSignIn): the one check whether someone is Home-Mandate's own account.
+func (a *Approvers) HoldsLogin(ctx context.Context, person, subject string) (bool, error) {
+	if a.persons == nil {
+		return false, ErrNoPersons
+	}
+	return a.persons.HoldsSignIn(ctx, person, subject)
+}
+
+// ActorID is the name of the account subject of adapter in the audit log (people.Store
+// ActorID): their person's ID, or one no person has.
+func (a *Approvers) ActorID(ctx context.Context, adapter, subject string) (string, error) {
+	if a.persons == nil {
+		return unknownUser, ErrNoPersons
+	}
+	return a.persons.ActorID(ctx, people.Login{Source: adapter, Subject: subject})
+}
+
 // Put adds or replaces an approver with all their channels; by made the change.
 func (a *Approvers) Put(ctx context.Context, ap Approver, by audit.Actor) error {
 	return a.PutIf(ctx, ap, "", by)
@@ -408,20 +426,16 @@ func storedBinding(ctx context.Context, q rowQuerier, user string, ch platform.C
 }
 
 // ensurePerson makes sure the approver userID is a person within tx, the transaction of
-// the change: a change refused (another version, a device) leaves no person behind. Their
-// user ID is a subject of the sign-in source, whose person has the same ID
-// (people.LegacySource). If the sign-in source gave another ID, the approver is refused:
-// the approvers name persons by the subjects of Home Assistant until the API names
-// persons otherwise. remember is to be called once tx is committed.
+// the change: a change refused (another version, a device) leaves no person behind. A
+// userID that is no person's is ErrInvalidUserID (people.Store.EnsureApproverTx).
+// remember is to be called once tx is committed.
 func (a *Approvers) ensurePerson(ctx context.Context, tx *sql.Tx, userID string) (remember func(), err error) {
-	id, remember, err := a.persons.EnsureSignInTx(ctx, tx, userID, people.SightingApprover)
+	remember, err = a.persons.EnsureApproverTx(ctx, tx, userID)
 	switch {
-	case errors.Is(err, people.ErrLoginConflict):
+	case errors.Is(err, people.ErrLoginConflict), errors.Is(err, people.ErrUnknownPerson):
 		return nil, fmt.Errorf("%w: %w", ErrInvalidUserID, err)
 	case err != nil:
 		return nil, fmt.Errorf("approval: store approver: %w", err)
-	case id != userID:
-		return nil, fmt.Errorf("%w: the person of the sign-in has another ID", ErrInvalidUserID)
 	}
 	return remember, nil
 }
@@ -451,6 +465,16 @@ func (a *Approvers) List(ctx context.Context) ([]Approver, error) {
 		a.resolve(ctx, l, resolvers, log)
 	}
 	return l, nil
+}
+
+// logger is where the approvers warn: nowhere before SetResolver.
+func (a *Approvers) logger() *slog.Logger {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.log == nil {
+		return slog.New(slog.DiscardHandler)
+	}
+	return a.log
 }
 
 // SetResolver lets List ask adapter about its stored channels with r, logging to logger

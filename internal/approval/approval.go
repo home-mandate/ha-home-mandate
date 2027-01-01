@@ -92,6 +92,9 @@ const (
 	DefaultTimeout = 2 * time.Minute
 	// deliverTimeout bounds the delivery of a request to all devices.
 	deliverTimeout = 30 * time.Second
+	// nameTimeout bounds finding out who answered without the right (refuse); the
+	// request's end waits for it.
+	nameTimeout = 5 * time.Second
 )
 
 var noncePattern = regexp.MustCompile(`^[0-9a-f]{32}$`)
@@ -107,6 +110,11 @@ type (
 	ApproverList interface {
 		List(ctx context.Context) ([]Approver, error)
 		Logins(ctx context.Context, ids []string) (people.Logins, error)
+		// HoldsLogin tells whether person signs in as the platform's account subject.
+		HoldsLogin(ctx context.Context, person, subject string) (bool, error)
+		// ActorID names whoever answers over adapter as subject in the audit log; the name
+		// is fit for it also with an error.
+		ActorID(ctx context.Context, adapter, subject string) (string, error)
 	}
 	// Bell shows a hint in the platform's own interface (B2, platform.Board), keyed by
 	// the request's bell ID, and removes it again.
@@ -135,8 +143,9 @@ type Config struct {
 	// MaxTimeout is the upper limit of a wait (HM_APPROVAL_TIMEOUT); a mandate may only
 	// shorten it.
 	MaxTimeout time.Duration
-	// ServiceUser returns Home-Mandate's own Home Assistant user, which never approves:
-	// whoever holds its token must not be able to answer.
+	// ServiceUser returns Home-Mandate's own account as the platform calls it, e.g. its
+	// Home Assistant user, which never approves: whoever holds its token must not be able
+	// to answer. Which person holds it the ApproverList tells.
 	ServiceUser func() string
 	// IsAdmin tells whether a user is a Home Assistant administrator now. Without it,
 	// or when it fails, nobody answers in the UI.
@@ -527,13 +536,12 @@ func (s *Service) recipients(ctx context.Context, req Request) ([]recipient, err
 	if err != nil {
 		return nil, err
 	}
-	service := s.serviceUser()
 	var out []recipient
 	for _, a := range all {
 		if !slices.Contains(req.Approvers, a.UserID) {
 			continue
 		}
-		if a.UserID == service {
+		if s.isOwnAccount(ctx, a.UserID) {
 			s.cfg.Logger.Warn("Home-Mandate's own Home Assistant user is set up as approver; it is never asked")
 			continue
 		}
@@ -642,10 +650,11 @@ func (s *Service) wait(key string, p *pending) Result {
 	case <-timer.C:
 	}
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	if p.done { // an answer arrived at the same moment; it counts
-		return <-p.result
+		s.mu.Unlock()
+		return <-p.result // who gave it may still be looked up (refuse)
 	}
+	defer s.mu.Unlock()
 	p.done = true
 	delete(s.pending, key)
 	delete(s.byID, p.id)
@@ -664,7 +673,7 @@ func (s *Service) Answer(ctx context.Context, id, user string, approve bool) (Re
 	}
 	member, critical := p.approvers[user], p.req.Critical
 	s.mu.Unlock()
-	if !member || user == s.serviceUser() {
+	if !member || s.isOwnAccount(ctx, user) {
 		return Result{}, ErrNotApprover
 	}
 	if !s.uiAllowed(ctx, user, critical) {
@@ -708,11 +717,18 @@ func (s *Service) isAdmin(ctx context.Context, user string) bool {
 	return admin
 }
 
-func (s *Service) serviceUser() string {
+// isOwnAccount tells whether person is Home-Mandate's own account on the platform, which
+// never approves. Someone of whom that cannot be told is taken for it (fail closed).
+func (s *Service) isOwnAccount(ctx context.Context, person string) bool {
 	if s.cfg.ServiceUser == nil {
-		return ""
+		return false
 	}
-	return s.cfg.ServiceUser()
+	own, err := s.cfg.Approvers.HoldsLogin(ctx, person, s.cfg.ServiceUser())
+	if err != nil {
+		s.cfg.Logger.Error("not known whether an approver is Home-Mandate's own account, taken as it", "user_id", person, "error", err)
+		return true
+	}
+	return own
 }
 
 // Open returns the open requests in the order they were asked, as copies.
@@ -837,6 +853,7 @@ func (s *Service) Answered(a platform.Answer) {
 		s.cfg.Logger.Warn("approval answer discarded: malformed", "user_id", Loggable(user))
 		return
 	}
+	own := s.cfg.ServiceUser != nil && user != "" && user == s.cfg.ServiceUser()
 	s.mu.Lock()
 	p, ok := s.pending[hashKey(nonce)]
 	if !ok || p.done || s.stopped {
@@ -845,34 +862,49 @@ func (s *Service) Answered(a platform.Answer) {
 		return
 	}
 	p.done = true
-	res := Result{Outcome: OutcomeRejected, By: user, Via: ViaPush, At: s.cfg.Now()}
 	person, reason := p.answerer(a.Adapter, user)
-	switch {
-	case reason != "":
-		res.Outcome = OutcomeInvalidResponse
-		if user == "" || !platform.ValidSubject(user) {
-			res.By = unknownUser
-		}
-	case approve:
-		res.By, res.Outcome = person, OutcomeApproved
-	default:
-		res.By = person
+	if reason == "" && own { // the account may have changed since the request went out
+		reason = ReasonNoApprover
 	}
-	p.result <- res
+	res := Result{Outcome: OutcomeRejected, By: person, Via: ViaPush, At: s.cfg.Now()}
+	if reason == "" {
+		if approve {
+			res.Outcome = OutcomeApproved
+		}
+		p.result <- res
+		s.mu.Unlock()
+		return
+	}
 	s.mu.Unlock()
+	user = Loggable(user)
 	switch reason {
 	case ReasonAdapterNotUsed:
 		s.cfg.Logger.Warn("approval answer over an adapter the request was not sent over, request denied",
-			"user_id", res.By, "adapter", Loggable(a.Adapter), "reason", reason)
+			"user_id", user, "adapter", Loggable(a.Adapter), "reason", reason)
 	case ReasonUnknownLogin:
 		s.cfg.Logger.Warn("approval answer from no login of an approver, request denied",
-			"user_id", res.By, "adapter", Loggable(a.Adapter), "reason", reason)
+			"user_id", user, "adapter", Loggable(a.Adapter), "reason", reason)
 	case ReasonNoApprover:
-		s.cfg.Logger.Warn("approval answer from someone who may not approve, request denied", "user_id", res.By)
+		s.cfg.Logger.Warn("approval answer from someone who may not approve, request denied", "user_id", user)
 	}
-	if res.Outcome == OutcomeInvalidResponse {
-		go s.warn(p, res.By)
+	res.Outcome = OutcomeInvalidResponse
+	go s.refuse(p, res, a)
+}
+
+// refuse ends p with res, the answer a of someone who may not give it, and warns the
+// approvers. Who that is may need the database: never on the read loop of an adapter.
+func (s *Service) refuse(p *pending, res Result, a platform.Answer) {
+	res.By = unknownUser
+	if platform.ValidSubject(a.User) {
+		ctx, cancel := context.WithTimeout(context.Background(), nameTimeout)
+		defer cancel()
+		var err error
+		if res.By, err = s.cfg.Approvers.ActorID(ctx, a.Adapter, a.User); err != nil {
+			s.cfg.Logger.Warn("not known whose account answered without the right", "user_id", a.User, "error", err)
+		}
 	}
+	p.result <- res
+	s.warn(p, res.By)
 }
 
 // warn tells the approvers of a request that someone else answered it.

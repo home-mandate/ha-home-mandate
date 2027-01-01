@@ -88,7 +88,7 @@ func (e *loginsEnv) start(t *testing.T, approver string) {
 func TestAnswerOfASecondAdapterWithTheSameUserIsRefused(t *testing.T) {
 	e := newLoginsEnv(t)
 	e.other.Press(e.svc, u1, e.viaOther, 0)
-	if res := result(t, e.pending); res.Outcome != OutcomeInvalidResponse || res.By != u1 {
+	if res := result(t, e.pending); res.Outcome != OutcomeInvalidResponse || res.By != "account:"+u1 {
 		t.Errorf("result = %+v", res)
 	}
 	if logs := e.logs.String(); !strings.Contains(logs, "reason=unknown_login") || !strings.Contains(logs, "adapter=other") {
@@ -162,7 +162,7 @@ func TestAnswerOfAnUnknownLoginIsRefused(t *testing.T) {
 	}
 	e.start(t, id)
 	e.hass.Press(e.svc, id, e.viaHass, 0)
-	if res := result(t, e.pending); res.Outcome != OutcomeInvalidResponse || res.By != id {
+	if res := result(t, e.pending); res.Outcome != OutcomeInvalidResponse || res.By != "account:"+id {
 		t.Errorf("result = %+v", res)
 	}
 	if logs := e.logs.String(); !strings.Contains(logs, "reason=unknown_login") {

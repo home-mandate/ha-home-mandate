@@ -258,7 +258,7 @@ func (h *harness) build() {
 	}
 	var srv *Server
 	h.approvals = approval.New(approval.Config{Approvers: h.approvers, Notifier: h.notifier, MaxTimeout: time.Minute,
-		ServiceUser: func() string { return serviceID },
+		ServiceUser: func() string { return h.status.ServiceUser },
 		IsAdmin:     func(ctx context.Context, u string) (bool, error) { return srv.IsAdmin(ctx, u) },
 		OnOpened:    func(o approval.Open) { srv.ApprovalOpened(o) }})
 	srv = New(Config{Store: h.st, Log: h.log, Agents: h.agents, Mandates: h.mandates, Admission: h.adm, Approvers: h.approvers, Persons: h.persons,

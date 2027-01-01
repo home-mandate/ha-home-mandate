@@ -21,6 +21,7 @@ func TestRepository(t *testing.T) {
 		Gateway:      "server",
 		Wiring:       []string{"cmd/home-mandate", "internal/hassconfig"},
 		Leaf:         "platform",
+		CoreOnly:     []string{"e2e/core", "tools/fakegateway"},
 	})
 	if err != nil {
 		t.Fatal(err)

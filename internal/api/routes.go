@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/home-mandate/ha-home-mandate/internal/people"
 	"github.com/home-mandate/ha-home-mandate/platform"
 )
 
@@ -125,8 +126,8 @@ func (s *Server) routes() *http.ServeMux {
 type userKey struct{}
 
 // authenticated lets through only an administrator, signed in through Ingress or, in
-// direct mode, through Home-Mandate's own sign-in, within the request limit. The user is
-// in the context afterwards.
+// direct mode, through Home-Mandate's own sign-in, within the request limit. Their person
+// is in the context afterwards.
 func (s *Server) authenticated(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		user, ok := s.identify(r)
@@ -153,7 +154,8 @@ func (s *Server) authenticated(next http.Handler) http.Handler {
 		}
 		// A sighting of the sign-in (Ingress or direct mode): from here on the
 		// administrator is a person, e.g. the human admitting an agent (internal/admission).
-		if err := s.ensurePerson(r.Context(), user); err != nil {
+		person, err := s.ensurePerson(r.Context(), user, people.SightingSignIn)
+		if err != nil {
 			s.cfg.Logger.Error("person of a signed-in administrator not stored, request refused", "user_id", user, "error", err)
 			writeError(w, err) // an internal error, without details
 			return
@@ -162,7 +164,7 @@ func (s *Server) authenticated(next http.Handler) http.Handler {
 			writeError(w, failRetry(codeRateLimited, wait))
 			return
 		}
-		next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), userKey{}, user)))
+		next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), userKey{}, person)))
 	})
 }
 

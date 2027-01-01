@@ -58,7 +58,7 @@ type entryKey struct{}
 // Supervisor names the user.
 type entry struct {
 	direct bool
-	user   string // from the session; empty without one
+	user   string // the platform's account the session is of, no person's ID; empty without one
 	token  string
 }
 
@@ -309,7 +309,16 @@ func (s *Server) signOut(w http.ResponseWriter, r *http.Request) {
 		writeError(w, fail(codeUnauthenticated))
 		return
 	}
-	if err := s.checkWrite(r, e.user); err != nil {
+	// The CSRF token names the person, the session the platform's account. Whoever has a
+	// token of this process is known to it already (people.Store), so that signing out
+	// never waits for the database.
+	person, err := s.ensurePerson(r.Context(), e.user, people.SightingSignIn)
+	if err != nil {
+		s.cfg.Logger.Error("person of a UI session not known, sign-out refused", "user_id", e.user, "error", err)
+		writeError(w, fail(codeUnavailable))
+		return
+	}
+	if err := s.checkWrite(r, person); err != nil {
 		writeError(w, err)
 		return
 	}

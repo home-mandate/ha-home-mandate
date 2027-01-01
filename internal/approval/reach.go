@@ -49,8 +49,9 @@ type ReachPreview struct {
 
 // ReachOf tells for each person how they are reached now and whether the lists of e
 // reach anyone. Someone who is set up but whose administrator role could not be checked
-// is ReachUnknown (fail closed: never reachable); someone not set up and the service
-// user are ReachNone.
+// is ReachUnknown (fail closed: never reachable), as is someone of whom it cannot be told
+// whether they are Home-Mandate's own account, serviceUser as the platform calls it;
+// someone not set up and that account are ReachNone.
 func (a *Approvers) ReachOf(ctx context.Context, e Expected, serviceUser string, isAdmin func(context.Context, string) (bool, error)) (ReachPreview, error) {
 	all, err := a.List(ctx)
 	if err != nil {
@@ -61,9 +62,16 @@ func (a *Approvers) ReachOf(ctx context.Context, e Expected, serviceUser string,
 		if r, ok := known[user]; ok {
 			return r
 		}
-		r := PersonReach{UserID: user, Normal: ReachNone, Critical: ReachNone, Service: user != "" && user == serviceUser}
+		r := PersonReach{UserID: user, Normal: ReachNone, Critical: ReachNone}
+		own, err := a.HoldsLogin(ctx, user, serviceUser)
+		r.Service = own
 		i := slices.IndexFunc(all, func(ap Approver) bool { return ap.UserID == user })
-		if i >= 0 && !r.Service {
+		switch {
+		case i < 0 || own:
+		case err != nil:
+			a.logger().Warn("not known whether an approver is Home-Mandate's own account, shown as not reachable", "user_id", user, "error", err)
+			r.Normal, r.Critical = ReachUnknown, ReachUnknown
+		default:
 			if admin, err := checkAdmin(ctx, isAdmin, user); err != nil {
 				r.Normal, r.Critical = ReachUnknown, ReachUnknown
 			} else {

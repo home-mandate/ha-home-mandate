@@ -53,6 +53,8 @@ type Bell interface {
 type Approvers interface {
 	List(ctx context.Context) ([]approval.Approver, error)
 	Logins(ctx context.Context, ids []string) (people.Logins, error)
+	// HoldsLogin tells whether person signs in as the platform's account subject.
+	HoldsLogin(ctx context.Context, person, subject string) (bool, error)
 }
 
 // Config configures a Watcher.
@@ -68,7 +70,8 @@ type Config struct {
 	// IsAdmin tells whether a Home Assistant user is an administrator now; only
 	// administrators may answer in the UI.
 	IsAdmin func(ctx context.Context, user string) (bool, error)
-	// ServiceUser is Home-Mandate's own Home Assistant user, never asked.
+	// ServiceUser is Home-Mandate's own account as the platform calls it, e.g. its Home
+	// Assistant user, never asked. Which person holds it the Approvers tell.
 	ServiceUser func() string
 	// UserName is a user's display name for notifications; nil or "" means the ID.
 	UserName func(ctx context.Context, user string) string

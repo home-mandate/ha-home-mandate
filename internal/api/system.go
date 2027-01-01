@@ -118,7 +118,7 @@ func (s *Server) system(ctx context.Context) (wireSystem, error) {
 		Mode: s.cfg.Mode, Version: s.cfg.Version, Commit: s.cfg.Commit, ServerTime: *formatTime(s.now()),
 		RetentionDays: int(s.cfg.Retention / (24 * time.Hour)), ApprovalTimeoutSeconds: int(s.approvalTimeout() / time.Second),
 		HA: wireHA{Connected: st.HAConnected, Since: formatTime(st.HASince), Version: optional(st.HAVersion),
-			UserName: s.userName(ctx, st.ServiceUser), Commands: append([]string{}, s.cfg.Operations...)},
+			UserName: s.accountName(ctx, st.ServiceUser), Commands: append([]string{}, s.cfg.Operations...)},
 		MCPURL: optional(s.cfg.MCPURL),
 		TLS: wireTLS{Present: tls.Present, ValidUntil: formatTime(tls.ValidUntil), RenewalFailed: tls.RenewalFailed,
 			Proxy: tls.Proxy},

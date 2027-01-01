@@ -275,6 +275,14 @@ func (failingList) Logins(context.Context, []string) (people.Logins, error) {
 	return nil, errors.New("database closed")
 }
 
+func (failingList) ActorID(context.Context, string, string) (string, error) {
+	return "account:unknown", errors.New("database closed")
+}
+
+func (failingList) HoldsLogin(context.Context, string, string) (bool, error) {
+	return false, errors.New("database closed")
+}
+
 // Negative catalog: unknown, guessed or empty request IDs and users.
 func TestUIAnswerRejectsUnknownRequestsAndUsers(t *testing.T) {
 	e := newChannelEnv(t, time.Minute)

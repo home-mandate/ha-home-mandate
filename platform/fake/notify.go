@@ -9,7 +9,6 @@ import (
 	"maps"
 	"slices"
 	"sync"
-	"testing"
 
 	"github.com/home-mandate/ha-home-mandate/platform"
 )
@@ -241,12 +240,12 @@ func (b *Board) Removed() []string {
 // InboxJSON returns an inbox that passes every answer and dismissal to inbox through
 // encoding/json, as the wire from an adapter in another process will; what does not come
 // back the same is reported to tb, as with JSON.
-func InboxJSON(tb testing.TB, inbox platform.Inbox) platform.Inbox {
+func InboxJSON(tb Reporter, inbox platform.Inbox) platform.Inbox {
 	return jsonInbox{tb: tb, inbox: inbox}
 }
 
 type jsonInbox struct {
-	tb    testing.TB
+	tb    Reporter
 	inbox platform.Inbox
 }
 

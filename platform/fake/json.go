@@ -7,7 +7,6 @@ import (
 	"context"
 	"encoding/json"
 	"reflect"
-	"testing"
 
 	"github.com/home-mandate/ha-home-mandate/platform"
 )
@@ -17,12 +16,12 @@ import (
 // back the same (a field without a JSON form, text that is not UTF-8) is reported to tb.
 // The host gets what came back through JSON, or the message itself if it could not be
 // encoded or decoded.
-func JSON(tb testing.TB, h platform.Host) platform.Host {
+func JSON(tb Reporter, h platform.Host) platform.Host {
 	return jsonHost{tb: tb, h: h}
 }
 
 type jsonHost struct {
-	tb testing.TB
+	tb Reporter
 	h  platform.Host
 }
 
@@ -49,13 +48,13 @@ func (j jsonHost) Dismissed(d platform.Dismissal) { j.h.Dismissed(trip(j.tb, d))
 // AdapterJSON returns a with every message between it and the core passed through
 // encoding/json: those of Run (JSON), commands and results, people, channels and
 // notifications. Sign-ins, the frontend and the board stay as they are.
-func AdapterJSON(tb testing.TB, a platform.Adapter) platform.Adapter {
+func AdapterJSON(tb Reporter, a platform.Adapter) platform.Adapter {
 	return jsonAdapter{Adapter: a, tb: tb}
 }
 
 type jsonAdapter struct {
 	platform.Adapter
-	tb testing.TB
+	tb Reporter
 }
 
 func (j jsonAdapter) Run(ctx context.Context, h platform.Host) error {
@@ -80,7 +79,7 @@ func (j jsonAdapter) Parts() platform.Parts {
 }
 
 type jsonNotifier struct {
-	tb testing.TB
+	tb Reporter
 	n  platform.Notifier
 }
 
@@ -93,7 +92,7 @@ func (j jsonNotifier) Clear(ctx context.Context, ch platform.Channel, key string
 }
 
 type jsonChannels struct {
-	tb testing.TB
+	tb Reporter
 	c  platform.ChannelDirectory
 }
 
@@ -116,12 +115,12 @@ func (j jsonChannels) Resolve(ctx context.Context, chs []platform.Channel) ([]pl
 // come back the same is reported to tb, as with JSON. The deadline travels in UTC: e gets
 // the same instant, without the zone and the monotonic reading of the clock. Nil and
 // empty parameters stay apart, and every whole number up to 2^53 comes back bit for bit.
-func ExecutorJSON(tb testing.TB, e platform.Executor) platform.Executor {
+func ExecutorJSON(tb Reporter, e platform.Executor) platform.Executor {
 	return jsonExecutor{tb: tb, e: e}
 }
 
 type jsonExecutor struct {
-	tb testing.TB
+	tb Reporter
 	e  platform.Executor
 }
 
@@ -131,7 +130,7 @@ func (j jsonExecutor) Execute(ctx context.Context, c platform.Command) platform.
 }
 
 // trip encodes v and decodes it into a new value, refusing unknown fields.
-func trip[T any](tb testing.TB, v T) T {
+func trip[T any](tb Reporter, v T) T {
 	tb.Helper()
 	data, err := json.Marshal(v)
 	if err != nil {

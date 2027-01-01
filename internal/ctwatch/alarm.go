@@ -99,9 +99,10 @@ func (w *Watcher) tellApprovers(ctx context.Context, notice func(i18n.Lang) plat
 		return false
 	}
 	link := w.link()
-	reached, tried := 0, 0
+	reached, tried, unclear := 0, 0, false
 	for _, a := range approvers {
-		if a.UserID == w.serviceUser() {
+		if own, err := w.ownAccount(ctx, a.UserID); own || err != nil {
+			unclear = unclear || err != nil // told once it can be said who they are
 			continue
 		}
 		n := notice(w.language(a))
@@ -118,7 +119,7 @@ func (w *Watcher) tellApprovers(ctx context.Context, notice func(i18n.Lang) plat
 	if reached == 0 {
 		w.failed(ctx, slog.LevelWarn, "certificate monitoring: no approver's device reached; the bell and the UI show it")
 	}
-	return reached > 0 || tried == 0
+	return reached > 0 || tried == 0 && !unclear
 }
 
 func (w *Watcher) language(a approval.Approver) i18n.Lang {
@@ -128,11 +129,25 @@ func (w *Watcher) language(a approval.Approver) i18n.Lang {
 	return w.cfg.Language()
 }
 
-func (w *Watcher) serviceUser() string {
+// isOwnAccount tells whether person is Home-Mandate's own account on the platform, which is
+// never told and never confirms. Someone of whom that cannot be told is taken for it (fail
+// closed).
+func (w *Watcher) isOwnAccount(ctx context.Context, person string) bool {
+	own, err := w.ownAccount(ctx, person)
+	return own || err != nil
+}
+
+// ownAccount is isOwnAccount with the error, logged, that it cannot be told.
+func (w *Watcher) ownAccount(ctx context.Context, person string) (bool, error) {
 	if w.cfg.ServiceUser == nil {
-		return ""
+		return false, nil
 	}
-	return w.cfg.ServiceUser()
+	own, err := w.cfg.Approvers.HoldsLogin(ctx, person, w.cfg.ServiceUser())
+	if err != nil {
+		w.failed(ctx, slog.LevelError, "certificate monitoring: not known whether an approver is Home-Mandate's own account, taken as it",
+			"user_id", person, "error", err)
+	}
+	return own, err
 }
 
 func (w *Watcher) link() string {

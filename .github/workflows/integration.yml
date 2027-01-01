@@ -179,6 +179,42 @@ jobs:
       - run: docker build --build-arg VERSION=${{ github.sha }} -t home-mandate:ci .
       - run: docker run --rm home-mandate:ci --version
 
+  # The gateway on a house for tests instead of Home Assistant, as a process, without a
+  # container (make e2e-core). A change to the UI alone runs only the browser test. Required
+  # through the job e2e below.
+  e2e-core:
+    name: E2E without Home Assistant
+    needs: scope
+    if: contains(fromJSON(needs.scope.outputs.scopes), 'go') || contains(fromJSON(needs.scope.outputs.scopes), 'web')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      E2E_PLAYWRIGHT: 1
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: web/.nvmrc
+          package-manager-cache: false
+      - run: corepack enable pnpm
+      - run: make web-install
+      - name: Playwright's version
+        id: playwright
+        run: echo "version=$(jq -r '.devDependencies["@playwright/test"]' web/package.json)" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ steps.playwright.outputs.version }}
+      - run: cd web && pnpm exec playwright install --with-deps chromium
+      - run: make "$TARGET"
+        env:
+          TARGET: ${{ contains(fromJSON(needs.scope.outputs.scopes), 'go') && 'e2e-core' || 'e2e-core-web' }}
+
   # A change to the gateway runs every scenario, in two jobs (make e2e-part): the long tests
   # and the browser tests in part 1, all others in part 2. A change to the UI alone runs, in
   # part 1, those that drive a browser against the real gateway, and scenario 6 before
@@ -236,11 +272,11 @@ jobs:
         env:
           E2E_RUNTIME: docker
 
-  # The required check: it passes if both parts passed, or if the change touches neither the
-  # gateway nor the UI and they were skipped.
+  # The required check: it passes if both parts and the scenarios without Home Assistant
+  # passed, or if the change touches neither the gateway nor the UI and they were skipped.
   e2e:
     name: E2E (Home Assistant + release image, UI behind Ingress)
-    needs: [scope, e2e-parts]
+    needs: [scope, e2e-parts, e2e-core]
     if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -248,8 +284,12 @@ jobs:
       - env:
           SCOPE: ${{ needs.scope.result }}
           PARTS: ${{ needs.e2e-parts.result }}
+          CORE: ${{ needs.e2e-core.result }}
           WANTED: ${{ needs.scope.result == 'success' && (contains(fromJSON(needs.scope.outputs.scopes), 'go') || contains(fromJSON(needs.scope.outputs.scopes), 'web')) }}
         run: |
-          echo "scope: $SCOPE, parts: $PARTS, wanted: $WANTED"
+          echo "scope: $SCOPE, parts: $PARTS, core: $CORE, wanted: $WANTED"
           [ "$SCOPE" = success ] || exit 1
-          if [ "$WANTED" = true ]; then [ "$PARTS" = success ] || exit 1; else [ "$PARTS" = skipped ] || exit 1; fi
+          want=skipped
+          if [ "$WANTED" = true ]; then want=success; fi
+          [ "$PARTS" = "$want" ] || exit 1
+          [ "$CORE" = "$want" ] || exit 1

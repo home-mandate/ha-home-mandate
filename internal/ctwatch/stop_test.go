@@ -69,6 +69,9 @@ func (s *stopper) List(ctx context.Context) ([]approval.Approver, error) {
 	}
 	return s.h.appr.List(ctx)
 }
+func (s *stopper) HoldsLogin(ctx context.Context, person, subject string) (bool, error) {
+	return s.h.appr.HoldsLogin(ctx, person, subject)
+}
 func (s *stopper) Logins(ctx context.Context, ids []string) (people.Logins, error) {
 	return s.h.appr.Logins(ctx, ids)
 }

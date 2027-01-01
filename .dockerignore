@@ -10,6 +10,7 @@ cover.out
 web/dist
 web/coverage
 web/test-results
+web/test-results-core
 web/playwright-report
 web/src/lib/paraglide
 

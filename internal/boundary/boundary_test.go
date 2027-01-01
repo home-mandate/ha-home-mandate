@@ -21,6 +21,7 @@ func rules() Rules {
 		Leaf:         "platform",
 		Gateway:      "server",
 		Wiring:       []string{"cmd/home-mandate", "internal/hassconfig"},
+		CoreOnly:     []string{"e2e/core", "tools/fakegateway"},
 	}
 }
 
@@ -28,7 +29,7 @@ func rules() Rules {
 func tree(t *testing.T, files map[string]string) string {
 	t.Helper()
 	root := t.TempDir()
-	for _, dir := range []string{"internal/hass", "internal/hassconfig", "platform", "server", "cmd/home-mandate"} {
+	for _, dir := range []string{"internal/hass", "internal/hassconfig", "platform", "server", "cmd/home-mandate", "e2e/core", "tools/fakegateway"} {
 		if err := os.MkdirAll(filepath.Join(root, filepath.FromSlash(dir)), 0o755); err != nil {
 			t.Fatal(err)
 		}
@@ -83,6 +84,9 @@ func TestCheckAcceptsTheIntendedLayout(t *testing.T) {
 		"server/server.go":              src("server", mod+"/internal/core", mod+"/platform", "github.com/other/lib"),
 		"e2e/env_test.go":               src("e2e", mod+"/internal/hass"),
 		"tools/x/main.go":               src("main", mod+"/internal/hass"),
+		"e2e/core/env_test.go":          src("core", mod+"/internal/core", mod+"/tools/fakegateway/sub", "github.com/other/lib"),
+		"tools/fakegateway/main.go":     src("main", mod+"/platform/fake/house", mod+"/server"),
+		"platform/fake/house/house.go":  src("house", "net/http", mod+"/platform", mod+"/platform/fake"),
 		"internal/core/core.go":         src("core", mod+"/platform", "github.com/other/lib"),
 		"internal/core/core_test.go":    src("core", mod+"/platform/fake", mod+"/server"),
 	})
@@ -97,6 +101,19 @@ func TestCheckFindsEachViolation(t *testing.T) {
 		files map[string]string
 		want  []string
 	}{
+		{
+			name: "R7 the tests and tools of the core import the adapter or what may import it",
+			files: map[string]string{"e2e/core/a_test.go": src("core", mod+"/internal/hass", mod+"/e2e"),
+				"tools/fakegateway/a.go": src("main", mod+"/cmd/home-mandate", mod+"/internal/hassconfig", mod+"/tools/x")},
+			want: []string{"R7 e2e/core/a_test.go " + mod + "/internal/hass", "R7 e2e/core/a_test.go " + mod + "/e2e",
+				"R7 tools/fakegateway/a.go " + mod + "/cmd/home-mandate", "R7 tools/fakegateway/a.go " + mod + "/internal/hassconfig",
+				"R7 tools/fakegateway/a.go " + mod + "/tools/x"},
+		},
+		{
+			name:  "R3 the house of the tests imports the core",
+			files: map[string]string{"platform/fake/house/a.go": src("house", mod+"/internal/core", "github.com/other/lib")},
+			want:  []string{"R3 platform/fake/house/a.go " + mod + "/internal/core", "R3 platform/fake/house/a.go github.com/other/lib"},
+		},
 		{
 			name:  "R1 the core imports the adapter",
 			files: map[string]string{"internal/core/a.go": src("core", "fmt", mod+"/internal/hass")},
@@ -257,11 +274,12 @@ func TestCheckFailsOnAFileItCannotRead(t *testing.T) {
 func TestCheckRefusesRulesThatMatchNothing(t *testing.T) {
 	root := tree(t, map[string]string{"internal/core/a.go": src("core")})
 	for name, edit := range map[string]func(*Rules){
-		"adapter missing": func(r *Rules) { r.Adapter = "internal/has" },
-		"leaf missing":    func(r *Rules) { r.Leaf = "platfrom" },
-		"leaf is a file":  func(r *Rules) { r.Leaf = "internal/core/a.go" },
-		"gateway missing": func(r *Rules) { r.Gateway = "serverx" },
-		"wiring missing":  func(r *Rules) { r.Wiring = append(r.Wiring, "internal/hasscfg") },
+		"adapter missing":   func(r *Rules) { r.Adapter = "internal/has" },
+		"leaf missing":      func(r *Rules) { r.Leaf = "platfrom" },
+		"leaf is a file":    func(r *Rules) { r.Leaf = "internal/core/a.go" },
+		"gateway missing":   func(r *Rules) { r.Gateway = "serverx" },
+		"core only missing": func(r *Rules) { r.CoreOnly = append(r.CoreOnly, "e2e/cor") },
+		"wiring missing":    func(r *Rules) { r.Wiring = append(r.Wiring, "internal/hasscfg") },
 	} {
 		r := rules()
 		edit(&r)
@@ -333,6 +351,7 @@ func TestViolationSaysWhatToDo(t *testing.T) {
 		{Violation{Rule: "R4", File: "internal/hass/a.go", Import: "m/internal/a"}, "internal/hass/a.go imports m/internal/a"},
 		{Violation{Rule: "R6", File: "a/a.go", Import: "m/a/testdata/h"}, "a/a.go imports m/a/testdata/h"},
 		{Violation{Rule: "R5", File: "cmd/a.go", Import: "m/internal/a"}, "cmd/a.go imports m/internal/a"},
+		{Violation{Rule: "R7", File: "e2e/core/a.go", Import: "m/internal/hass"}, "e2e/core/a.go imports m/internal/hass"},
 	} {
 		got := tc.v.String()
 		if !strings.HasPrefix(got, tc.v.Rule+": ") || !strings.Contains(got, tc.want) {

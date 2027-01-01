@@ -76,6 +76,9 @@ type (
 	// Persons make a subject of the sign-in source a person on its first sighting.
 	Persons interface {
 		EnsureSignIn(ctx context.Context, subject string, how people.Sighting) (string, error)
+		// SignInActorID names a subject of the sign-in source in the audit log without
+		// making them a person; the name is fit for it also with an error.
+		SignInActorID(ctx context.Context, subject string) (string, error)
 	}
 	// Auditor writes audit entries.
 	Auditor interface {

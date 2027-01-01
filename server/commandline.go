@@ -34,8 +34,8 @@ type CommandLine struct {
 	// gateway, or miss the key of its checkpoints.
 	DataDir string
 	// Adapter is the name of the platform's adapter (platform.Adapter.Name). approver add
-	// works only for "hass" so far: it names people by the platform's IDs, and those of
-	// another adapter have IDs of the gateway's own (approval.Approvers).
+	// takes the ID of a person: for "hass" the platform's user ID, for any other adapter the
+	// ID the gateway gave them when it saw them first, e.g. as they signed in.
 	Adapter string
 	// CheckChannel is the check of the channels the adapter delivers to
 	// (platform.ChannelDirectory.CheckChannel); approver add prints the reason it gives.

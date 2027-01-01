@@ -119,7 +119,7 @@ func (w *Watcher) recipients(ctx context.Context) ([]recipient, error) {
 	}
 	var out []recipient
 	for _, a := range all {
-		if a.UserID == w.serviceUser() {
+		if w.isOwnAccount(ctx, a.UserID) {
 			continue
 		}
 		ch := a.Channels(true, a.UI && w.isAdmin(ctx, a.UserID))
@@ -264,7 +264,7 @@ func (w *Watcher) AnswerAck(ctx context.Context, id, user string, approve bool) 
 	}
 	member := p.approvers[user]
 	w.mu.Unlock()
-	if !member || user == w.serviceUser() {
+	if !member || w.isOwnAccount(ctx, user) {
 		return ErrNotApprover
 	}
 	if !w.uiAllowed(ctx, user) {
@@ -356,7 +356,7 @@ func (w *Watcher) Answered(a platform.Answer) {
 		w.cfg.Logger.Warn("certificate acknowledgement answered from no login of an approver; not acknowledged",
 			"user_id", approval.Loggable(user), "adapter", approval.Loggable(a.Adapter), "reason", reason)
 		approve = false
-	case reason != "" || person == w.serviceUser():
+	case reason != "":
 		// Someone who may not confirm pressed the button: the request ends unconfirmed.
 		w.cfg.Logger.Warn("certificate acknowledgement answered by someone who may not confirm; not acknowledged",
 			"user_id", approval.Loggable(user))
@@ -367,6 +367,7 @@ func (w *Watcher) Answered(a platform.Answer) {
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), settleTimeout)
 		defer cancel()
+		// Who the gateway's own account is may need the database: not on the read loop.
 		if approve && !w.mayConfirmByPush(ctx, user) {
 			w.cfg.Logger.Warn("certificate acknowledgement answered by someone who may no longer confirm; not acknowledged",
 				"user_id", approval.Loggable(user))

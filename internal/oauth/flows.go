@@ -46,7 +46,7 @@ type decision struct {
 	templateDigest  string // the template as the human saw it
 	mandateName     string
 	confirmCritical bool
-	by              string // Home Assistant user ID
+	by              string // the person, by ID
 	// reconnect is the client ID of an existing agent the human chose to give new tokens
 	// instead of admitting a new agent (issue #22); empty for an admission.
 	reconnect string
@@ -160,7 +160,8 @@ func (s *Server) callback(w http.ResponseWriter, r *http.Request) {
 	if !s.stillAdmin(w, r, id, user.Subject) {
 		return
 	}
-	if err := s.ensurePerson(r.Context(), user.Subject); err != nil {
+	person, err := s.ensurePerson(r.Context(), user.Subject)
+	if err != nil {
 		// A failure of the gateway's own store, not of the sign-in source: internal.
 		s.cfg.Logger.Error("person of a signed-in administrator not stored, sign-in refused",
 			"user_id", loggable(user.Subject), "error", err)
@@ -168,7 +169,7 @@ func (s *Server) callback(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, r, http.StatusInternalServerError, i18n.PageSignInFailed)
 		return
 	}
-	newID, err := s.signedIn(r, id, stored, user)
+	newID, err := s.signedIn(r, id, stored, signedInUser{Person: user, id: person})
 	switch {
 	case errors.Is(err, errTooManySessions):
 		s.endSession(w, id)
@@ -200,13 +201,26 @@ func loggable(subject string) string {
 var errNoPersons = errors.New("oauth: no persons")
 
 // ensurePerson makes the administrator subject of the sign-in source a person (a sighting
-// of the sign-in) before they can admit anyone.
-func (s *Server) ensurePerson(ctx context.Context, subject string) error {
+// of the sign-in) before they can admit anyone, and returns the person's ID.
+func (s *Server) ensurePerson(ctx context.Context, subject string) (string, error) {
 	if s.cfg.Persons == nil {
-		return errNoPersons
+		return "", errNoPersons
 	}
-	_, err := s.cfg.Persons.EnsureSignIn(ctx, subject, people.SightingSignIn)
-	return err
+	return s.cfg.Persons.EnsureSignIn(ctx, subject, people.SightingSignIn)
+}
+
+// actorID names subject of the sign-in source, who was refused, in the audit log: a refusal
+// makes nobody a person (people.Store ActorID).
+func (s *Server) actorID(ctx context.Context, subject string) string {
+	if s.cfg.Persons == nil {
+		return loggable("")
+	}
+	// As the entry itself, whether or not the browser still waits.
+	id, err := s.cfg.Persons.SignInActorID(context.WithoutCancel(ctx), subject)
+	if err != nil {
+		s.warn("not known whose account was refused", "user_id", loggable(subject), "error", err)
+	}
+	return id
 }
 
 // errNoAdministratorCheck is the failure of a server without Config.Admins: nobody signs
@@ -233,7 +247,7 @@ func (s *Server) stillAdmin(w http.ResponseWriter, r *http.Request, id, subject 
 		return false
 	}
 	if !admin {
-		s.rejectUser(r.Context(), subject, "not_admin")
+		s.rejectUser(r.Context(), s.actorID(r.Context(), subject), "not_admin")
 		s.endSession(w, id)
 		s.fail(w, r, http.StatusForbidden, i18n.PageNotAdmin)
 		return false
@@ -256,7 +270,7 @@ func (s *Server) signInState(id, state string) (purpose string, stored, valid bo
 
 // signedIn gives the administrator a session with a new cookie value: the stored session
 // rotated, or a new one after a pairing sign-in, which had none.
-func (s *Server) signedIn(r *http.Request, id string, stored bool, user platform.Person) (string, error) {
+func (s *Server) signedIn(r *http.Request, id string, stored bool, user signedInUser) (string, error) {
 	var newID string
 	if stored {
 		var ok bool
@@ -280,7 +294,7 @@ func (s *Server) endSession(w http.ResponseWriter, id string) {
 
 // consentState is a snapshot of a signed-in session that is admitting an agent.
 type consentState struct {
-	user    platform.Person
+	user    signedInUser
 	csrf    string
 	authz   *authzRequest
 	device  string
@@ -335,7 +349,7 @@ func (s *Server) renderConsent(w http.ResponseWriter, r *http.Request, st consen
 	if selected == "" {
 		selected = templates[0].Name // the most cautious comes first
 	}
-	templates = s.withApprovers(r.Context(), templates, st.user.Subject)
+	templates = s.withApprovers(r.Context(), templates, st.user.id)
 	p := page{Lang: language(r), Title: i18n.PageConsentTitle, User: st.user.Name, CSRF: st.csrf, Claimed: st.client.Name,
 		ClientID: st.client.ID, Verified: st.client.Verified, Name: name, Selected: selected, Templates: templates, Error: errKey}
 	if !st.client.Verified {
@@ -419,7 +433,7 @@ func (s *Server) consent(w http.ResponseWriter, r *http.Request) {
 		if !s.stillAdmin(w, r, id, st.user.Subject) {
 			return
 		}
-		s.carryOutConsent(w, r, st, id, form["csrf"], decision{name: name, template: tmpl, templateDigest: shown, by: st.user.Subject})
+		s.carryOutConsent(w, r, st, id, form["csrf"], decision{name: name, template: tmpl, templateDigest: shown, by: st.user.id})
 	case "reconnect":
 		// Only an agent offered on the page right now: same client, no valid token.
 		if !s.offered(r.Context(), st.client, form["agent"]) {
@@ -429,7 +443,7 @@ func (s *Server) consent(w http.ResponseWriter, r *http.Request) {
 		if !s.stillAdmin(w, r, id, st.user.Subject) {
 			return
 		}
-		s.carryOutConsent(w, r, st, id, form["csrf"], decision{reconnect: form["agent"], by: st.user.Subject})
+		s.carryOutConsent(w, r, st, id, form["csrf"], decision{reconnect: form["agent"], by: st.user.id})
 	default:
 		s.fail(w, r, http.StatusBadRequest, i18n.PageInvalidRequest)
 	}
