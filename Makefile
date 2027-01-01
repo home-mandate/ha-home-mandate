@@ -116,7 +116,8 @@ cover:
 
 ## cover-part: the race tests of one part (PART=1, 2 or 3) with the profile cover-PART.out,
 ## as the CI runs them; make covercheck COVER_PROFILES='cover-1.out cover-2.out cover-3.out'
-## checks the parts together
+## checks the parts together. The limit is above the 10 minutes Go has by default, as part 3
+## shares its CPUs among many packages, and below that of the job
 cover-part:
 	@case '$(PART)' in \
 	1) pkgs='$(COVER_PART1)' ;; \
@@ -125,8 +126,8 @@ cover-part:
 	   pkgs=$$(go list ./... | grep -vxF "$$skip") || exit 1 ;; \
 	*) echo "usage: make cover-part PART=1|2|3" >&2; exit 2 ;; \
 	esac; \
-	echo go test -race -coverprofile=cover-$(PART).out $$pkgs | tr '\n' ' '; echo; \
-	go test -race -coverprofile=cover-$(PART).out $$pkgs
+	echo go test -race -timeout 15m -coverprofile=cover-$(PART).out $$pkgs | tr '\n' ' '; echo; \
+	go test -race -timeout 15m -coverprofile=cover-$(PART).out $$pkgs
 
 ## covercheck: the thresholds on the profiles COVER_PROFILES
 covercheck:
