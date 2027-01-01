@@ -213,7 +213,8 @@
         const update = edit(updateOf(current), current);
         // Someone else changed what this edit is about; the list already shows it.
         if (!update) throw new ApiError('conflict', 0);
-        await app.api.putApprover(userId, update, list.data.version);
+        // The answer shows the change, whether or not the list can be read now.
+        list.set(await app.api.putApprover(userId, update, list.data.version));
         ok = true;
         return m.set_approver_saved({ person: isolate(name) });
       },
@@ -264,8 +265,8 @@
       (text) => (errors = { ...errors, [userId]: text }),
     );
     await tick();
-    // The card is gone: the focus goes to adding a person.
-    focusAdding();
+    // Once the card is gone the focus goes to adding a person; else it stays at the card, which says why.
+    if (!list.data?.approvers.some((a) => a.user_id === userId)) focusAdding();
   }
 
   async function test(userId: string, name: string) {
@@ -297,6 +298,8 @@
       cleanUntrusted(p.name),
       async () => {
         if (!list.data) throw new Error('gone');
+        // Someone else added them meanwhile: this would replace what they set up.
+        if (list.data.approvers.some((a) => a.user_id === p.user_id)) throw new ApiError('conflict', 0);
         await app.api.putApprover(p.user_id, update, list.data.version);
         ok = true;
         return m.set_approver_added({ person: isolate(cleanUntrusted(p.name)) });
@@ -375,8 +378,9 @@
         {/if}
       </div>
       {#if !offline}<AmbiguousHints devices={ambiguous} />{/if}
-      <p class="error" role="alert">{#if addError}<Icon name="warning" size={16} />{addError}{/if}</p>
     {/if}
+    <!-- Also once nobody is left to add: someone else may have added the last one. -->
+    <p class="error" role="alert">{#if addError}<Icon name="warning" size={16} />{addError}{/if}</p>
   </div>
 {/if}
 

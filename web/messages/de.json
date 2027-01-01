@@ -630,6 +630,7 @@
   "set_device_state_ambiguous": "Ein anderes Telefon heißt genauso oder fast genauso. Bis eines davon in der Companion App umbenannt ist, gehen keine Rückfragen an dieses Telefon.",
   "set_device_state_changed": "Dieses Telefon meldet sich jetzt unter einem anderen Namen. Bis du es hier neu auswählst, gehen keine Rückfragen daran.",
   "set_device_state_no_device": "„{service}“ ist kein Telefon der Companion App. Rückfragen gehen nicht daran.",
+  "set_device_state_no_phone": "„{service}“ ist kein Telefon der Companion App, oder es ist in Home Assistant deaktiviert. Rückfragen gehen nicht daran.",
   "set_device_state_unsupported": "Home Assistant bietet für dieses Telefon keine Benachrichtigungen an. Rückfragen gehen nicht daran.",
   "set_device_state_needs_choice": "Home-Mandate konnte dieses Gerät keinem Telefon eindeutig zuordnen. Bis du hier ein Telefon wählst, gehen keine Rückfragen daran.",
   "set_device_state_unknown": "Home Assistant antwortet nicht oder startet noch. So lange gehen keine Rückfragen an dieses Telefon.",

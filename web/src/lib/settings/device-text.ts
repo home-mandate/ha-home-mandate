@@ -40,7 +40,6 @@ export function storedLabel(d: ApproverDevice, candidates: ApproverCandidates, u
 
 /** stateText says why nothing is sent to a device the person has; '' for ok. */
 export function stateText(d: ApproverDevice, candidates: ApproverCandidates): string {
-  const noDevice = () => m.set_device_state_no_device({ service: isolate(d.service) });
   switch (d.state) {
     case 'ok':
       return '';
@@ -51,12 +50,14 @@ export function stateText(d: ApproverDevice, candidates: ApproverCandidates): st
     case 'changed':
       return m.set_device_state_changed();
     case 'no_device':
-      return noDevice();
+      return m.set_device_state_no_device({ service: isolate(d.service) });
     case 'unsupported':
       return m.set_device_state_unsupported();
     case 'needs_choice':
-      // The candidate knows why no phone was found.
-      return candidates.devices.some((c) => c.service === d.service && c.state === 'no_device') ? noDevice() : m.set_device_state_needs_choice();
+      // The candidate knows why no phone was found; it says the same of a service whose phone is disabled.
+      return candidates.devices.some((c) => c.service === d.service && c.state === 'no_device')
+        ? m.set_device_state_no_phone({ service: isolate(d.service) })
+        : m.set_device_state_needs_choice();
     default:
       // unknown, and a state this version does not know.
       return m.set_device_state_unknown();

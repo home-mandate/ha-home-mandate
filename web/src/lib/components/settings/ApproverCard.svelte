@@ -141,10 +141,14 @@
     else article?.focus();
   }
 
-  function confirmPending() {
-    const apply = pending?.apply;
+  async function confirmPending() {
+    const asked = pending;
     pending = null;
-    apply?.();
+    asked?.apply();
+    if (!asked?.removing) return;
+    // Until the person is gone the card keeps the focus, for good if removing them fails.
+    await tick();
+    removeButton?.focus();
   }
 
   /**
@@ -239,7 +243,11 @@
     if (!device || full || offline) return;
     const picked = phoneKey(device);
     adding = NONE;
-    const saved = await onchange((u) => (u.devices.some((d) => d.service === device.service) ? u : withDevice(u, device, approver.user_id)));
+    const saved = await onchange((u, latest) => {
+      // Someone else gave the person a device with this service meanwhile: another phone, or this one.
+      if (isAnother(latest, device)) return null;
+      return u.devices.some((d) => d.service === device.service) ? u : withDevice(u, device, approver.user_id);
+    });
     // Someone may have picked the next one meanwhile.
     if (adding === NONE) adding = saved ? null : picked;
   }
