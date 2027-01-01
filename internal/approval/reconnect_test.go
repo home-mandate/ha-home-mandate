@@ -357,7 +357,7 @@ func TestUncheckedRemovalKeepsItsTries(t *testing.T) {
 	je.clearer.err = fmt.Errorf("%w: no connection", platform.ErrUncheckedChannel)
 	je.svc.missedRemoval(r)
 	for range reconnectAttempts + 2 {
-		if !je.svc.catchUp() {
+		if !je.svc.catchUp(t.Context()) {
 			t.Fatal("given up though never checked")
 		}
 	}
@@ -366,7 +366,7 @@ func TestUncheckedRemovalKeepsItsTries(t *testing.T) {
 	}
 	je.clearer.err = fmt.Errorf("%w: missing", platform.ErrUnreachableChannel)
 	for i := range reconnectAttempts {
-		if left := je.svc.catchUp(); left != (i < reconnectAttempts-1) {
+		if left := je.svc.catchUp(t.Context()); left != (i < reconnectAttempts-1) {
 			t.Errorf("checked try %d: left %v", i+1, left)
 		}
 	}
@@ -455,7 +455,7 @@ func TestAFailedAskWaitsForAnswers(t *testing.T) {
 	je.notifier.setFail(s.service, false)
 	before := je.notifier.count()
 	je.svc.Reconnected(t.Context(), je.now.Add(time.Second), false)
-	if je.svc.catchUp() || je.notifier.count() != before {
+	if je.svc.catchUp(t.Context()) || je.notifier.count() != before {
 		t.Errorf("tried without answers: %d sent", je.notifier.count()-before)
 	}
 	je.svc.Reconnected(t.Context(), je.now.Add(time.Second), true)
@@ -519,6 +519,52 @@ func TestARetryCutOffByAReconnectIsTakenOver(t *testing.T) {
 	}
 }
 
+// While one connection's look at the devices hangs, those of later connections wait for it,
+// but only as long as their own connection lasts: an adapter that reconnects without end
+// must not leave one waiting for each.
+func TestALookDoesNotOutwaitItsConnection(t *testing.T) {
+	je := newJournalEnv(t)
+	je.ask(journaled())
+	s := je.notifier.next(t)
+	for range 2 {
+		je.notifier.next(t)
+	}
+	je.delivered(t, 3)
+	sending, release := make(chan struct{}, 1), make(chan struct{})
+	je.notifier.before = func(service string) {
+		if service == s.service {
+			sending <- struct{}{}
+			<-release
+		}
+	}
+	first := make(chan struct{})
+	go func() {
+		je.svc.Reconnected(t.Context(), je.now.Add(time.Second), true)
+		close(first)
+	}()
+	<-sending
+	ctx, end := context.WithCancel(t.Context())
+	later := make(chan struct{})
+	go func() {
+		je.svc.Reconnected(ctx, je.now.Add(time.Second), true)
+		close(later)
+	}()
+	waitUntil(t, func() bool {
+		je.svc.mu.Lock()
+		defer je.svc.mu.Unlock()
+		return je.svc.retryRun == 2
+	}, "the later connection is there")
+	end()
+	select {
+	case <-later:
+	case <-time.After(testwait.Long):
+		t.Error("the look waits though its connection has ended")
+	}
+	close(release)
+	<-first
+	<-later
+}
+
 // After the connection is lost a retry of it asks nobody: the next connection may report
 // no answers, and the request would have used up its one time. Once one reports them, it asks.
 func TestARetryAsksNobodyBeforeTheNewConnectionIsKnown(t *testing.T) {
@@ -538,7 +584,7 @@ func TestARetryAsksNobodyBeforeTheNewConnectionIsKnown(t *testing.T) {
 	je.notifier.setFail(s.service, false)
 	before := je.notifier.count()
 	je.svc.Disconnected()
-	je.svc.catchUp() // the retry of the lost connection
+	je.svc.catchUp(t.Context()) // the retry of the lost connection
 	if got := je.notifier.count() - before; got != 0 {
 		t.Fatalf("asked again %d times before the new connection was known", got)
 	}

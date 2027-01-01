@@ -297,8 +297,9 @@ type Service struct {
 	// unasked waits.
 	deaf bool
 	// catching lets one catchUp run at a time: what one started before the connection was
-	// lost still fails is seen by the one of the next connection. Taken before mu.
-	catching sync.Mutex
+	// lost still fails is seen by the one of the next connection. It holds a value while one
+	// runs, so that waiting for it can end with the connection. Taken before mu.
+	catching chan struct{}
 
 	// background holds the removal of notifications of ended requests.
 	background sync.WaitGroup
@@ -321,7 +322,7 @@ func New(cfg Config) *Service {
 	if cfg.ReconnectRetry <= 0 {
 		cfg.ReconnectRetry = reconnectRetry
 	}
-	return &Service{cfg: cfg, pending: map[string]*pending{}, byID: map[string]*pending{}}
+	return &Service{cfg: cfg, pending: map[string]*pending{}, byID: map[string]*pending{}, catching: make(chan struct{}, 1)}
 }
 
 // Pending is a request that waits for an answer. Done receives its result exactly once,
