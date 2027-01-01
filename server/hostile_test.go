@@ -527,7 +527,7 @@ func TestAFlood(t *testing.T) {
 		return func(w *world) {
 			calm := goroutines()
 			for i := range messages {
-				if now := settledGoroutines(calm + goroutinesMore); now > calm+goroutinesMore {
+				if now := ownGoroutines(calm + goroutinesMore); now > calm+goroutinesMore {
 					w.t.Fatalf("%d goroutines after %d messages, %d before the flood", now, i, calm)
 				}
 				s := step(w, i)

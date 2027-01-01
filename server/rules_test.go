@@ -56,15 +56,17 @@ func goroutines() int {
 	return least
 }
 
-// settledGoroutines is goroutines; if there are more than bound it waits until every one in
-// the bubble waits or has ended: some may be done and not gone yet, as they get no turn.
-func settledGoroutines(bound int) int {
+// ownGoroutines is goroutines; if there are more than bound, without those of database/sql:
+// each transaction starts one that ends with it, but may not have had its turn to go. It
+// does not wait for the others to end: a goroutine for each message would hide that way.
+func ownGoroutines(bound int) int {
 	now := goroutines()
-	if now > bound {
-		synctest.Wait()
-		now = goroutines()
+	if now <= bound {
+		return now
 	}
-	return now
+	stacks := make([]byte, 16<<20)
+	all := string(stacks[:runtime.Stack(stacks, true)])
+	return strings.Count(all, "\n\ngoroutine ") + 1 - strings.Count(all, "created by database/sql.")
 }
 
 func takes() footprint {
