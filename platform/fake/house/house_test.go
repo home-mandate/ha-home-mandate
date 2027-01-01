@@ -365,6 +365,9 @@ func TestADeviceThatCannotBeReached(t *testing.T) {
 		t.Fatal(err)
 	}
 	c.until("unavailable lamp", func() bool { return !c.states[house.HallLamp].Available })
+	if r, ok := c.states[house.HallLamp].Readings["state"]; !ok || r.Quality != platform.QualityUnknown {
+		t.Errorf("state of a lamp out of reach = %+v, want one nobody knows", r)
+	}
 	if r := parts.Executor.Execute(t.Context(), c.command(house.HallLamp, "turn_on", nil)); r.Outcome != platform.OutcomeRefusedByPlatform {
 		t.Errorf("command = %+v", r)
 	}

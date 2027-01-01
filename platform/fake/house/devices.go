@@ -123,6 +123,9 @@ func (d *device) report() platform.State {
 		st.Caps[action] = platform.ActionCap{Modes: slices.Clone(c.Modes), Params: slices.Clone(c.Params)}
 	}
 	if d.unavailable {
+		// Nobody knows the state; without a reading of it the core takes it for one that
+		// nobody may read.
+		st.Readings["state"] = platform.Reading{Quality: platform.QualityUnknown}
 		return st
 	}
 	reported := func(name string, v platform.Value, unit string) {
