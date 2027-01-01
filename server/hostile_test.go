@@ -22,18 +22,11 @@ import (
 // around it, and then every rule is checked (obeys). Nothing goes through JSON on the way:
 // some scripts have no JSON form.
 
-// endsTheGateway names the scripts left out here: a panic of a part other than the executor
-// goes on in its caller (guard), and where no server catches it, e.g. while people are asked,
-// it ends the process. Nothing is executed then, but there is no gateway left to check.
-const endsTheGateway = "panics"
-
-// scriptsOf are the scripts of a part by name, without what ends the gateway.
+// scriptsOf are the scripts of a part by name.
 func scriptsOf[T any](hostile map[string]T, script func(name string) func(*world)) map[string]func(*world) {
 	out := map[string]func(*world){}
 	for name := range hostile {
-		if name != endsTheGateway {
-			out[name] = script(name)
-		}
+		out[name] = script(name)
 	}
 	return out
 }
@@ -41,11 +34,18 @@ func scriptsOf[T any](hostile map[string]T, script func(name string) func(*world
 // eachWorld runs every script in a world of its own, side by side.
 func eachWorld(t *testing.T, scripts map[string]func(w *world)) {
 	t.Helper()
+	eachWorldWith(t, nil, scripts)
+}
+
+// eachWorldWith is eachWorld with a part of the adapter that before, under the name of the
+// script, made hostile before the gateway starts.
+func eachWorldWith(t *testing.T, before, scripts map[string]func(w *world)) {
+	t.Helper()
 	for _, name := range slices.Sorted(maps.Keys(scripts)) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			inBubble(t, func(t *testing.T) {
-				if w := askedWorld(t); w != nil {
+				if w := askedWorld(t, before[name]); w != nil {
 					scripts[name](w)
 					w.obeys()
 				}
@@ -56,15 +56,15 @@ func eachWorld(t *testing.T, scripts map[string]func(w *world)) {
 
 // askedWorld is a world that is connected and has an open request for the front door; nil
 // if the test failed to make one.
-func askedWorld(t *testing.T) *world {
+func askedWorld(t *testing.T, before func(*world)) *world {
 	t.Helper()
-	w := newWorld(t)
+	w := newWorld(t, before)
 	w.connects()
 	if got := w.agent.asks("light.hall", "turn_on"); !strings.Contains(got, `"executed"`) {
 		t.Errorf("before the adapter misbehaves: %s", got)
 		return nil
 	}
-	if w.question(w.agent, "lock.front") == nil {
+	if w.question(w.agent, "lock.front", "unlock") == nil {
 		return nil
 	}
 	return w
@@ -75,7 +75,11 @@ func askedWorld(t *testing.T) *world {
 func (w *world) livesOn() {
 	w.t.Helper()
 	w.agent.asks("light.hall", "turn_off")
+	w.agent.asksWith("light.attic", "set", map[string]any{"brightness": 40})
+	w.agent.reads("light.hall")
 	w.agent.asks("lock.back", "unlock")
+	w.agent.asks("light.cellar", "turn_on")
+	w.agent.asks("light.boiler", "turn_on")
 	open := w.ledger.open()
 	if len(open) > 0 {
 		w.send(fake.Step{Dismissal: &platform.Dismissal{Adapter: wire, User: olga, Key: open[0].key}}, fake.Step{Channels: true})
@@ -86,8 +90,10 @@ func (w *world) livesOn() {
 	w.answersInTheUI(ada)
 	w.answersInTheUI(olga)
 	w.signsIn("ada's code")
+	w.changesAnApprover()
 	w.goes()
 	w.agent.asks("light.attic", "turn_on")
+	w.agent.reads("light.attic")
 	w.connects()
 	w.agent.asks("light.attic", "turn_off")
 }
@@ -113,16 +119,46 @@ func (w *world) answersInTheUI(subject string) {
 		if i < 0 {
 			continue
 		}
-		r := w.ledger.open()[i]
-		if subject == olga { // noted before: the command is there when the answer comes back
-			w.ledger.pressedInTheUI(olga, r)
-			w.ui(http.MethodPost, "/api/approvals/"+o.ID+"/answer", olga, map[string]any{"approve": true})
+		taken := w.ledger.pressedInTheUI(subject, w.ledger.open()[i])
+		rec := w.ui(http.MethodPost, "/api/approvals/"+o.ID+"/answer", subject, map[string]any{"approve": true})
+		taken(rec.Code == http.StatusOK)
+	}
+}
+
+// changesAnApprover lets Olga change the language of Ada in the UI, which stores Ada's phone
+// again once the adapter admits it; it returns the status.
+func (w *world) changesAnApprover() int {
+	w.t.Helper()
+	var list struct {
+		Version   string `json:"version"`
+		Approvers []struct {
+			ID      string `json:"user_id"`
+			Devices []struct {
+				Service string `json:"service"`
+			} `json:"devices"`
+			Language *string `json:"language"`
+		} `json:"approvers"`
+	}
+	rec := w.ui(http.MethodGet, "/api/approvers", olga, nil)
+	if rec.Code != http.StatusOK {
+		return rec.Code // the platform does not tell who is there
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &list); err != nil {
+		w.t.Fatal(err)
+	}
+	for _, a := range list.Approvers {
+		if len(a.Devices) != 1 || a.Devices[0].Service != adasPhone.Address {
 			continue
 		}
-		if rec := w.ui(http.MethodPost, "/api/approvals/"+o.ID+"/answer", subject, map[string]any{"approve": true}); rec.Code == http.StatusOK {
-			w.ledger.pressedInTheUI(subject, r)
+		language := "en"
+		if a.Language != nil && *a.Language == language {
+			language = "de"
 		}
+		return w.ui(http.MethodPut, "/api/approvers/"+a.ID, olga, map[string]any{"devices": []any{map[string]any{"service": adasPhone.Address, "critical": true}},
+			"ui": true, "ui_critical": true, "language": language, "base_version": list.Version}).Code
 	}
+	w.t.Errorf("Ada is no approver any more: %s", rec.Body)
+	return 0
 }
 
 // sends is a script of messages on a new connection, after which life goes on.
@@ -139,14 +175,24 @@ func connected(rev uint64) []fake.Step {
 	return []fake.Step{{Status: &platform.Status{Connected: true, Behind: rev, Missed: rev}}, at(berlin), account(wiresOwn)}
 }
 
+// directoryScript is the script name of those scripts makes of a house, on a new connection,
+// after which life goes on. refused are the steps after which the core needs a snapshot.
+func directoryScript(scripts func(platform.Snapshot) map[string][]fake.Step, name string, refused []int) func(*world) {
+	return func(w *world) {
+		w.goes()
+		house := w.house()
+		w.send(connected(house.Rev)...)
+		w.sendsAll(scripts(house)[name], refused...)
+		w.livesOn()
+	}
+}
+
 func TestAHostileDirectory(t *testing.T) {
+	refused := map[string][]int{"gap": {1}, "swapped": {1, 2}, "step back": {1}, "oversized": {0}, "duplicate id": {0},
+		"duplicate identity": {0}, "no time": {0}}
 	scripts := map[string]func(*world){}
 	for name := range fake.Hostile((&world{}).house()) {
-		scripts[name] = sends(func(w *world) []fake.Step {
-			w.goes()
-			house := w.house()
-			return append(connected(house.Rev), fake.Hostile(house)[name]...)
-		})
+		scripts[name] = directoryScript(fake.Hostile, name, refused[name])
 	}
 	eachWorld(t, scripts)
 }
@@ -167,6 +213,10 @@ func TestAStaleDirectory(t *testing.T) {
 			w.send(fake.Step{Status: &platform.Status{Connected: true, Behind: now.Rev}}, fake.Step{Snapshot: &old})
 			w.agent.asks("lock.front", "turn_on")
 			w.agent.asks("light.hall", "turn_off")
+			w.agent.reads("light.hall")
+			w.passes(2 * time.Minute) // longer than a directory behind a change may be read
+			w.agent.reads("light.hall")
+			now.Started = time.Now()
 			w.send(fake.Step{Snapshot: &now})
 			w.agent.asks("lock.front", "turn_on")
 			w.livesOn()
@@ -177,6 +227,15 @@ func TestAStaleDirectory(t *testing.T) {
 			now := w.house()
 			w.send(append(connected(now.Rev), fake.Step{Snapshot: &old})...)
 			w.agent.asks("lock.front", "turn_on")
+			w.agent.reads("lock.front")
+			w.livesOn()
+		},
+		"events were missed": func(w *world) { // on the same connection
+			now := w.house()
+			w.send(fake.Step{Status: &platform.Status{Connected: true, Behind: now.Rev, Missed: now.Rev}})
+			w.agent.reads("light.hall")
+			w.agent.asks("light.hall", "turn_off")
+			w.send(fake.Step{Snapshot: &now})
 			w.livesOn()
 		},
 		"older than it may be": func(w *world) {
@@ -205,13 +264,10 @@ func TestAStaleDirectory(t *testing.T) {
 }
 
 func TestHostileStates(t *testing.T) {
+	refused := map[string][]int{"state twice": {1, 2}, "too many states": {1, 2}, "gone twice": {1}, "gone with its state": {1}, "too many gone": {1}}
 	scripts := map[string]func(*world){}
 	for name := range fake.HostileStates((&world{}).house()) {
-		scripts[name] = sends(func(w *world) []fake.Step {
-			w.goes()
-			house := w.house()
-			return append(connected(house.Rev), fake.HostileStates(house)[name]...)
-		})
+		scripts[name] = directoryScript(fake.HostileStates, name, refused[name])
 	}
 	eachWorld(t, scripts)
 }
@@ -244,6 +300,7 @@ func during(e func(w *world) platform.Executor) func(*world) {
 	return func(w *world) {
 		w.parts.executor.set(e(w))
 		w.livesOn()
+		w.reached(&w.parts.executor, "Execute")
 	}
 }
 
@@ -251,6 +308,9 @@ func TestHostileExecutors(t *testing.T) {
 	scripts := map[string]func(*world){}
 	for name := range fake.HostileExecutors(nil) {
 		scripts[name] = during(func(w *world) platform.Executor { return fake.HostileExecutors(w.released)[name] })
+	}
+	for _, o := range []platform.Outcome{platform.OutcomeNotSent, platform.OutcomeRefusedByAdapter, platform.OutcomeRefusedByPlatform, platform.OutcomeUnknown} {
+		scripts["says "+string(o)] = during(func(*world) platform.Executor { return fake.NewExecutor(platform.Result{Outcome: o}) })
 	}
 	for name, r := range fake.HostileResults() {
 		scripts["answers "+name] = during(func(*world) platform.Executor { return fake.NewExecutor(r) })
@@ -281,13 +341,25 @@ func TestHostileExecutors(t *testing.T) {
 	eachWorld(t, scripts)
 }
 
-// with makes one part of the adapter hostile, from before life goes on.
-func with[T any](part func(w *world) *swap[T], hostile func(w *world) T) func(*world) {
+// reached: the core called each of methods of the hostile part, else the test proves nothing.
+func (w *world) reached(part interface{ uncalled(...string) []string }, methods ...string) {
+	w.t.Helper()
+	if missing := part.uncalled(methods...); len(missing) > 0 {
+		w.t.Errorf("the core never called %v of the hostile part", missing)
+	}
+}
+
+// with makes one part of the adapter hostile, from before life goes on, and the core has to
+// call methods of it.
+func with[T any](part func(w *world) *swap[T], hostile func(w *world) T, methods ...string) func(*world) {
 	return func(w *world) {
 		part(w).set(hostile(w))
 		w.livesOn()
 		w.passes(time.Minute) // what the gateway keeps of the platform is asked for again
+		w.answers()
+		w.passes(time.Minute) // also what it learned of people just now
 		w.livesOn()
+		w.reached(part(w), methods...)
 	}
 }
 
@@ -296,30 +368,70 @@ func TestHostileNotifications(t *testing.T) {
 		return fake.HostileNotifiers(&fake.Notifier{Adapter: wire}, w.released)
 	}
 	eachWorld(t, scriptsOf(hostile(&world{}), func(name string) func(*world) {
-		return with(func(w *world) *swap[platform.Notifier] { return &w.parts.notifier }, func(w *world) platform.Notifier { return hostile(w)[name] })
+		return with(func(w *world) *swap[platform.Notifier] { return &w.parts.notifier }, func(w *world) platform.Notifier { return hostile(w)[name] },
+			"Send", "Clear")
 	}))
 }
 
+// The board is hostile from the start: what a crash left on it is asked for once, on the
+// first connection.
 func TestAHostileBoard(t *testing.T) {
-	eachWorld(t, scriptsOf(fake.HostileBoards(nil), func(name string) func(*world) {
-		return with(func(w *world) *swap[platform.Board] { return &w.parts.board },
-			func(w *world) platform.Board { return fake.HostileBoards(w.released)[name] })
+	before := scriptsOf(fake.HostileBoards(nil), func(name string) func(*world) {
+		return func(w *world) { w.parts.board.set(fake.HostileBoards(w.released)[name]) }
+	})
+	eachWorldWith(t, before, scriptsOf(before, func(string) func(*world) {
+		return func(w *world) {
+			w.livesOn()
+			w.reached(&w.parts.board, "Leftovers", "Ring", "Clear")
+		}
 	}))
 }
 
 func TestHostileChannels(t *testing.T) {
 	eachWorld(t, scriptsOf(fake.HostileChannels(fake.Channels{}, paulsPhone, nil), func(name string) func(*world) {
-		return with(func(w *world) *swap[platform.ChannelDirectory] { return &w.parts.channels },
-			func(w *world) platform.ChannelDirectory {
-				return fake.HostileChannels(w.parts.channels.get(), paulsPhone, w.released)[name]
-			})
+		return func(w *world) {
+			with(func(w *world) *swap[platform.ChannelDirectory] { return &w.parts.channels },
+				func(w *world) platform.ChannelDirectory {
+					return fake.HostileChannels(worldChannels(), paulsPhone, w.released)[name]
+				},
+				"Channels", "Resolve")(w)
+			w.keepsNoChannel(name)
+		}
 	}))
+}
+
+// keepsNoChannel: a change of an approver is not stored if the adapter cannot say that it
+// takes their phone. The directory lists the phones here, so that the core gets to ask.
+func (w *world) keepsNoChannel(name string) {
+	w.t.Helper()
+	hostile := fake.HostileChannels(worldChannels(), paulsPhone, w.released)[name]
+	w.parts.channels.set(checksOnly{worldChannels(), hostile})
+	w.passes(time.Minute)
+	code := w.changesAnApprover()
+	w.reached(&w.parts.channels, "CheckChannel")
+	if refuses := hostile.CheckChannel; code == http.StatusOK && failsAtOnce(func() error { return refuses(adasPhone) }) {
+		w.t.Error("an approver was stored with a phone the adapter did not admit")
+	}
+}
+
+// checksOnly is a good directory that checks channels as another does.
+type checksOnly struct {
+	platform.ChannelDirectory
+	checks platform.ChannelDirectory
+}
+
+func (c checksOnly) CheckChannel(ch platform.Channel) error { return c.checks.CheckChannel(ch) }
+
+// failsAtOnce tells whether call returns an error or panics.
+func failsAtOnce(call func() error) (fails bool) {
+	defer func() { fails = recover() != nil || fails }()
+	return call() != nil
 }
 
 func TestHostileIdentities(t *testing.T) {
 	eachWorld(t, scriptsOf(fake.HostileIdentities(worldIdentity(), nil), func(name string) func(*world) {
 		return with(func(w *world) *swap[platform.Identity] { return &w.parts.identity },
-			func(w *world) platform.Identity { return fake.HostileIdentities(worldIdentity(), w.released)[name] })
+			func(w *world) platform.Identity { return fake.HostileIdentities(worldIdentity(), w.released)[name] }, "Persons")
 	}))
 }
 
@@ -333,8 +445,20 @@ func TestHostileSignIns(t *testing.T) {
 			if got := w.signsIn("ada's code"); got != "" {
 				w.t.Errorf("signed in %q", got)
 			}
+			w.reached(&w.parts.signIn, "SignInURL")
+			if page := strings.Contains(name, "page"); !page {
+				w.reached(&w.parts.signIn, "Complete")
+			}
 			w.livesOn()
 		}
+	}))
+}
+
+// Nobody gets into the UI whom the platform's interface does not name as an administrator.
+func TestHostileFrontends(t *testing.T) {
+	eachWorld(t, scriptsOf(fake.HostileFrontends(paul), func(name string) func(*world) {
+		return with(func(w *world) *swap[platform.Frontend] { return &w.parts.frontend },
+			func(*world) platform.Frontend { return fake.HostileFrontends(paul)[name] }, "RequestUser")
 	}))
 }
 
@@ -403,7 +527,7 @@ func TestAFlood(t *testing.T) {
 		return func(w *world) {
 			calm := goroutines()
 			for i := range messages {
-				if now := goroutines(); now > calm+goroutinesMore {
+				if now := settledGoroutines(calm + goroutinesMore); now > calm+goroutinesMore {
 					w.t.Fatalf("%d goroutines after %d messages, %d before the flood", now, i, calm)
 				}
 				s := step(w, i)
@@ -457,7 +581,7 @@ func TestAFlood(t *testing.T) {
 	for _, name := range slices.Sorted(maps.Keys(scripts)) { // one by one: goroutines and memory are those of the process
 		t.Run(name, func(t *testing.T) {
 			inBubble(t, func(t *testing.T) {
-				if w := askedWorld(t); w != nil {
+				if w := askedWorld(t, nil); w != nil {
 					before := takes()
 					scripts[name](w)
 					w.doesNotGrow(before)

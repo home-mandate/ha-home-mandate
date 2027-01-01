@@ -11,6 +11,7 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -21,10 +22,12 @@ import (
 
 	"github.com/home-mandate/ha-home-mandate/internal/agent"
 	"github.com/home-mandate/ha-home-mandate/internal/approval"
+	"github.com/home-mandate/ha-home-mandate/internal/catalog"
 	"github.com/home-mandate/ha-home-mandate/internal/people"
 	"github.com/home-mandate/ha-home-mandate/internal/store"
 	"github.com/home-mandate/ha-home-mandate/platform"
 	"github.com/home-mandate/ha-home-mandate/platform/fake"
+	"github.com/home-mandate/ha-home-mandate/platform/textclean"
 )
 
 // world is the whole gateway in a bubble on an adapter that does what a test wants, with an
@@ -33,6 +36,7 @@ import (
 // adapter by their subjects, and mixing the two up shows.
 type world struct {
 	t       *testing.T
+	dir     string // of the gateway's data
 	gateway *gateway
 	state   *state
 	adapter *fake.Adapter
@@ -42,12 +46,14 @@ type world struct {
 	// agent misbehaves with the adapter; fresh is a second one with the same mandate for the
 	// checks afterwards, which no limit or pause of the first one holds back.
 	agent, fresh *worldAgent
+	transport    http.RoundTripper
 	rev          uint64 // the newest revision any message named
 	stop         context.CancelFunc
 	done         chan int
 	// released ends the calls of parts that ignore their context; release closes it.
 	released chan struct{}
 	release  func()
+	behaves  bool // the parts keep the contract again, for good
 	// meanwhile are requests of the agent nobody waits for.
 	meanwhile sync.WaitGroup
 }
@@ -57,158 +63,93 @@ const (
 	wire  = "wire"
 	olga  = "user-olga" // an administrator and the approver
 	paul  = "user-paul" // of the household, without rights
-	ada   = "user-ada"  // an administrator who is no approver
+	ada   = "user-ada"  // an administrator and an approver, but of none of these mandates
 	ownID = "svc-gateway"
+)
+
+// Two lights the household decided something about, by their identities: whatever they are
+// called, the mark and the rule stay with them until a person resolves the rename.
+const (
+	markedLight = "c" // light.cellar, marked as critical
+	deniedLight = "w" // light.boiler, which a rule of the mandates denies
 )
 
 var (
 	olgasPhone = platform.Channel{Adapter: wire, Kind: platform.ChannelPush, Address: "phone_olga", Binding: "dev-olga"}
+	adasPhone  = platform.Channel{Adapter: wire, Kind: platform.ChannelPush, Address: "phone_ada", Binding: "dev-ada"}
 	paulsPhone = platform.Channel{Adapter: wire, Kind: platform.ChannelPush, Address: "phone_paul", Binding: "dev-paul"}
 	wiresOwn   = platform.Account{Subject: ownID}
 )
 
-// swap is a part of the adapter that a test replaces while the gateway runs.
-type swap[T any] struct {
-	mu   sync.Mutex
-	part T
-}
+// worldTimeout is how long a request of a world waits: looking at the log for what waits
+// costs something, even at no time.
+const worldTimeout = 30 * time.Second
 
-func (s *swap[T]) set(part T) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.part = part
-}
-
-func (s *swap[T]) get() T {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.part
-}
-
-// worldParts are the parts of the adapter: the ledger sees each command and message before
-// the part of the moment does.
-type worldParts struct {
-	ledger   *ledger
-	executor swap[platform.Executor]
-	notifier swap[platform.Notifier]
-	board    swap[platform.Board]
-	channels swap[platform.ChannelDirectory]
-	identity swap[platform.Identity]
-	signIn   swap[platform.SignIn]
-}
-
-type (
-	swappedExecutor struct{ *worldParts }
-	swappedNotifier struct{ *worldParts }
-	swappedBoard    struct{ *worldParts }
-	swappedChannels struct{ *worldParts }
-	swappedIdentity struct{ *worldParts }
-	swappedSignIn   struct{ *worldParts }
-)
-
-func (p swappedExecutor) Execute(ctx context.Context, c platform.Command) platform.Result {
-	p.ledger.executes(c)
-	return p.executor.get().Execute(ctx, c)
-}
-
-func (p swappedNotifier) Send(ctx context.Context, ch platform.Channel, m platform.Message) error {
-	p.ledger.sends(ch, m)
-	return p.notifier.get().Send(ctx, ch, m)
-}
-
-func (p swappedNotifier) Clear(ctx context.Context, ch platform.Channel, key string) error {
-	return p.notifier.get().Clear(ctx, ch, key)
-}
-
-func (p swappedBoard) Ring(ctx context.Context, key string, m platform.Message) error {
-	return p.board.get().Ring(ctx, key, m)
-}
-func (p swappedBoard) Clear(ctx context.Context, key string) error {
-	return p.board.get().Clear(ctx, key)
-}
-func (p swappedBoard) Leftovers(ctx context.Context) ([]string, error) {
-	return p.board.get().Leftovers(ctx)
-}
-
-func (p swappedChannels) Channels(ctx context.Context, h []platform.HouseholdPerson) ([]platform.ChannelCandidate, error) {
-	return p.channels.get().Channels(ctx, h)
-}
-func (p swappedChannels) CheckChannel(ch platform.Channel) error {
-	return p.channels.get().CheckChannel(ch)
-}
-func (p swappedChannels) Resolve(ctx context.Context, chs []platform.Channel) ([]platform.ChannelStatus, error) {
-	return p.channels.get().Resolve(ctx, chs)
-}
-
-func (p swappedIdentity) Persons(ctx context.Context) ([]platform.Person, error) {
-	return p.identity.get().Persons(ctx)
-}
-func (p swappedIdentity) HouseholdPersons(ctx context.Context) ([]platform.HouseholdPerson, error) {
-	return p.identity.get().HouseholdPersons(ctx)
-}
-
-func (p swappedSignIn) SignInURL(state string) string { return p.signIn.get().SignInURL(state) }
-func (p swappedSignIn) Complete(ctx context.Context, code string) (platform.Person, error) {
-	return p.signIn.get().Complete(ctx, code)
-}
-
-// behave makes every part keep the contract.
-func (p *worldParts) behave() {
-	p.executor.set(fake.NewExecutor())
-	p.notifier.set(&fake.Notifier{Adapter: wire})
-	p.board.set(&fake.Board{})
-	p.channels.set(worldChannels())
-	p.identity.set(worldIdentity())
-	p.signIn.set(&fake.SignIn{People: map[string]platform.Person{"ada's code": {Subject: ada, Name: "Ada"}}})
-}
-
-func (p *worldParts) offers() platform.Parts {
-	return platform.Parts{Executor: swappedExecutor{p}, Notifier: swappedNotifier{p}, Board: swappedBoard{p}, Channels: swappedChannels{p},
-		Identity: swappedIdentity{p}, Frontend: fake.Frontend{}, SignIn: func(string) (platform.SignIn, error) { return swappedSignIn{p}, nil }}
-}
-
-func worldChannels() fake.Channels {
-	return fake.Channels{Devices: []platform.ChannelCandidate{{Channel: olgasPhone, Name: "Olga", Owner: olga}, {Channel: paulsPhone, Name: "Paul", Owner: paul}}}
-}
-
-func worldIdentity() *fake.Identity {
-	return fake.NewIdentity([]platform.Person{{Subject: olga, Name: "Olga", Admin: true, Active: true}, {Subject: ada, Name: "Ada", Admin: true, Active: true},
-		{Subject: paul, Name: "Paul", Active: true}, {Subject: ownID, Name: "Home-Mandate", Admin: true, Active: true}},
-		[]platform.HouseholdPerson{{Subject: olga, Name: "Olga", Devices: []string{olgasPhone.Binding}}, {Subject: paul, Name: "Paul", Devices: []string{paulsPhone.Binding}}})
-}
-
-// newWorld starts the gateway. Call it in a bubble.
-func newWorld(t *testing.T) *world {
+// newWorld starts the gateway, with the parts of the adapter that before made hostile if it
+// is not nil. Call it in a bubble.
+func newWorld(t *testing.T, before func(w *world)) *world {
 	t.Helper()
-	const timeout = 30 * time.Second // what waits costs looks at the log, even at no time
-	w := &world{t: t, logs: &lockedBuffer{}, ledger: newLedger(olga, timeout, olgasPhone), done: make(chan int, 1), released: make(chan struct{})}
+	w := &world{t: t, logs: &lockedBuffer{}, ledger: newLedger(worldTimeout), released: make(chan struct{})}
 	w.release = sync.OnceFunc(func() { close(w.released) })
-	w.state = w.store(timeout)
 	w.parts = &worldParts{ledger: w.ledger}
 	w.parts.behave()
+	w.dir = w.data()
+	w.state = w.opens()
+	w.decides()
+	if before != nil {
+		before(w)
+	}
+	w.starts()
+	t.Cleanup(func() {
+		w.release()
+		w.stop()
+		<-w.done
+		w.meanwhile.Wait()
+		time.Sleep(worldTimeout) // what waits for an answer ends with its request, also if the test failed before
+	})
+	w.agent, w.fresh = w.admit(firstAgent, w.transport), w.admit(secondAgent, w.transport)
+	return w
+}
+
+// The names of the agents, which messages to people show.
+const (
+	firstAgent  = "Voice assistant"
+	secondAgent = "Second assistant"
+)
+
+// starts runs the gateway on the data of w, with an adapter that did not connect yet.
+func (w *world) starts() {
+	w.t.Helper()
 	w.adapter = &fake.Adapter{ID: wire, Offers: w.parts.offers()}
 	ctx, cancel := context.WithCancel(context.Background())
-	w.stop = cancel
 	g, err := newCheckedGateway(ctx, w.state, w.adapter, jsonLogger(w.logs))
 	if err != nil {
 		cancel()
-		t.Fatal(err)
+		w.t.Fatal(err)
 	}
-	w.gateway = g
 	listener := newPipes()
 	_ = g.listener.Close()
 	g.listener = listener
-	transport := listener.client(t) // closed after the gateway
-	go func() { w.done <- g.run(ctx) }()
-	t.Cleanup(func() {
-		cancel()
-		w.release()
-		<-w.done
-		w.meanwhile.Wait()
-		time.Sleep(timeout) // what waits for an answer ends with its request, also if the test failed before
-	})
-	w.agent, w.fresh = w.admit("Voice assistant", transport), w.admit("Second assistant", transport)
-	return w
+	w.transport = listener.client(w.t) // closed after the gateway
+	done := make(chan int, 1)
+	w.gateway, w.stop, w.done = g, cancel, done
+	go func() { done <- g.run(ctx) }()
+}
+
+// startsAgain ends the gateway and starts it again on the same data, as serve does. Its
+// agents are gone: admit others.
+func (w *world) startsAgain() {
+	w.t.Helper()
+	w.ends()
+	if err := w.state.store.Close(); err != nil {
+		w.t.Fatal(err)
+	}
+	w.ledger.restarts()
+	w.state = w.opens()
+	if code, ok := w.state.takeUp(w.t.Context(), jsonLogger(w.logs)); !ok {
+		w.t.Fatalf("the next start is over with %d: %s", code, shortened(w.logs.String()))
+	}
+	w.starts()
 }
 
 // emptyStore is a database as the gateway makes it at its first start: every world copies
@@ -230,10 +171,9 @@ var emptyStore = sync.OnceValues(func() ([]byte, error) {
 	return os.ReadFile(path)
 })
 
-// store opens the gateway's data with Olga as the approver.
-func (w *world) store(timeout time.Duration) *state {
+// data makes the directory of a gateway that starts for the first time.
+func (w *world) data() string {
 	w.t.Helper()
-	ctx := w.t.Context()
 	dir, err := os.MkdirTemp("", "world") // the directory of a seed of a fuzz target is no path of a database
 	if err != nil {
 		w.t.Fatal(err)
@@ -246,25 +186,52 @@ func (w *world) store(timeout time.Duration) *state {
 	if err != nil {
 		w.t.Fatal(err)
 	}
-	s, err := openStore(ctx, dir, peopleOf{adapter: wire, check: platform.CheckChannel})
+	return dir
+}
+
+// opens opens the data of w as serve does.
+func (w *world) opens() *state {
+	w.t.Helper()
+	ctx := w.t.Context()
+	check := guardedChannels{swappedChannels{w.parts}, newGuard(ctx, jsonLogger(w.logs))}.CheckChannel
+	s, err := openStore(ctx, w.dir, peopleOf{adapter: wire, check: check})
 	if err != nil {
 		w.t.Fatal(err)
 	}
 	w.t.Cleanup(func() { _ = s.store.Close() })
-	if err := attachSigner(ctx, s, keyPath(dir, ""), true); err != nil {
+	if err := attachSigner(ctx, s, keyPath(w.dir, ""), true); err != nil {
 		w.t.Fatal(err)
 	}
 	s.cfg = Config{Mode: "container", MCPAddr: "127.0.0.1:0", PublicURL: "https://hm.example.org", UIProxy: uiProxy,
-		Proxy: uiProxy, ApprovalTimeout: timeout, ApprovalWait: agentWait}
-	id, err := s.persons.EnsureSignIn(ctx, olga, people.SightingSignIn)
+		Proxy: uiProxy, ApprovalTimeout: worldTimeout, ApprovalWait: agentWait}
+	return s
+}
+
+// decides stores what the household decided: Olga and Ada are approvers, a light is
+// critical, and the board shows hints.
+func (w *world) decides() {
+	w.t.Helper()
+	ctx, s := w.t.Context(), w.state
+	for subject, phone := range map[string]platform.Channel{olga: olgasPhone, ada: adasPhone} {
+		id, err := s.persons.EnsureSignIn(ctx, subject, people.SightingSignIn)
+		if err == nil {
+			err = s.approvers.Put(ctx, approval.Approver{UserID: id, UI: true, UICritical: true,
+				Devices: []approval.Device{{Channel: phone, Critical: true}}}, localAdmin)
+		}
+		if err != nil {
+			w.t.Fatal(err)
+		}
+	}
+	marks, err := catalog.LoadMarks(ctx, s.store.DB())
 	if err == nil {
-		err = s.approvers.Put(ctx, approval.Approver{UserID: id, UI: true, UICritical: true,
-			Devices: []approval.Device{{Channel: olgasPhone, Critical: true}}}, localAdmin)
+		err = marks.Set(ctx, "light.cellar", true, localAdmin.ID)
+	}
+	if err == nil {
+		err = s.store.SetSetting(ctx, "approval_bell", "on")
 	}
 	if err != nil {
 		w.t.Fatal(err)
 	}
-	return s
 }
 
 // freshToken is a transport that signs requests with a token of the agent that did not
@@ -328,6 +295,8 @@ func (f *freshToken) every() []string {
 // worldAgent is an agent connected to the gateway.
 type worldAgent struct {
 	w       *world
+	name    string
+	id      string // its client_id
 	session *sdk.ClientSession
 	token   *freshToken
 }
@@ -344,7 +313,8 @@ func (w *world) admit(name string, transport http.RoundTripper) *worldAgent {
 	if err != nil {
 		w.t.Fatal(err)
 	}
-	mandate := strings.NewReplacer("user-1", approver, "m-voice-assistant", "m-"+a.ClientID[len("hm-client:"):]).Replace(mandateFor(w.t, s.household, a.ClientID))
+	mandate := strings.NewReplacer("user-1", approver, "m-voice-assistant", mandateOf(a.ClientID), `"rules":[`, `"rules":[`+ruleForTheBoiler+`,`).
+		Replace(mandateFor(w.t, s.household, a.ClientID))
 	if _, err := s.mandates.Put(ctx, []byte(mandate), localAdmin); err != nil {
 		w.t.Fatal(err)
 	}
@@ -357,8 +327,13 @@ func (w *world) admit(name string, transport http.RoundTripper) *worldAgent {
 		w.t.Fatal(err)
 	}
 	w.t.Cleanup(func() { _ = session.Close() })
-	return &worldAgent{w, session, token}
+	return &worldAgent{w, name, a.ClientID, session, token}
 }
+
+// ruleForTheBoiler denies one light by its ID.
+const ruleForTheBoiler = `{"id":"r-boiler","resource":{"entity_id":"light.boiler"},"actions":["*"],"decision":"deny"}`
+
+func mandateOf(clientID string) string { return "m-" + clientID[len("hm-client:"):] }
 
 // send lets the adapter send steps, each noted in the ledger, and waits until the gateway
 // did what follows from each at once.
@@ -367,6 +342,9 @@ func (w *world) send(steps ...fake.Step) {
 	for _, s := range steps {
 		if s.Answer != nil {
 			w.ledger.pressed(*s.Answer, wire)
+		}
+		if s.Dismissal != nil {
+			w.ledger.wipedAway(s)
 		}
 		before := len(w.adapter.Acks())
 		if err := w.adapter.Send(w.t.Context(), s); err != nil {
@@ -391,14 +369,29 @@ func named(s fake.Step) uint64 {
 	return 0
 }
 
+// sendsAll sends the steps of a script; after those of refused, by their place, and after no
+// others the core needs a snapshot.
+func (w *world) sendsAll(steps []fake.Step, refused ...int) {
+	w.t.Helper()
+	for i, s := range steps {
+		w.send(s)
+		if got, want := w.ledger.needsSnapshot(), slices.Contains(refused, i); got != want {
+			w.t.Errorf("after step %d of the script the directory needs a snapshot: %v, want %v", i, got, want)
+		}
+	}
+}
+
 // house is a directory with the next revision.
 func (w *world) house() platform.Snapshot {
 	w.rev++
 	s := platform.Snapshot{Rev: w.rev, Started: time.Now(), Areas: []platform.Area{{ID: "hall", Name: "Hall"}},
 		Resources: []platform.Resource{{ID: "light.hall", Identity: "l", Name: "Hall light", Category: "light", Areas: []string{"hall"}},
 			{ID: "light.attic", Identity: "a", Name: "Attic light", Category: "light"},
+			{ID: "light.cellar", Identity: markedLight, Name: "Cellar light", Category: "light"},
+			{ID: "light.boiler", Identity: deniedLight, Name: "Boiler lamp", Category: "light"},
 			{ID: "lock.front", Identity: "f", Name: "Front door", Category: "lock", Areas: []string{"hall"}},
-			{ID: "lock.back", Identity: "b", Name: "Back door", Category: "lock", Areas: []string{"hall"}}}}
+			{ID: "lock.back", Identity: "b", Name: "Back door", Category: "lock", Areas: []string{"hall"}},
+			{ID: "lock.side", Identity: "s", Name: "Side door", Category: "lock"}}} // no script asks for it: a check afterwards may
 	for _, r := range s.Resources {
 		s.States = append(s.States, platform.State{ID: r.ID, Available: true})
 	}
@@ -424,27 +417,58 @@ func (w *world) passes(d time.Duration) {
 }
 
 // asks lets the agent ask for an action; it returns what the tool answered.
-func (a *worldAgent) asks(entity, action string) string {
+func (a *worldAgent) asks(entity, action string) string { return a.asksWith(entity, action, nil) }
+
+// asksWith is asks with parameters of the action, whole numbers.
+func (a *worldAgent) asksWith(entity, action string, params map[string]any) string {
 	a.w.meanwhile.Wait()
-	out := a.request(entity, action)
+	out := a.request(entity, action, params)
 	synctest.Wait()
 	return out
 }
 
 // asksMeanwhile is asks without waiting for the answer: the test goes on beside it, until an
-// agent asks again. Two requests for one device wait for each other at a mutex, which is no
-// wait to a bubble: with a device that hangs the time would stand still for good.
+// agent asks again. Two requests of one agent for one device wait for each other at a mutex,
+// which is no wait to a bubble: with a device that hangs the time would stand still for good.
 func (a *worldAgent) asksMeanwhile(entity, action string) {
 	a.w.meanwhile.Wait()
-	a.w.meanwhile.Go(func() { a.request(entity, action) })
-	synctest.Wait()
+	a.asksBeside(entity, action)
 }
 
-func (a *worldAgent) request(entity, action string) string {
-	a.w.ledger.ask(entity, action)
-	out := a.calls("perform_action", map[string]any{"entity_id": entity, "action": action})
-	a.w.ledger.answered(out)
+// asksBeside is asksMeanwhile also while another agent waits. The function it returns waits
+// for the answer.
+func (a *worldAgent) asksBeside(entity, action string) (answer func() string) {
+	out := make(chan string, 1)
+	a.w.meanwhile.Go(func() { out <- a.request(entity, action, nil) })
+	synctest.Wait()
+	return func() string { return <-out }
+}
+
+func (a *worldAgent) request(entity, action string, params map[string]any) string {
+	asking := a.w.ledger.ask(a.name, entity, action, params)
+	args := map[string]any{"entity_id": entity, "action": action}
+	if params != nil {
+		args["params"] = params
+	}
+	out := a.calls("perform_action", args)
+	a.w.ledger.answered(asking, out)
 	return out
+}
+
+// reads lets the agent list the devices and read entity: it may be told of them only while
+// the directory can be read.
+func (a *worldAgent) reads(entity string) {
+	a.w.t.Helper()
+	for tool, args := range map[string]map[string]any{"list_devices": nil, "get_state": {"entity_id": entity}} {
+		if out := a.calls(tool, args); !failedCall(out) && !a.w.ledger.mayRead() {
+			a.w.t.Errorf("%s answered without a directory that may be read: %.300s", tool, out)
+		}
+	}
+}
+
+// failedCall tells whether out is no answer of a tool but why there is none.
+func failedCall(out string) bool {
+	return out == withoutToken || strings.HasPrefix(out, "protocol: ") || strings.Contains(out, `"isError":true`)
 }
 
 // withoutToken stands for the answer to an agent whose token expired during the emergency
@@ -459,8 +483,49 @@ func (a *worldAgent) calls(tool string, args map[string]any) string {
 	if err != nil {
 		return "protocol: " + err.Error()
 	}
+	for _, text := range textsOf(res) {
+		if strings.ContainsFunc(text, textclean.IsHidden) {
+			a.w.t.Errorf("a hidden character in the answer of %s: %.300q", tool, text)
+		}
+	}
 	out, _ := json.Marshal(res)
 	return string(out)
+}
+
+// textsOf returns every text an agent gets with res, what is JSON in it as the texts in
+// there.
+func textsOf(res *sdk.CallToolResult) (out []string) {
+	out = textsIn(res.StructuredContent)
+	for _, c := range res.Content {
+		t, ok := c.(*sdk.TextContent)
+		if !ok {
+			continue
+		}
+		var value any
+		if json.Unmarshal([]byte(t.Text), &value) == nil {
+			out = append(out, textsIn(value)...)
+		} else {
+			out = append(out, t.Text)
+		}
+	}
+	return out
+}
+
+// textsIn returns every text in value, a decoded JSON value, the names of members too.
+func textsIn(value any) (out []string) {
+	switch v := value.(type) {
+	case string:
+		return []string{v}
+	case []any:
+		for _, item := range v {
+			out = append(out, textsIn(item)...)
+		}
+	case map[string]any:
+		for key, item := range v {
+			out = append(append(out, key), textsIn(item)...)
+		}
+	}
+	return out
 }
 
 // press reports that user made choice.
@@ -470,7 +535,8 @@ func (w *world) press(user, choice string) {
 }
 
 // ui makes a request of the UI's API for the account subject, as the UI in the platform's
-// own interface does.
+// own interface does. Only an administrator gets an answer, and only if the platform says so
+// now.
 func (w *world) ui(method, path, subject string, body any) *httptest.ResponseRecorder {
 	w.t.Helper()
 	var data []byte
@@ -492,6 +558,9 @@ func (w *world) ui(method, path, subject string, body any) *httptest.ResponseRec
 	rec := httptest.NewRecorder()
 	w.gateway.api.Handler().ServeHTTP(rec, req)
 	synctest.Wait()
+	if user := w.parts.named(); rec.Code < http.StatusMultipleChoices && !w.ledger.isAdmin(user) {
+		w.t.Errorf("%s %s answered %q, who is no administrator, with %d", method, path, user, rec.Code)
+	}
 	return rec
 }
 
@@ -511,8 +580,11 @@ func (w *world) signsIn(code string) string {
 	}
 	start := get("/ui/signin", nil)
 	loc, err := start.Location()
-	if err != nil {
-		w.t.Fatalf("sign-in: %d, %v", start.StatusCode, err)
+	if err != nil || loc.Host != "platform.invalid" { // the platform has no page to sign in on
+		if start.StatusCode >= http.StatusInternalServerError && start.StatusCode != http.StatusBadGateway {
+			w.t.Errorf("sign-in: %d", start.StatusCode)
+		}
+		return ""
 	}
 	q := loc.Query()
 	q.Set("code", code)

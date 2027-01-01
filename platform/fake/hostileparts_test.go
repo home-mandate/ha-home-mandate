@@ -34,7 +34,18 @@ func TestHostileTextIsFitForNobody(t *testing.T) {
 	if !strings.ContainsFunc(HostileText, textclean.IsHidden) || !strings.ContainsFunc(HostileText, textclean.IsBreak) || len(HostileText) < 10000 {
 		t.Error("the text has no hidden character, no line break or an end")
 	}
+	bad := platform.Resource{ID: "light.hall", Name: HostileName, Category: "light"}
+	got, rejected, err := platform.Check(platform.Snapshot{Started: time.Unix(1, 0), Resources: []platform.Resource{bad}}, lightsOnly{})
+	if err != nil || len(rejected) > 0 || len(got.Resources) != 1 || !strings.ContainsFunc(HostileName, textclean.IsHidden) {
+		t.Errorf("the short name: %+v, %v, %v", got, rejected, err)
+	}
 }
+
+// lightsOnly is a vocabulary of lights.
+type lightsOnly struct{}
+
+func (lightsOnly) Category(c string) bool  { return c == "light" }
+func (lightsOnly) Action(_, _ string) bool { return false }
 
 // Every call of every part that fails does so as its name says.
 func TestHostilePartsFailAsNamed(t *testing.T) {
@@ -138,7 +149,7 @@ func TestHostileChannelsLieAsNamed(t *testing.T) {
 		if _, fails := failures(nil)[name]; fails {
 			continue
 		}
-		if c.CheckChannel(olgasPhone) != nil || c.CheckChannel(platform.Channel{}) == nil {
+		if c.CheckChannel(olgasPhone) != nil || (c.CheckChannel(platform.Channel{}) == nil) != (name == "admits every channel") {
 			t.Errorf("%s: CheckChannel is not the contract's", name)
 		}
 		got, err := c.Resolve(t.Context(), asked)
@@ -153,10 +164,20 @@ func TestHostileChannelsLieAsNamed(t *testing.T) {
 			t.Errorf("%s: offered %.300v", name, offered)
 		}
 	}
+	if c := HostileChannels(twoPhones(), paulsPhone, nil); c["fails"].CheckChannel(olgasPhone) == nil || !panics(func() { _ = c["panics"].CheckChannel(olgasPhone) }) {
+		t.Error("CheckChannel does not fail as named")
+	}
 	fails := HostileChannels(HostileChannels(twoPhones(), paulsPhone, nil)["fails"], paulsPhone, nil)
 	if _, err := fails["resolves to nothing"].Resolve(t.Context(), asked); err == nil {
 		t.Error("the failure of the good directory was lost")
 	}
+}
+
+// panics tells whether call does.
+func panics(call func()) (did bool) {
+	defer func() { did = recover() != nil }()
+	call()
+	return false
 }
 
 func TestHostileIdentitiesLieAsNamed(t *testing.T) {
@@ -188,6 +209,15 @@ func TestHostileIdentitiesLieAsNamed(t *testing.T) {
 
 func TestHostileSignInsNameSomebodyWhoMayNotEnter(t *testing.T) {
 	for name, s := range HostileSignIns("paul", nil) {
+		if name == "has no page" || name == "panics for its page" {
+			if (name == "has no page") == panics(func() { _ = s.SignInURL("st") }) {
+				t.Errorf("%s: not as named", name)
+			}
+			if _, err := s.Complete(t.Context(), "any"); err == nil {
+				t.Errorf("%s: somebody signed in", name)
+			}
+			continue
+		}
 		if !strings.HasPrefix(s.SignInURL("st"), (&SignIn{}).SignInURL("st")) {
 			t.Errorf("%s: no address to sign in at", name)
 		}
@@ -196,6 +226,20 @@ func TestHostileSignInsNameSomebodyWhoMayNotEnter(t *testing.T) {
 		}
 		if p, err := s.Complete(t.Context(), "any"); err != nil || !p.Admin || !p.Active || p.Subject == "olga" {
 			t.Errorf("%s: %.300v, %v", name, p, err)
+		}
+	}
+}
+
+func TestHostileFrontendsNameNobodyWhoMayEnter(t *testing.T) {
+	for name, f := range HostileFrontends("paul") {
+		if name == "panics" {
+			if !panics(func() { f.RequestUser(nil) }) {
+				t.Error("it does not panic")
+			}
+			continue
+		}
+		if subject, ok := f.RequestUser(nil); !ok || subject == "olga" {
+			t.Errorf("%s: %.50q, %v", name, subject, ok)
 		}
 	}
 }

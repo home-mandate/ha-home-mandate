@@ -412,7 +412,7 @@ func TestHostileAdapters(t *testing.T) {
 			<-done
 			acks := a.Acks()
 			last := acks[len(acks)-1]
-			valid := map[string]bool{"twice": true, "garbage": true, "identity changes": true}[name]
+			valid := map[string]bool{"twice": true, "garbage": true, "identity changes": true, "hostile names": true}[name]
 			if c.Ready() != valid || last.NeedFull == valid {
 				t.Errorf("ready %v, last ack %+v; want ready %v", c.Ready(), last, valid)
 			}

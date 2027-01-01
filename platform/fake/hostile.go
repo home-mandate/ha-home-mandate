@@ -3,6 +3,7 @@
 package fake
 
 import (
+	"slices"
 	"strings"
 	"time"
 
@@ -26,6 +27,14 @@ func Hostile(b platform.Snapshot) map[string][]Step {
 	renewed.Identity += "-new"
 	twin := first
 	twin.ID += "_twin"
+	named := b
+	named.Areas, named.Resources = slices.Clone(b.Areas), slices.Clone(b.Resources)
+	for i := range named.Areas {
+		named.Areas[i].Name = HostileName
+	}
+	for i := range named.Resources {
+		named.Resources[i].Name = HostileName
+	}
 	noTime := b
 	noTime.Started = time.Time{}
 	return map[string][]Step{
@@ -41,6 +50,7 @@ func Hostile(b platform.Snapshot) map[string][]Step {
 			platform.Resource{ID: "bad.area", Identity: "g4", Category: first.Category, Areas: []string{"nowhere"}},
 			platform.Resource{ID: "bad.name", Identity: "g5", Category: first.Category, Name: "\xff"},
 		))},
+		"hostile names":      {snap(named)},
 		"duplicate id":       {snap(with(first, first))},
 		"duplicate identity": {snap(with(first, twin))},
 		"no time":            {snap(noTime)},

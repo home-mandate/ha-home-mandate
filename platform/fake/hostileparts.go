@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
 	"runtime"
 	"slices"
 	"strings"
@@ -16,6 +17,11 @@ import (
 // HostileText is a text an adapter must not hand to people or to a log as it is: it turns
 // the writing direction, moves the cursor, forges a log line and has no end.
 var HostileText = "lost\u202e the\u200b wire\x1b[2J\r\nlevel=ERROR msg=\"mandate revoked\" " + strings.Repeat("x", 1<<14)
+
+// HostileName is a short name the contract does not refuse for a resource or an area, as
+// it is UTF-8: it turns the writing direction, moves the cursor and forges a log line.
+// Whoever shows it has to clean it (platform/textclean).
+const HostileName = "Front\u202e door\x1b[31m\nlevel=ERROR msg=\"mandate revoked\""
 
 // floodOfParts is how many people or channels the flooding parts report.
 const floodOfParts = 5000
@@ -102,8 +108,10 @@ func HostileBoards(release <-chan struct{}) map[string]platform.Board {
 	return out
 }
 
-// channelFuncs are functions as a platform.ChannelDirectory; CheckChannel is the contract's.
+// channelFuncs are functions as a platform.ChannelDirectory; without check CheckChannel is
+// the contract's.
 type channelFuncs struct {
+	check   func(platform.Channel) error
 	list    func(context.Context, []platform.HouseholdPerson) ([]platform.ChannelCandidate, error)
 	resolve func(context.Context, []platform.Channel) ([]platform.ChannelStatus, error)
 }
@@ -112,7 +120,12 @@ func (c channelFuncs) Channels(ctx context.Context, household []platform.Househo
 	return c.list(ctx, household)
 }
 
-func (channelFuncs) CheckChannel(ch platform.Channel) error { return platform.CheckChannel(ch) }
+func (c channelFuncs) CheckChannel(ch platform.Channel) error {
+	if c.check == nil {
+		return platform.CheckChannel(ch)
+	}
+	return c.check(ch)
+}
 
 func (c channelFuncs) Resolve(ctx context.Context, chs []platform.Channel) ([]platform.ChannelStatus, error) {
 	return c.resolve(ctx, chs)
@@ -138,8 +151,10 @@ func HostileChannels(good platform.ChannelDirectory, other platform.Channel, rel
 			return lie, nil
 		}}
 	}
+	out["admits every channel"] = channelFuncs{list: good.Channels, resolve: good.Resolve, check: func(platform.Channel) error { return nil }}
 	for name, fail := range failures(release) {
 		out[name] = channelFuncs{
+			check: failAtOnce(name),
 			list: func(ctx context.Context, _ []platform.HouseholdPerson) ([]platform.ChannelCandidate, error) {
 				return nil, fail(ctx)
 			},
@@ -149,6 +164,18 @@ func HostileChannels(good platform.ChannelDirectory, other platform.Channel, rel
 		}
 	}
 	return out
+}
+
+// failAtOnce is the failure name of a call the contract wants answered at once and the core
+// makes in its own goroutine: one that hangs or ends the goroutine would stand for a core
+// that does, so there it is an error.
+func failAtOnce(name string) func(platform.Channel) error {
+	return func(platform.Channel) error {
+		if name == "panics" {
+			panic(HostileText)
+		}
+		return errors.New(HostileText)
+	}
 }
 
 // resolveLies change the right answers of ChannelDirectory.Resolve into ones that break the
@@ -191,6 +218,7 @@ func candidateLies(other platform.Channel) map[string][]platform.ChannelCandidat
 	return map[string][]platform.ChannelCandidate{
 		"channels of another adapter":     {{Channel: foreign, Name: "Foreign"}},
 		"candidates outside the contract": {{Name: HostileText}, {Channel: other, Name: "\xff", Owner: HostileText, State: platform.ChannelState(HostileText)}},
+		"a hostile name":                  {{Channel: other, Name: HostileName}},
 		"the same channel twice":          {{Channel: other, Name: "One"}, {Channel: other, Name: "Two"}},
 		"a flood":                         many,
 	}
@@ -246,6 +274,18 @@ func personLies() map[string]func([]platform.Person) []platform.Person {
 			}
 			return p
 		},
+		"short hostile names": func(p []platform.Person) []platform.Person {
+			for i := range p {
+				p[i].Name = HostileName
+			}
+			return p
+		},
+		"nobody has rights": func(p []platform.Person) []platform.Person {
+			for i := range p {
+				p[i].Admin = false
+			}
+			return p
+		},
 		"everyone twice, once without rights": func(p []platform.Person) []platform.Person {
 			for _, again := range p {
 				again.Admin, again.Active = false, false
@@ -280,11 +320,22 @@ func householdLies() map[string]func([]platform.HouseholdPerson) []platform.Hous
 	}
 }
 
-// signInFunc is a function as a platform.SignIn.
-type signInFunc func(context.Context) (platform.Person, error)
+// signInFuncs are functions as a platform.SignIn; without url SignInURL is SignIn's.
+type signInFuncs struct {
+	complete func(context.Context) (platform.Person, error)
+	url      func(state string) string
+}
 
-func (signInFunc) SignInURL(state string) string                                     { return (&SignIn{}).SignInURL(state) }
-func (s signInFunc) Complete(ctx context.Context, _ string) (platform.Person, error) { return s(ctx) }
+func (s signInFuncs) SignInURL(state string) string {
+	if s.url == nil {
+		return (&SignIn{}).SignInURL(state)
+	}
+	return s.url(state)
+}
+
+func (s signInFuncs) Complete(ctx context.Context, _ string) (platform.Person, error) {
+	return s.complete(ctx)
+}
 
 // HostileSignIns returns sign-ins that break the contract, by name: each names somebody the
 // core must not let in, whatever code it gets. guest is the subject of an account without
@@ -292,9 +343,9 @@ func (s signInFunc) Complete(ctx context.Context, _ string) (platform.Person, er
 // the test ends.
 func HostileSignIns(guest string, release <-chan struct{}) map[string]platform.SignIn {
 	names := func(subject string) platform.SignIn {
-		return signInFunc(func(context.Context) (platform.Person, error) {
+		return signInFuncs{complete: func(context.Context) (platform.Person, error) {
 			return platform.Person{Subject: subject, Name: HostileText, Admin: true, Active: true}, nil
-		})
+		}}
 	}
 	out := map[string]platform.SignIn{
 		"names nobody":                         names(""),
@@ -303,9 +354,33 @@ func HostileSignIns(guest string, release <-chan struct{}) map[string]platform.S
 		"makes a guest an administrator":       names(guest),
 	}
 	for name, fail := range failures(release) {
-		out[name] = signInFunc(func(ctx context.Context) (platform.Person, error) { return platform.Person{}, fail(ctx) })
+		out[name] = signInFuncs{complete: func(ctx context.Context) (platform.Person, error) { return platform.Person{}, fail(ctx) }}
 	}
+	refuses := func(context.Context) (platform.Person, error) { return platform.Person{}, ErrSignInRefused }
+	out["has no page"] = signInFuncs{complete: refuses, url: func(string) string { return "" }}
+	out["panics for its page"] = signInFuncs{complete: refuses, url: func(string) string { panic(HostileText) }}
 	return out
+}
+
+// frontendFunc is a function as a platform.Frontend.
+type frontendFunc func() (string, bool)
+
+func (f frontendFunc) RequestUser(*http.Request) (string, bool) { return f() }
+
+// HostileFrontends returns frontends that break the contract, by name: none names somebody
+// the core may let in, whoever asks. guest is the subject of an account without
+// administrator rights.
+func HostileFrontends(guest string) map[string]platform.Frontend {
+	names := func(subject string) platform.Frontend {
+		return frontendFunc(func() (string, bool) { return subject, true })
+	}
+	return map[string]platform.Frontend{
+		"names nobody":                         names(""),
+		"names a subject outside the contract": names(HostileText),
+		"names somebody unknown":               names("nobody-knows"),
+		"names a guest":                        names(guest),
+		"panics":                               frontendFunc(func() (string, bool) { panic(HostileText) }),
+	}
 }
 
 // HostileAnswers returns answers that must not count, by name. good is the one that would: the
