@@ -853,6 +853,7 @@ func (s *Service) Answered(a platform.Answer) {
 		s.cfg.Logger.Warn("approval answer discarded: malformed", "user_id", Loggable(user))
 		return
 	}
+	own := s.cfg.ServiceUser != nil && user != "" && user == s.cfg.ServiceUser()
 	s.mu.Lock()
 	p, ok := s.pending[hashKey(nonce)]
 	if !ok || p.done || s.stopped {
@@ -862,6 +863,9 @@ func (s *Service) Answered(a platform.Answer) {
 	}
 	p.done = true
 	person, reason := p.answerer(a.Adapter, user)
+	if reason == "" && own { // the account may have changed since the request went out
+		reason = ReasonNoApprover
+	}
 	res := Result{Outcome: OutcomeRejected, By: person, Via: ViaPush, At: s.cfg.Now()}
 	if reason == "" {
 		if approve {

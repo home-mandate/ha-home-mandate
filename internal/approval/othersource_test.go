@@ -133,6 +133,22 @@ func TestTheOwnAccountOfAnotherSource(t *testing.T) {
 	}
 }
 
+// An approver whose account became Home-Mandate's own after the request went out does not
+// answer by push either, whether they approve or deny.
+func TestTheOwnAccountDoesNotAnswerByPush(t *testing.T) {
+	for _, i := range []int{0, 1} {
+		e := newHouseEnv(t)
+		own := ""
+		e.svc.cfg.ServiceUser = func() string { return own }
+		p, sent := e.start(t)
+		own = sent.Channel.Address
+		e.svc.Answered(platform.Answer{Adapter: houseSource, Choice: sent.Message.Choices[i].ID, User: own})
+		if res := <-p.Done; res.Outcome != OutcomeInvalidResponse || res.By != e.person(t, own) {
+			t.Errorf("%s by the own account = %+v, want invalid_response by their person", sent.Message.Choices[i].ID[:5], res)
+		}
+	}
+}
+
 // Someone of whom it cannot be told whether they are the own account is not asked, does
 // not answer and is not shown as reachable; the log says why.
 func TestAnUnclearOwnAccountFailsClosed(t *testing.T) {

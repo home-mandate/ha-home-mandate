@@ -215,7 +215,8 @@ func (s *Server) actorID(ctx context.Context, subject string) string {
 	if s.cfg.Persons == nil {
 		return loggable("")
 	}
-	id, err := s.cfg.Persons.SignInActorID(ctx, subject)
+	// As the entry itself, whether or not the browser still waits.
+	id, err := s.cfg.Persons.SignInActorID(context.WithoutCancel(ctx), subject)
 	if err != nil {
 		s.warn("not known whose account was refused", "user_id", loggable(subject), "error", err)
 	}
