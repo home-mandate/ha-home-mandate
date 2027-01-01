@@ -147,8 +147,8 @@ export function withReplacement(a: Approver, seen: ApproverDevice, phone: Candid
   return { ...u, devices: u.devices.filter((d) => d.service !== holder?.service).map((d) => (d.service === seen.service ? chosen : d)) };
 }
 
-/** isAnother tells whether a has another phone behind the service of the device seen. */
-export function isAnother(a: Approver, seen: ApproverDevice): boolean {
+/** isAnother tells whether a has another phone behind the service of the device or phone seen. */
+export function isAnother(a: Approver, seen: Held): boolean {
   return a.devices.some((d) => d.service === seen.service && d.binding !== seen.binding);
 }
 

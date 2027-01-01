@@ -56,9 +56,11 @@ func (p Phones) Channels(ctx context.Context, household []platform.HouseholdPers
 	if err != nil {
 		return nil, err
 	}
-	entities, err := p.src.ListEntities(ctx)
-	if err != nil {
-		return nil, err
+	var entities []EntityEntry
+	if len(household) > 0 { // only the owners need them, and the list is long
+		if entities, err = p.src.ListEntities(ctx); err != nil {
+			return nil, err
+		}
 	}
 	if p.book.outdated(services) {
 		p.book.invalidate()

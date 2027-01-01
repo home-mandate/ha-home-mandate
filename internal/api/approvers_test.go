@@ -10,6 +10,8 @@ import (
 	"time"
 
 	"github.com/home-mandate/ha-home-mandate/internal/approval"
+	"github.com/home-mandate/ha-home-mandate/internal/audit"
+	"github.com/home-mandate/ha-home-mandate/platform"
 )
 
 func TestApproverCandidates(t *testing.T) {
@@ -192,6 +194,54 @@ func TestTestApprover(t *testing.T) {
 	}
 	if !limited {
 		t.Error("test notifications not limited")
+	}
+}
+
+// whileListing runs meanwhile once, after the approvers were read and before their list is
+// complete.
+type whileListing struct {
+	platform.ChannelDirectory
+	meanwhile func()
+}
+
+func (w *whileListing) Resolve(ctx context.Context, chs []platform.Channel) ([]platform.ChannelStatus, error) {
+	if f := w.meanwhile; f != nil {
+		w.meanwhile = nil
+		f()
+	}
+	return w.ChannelDirectory.Resolve(ctx, chs)
+}
+
+// A change by someone else while the list is read: a change based on that list is a
+// conflict, and does not replace what the list did not show.
+func TestAListReadDuringAChangeIsNotTheNewVersion(t *testing.T) {
+	h := newHarness(t)
+	var list wireApproverList
+	h.ok(http.MethodGet, "/api/approvers", nil, &list)
+	body := putBody([]map[string]any{dev("mobile_app_iphone_von_markus", true)}, false, false, nil)
+	body["base_version"] = list.Version
+	h.ok(http.MethodPut, "/api/approvers/"+adminID, body, &list)
+	dir := &whileListing{ChannelDirectory: h.channels}
+	h.channels = dir
+	h.build()
+	dir.meanwhile = func() {
+		now, err := h.approvers.List(context.Background())
+		if err != nil || len(now) != 1 {
+			t.Errorf("approvers %+v, %v", now, err)
+			return
+		}
+		now[0].Language = "en"
+		if err := h.approvers.Put(context.Background(), now[0], audit.Actor{Kind: audit.ActorUser, ID: annaID}); err != nil {
+			t.Error(err)
+		}
+	}
+	h.ok(http.MethodGet, "/api/approvers", nil, &list)
+	if list.Approvers[0].Language != nil {
+		t.Fatalf("the list shows the change: %+v", list.Approvers[0])
+	}
+	body["base_version"] = list.Version
+	if r := h.do(http.MethodPut, "/api/approvers/"+adminID, body); r.errCode() != codeConflict {
+		t.Errorf("change on a list that lacks another = %d %s", r.code, r.body)
 	}
 }
 

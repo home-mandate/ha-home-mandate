@@ -630,6 +630,7 @@
   "set_device_state_ambiguous": "Another phone has the same or nearly the same name. Requests are not sent to this phone until one of them is renamed in the Companion App.",
   "set_device_state_changed": "This phone now reports a different name. Requests are not sent to it until you choose it here again.",
   "set_device_state_no_device": "“{service}” is not a Companion App phone. Requests are not sent to it.",
+  "set_device_state_no_phone": "No Companion App phone can be used for “{service}”: there is none, or it is disabled in Home Assistant. Requests are not sent to it.",
   "set_device_state_unsupported": "Home Assistant offers no notifications for this phone. Requests are not sent to it.",
   "set_device_state_needs_choice": "Home-Mandate could not match this device to exactly one phone. Requests are not sent to it until you choose a phone here.",
   "set_device_state_unknown": "Home Assistant is not answering or is still starting. Until then, requests are not sent to this phone.",

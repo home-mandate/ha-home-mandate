@@ -551,7 +551,7 @@ func (c *Client) disconnected() {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.conn = nil
-	c.phones.invalidate()
+	c.phones.lost()
 	for _, ch := range c.pending {
 		close(ch)
 	}

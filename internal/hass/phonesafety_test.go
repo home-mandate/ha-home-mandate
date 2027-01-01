@@ -316,24 +316,82 @@ func TestPhonesAreLookedAtAgainOnceStarted(t *testing.T) {
 	quiet("disconnected")
 }
 
-// After a change whose read misses a phone's service the phones are looked at once more: Home
-// Assistant registers the service of a new name only after the name. A phone that never gets
-// one makes no further look.
-func TestPhonesAreLookedAtOnceMoreForAServiceNotOfferedYet(t *testing.T) {
+// After a change whose read misses a phone's service the phones are looked at a few times
+// more, ever later: Home Assistant registers the service of a new name only after the name.
+// A phone that never gets one makes no further look, until the next change.
+func TestPhonesAreLookedAtAgainForAServiceNotOfferedYet(t *testing.T) {
 	var reads atomic.Int32
 	b := newPhoneBook(func(context.Context) (phoneReading, error) {
 		reads.Add(1)
 		return phoneReading{devices: []Device{app(Device{ID: "dev-pixel", Name: "Pixel 9"})}}, nil
 	})
-	b.unsettledTTL = 40 * time.Millisecond
+	b.unsettledTTL = 20 * time.Millisecond
 	b.onChange = func() { go func() { _, _ = b.current(context.Background()) }() }
+	const perChange = 1 + phoneLooksAfterChange
 	for i := range int32(2) {
+		begin := time.Now()
 		b.invalidate()
-		eventually(t, "looked at once more", func() bool { return reads.Load() == 2*(i+1) })
-		time.Sleep(200 * time.Millisecond)
-		if n := reads.Load(); n != 2*(i+1) {
+		eventually(t, "looked at a few times more", func() bool { return reads.Load() == perChange*(i+1) })
+		if d := time.Since(begin); d < 15*b.unsettledTTL { // 1 + 2 + 4 + 8
+			t.Errorf("all looks within %s", d)
+		}
+		time.Sleep(20 * b.unsettledTTL)
+		if n := reads.Load(); n != perChange*(i+1) {
 			t.Fatalf("%d reads after %d changes", n, i+1)
 		}
+	}
+}
+
+// A read for someone else, e.g. before a message, does not take the place of the next look:
+// only onChange makes the settings learn of a service that is there now. The end of the
+// connection ends the looks.
+func TestTheNextLookForAServiceStaysUntilItOrTheEndOfTheConnection(t *testing.T) {
+	phones := []Device{app(Device{ID: "dev-pixel", Name: "Pixel 9"})}
+	missing := phoneReading{devices: phones}
+	for name, tc := range map[string]struct {
+		then phoneReading
+		err  error
+		told int32
+	}{
+		"the service is there": {phoneReading{devices: phones, services: []string{"mobile_app_pixel_9"}}, nil, 2},
+		"still missing":        {missing, nil, 2},
+		"disconnected":         {phoneReading{}, ErrDisconnected, 1},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r, failure, now := missing, error(nil), time.Unix(1000, 0)
+			b := newPhoneBook(func(context.Context) (phoneReading, error) { return r, failure })
+			b.now = func() time.Time { return now }
+			b.unsettledTTL = 200 * time.Millisecond
+			var told atomic.Int32
+			b.onChange = func() { told.Add(1) }
+			b.invalidate()
+			_, _ = b.current(context.Background())
+			r, failure, now = tc.then, tc.err, now.Add(phoneBookTTL)
+			_, _ = b.current(context.Background()) // someone else's
+			if tc.told > 1 {
+				eventually(t, "told of the next look", func() bool { return told.Load() == tc.told })
+			}
+			time.Sleep(2 * b.unsettledTTL)
+			if n := told.Load(); n != tc.told {
+				t.Errorf("told %d times, want %d", n, tc.told)
+			}
+		})
+	}
+}
+
+// The end of the connection ends the looks also if nobody reads the phones after it.
+func TestTheEndOfTheConnectionEndsTheLooks(t *testing.T) {
+	r := phoneReading{devices: []Device{app(Device{ID: "dev-pixel", Name: "Pixel 9"})}}
+	b := newPhoneBook(func(context.Context) (phoneReading, error) { return r, nil })
+	b.unsettledTTL = 100 * time.Millisecond
+	var told atomic.Int32
+	b.onChange = func() { told.Add(1) }
+	b.invalidate()
+	_, _ = b.current(context.Background())
+	b.lost()
+	time.Sleep(3 * b.unsettledTTL)
+	if n := told.Load(); n != 2 { // of the change and of the loss
+		t.Errorf("told %d times, want 2", n)
 	}
 }
 

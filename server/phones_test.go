@@ -28,10 +28,21 @@ import (
 // address alone, as the command line does).
 func gatewayWithPhone(t *testing.T, phone *onePhone, binding string, before func(*gateway)) *fakePlatform {
 	t.Helper()
+	return gatewayWithApprover(t, phone, ownerWithPhone(binding), before)
+}
+
+// ownerWithPhone is the owner as an approver with a phone at mobile_app_markus.
+func ownerWithPhone(binding string) approval.Approver {
+	ch := phoneChannel("mobile_app_markus")
+	ch.Binding = binding
+	return approval.Approver{UserID: ownerID, Devices: []approval.Device{{Channel: ch}}}
+}
+
+// gatewayWithApprover is a gateway on a platform with the phone phone and one approver.
+func gatewayWithApprover(t *testing.T, phone *onePhone, approver approval.Approver, before func(*gateway)) *fakePlatform {
+	t.Helper()
 	return newFakePlatform(t, func(f *fakePlatform) {
-		ch := phoneChannel("mobile_app_markus")
-		ch.Binding = binding
-		if err := f.state.approvers.Put(t.Context(), approval.Approver{UserID: ownerID, Devices: []approval.Device{{Channel: ch}}}, localAdmin); err != nil {
+		if err := f.state.approvers.Put(t.Context(), approver, localAdmin); err != nil {
 			t.Fatal(err)
 		}
 		f.state.cfg.UIAddr = "127.0.0.1:0"
@@ -182,9 +193,15 @@ const lookEvery = 20 * time.Millisecond
 // phone is bound to binding ("" for the phone there is).
 func newToldGateway(t *testing.T, phone *onePhone, binding string) *toldGateway {
 	t.Helper()
+	return toldGatewayFor(t, phone, ownerWithPhone(binding))
+}
+
+// toldGatewayFor is newToldGateway with approver as the only one.
+func toldGatewayFor(t *testing.T, phone *onePhone, approver approval.Approver) *toldGateway {
+	t.Helper()
 	tg := &toldGateway{phone: phone}
-	tg.fakePlatform = gatewayWithPhone(t, phone, binding, func(g *gateway) {
-		g.phones.every = lookEvery
+	tg.fakePlatform = gatewayWithApprover(t, phone, approver, func(g *gateway) {
+		g.phones.every, g.phones.retry = lookEvery, lookEvery
 		look := g.phones.look
 		g.phones.look = func(ctx context.Context) bool { ok := look(ctx); tg.looks.Add(1); return ok }
 	})
@@ -269,4 +286,52 @@ func TestThePlatformGoneAndBackIsToldToTheUI(t *testing.T) {
 	phone.set(func() { phone.away = false })
 	g.comes()
 	g.told("[{[{mobile_app_markus ok Markus}]}] [{mobile_app_markus ok}]")
+}
+
+// uiOnly is the owner as an approver without a device.
+var uiOnly = approval.Approver{UserID: ownerID, UI: true}
+
+// The phones to choose are told to the UI also while no approver has a device: the platform
+// offers them only some time after it is back.
+func TestPhonesToChooseAreToldWithoutAnyDevice(t *testing.T) {
+	phone := &onePhone{id: "dev-markus", name: "Markus"}
+	g := toldGatewayFor(t, phone, uiOnly)
+	g.goes()
+	g.change(func() { phone.away = true })
+	phone.set(func() { phone.away, phone.offered = false, "mobile_app_other" }) // not the phone's yet
+	g.comes()
+	g.told("[{[]}] [{mobile_app_other no_device}]")
+	g.change(func() { phone.offered = "" })
+	g.told("[{[]}] [{mobile_app_markus ok}]")
+	g.quiet()
+}
+
+// While the platform is gone the phones to choose cannot be looked at: that is not tried
+// again and again, the next connection makes a look.
+func TestPhonesToChooseAreNotLookedAtWithoutAConnection(t *testing.T) {
+	phone := &onePhone{id: "dev-markus", name: "Markus"}
+	g := toldGatewayFor(t, phone, uiOnly)
+	g.goes()
+	before := g.looks.Load()
+	g.change(func() { phone.away = true })
+	waitUntil(t, func() bool { return g.looks.Load() > before })
+	settled := g.looks.Load()
+	time.Sleep(10 * lookEvery)
+	if n := g.looks.Load(); n != settled {
+		t.Errorf("%d more looks without a connection", n-settled)
+	}
+}
+
+// A phone that is offered is told to the UI under its new name also if its address stays:
+// a name given on the platform changes no address.
+func TestANewNameOfAPhoneOfferedIsToldToTheUI(t *testing.T) {
+	phone := &onePhone{id: "dev-other", name: "Other"}
+	g := toldGatewayFor(t, phone, uiOnly)
+	g.change(func() { phone.shown = "Kitchen tablet" })
+	select {
+	case <-g.seen:
+	case <-time.After(testwait.Long):
+		t.Fatal("the UI was not told of the new name")
+	}
+	g.quiet()
 }

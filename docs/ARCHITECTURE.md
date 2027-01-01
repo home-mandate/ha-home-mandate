@@ -844,13 +844,18 @@ of the approvers ignores it, so binding a device changes no version). Issue #297
   the gateway lists the approvers (at most once every two seconds), so that devices are
   bound and turns for the worse are warned of before the next request. Each device that
   turns bad is warned of once; an adapter that cannot answer once until it answers again.
-  A read after a change that misses a phone's service is repeated once after five seconds:
-  Home Assistant registers the service of a new name after the name, without an event.
+  A read after a change that misses a phone's service is followed by four more looks, about
+  5, 15, 35 and 75 seconds after the change, until no service is missing: Home Assistant
+  registers the service of a new name after the name, without an event. The end of the
+  connection ends them, and a new change starts them anew; a phone that never gets a
+  service causes no further look.
 - **Told to the UI:** a look that finds another state, name or binding of a device than
-  the look before publishes `approvers.changed`. While a device waits for a phone (any
-  state but `ok` and `unknown`), so do other phones to choose: a new one, one that is gone,
-  or a renamed one under its new service. A look that fails changes nothing of what was
-  seen and is repeated after 15 seconds. The settings then read the list again and keep an
+  the look before publishes `approvers.changed`. So do other phones to choose: a new one,
+  one that is gone, or a renamed one under its new service or name; also while no approver
+  has a device, since the settings offer them at any time. They are not looked at only while
+  a device is `unknown` and none waits for a phone. A look that fails changes nothing of what
+  was seen and is repeated after 15 seconds, without a connection only by the next one. The
+  settings then read the list again and keep an
   open question or choice. Reading the list publishes nothing, or the two would go in
   circles.
   The first look after a start may publish once. The status holds no reach, so
@@ -1217,10 +1222,10 @@ of the approvers ignores it, so binding a device changes no version). Issue #297
   and after every look at a change of the phones. On a connection each open request is first
   tried once to ask again; what failed of that is tried later and may come after a notice.
   Home Assistant tells nobody that a notify service appeared: after a change of the device
-  registry the phones are looked at once more about five seconds later, but a service that
-  appears later than that, once Home Assistant has started, waits for the next connection or
-  change of the phones. One attempt runs at a time, and it ends with the connection or the
-  stop; each device has ten seconds. From a notice's second attempt on, the adapter is asked
+  registry, while a phone's service is missing, the phones are looked at four times more
+  within about 75 seconds, but a service that appears later than that, once Home Assistant
+  has started, waits for the next connection or change of the phones. One attempt runs at a
+  time, and it ends with the connection or the stop; each device has ten seconds. From a notice's second attempt on, the adapter is asked
   first whether the phone is reachable. Failures are a warning at a notice's first failure
   per process and a debug line afterwards. Notices deleted after the day are a warning with
   their number. A delivery whose confirmation got lost counts as none: the notice may come a

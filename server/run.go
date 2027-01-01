@@ -56,7 +56,7 @@ func (g *gateway) lookAtPhones(ctx context.Context) bool {
 		return false
 	}
 	var offered map[string]string
-	if g.parts.Channels != nil && anyWaiting(list) {
+	if g.parts.Channels != nil && mayChoose(list) {
 		if offered, err = offeredPhones(ctx, g.parts.Channels); err != nil {
 			failed(ctx, g.logger, slog.LevelWarn, "phones that can be chosen not looked at", "error", err)
 			return false
