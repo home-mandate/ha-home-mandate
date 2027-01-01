@@ -393,12 +393,8 @@ func TestHostileDismissals(t *testing.T) {
 	eachWorld(t, scripts)
 }
 
-// How many messages of one kind an adapter sends that has lost its mind; directories are
-// fewer, as the core stores what changed with each.
-const (
-	flooded            = 1000
-	floodedDirectories = 300
-)
+// flooded is how many messages of one kind an adapter sends that has lost its mind.
+const flooded = 1000
 
 // A flood of messages takes neither goroutines nor memory without end, and the gateway goes
 // on deciding.
@@ -443,12 +439,12 @@ func TestAFlood(t *testing.T) {
 			house := platform.Snapshot{Rev: w.rev, Started: time.Now()}
 			return append(fake.Connects(house, berlin, wiresOwn), fake.Goes(w.rev+1))[i%5]
 		}),
-		"of directories": flood(floodedDirectories, func(w *world, i int) fake.Step {
+		"of directories": flood(flooded, func(w *world, i int) fake.Step {
 			house := w.house()
 			house.Resources[0].Name = fmt.Sprintf("Light %d", i)
 			return fake.Step{Snapshot: &house}
 		}),
-		"of renames": flood(floodedDirectories, func(w *world, i int) fake.Step {
+		"of renames": flood(flooded, func(w *world, i int) fake.Step {
 			house := w.house()
 			house.Resources[1].ID, house.States[1].ID = fmt.Sprintf("light.attic_%d", i), fmt.Sprintf("light.attic_%d", i)
 			return fake.Step{Snapshot: &house}

@@ -245,27 +245,54 @@ func (r *Renames) Formers(entityID string) []string {
 	return formersOf(r.open, entityID)
 }
 
-func formersOf(open map[edge]string, entityID string) []string {
+// formerIDs are the unresolved renames by the ID they lead to: the IDs renamed into it,
+// sorted. Made once for each look, so that a look costs as much as there are renames, and
+// not that much again at every step back.
+type formerIDs map[string][]string
+
+func indexFormers(open map[edge]string) formerIDs {
+	into := formerIDs{}
+	for e := range open {
+		into[e.new] = append(into[e.new], e.old)
+	}
+	for _, olds := range into {
+		slices.Sort(olds)
+	}
+	return into
+}
+
+// of returns the former IDs of entityID, nearest first and sorted within a step; nil
+// without one.
+func (into formerIDs) of(entityID string) []string {
+	if len(into[entityID]) == 0 {
+		return nil
+	}
 	var out []string
 	seen := map[string]bool{entityID: true}
 	queue := []string{entityID}
 	for len(queue) > 0 {
 		current := queue[0]
 		queue = queue[1:]
-		var found []string
-		for e := range open {
-			if e.new == current && !seen[e.old] {
-				found = append(found, e.old)
+		for _, id := range into[current] {
+			if !seen[id] {
+				seen[id] = true
+				out = append(out, id)
+				queue = append(queue, id)
 			}
-		}
-		slices.Sort(found)
-		for _, id := range found {
-			seen[id] = true
-			out = append(out, id)
-			queue = append(queue, id)
 		}
 	}
 	return out
+}
+
+// formersOf is formerIDs.of for a single look. Most entities were never renamed: for them
+// nothing is made.
+func formersOf(open map[edge]string, entityID string) []string {
+	for e := range open {
+		if e.new == entityID {
+			return indexFormers(open).of(entityID)
+		}
+	}
+	return nil
 }
 
 // Open lists every ID that unresolved renames lead to, with its former IDs. Which of them
@@ -273,11 +300,10 @@ func formersOf(open map[edge]string, entityID string) []string {
 func (r *Renames) Open() map[string][]string {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
-	out := map[string][]string{}
-	for e := range r.open {
-		if _, done := out[e.new]; !done {
-			out[e.new] = formersOf(r.open, e.new)
-		}
+	into := indexFormers(r.open)
+	out := make(map[string][]string, len(into))
+	for id := range into {
+		out[id] = into.of(id)
 	}
 	return out
 }
@@ -370,7 +396,10 @@ func (r *Renames) Store(ctx context.Context) error {
 func (r *Renames) flush(ctx context.Context) error {
 	r.mu.Lock()
 	unsaved, registry, dirty, rec, relevant := r.unsaved, maps.Clone(r.registry), r.registryDirty, r.rec, r.relevant
-	open := maps.Clone(r.open)
+	var into formerIDs
+	if len(r.unsaved) > 0 {
+		into = indexFormers(r.open)
+	}
 	r.unsaved, r.registryDirty = nil, false
 	r.mu.Unlock()
 	// Which renames are audit entries; if that cannot be told, every one is.
@@ -378,7 +407,7 @@ func (r *Renames) flush(ctx context.Context) error {
 	if rec != nil && relevant != nil {
 		if named, err := relevant(ctx); err == nil {
 			recorded = func(rn Rename) bool {
-				for _, id := range append([]string{rn.Old}, formersOf(open, rn.Old)...) {
+				for _, id := range append([]string{rn.Old}, into.of(rn.Old)...) {
 					if named(id) {
 						return true
 					}
