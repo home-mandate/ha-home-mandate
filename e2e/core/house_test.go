@@ -100,6 +100,15 @@ func expectUntouched(t *testing.T, device, state string, before []string) {
 	}
 }
 
+// expectNothingSent fails unless the house of a gateway that started again is as it was made:
+// the lamp off and no command. No later event proves that none comes any more, so it gives
+// one some time.
+func expectNothingSent(t *testing.T, lamp string) {
+	t.Helper()
+	time.Sleep(testwait.Never)
+	expectUntouched(t, lamp, "off", []string{})
+}
+
 // notified waits for a notification that match takes, as the phones show it.
 func notified(t *testing.T, what string, match func(house.Notification) bool) house.Notification {
 	t.Helper()

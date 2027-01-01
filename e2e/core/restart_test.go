@@ -96,7 +96,7 @@ func TestRestartWhileARequestIsOpen(t *testing.T) {
 					t.Errorf("the replacement has choices: %+v", n.Message.Choices)
 				}
 			}
-			expectUntouched(t, house.HallLamp, "off", []string{})
+			expectNothingSent(t, house.HallLamp)
 			if now := interrupted(); now != before+1 {
 				t.Errorf("%d interrupted entries, want one more than %d", now, before)
 			}
@@ -137,7 +137,7 @@ func TestRestartInTheMiddleOfACommand(t *testing.T) {
 					t.Errorf("the replacement has choices: %+v", n.Message.Choices)
 				}
 			}
-			expectUntouched(t, house.HallLamp, "off", []string{})
+			expectNothingSent(t, house.HallLamp)
 			log = auditLog(t)
 			if now := unknown(log); now != unknownBefore+1 {
 				t.Errorf("%d entries with an unknown outcome, want one more than %d", now, unknownBefore)
@@ -164,7 +164,7 @@ func TestRestartAfterACommandTheAgentHasNotHeardOf(t *testing.T) {
 	restart(t, (*gateway).kill)
 	s = a.ready(t)
 	expectExecuted(t, s.outcome(t, id))
-	expectUntouched(t, house.HallLamp, "off", []string{})
+	expectNothingSent(t, house.HallLamp)
 	auditLog(t)
 	if now := executed(); now != before+1 {
 		t.Errorf("%d executed entries, want %d", now, before+1)
@@ -192,7 +192,7 @@ func TestRestartInTheMiddleOfADirectCommand(t *testing.T) {
 				t.Errorf("result = %v, %q", r.out, r.err)
 			}
 			a.ready(t)
-			expectUntouched(t, house.HallLamp, "off", []string{})
+			expectNothingSent(t, house.HallLamp)
 			if now := unknown(auditLog(t)); now != unknownBefore+1 {
 				t.Errorf("%d entries with an unknown outcome, want one more than %d", now, unknownBefore)
 			}
