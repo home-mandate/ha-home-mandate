@@ -1728,6 +1728,11 @@ human in for Home-Mandate, so it does so itself.
 - Minimal dependencies; `pnpm` with lockfile, package install scripts disabled, updates with a
   minimum release age, JavaScript dependencies included in the SBOM.
 - Svelte output is escaped by default; `{@html}` is forbidden.
+- Names an agent or the platform chose (agents, people, devices, areas, phones) are untrusted.
+  The JSON of the UI API hands them on as they were given; the UI cleans each one before it
+  shows it (`web/src/lib/untrusted.ts`: `cleanUntrusted`, `isolate` within a sentence,
+  `escapeUntrusted` for what the audit log recorded). Another client of that API has to do the
+  same. Messages to phones, the agents' answers and the logs are cleaned by the server.
 
 **Emergency stop in the UI:** The header button (and the one in the settings) opens a
 dialog that says what happens, with Cancel and an explicit confirmation. The design asked

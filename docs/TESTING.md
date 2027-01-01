@@ -554,7 +554,13 @@ Every line is at least one test. New attack ideas are added here before they are
 - Notifier, board, channel directory, people and sign-in that fail, hang, ignore their context, lie (another person's phone, everyone an administrator, a guest signed in as one) or flood => a message goes to the stored device of an approver or to nobody, and nobody gets a right
 - After each: agent and UI get an answer within a bound; the emergency stop works and lifts, and what was asked before it stays undone; the gateway serves an adapter that behaves again; the chain of the audit log verifies, has an entry for each request of the agent and each command and, for a command, the decision and the approver; the gateway ends in time with its goroutines; the log has no control or direction characters, no text without end, no token and no nonce
 - 1000 messages of a kind without a pause => neither goroutines nor memory grow without limit
-- A script in which a part other than the executor panics is left out there: the panic ends the program (`TestAPanicOfTheAdapterReachesTheCaller`)
+- A part of the adapter that panics => an error of that one call, or nobody where there is no error, never the end of the gateway; one that always does, with an owed notice at the next start => the gateway starts, and a refusal is recorded with its reason (`TestANotifierThatAlwaysPanics`)
+- Each hostile part is really called: a script whose part the core never called fails
+- Emergency stop, mandate, token, category, device, state or directory changed while a command waits for its turn, direct or confirmed => nothing is sent (`TestWhatChangesWhileACommandWaits`)
+- Device renamed that is critical or has a rule => it stays critical and the rule applies until an administrator decides (`TestARenamedDeviceKeepsWhatWasDecided`)
+- Connection that ends and comes back again and again => an open request asks once more, never more often (`TestAnOpenRequestAsksAgainOnce`)
+- Administrator who is no approver of the rule, or an approver who is no administrator any more => is not asked, or cannot answer in the UI
+- Short name with a direction override, an escape character and a line break, for people, devices, areas and phones => never raw in a message, an agent's answer, the audit log or the log of the gateway; the JSON of the UI API has it raw, see ARCHITECTURE section 12
 
 **Home Assistant connection**
 - WebSocket command not on the allowlist (ARCHITECTURE section 11.2) → rejected before sending, nothing reaches HA
