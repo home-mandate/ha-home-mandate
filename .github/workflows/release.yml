@@ -417,7 +417,7 @@ jobs:
     name: Mutation tests (${{ matrix.target }})
     needs: mutation-targets
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    timeout-minutes: 180 # mcp and server take more than an hour
     strategy:
       fail-fast: false
       max-parallel: 4
