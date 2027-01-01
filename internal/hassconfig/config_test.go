@@ -57,13 +57,13 @@ func load(getenv func(string) string, readFile func(string) ([]byte, error)) (Co
 	return Load(server.Env{Getenv: getenv, ReadFile: readFile, Stat: statAs(0o600), Unsetenv: func(string) error { return nil }})
 }
 
-// The token file must be a regular file that neither group nor others can read.
+// The token file must be a regular file that neither group nor others can read or write.
 func TestTokenFileMustBePrivate(t *testing.T) {
 	getenv := env(map[string]string{"HM_HA_URL": "ws://localhost:8123/api/websocket", "HM_HA_TOKEN_FILE": "/run/secrets/ha"})
 	readFile := files(map[string]string{"/run/secrets/ha": "from-file\n"})
 	for mode, ok := range map[fs.FileMode]bool{
-		0o600: true, 0o400: true, 0o620: true,
-		0o640: false, 0o604: false, 0o644: false, fs.ModeDir | 0o700: false, fs.ModeNamedPipe | 0o600: false,
+		0o600: true, 0o400: true, 0o700: true,
+		0o620: false, 0o602: false, 0o622: false, 0o640: false, 0o604: false, 0o644: false, fs.ModeDir | 0o700: false, fs.ModeNamedPipe | 0o600: false,
 	} {
 		cfg, err := Load(server.Env{Getenv: getenv, ReadFile: readFile, Stat: statAs(mode), Unsetenv: func(string) error { return nil }})
 		if ok && (err != nil || cfg.HAToken != "from-file") || !ok && !errors.Is(err, server.ErrInvalidConfig) {

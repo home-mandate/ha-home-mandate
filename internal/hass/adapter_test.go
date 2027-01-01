@@ -275,6 +275,33 @@ func TestRefusedSubscriptions(t *testing.T) {
 	if !strings.Contains(logs.String(), `level=ERROR msg="home assistant subscription failed" event_type=`+EventMobileAppNotificationAction) {
 		t.Errorf("log %s", logs)
 	}
+	if st := connectedStatuses(core); len(st) == 0 || !st[0].NoAnswers {
+		t.Errorf("statuses %+v, want one that says answers do not arrive", st)
+	}
+}
+
+// Only a refusal of the answers themselves counts: without the dismissals they still arrive.
+func TestTheStatusSaysWhetherAnswersArrive(t *testing.T) {
+	for name, c := range map[string]struct {
+		refused []string
+		none    bool
+	}{
+		"all confirmed": {nil, false},
+		"no dismissals": {[]string{EventMobileAppNotificationCleared}, false},
+		"no answers":    {[]string{EventMobileAppNotificationAction}, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFakeHA(t)
+			household(f)
+			f.set(func(f *fakeHA) { f.refuseEvents = c.refused })
+			core := &coreSeen{}
+			runAdapter(t, f, core)
+			eventually(t, "the connection", func() bool { return len(connectedStatuses(core)) > 0 })
+			if st := connectedStatuses(core)[0]; st.NoAnswers != c.none {
+				t.Errorf("status %+v, want NoAnswers %v", st, c.none)
+			}
+		})
+	}
 }
 
 func TestAnUnknownCoreStateCountsAsStarted(t *testing.T) {

@@ -249,7 +249,7 @@ func TestRegistryUpdatesTriggerARefresh(t *testing.T) {
 	src := house()
 	r := newRig(t, src)
 	r.run(t, 5*time.Millisecond)
-	r.dir.Reconnected(context.Background())
+	r.dir.Reconnected(context.Background(), true)
 	eventually(t, "first refresh", func() bool { return r.c.Ready() })
 
 	src.set(func(f *dirSource) {
@@ -420,7 +420,7 @@ func TestRenamesWhileAwayKeepTheIdentities(t *testing.T) {
 	r.dir.Disconnected()
 	renameEntity(src, "light.kitchen", "light.kitchen_ceiling")
 	renameEntity(src, "lock.front_door", "lock.entrance")
-	r.dir.Reconnected(context.Background())
+	r.dir.Reconnected(context.Background(), true)
 	if err := r.refresh(); err != nil || !r.c.Ready() {
 		t.Fatalf("refresh: %v", err)
 	}

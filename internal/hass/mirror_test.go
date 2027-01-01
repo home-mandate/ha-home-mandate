@@ -170,7 +170,7 @@ func newRig(tb testing.TB, src DirectorySource) *rig {
 // connected is newRig with the subscriptions of its first connection confirmed.
 func connected(tb testing.TB, src DirectorySource) *rig {
 	r := newRig(tb, src)
-	r.dir.Reconnected(context.Background())
+	r.dir.Reconnected(context.Background(), true)
 	return r
 }
 
