@@ -65,9 +65,10 @@ func watchedHost() (*coreHost, *hostWatch) {
 	h.dismissals = []func(platform.Dismissal){func(d platform.Dismissal) { w.with(func() { w.dismissals = append(w.dismissals, d) }) }}
 	h.channelsChanged = func() { w.with(func() { w.channels++ }) }
 	h.zoneRead = func(_ context.Context, zone string) { w.with(func() { w.zones = append(w.zones, zone) }) }
-	h.ready = func(ctx context.Context, since time.Time) {
+	h.ready = func(ctx context.Context, since time.Time, _ bool) {
 		w.with(func() { w.ready, w.contexts = append(w.ready, since), append(w.contexts, ctx) })
 	}
+	h.disconnected = func() {}
 	h.changed = func() { w.with(func() { w.changed++ }) }
 	return h, w
 }
@@ -549,4 +550,22 @@ func waitsForAMutex(function string) bool {
 		}
 	}
 	return false
+}
+
+// Whoever waits for answers hears of a loss once, and before the next connection is ready.
+func TestTheLossIsToldOnceBeforeTheNextConnection(t *testing.T) {
+	h, _ := watchedHost()
+	var order []string
+	h.ready = func(context.Context, time.Time, bool) { order = append(order, "ready") }
+	h.disconnected = func() { order = append(order, "lost") }
+	home, own := berlin, hm
+	up := func(rev uint64) []fake.Step {
+		return []fake.Step{{Status: &platform.Status{Connected: true, Behind: rev}}, {Home: &home}, {Account: &own}}
+	}
+	tell(t, h, up(1)...)
+	tell(t, h, fake.Goes(2), fake.Goes(3))
+	tell(t, h, up(4)...)
+	if want := []string{"ready", "lost", "ready"}; !slices.Equal(order, want) {
+		t.Errorf("order %v, want %v", order, want)
+	}
 }

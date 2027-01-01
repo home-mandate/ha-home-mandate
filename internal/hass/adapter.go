@@ -58,6 +58,7 @@ type Adapter struct {
 	client    *Client
 	directory *Directory
 	executor  *Executor
+	answers   *Subscription                 // to what people answer on their phones
 	host      atomic.Pointer[platform.Host] // nil until Run
 	unit      atomic.Pointer[string]        // Home Assistant's unit of temperatures; nil until it was read
 }
@@ -107,8 +108,12 @@ func (a *Adapter) subscribe() error {
 	list = append(list, subscription{EventMobileAppNotificationAction, Optional, Answers(inbox)},
 		subscription{EventMobileAppNotificationCleared, Optional, Dismissals(inbox)})
 	for _, s := range list {
-		if _, err := a.client.SubscribeEvents(context.Background(), s.event, s.need, s.handler); err != nil {
+		sub, err := a.client.SubscribeEvents(context.Background(), s.event, s.need, s.handler)
+		if err != nil {
 			return fmt.Errorf("subscribe %s: %w", s.event, err)
+		}
+		if s.event == EventMobileAppNotificationAction {
+			a.answers = sub
 		}
 	}
 	return nil
@@ -178,7 +183,7 @@ func (a *Adapter) disconnected() { a.directory.Disconnected() }
 // it reconnects or Run returns, so nothing read on one connection reaches the host on
 // another.
 func (a *Adapter) connected(ctx context.Context) {
-	if !a.directory.Reconnected(ctx) {
+	if !a.directory.Reconnected(ctx, a.answers.Active()) {
 		return // lost again meanwhile
 	}
 	if a.retry(ctx, "cannot read the Home Assistant configuration", a.readConfig) {

@@ -192,6 +192,28 @@ func TestAnOpenRequestAsksAgainBeforeTheNotices(t *testing.T) {
 	}
 }
 
+// A connection that reports no answers does not ask again; the next one that does, asks.
+func TestAnOpenRequestAsksAgainOnceAnswersArrive(t *testing.T) {
+	t.Parallel()
+	f := newFakePlatform(t, nil)
+	f.admit()
+	f.connects()
+	f.asks("lock.front", "unlock")
+	f.question(1)
+	f.goes()
+	steps := fake.Connects(f.house(), berlin, hm)
+	steps[0].Status.NoAnswers = true
+	f.send(steps...)
+	f.waitLog("do not ask again")
+	time.Sleep(testwait.Never)
+	if n := len(f.questions()); n != 1 {
+		t.Fatalf("%d questions on a connection without answers, want 1", n)
+	}
+	f.goes()
+	f.connects()
+	f.question(2)
+}
+
 // noticeHook runs before for every notice; its error is the delivery's.
 type noticeHook struct {
 	*fake.Notifier

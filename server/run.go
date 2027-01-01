@@ -19,17 +19,18 @@ import (
 // connected starts what waited for a connection (coreHost.ready): once per process the hints
 // a crash left are removed, and on every connection the requests still open ask again and
 // the approvers are told what the restart ended, if they are owed that still.
-func (g *gateway) connected(ctx context.Context, since time.Time) {
+func (g *gateway) connected(ctx context.Context, since time.Time, answers bool) {
 	g.bellClean.Do(func() { go g.clearBells() })
-	g.background.Go(func() { g.askAgain(ctx, since) })
+	g.background.Go(func() { g.askAgain(ctx, since, answers) })
 }
 
 // askAgain lets open requests ask again (approval.Service.Reconnected) once an answer can
 // be acted on: until the catalog is back, a confirmed request would fail as unavailable.
 // If the connection ends first, the next one asks. since is when this one came up:
-// requests made since then, while this waits, do not ask again. The notices owed come after
+// requests made since then, while this waits, do not ask again. Without answers on this
+// connection none asks: the next connection that has them does. The notices owed come after
 // that: Reconnected returns once it tried each open request, and tries what failed later.
-func (g *gateway) askAgain(ctx context.Context, since time.Time) {
+func (g *gateway) askAgain(ctx context.Context, since time.Time, answers bool) {
 	for !g.catalog.Ready() {
 		select {
 		case <-ctx.Done():
@@ -37,7 +38,7 @@ func (g *gateway) askAgain(ctx context.Context, since time.Time) {
 		case <-time.After(catalogPoll):
 		}
 	}
-	g.approvals.Reconnected(since)
+	g.approvals.Reconnected(ctx, since, answers)
 	g.notices.connected(ctx)
 }
 

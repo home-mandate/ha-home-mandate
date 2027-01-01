@@ -350,7 +350,7 @@ func TestReplayedEventsMatchAFreshSync(t *testing.T) {
 				t.Fatalf("%s: ready before the refresh of a registry change", step.name)
 			}
 		case reconnect:
-			r.dir.Reconnected(context.Background())
+			r.dir.Reconnected(context.Background(), true)
 			if r.c.Ready() {
 				t.Fatalf("%s: ready after a reconnect", step.name)
 			}
@@ -542,7 +542,7 @@ func TestADisconnectDuringARefreshKeepsTheMirrorNotReady(t *testing.T) {
 		r.dir.Disconnected()
 		// While disconnected the light turns on; the event is lost.
 		src.set(func(f *dirSource) { f.states = withState(f.states, st("light.kitchen", "on", nil)) })
-		r.dir.Reconnected(context.Background())
+		r.dir.Reconnected(context.Background(), true)
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -565,7 +565,7 @@ func TestADisconnectDuringARefreshKeepsTheMirrorNotReady(t *testing.T) {
 func TestReconnectedDuringARefreshKeepsTheMirrorNotReady(t *testing.T) {
 	src := blockingSource{dirSource: house(), entered: make(chan struct{}), release: make(chan struct{})}
 	r := connected(t, src)
-	if err := refreshDuring(r, src, func() { r.dir.Reconnected(context.Background()) }); err != nil {
+	if err := refreshDuring(r, src, func() { r.dir.Reconnected(context.Background(), true) }); err != nil {
 		t.Fatal(err)
 	}
 	if r.c.Ready() {
@@ -591,7 +591,7 @@ func TestNoRefreshBetweenDisconnectedAndReconnectedMakesTheMirrorReady(t *testin
 	if r.c.Ready() {
 		t.Error("a refresh between Disconnected and Reconnected made the mirror ready")
 	}
-	r.dir.Reconnected(context.Background())
+	r.dir.Reconnected(context.Background(), true)
 	if r.c.Ready() {
 		t.Error("ready after Reconnected before a refresh")
 	}
@@ -611,7 +611,7 @@ func TestANewMirrorIsNotReadyBeforeItsFirstConnection(t *testing.T) {
 	if r.c.Ready() {
 		t.Error("ready before the first connection's subscriptions were confirmed")
 	}
-	r.dir.Reconnected(context.Background())
+	r.dir.Reconnected(context.Background(), true)
 	if r.c.Ready() {
 		t.Error("ready after Reconnected before a refresh")
 	}
@@ -625,7 +625,7 @@ func TestANewMirrorIsNotReadyBeforeItsFirstConnection(t *testing.T) {
 func TestAReconnectRightAfterADisconnectNeedsARefresh(t *testing.T) {
 	r := loaded(t, house())
 	r.dir.Disconnected()
-	r.dir.Reconnected(context.Background())
+	r.dir.Reconnected(context.Background(), true)
 	if r.c.Ready() {
 		t.Error("ready on the snapshot read before the connection was lost")
 	}

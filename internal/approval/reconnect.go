@@ -44,19 +44,33 @@ type missedAsk struct {
 // notifications under the same tag, with the same buttons and a note, so that the person
 // can answer again, once per request. since is when the connection could carry answers
 // again: a request made from then on missed nothing and does not ask again, which would
-// also use up its one time before a real gap. Removals that failed during the gap follow.
-func (s *Service) Reconnected(since time.Time) {
+// also use up its one time before a real gap. A request that reached no device yet, as its
+// first notification is still being sent, keeps its one time as well. Without answers, which
+// the connection then does not report, none asks: its answer would be lost like the first.
+// Removals that failed during the gap follow.
+//
+// ctx is the connection's and ends before Disconnected is called for it: once it has
+// ended, Reconnected does nothing, as the next connection may be there already.
+func (s *Service) Reconnected(ctx context.Context, since time.Time, answers bool) {
 	s.mu.Lock()
-	if !s.stopped {
+	if ctx.Err() != nil {
+		s.mu.Unlock()
+		return
+	}
+	s.deaf = !answers
+	if s.deaf && len(s.pending) > 0 && !s.stopped {
+		s.cfg.Logger.Warn("open approval requests do not ask again: this connection reports no answers from the devices")
+	}
+	if !s.stopped && answers {
 		for _, p := range s.pending {
 			// Once per request: an unsteady connection must not wear the approvers down
 			// (SPEC-v0 section 11.1 item 7). Without an answer the request is denied.
 			if p.done || p.reasked || !p.created.Before(since) {
 				continue
 			}
-			p.reasked = true
 			for _, r := range p.recipients {
 				if devices := p.devicesOf(r.UserID); len(devices) > 0 {
+					p.reasked = true
 					s.unasked = append(s.unasked, missedAsk{p, r.Approver, devices})
 				}
 			}
@@ -68,6 +82,14 @@ func (s *Service) Reconnected(since time.Time) {
 	if s.catchUp() {
 		s.retryLater(run, 0)
 	}
+}
+
+// Disconnected runs when the connection is lost. Retries of it go on, but ask nobody: until
+// Reconnected, nothing says that an answer would arrive on the next one.
+func (s *Service) Disconnected() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.deaf = true
 }
 
 // retryLater runs catchUp again after a wait, until nothing is left, the attempts are used
@@ -86,7 +108,10 @@ func (s *Service) retryLater(run uint64, attempt int) {
 }
 
 // catchUp carries out the missed removals and asks and reports whether any failed again.
+// Asks wait while no connection reports answers (deaf).
 func (s *Service) catchUp() bool {
+	s.catching.Lock()
+	defer s.catching.Unlock()
 	ctx, cancel := context.WithTimeout(context.Background(), deliverTimeout)
 	defer cancel()
 	s.mu.Lock()
@@ -101,14 +126,19 @@ func (s *Service) catchUp() bool {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return len(s.missed) > 0 || len(s.unasked) > 0
+	return len(s.missed) > 0 || len(s.unasked) > 0 && !s.deaf
 }
 
 // askAgain sends the person's notification of a request again, with the note, to the
-// devices that had it; those it fails for wait for the next try.
+// devices that had it; those it fails for wait for the next try, all of them if the
+// connection was lost meanwhile.
 func (s *Service) askAgain(ctx context.Context, a missedAsk) {
 	s.mu.Lock()
 	n, ok := a.p.notices[a.person.UserID]
+	if ok && s.deaf {
+		s.unasked = append(s.unasked, a)
+		ok = false
+	}
 	s.mu.Unlock()
 	if !ok {
 		return

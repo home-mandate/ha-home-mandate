@@ -90,10 +90,15 @@ type Update struct {
 // keeps): the core reads nothing from a snapshot older than it, also while it may read
 // one that is behind. A status while not connected, and the first one after, count as
 // such a change as well, also from an adapter that leaves Missed out.
+//
+// NoAnswers says that this connection does not report what people answer on their devices,
+// e.g. because the platform refused the events; the first status of a connection counts.
+// Requests still open then do not ask again on it, as an answer would not arrive.
 type Status struct {
 	Connected bool   `json:"connected"`
 	Behind    uint64 `json:"behind"`
 	Missed    uint64 `json:"missed,omitempty"`
+	NoAnswers bool   `json:"no_answers,omitempty"`
 }
 
 // Ack is the core's answer to a snapshot, an update or a state update. NeedFull asks for a

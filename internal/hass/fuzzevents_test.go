@@ -434,7 +434,7 @@ func (h *fuzzHouse) reconnect() {
 			}
 		}
 	}
-	h.r.dir.Reconnected(context.Background())
+	h.r.dir.Reconnected(context.Background(), true)
 	if h.c.Ready() {
 		h.t.Fatal("ready after a reconnect")
 	}
@@ -538,7 +538,7 @@ func (h *fuzzHouse) duringRefresh() {
 		if invalidate { // the connection is lost: a change without its event
 			h.r.dir.Disconnected()
 			h.src.states = withState(h.src.states, st(fuzzID(h.next()), fuzzValues[int(h.next())%len(fuzzValues)], nil))
-			h.r.dir.Reconnected(context.Background())
+			h.r.dir.Reconnected(context.Background(), true)
 		}
 		if burst {
 			h.burst = true

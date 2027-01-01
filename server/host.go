@@ -34,8 +34,12 @@ type coreHost struct {
 	// zoneRead records the household's time zone.
 	zoneRead func(ctx context.Context, zone string)
 	// ready runs once on each connection, when the time zone and the own account are known:
-	// ctx ends with the connection, since is when it came up. It must not block.
-	ready func(ctx context.Context, since time.Time)
+	// ctx ends with the connection, since is when it came up, and answers says whether it
+	// reports what people answer. It must not block.
+	ready func(ctx context.Context, since time.Time, answers bool)
+	// disconnected runs when a connection ended, before anything of the next one. It must not
+	// block.
+	disconnected func()
 	// changed runs when what the UI shows of the platform changed. It must not block.
 	changed func()
 
@@ -67,6 +71,7 @@ type connection struct {
 	ctx           context.Context // the connection's own, nil without one
 	end           context.CancelFunc
 	home, account bool // a usable time zone and a valid own account were told on this connection
+	answers       bool // what people answer is reported (platform.Status.NoAnswers)
 	ready         bool // coreHost.ready ran
 }
 
@@ -135,21 +140,26 @@ func (h *coreHost) up(st platform.Status) {
 		return
 	}
 	ctx, end := context.WithCancel(h.gone)
-	h.conn, h.since = connection{up: true, ctx: ctx, end: end}, h.now()
+	h.conn, h.since = connection{up: true, ctx: ctx, end: end, answers: !st.NoAnswers}, h.now()
 }
 
 // lost ends the connection, if there is one, and reports whether that is news; attempt: an
 // attempt that failed is as well.
 func (h *coreHost) lost(attempt bool) bool {
 	h.mu.Lock()
-	defer h.mu.Unlock()
-	if !h.conn.up && !attempt {
+	up := h.conn.up
+	if !up && !attempt {
+		h.mu.Unlock()
 		return false
 	}
-	if h.conn.up {
+	if up {
 		h.conn.end()
 	}
 	h.conn, h.since, h.home.TimeZone = connection{}, h.now(), ""
+	h.mu.Unlock()
+	if up {
+		h.disconnected()
+	}
 	return true
 }
 
@@ -267,7 +277,7 @@ func (h *coreHost) told(refused bool) {
 	}
 	h.mu.Unlock()
 	if complete && !c.ready {
-		h.ready(c.ctx, since)
+		h.ready(c.ctx, since, c.answers)
 	}
 	if complete || refused {
 		h.changed()
