@@ -117,7 +117,15 @@ func (e *env) newDirectory(change func()) {
 func checkReconnect(e *env) {
 	e.running()
 	e.wait("the household and the account", (*core).complete)
+	rules := []rule{ruleOrder, ruleReports}
+	early := map[rule]bool{} // what is wrong from the start is reported by its own check
+	for _, r := range rules {
+		early[r] = len(e.core.broken(r)) > 0
+	}
 	e.lose()
+	e.ChangeState()
+	e.ChangeDirectory()
+	time.Sleep(never)
 	e.Reconnect()
 	e.wait("the household, the account and the directory of the next connection", func(c *core) bool { return c.connection > 1 && c.complete() })
 	e.core.read(func(c *core) {
@@ -125,6 +133,13 @@ func checkReconnect(e *env) {
 			e.Errorf("the directory of the new connection was read %v before it", c.since.Sub(c.started))
 		}
 	})
+	for _, r := range rules {
+		for _, b := range e.core.broken(r) {
+			if !early[r] {
+				e.Errorf("after the first connection: %s", b)
+			}
+		}
+	}
 }
 
 func checkReports(e *env) {
@@ -146,20 +161,21 @@ func checkReports(e *env) {
 	})
 }
 
-// Every change of the directory is counted and told before the directory that has it.
+// Every change of the directory is counted: the directory that has it has a higher Rev. An
+// adapter that sends a change at once need not say before that it is behind, so a status
+// without it is no fault; but what a status does count never goes back.
 func checkRevisions(e *env) {
 	e.running()
 	for range 2 {
-		var before platform.Status
 		var old platform.Snapshot
-		e.core.read(func(c *core) { before, old = c.status, *c.base })
+		e.core.read(func(c *core) { old = *c.base })
 		e.ChangeDirectory()
 		e.wait("the change of the directory", func(c *core) bool {
-			return c.rev > old.Rev && c.settled() && !sameDirectory(old, *c.base)
+			return c.settled() && !sameDirectory(old, *c.base)
 		})
 		e.core.read(func(c *core) {
-			if c.status.Behind <= before.Behind {
-				e.Errorf("the directory changed, but no status said so: Behind is %d as before", c.status.Behind)
+			if c.rev <= old.Rev {
+				e.Errorf("the directory changed, but its Rev is %d as before", c.rev)
 			}
 		})
 	}
@@ -175,26 +191,19 @@ func sameDirectory(a, b platform.Snapshot) bool {
 	return reflect.DeepEqual(a.Areas, b.Areas) && reflect.DeepEqual(a.Resources, b.Resources)
 }
 
-// A change of a state reaches the core without a question.
+// A change of a state reaches the core without a question, in a state update.
 func checkStates(e *env) {
 	e.running()
-	for i := range 2 {
+	id := e.Command.Target.ID
+	for range 2 {
+		var before platform.State
+		var updates int
+		e.core.read(func(c *core) { before, updates = c.current[id], len(c.states) })
 		e.ChangeState()
-		e.wait("the new state of the device of Platform.Command", func(c *core) bool { return c.updates(e.Command.Target.ID) > i })
+		e.wait("another state of the device of Platform.Command than before", func(c *core) bool {
+			return len(c.states) > updates && !reflect.DeepEqual(c.current[id], before)
+		})
 	}
-}
-
-// updates counts the state updates with the resource id; c.mu is held.
-func (c *core) updates(id string) int {
-	n := 0
-	for _, u := range c.states {
-		for _, st := range u.States {
-			if st.ID == id {
-				n++
-			}
-		}
-	}
-	return n
 }
 
 // A core that refuses a directory gets a whole one.
@@ -285,10 +294,14 @@ func checkEndOfContext(e *env) {
 	for what, call := range e.questions() {
 		e.promptly(what+" with a context that ended", func() { _ = call(over) })
 	}
+}
+
+// So does one that waits for a platform that does not answer.
+func checkSilentPlatform(e *env) {
 	if e.Silent == nil {
-		e.Log("Platform.Silent is missing: calls that wait for the platform were not checked")
-		return
+		e.Skip("Platform.Silent is missing: calls that wait for the platform were not checked")
 	}
+	e.running()
 	release := e.Silent()
 	defer release()
 	for what, call := range e.questions() {

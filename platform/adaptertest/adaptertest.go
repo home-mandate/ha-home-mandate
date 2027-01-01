@@ -11,10 +11,11 @@
 //		}})
 //	}
 //
-// Every check is a subtest with a fresh platform. A part the adapter does not offer skips
-// its checks, and the test says so; a part that is offered without the hooks its checks
-// need fails them. Run the tests with -race: some duties, such as not reading the
-// parameters of a command after Execute returned, are only seen by the race detector.
+// Every check is a subtest with a fresh platform. What was not checked is skipped with the
+// reason: the checks of a part the adapter does not offer, those of a hook a platform may
+// lack (Silent, Dismiss), and, in tests built without -race, whether the adapter reads the
+// parameters of a command after Execute returned. A part that is offered without the other
+// hooks its checks need fails them.
 //
 // What the checks cannot see is left to the adapter's own tests: that Home and Account
 // were read on the connection they are sent on, that the directory is complete, and that
@@ -66,7 +67,7 @@ type Platform struct {
 	// release is called. Required.
 	HoldCommands func() (release func())
 	// Silent makes the platform answer nothing that is asked from now on until release is
-	// called. Nil if the adapter never waits for its platform.
+	// called. Nil if the adapter never waits for its platform; its check is skipped then.
 	Silent func() (release func())
 
 	// Channel is a bound channel that reaches a device now. Required with a Notifier.
@@ -76,11 +77,12 @@ type Platform struct {
 	Shown func() []platform.Message
 	// Press makes the person subject choose choice on their device, and Dismiss remove the
 	// message with key without an answer. Required with a Notifier; Dismiss is nil if the
-	// platform does not report it.
+	// platform does not report it; its check is skipped then.
 	Press   func(subject, choice string)
 	Dismiss func(subject, key string)
 	// Person is the subject of an active account that Press, Dismiss, SignIn and Request
-	// can name. Required with a Notifier, SignIn or Frontend.
+	// can name. Required with a Notifier, SignIn or Frontend. The platform has an
+	// administrator and at least one person of the household.
 	Person string
 
 	// Hints are the hints the platform's own interface shows now, by key. Required with a
@@ -102,16 +104,20 @@ const (
 	long = 30 * time.Second
 	// never is how long a check waits for something that must not come.
 	never = 200 * time.Millisecond
+	// later is how long a check waits for something that must not come and that an adapter
+	// may do after a wait of its own, such as sending a command again.
+	later = 3 * time.Second
 	// prompt is how long something may take that must not wait. The gateway goes on without
-	// it after about one second; the rest is for slow machines.
-	prompt = 5 * time.Second
+	// it after about one second; the rest is for slow machines. With shortTime it is less
+	// than the time limits adapters set themselves instead of the core's.
+	prompt = 2 * time.Second
 	// poll is how often a check looks at a hook that cannot tell of a change.
 	poll = 2 * time.Millisecond
 	// commandTime is the time a command has.
 	commandTime = 10 * time.Second
 	// shortTime is the time a command has whose end a check waits for: long enough to reach
 	// the platform before it.
-	shortTime = 2 * time.Second
+	shortTime = 1500 * time.Millisecond
 )
 
 // check is one check of the contract.
@@ -136,8 +142,10 @@ func checks() []check {
 		{"end_of_run", checkEndOfRun},
 		{"parts_away", checkPartsAway},
 		{"end_of_context", checkEndOfContext},
+		{"silent_platform", checkSilentPlatform},
 		{"command_once", checkCommandOnce},
 		{"command_params", checkCommandParams},
+		{"command_params_kept", checkCommandParamsKept},
 		{"command_refused", checkCommandRefused},
 		{"command_late", checkCommandLate},
 		{"command_deadline", checkCommandDeadline},
@@ -147,6 +155,7 @@ func checks() []check {
 		{"notifier", checkNotifier},
 		{"notifier_refuses", checkNotifierRefuses},
 		{"answers", checkAnswers},
+		{"dismissals", checkDismissals},
 		{"board", checkBoard},
 		{"channels", checkChannels},
 		{"channel_status", checkChannelStatus},

@@ -52,6 +52,8 @@ type bad struct {
 
 	// running tells whether Run was called and did not return.
 	running atomic.Bool
+	// silent tells whether the platform answers nothing.
+	silent atomic.Bool
 }
 
 func (b *bad) Name() string {
@@ -63,6 +65,7 @@ func (b *bad) Name() string {
 
 func (b *bad) Parts() platform.Parts {
 	p := b.Adapter.Parts()
+	p.Identity = quietIdentity{p.Identity, b}
 	p.Frontend = header{} // the house has none
 	p.Page = func(path string) string { return "/gateway" + path }
 	if b.parts != nil {
@@ -81,6 +84,20 @@ func (b *bad) Run(ctx context.Context, h platform.Host) error {
 		return b.run(ctx, h, b.Adapter.Run)
 	}
 	return b.Adapter.Run(ctx, h)
+}
+
+// quietIdentity asks a platform that may be silent, and then waits for the end of the context.
+type quietIdentity struct {
+	platform.Identity
+	b *bad
+}
+
+func (q quietIdentity) Persons(ctx context.Context) ([]platform.Person, error) {
+	if q.b.silent.Load() {
+		<-ctx.Done()
+		return nil, ctx.Err()
+	}
+	return q.Identity.Persons(ctx)
 }
 
 // header is a frontend that names the user in a header.
@@ -117,8 +134,8 @@ func faulty(edit func(*bad)) Config {
 	}}
 }
 
-// platformOf are the hooks of h for the adapter a.
-func platformOf(t testing.TB, h *house.House, a platform.Adapter) Platform {
+// platformOf are the hooks of h for the adapter b.
+func platformOf(t testing.TB, h *house.House, b *bad) Platform {
 	must := func(err error) {
 		if err != nil {
 			t.Errorf("the house: %v", err)
@@ -126,7 +143,7 @@ func platformOf(t testing.TB, h *house.House, a platform.Adapter) Platform {
 	}
 	changes, available := 0, true
 	return Platform{
-		Adapter:    a,
+		Adapter:    b,
 		Disconnect: func() { must(h.Disconnect()) }, Reconnect: func() { must(h.Reconnect()) },
 		ChangeDirectory: func() {
 			changes++
@@ -136,6 +153,7 @@ func platformOf(t testing.TB, h *house.House, a platform.Adapter) Platform {
 		Command: platform.Command{Target: platform.Target{ID: house.HallLamp, Identity: "house-light-hall", Category: "light"}, Action: "set",
 			Params: map[string]platform.Value{"brightness": {Kind: platform.KindNumber, Number: 40}}},
 		Commands:     func() int { return len(h.Commands()) },
+		Silent:       func() func() { b.silent.Store(true); return func() { b.silent.Store(false) } },
 		HoldCommands: func() func() { must(h.Next(house.FaultHang)); return h.Release },
 		Channel:      platform.Channel{Adapter: house.Name, Kind: platform.ChannelPush, Address: house.PhoneOf(house.Approver), Binding: "house-phone-1"},
 		Shown: func() []platform.Message {
@@ -174,14 +192,94 @@ func signIn(t testing.TB, h *house.House, address string) (code, state string) {
 // whole contract, also with the real clock and every check side by side.
 func TestTheHouseKeepsTheContract(t *testing.T) { Run(t, faulty(nil)) }
 
+// needsRace is the check only the race detector can do, and why it is skipped without it.
+const (
+	needsRace = "command_params_kept"
+	noRace    = "built without -race: an adapter that reads the parameters of a command later was not looked for"
+)
+
 // A good adapter with every part passes every check, and none is skipped.
 func TestAGoodAdapterPasses(t *testing.T) {
 	for _, k := range checks() {
+		want := ""
+		if k.name == needsRace && !raceDetector {
+			want = noRace
+		}
 		synctest.Test(t, func(t *testing.T) {
-			if r := run(k, faulty(nil)); len(r.failures) > 0 || r.skipped != "" {
-				t.Errorf("%s: %q, skipped %q", k.name, r.failures, r.skipped)
+			if r := run(k, faulty(nil)); len(r.failures) > 0 || r.skipped != want {
+				t.Errorf("%s: %q, skipped %q, want %q", k.name, r.failures, r.skipped, want)
 			}
 		})
+	}
+}
+
+// What the contract leaves to an adapter is no fault.
+func TestAnAdapterMayDoLess(t *testing.T) {
+	status := func(edit func(before, s *platform.Status)) func(*bad) {
+		return func(b *bad) {
+			b.host = func(h platform.Host) platform.Host {
+				var before platform.Status
+				return &hostWith{Host: h, status: func(s platform.Status) { told := s; edit(&before, &told); before = s; h.Status(told) }}
+			}
+		}
+	}
+	for name, edit := range map[string]func(*bad){
+		"says nothing of losses": status(func(_, s *platform.Status) { s.Missed = 0 }),
+		"does not say that it is behind": status(func(before, s *platform.Status) {
+			if before.Connected && s.Connected {
+				s.Behind = 0
+			}
+		}),
+		"sends a change at once, without a status": func(b *bad) {
+			b.host = func(h platform.Host) platform.Host {
+				connected := false
+				return &hostWith{Host: h, status: func(s platform.Status) {
+					if s.Connected && connected {
+						return
+					}
+					connected = s.Connected
+					h.Status(s)
+				}}
+			}
+		},
+		"does not say whether who signs in is active": parts(func(p *platform.Parts) {
+			next := p.SignIn
+			p.SignIn = func(callback string) (platform.SignIn, error) {
+				s, err := next(callback)
+				return lyingSignIn{SignIn: s, complete: func(p platform.Person, err error) (platform.Person, error) {
+					p.Active, p.Admin = false, false
+					return p, err
+				}}, err
+			}
+		}),
+		"has no style for a destructive choice": func(b *bad) {
+			b.sends(func(ctx context.Context, ch platform.Channel, m platform.Message, next send) error {
+				m.Choices = slices.Clone(m.Choices)
+				for i := range m.Choices {
+					m.Choices[i].Destructive = false
+				}
+				return next(ctx, ch, m)
+			})
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			for _, k := range checks() {
+				synctest.Test(t, func(t *testing.T) {
+					if r := run(k, faulty(edit)); len(r.failures) > 0 {
+						t.Errorf("%s: %q", k.name, r.failures)
+					}
+				})
+			}
+		})
+	}
+}
+
+// A command with a parameter of another kind has another one, whatever kind it was.
+func TestOtherKind(t *testing.T) {
+	for _, kind := range []platform.Kind{platform.KindBool, platform.KindNumber, platform.KindText} {
+		if got := otherKind(platform.Value{Kind: kind}).Kind; got == kind {
+			t.Errorf("another kind than %s is %s", kind, got)
+		}
 	}
 }
 
@@ -205,7 +303,7 @@ func TestEveryFaultFailsItsCheck(t *testing.T) {
 		})
 	}
 	for _, k := range checks() {
-		if !proven[k.name] {
+		if !proven[k.name] && k.name != needsRace { // its breach is a report of the race detector, which ends the tests
 			t.Errorf("no fault proves the check %s", k.name)
 		}
 	}
@@ -219,12 +317,14 @@ func TestChecksOfAbsentPartsAreSkipped(t *testing.T) {
 		}
 	})
 	want := map[string]string{"notifier": "Notifier", "notifier_refuses": "Notifier", "answers": "Notifier", "board": "Board",
-		"channels": "ChannelDirectory", "channel_status": "ChannelDirectory", "sign_in": "SignIn", "frontend": "Frontend", "page": "Page"}
+		"dismissals": "Notifier", "channels": "ChannelDirectory", "channel_status": "ChannelDirectory", "sign_in": "SignIn", "frontend": "Frontend", "page": "Page"}
 	for _, k := range checks() {
 		synctest.Test(t, func(t *testing.T) {
 			reason := ""
 			if part := want[k.name]; part != "" {
 				reason = "the adapter offers no " + part + ": nothing to check"
+			} else if k.name == needsRace && !raceDetector {
+				reason = noRace
 			}
 			if r := run(k, c); r.skipped != reason || len(r.failures) > 0 {
 				t.Errorf("%s: skipped %q, want %q; %q", k.name, r.skipped, reason, r.failures)
@@ -344,6 +444,13 @@ func adapterFaults() []fault {
 				return next(ctx)
 			})
 		}},
+		{"waits for a silent platform as long as it likes", "silent_platform", "Identity.Persons with a silent platform and a context that ended did not return", func(b *bad) {
+			b.people(func(ctx context.Context, next persons) ([]platform.Person, error) {
+				ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), ownLimit)
+				defer cancel()
+				return next(ctx)
+			})
+		}},
 	}
 }
 
@@ -393,24 +500,58 @@ func directoryFaults() []fault {
 				return &hostWith{Host: h, home: func(f platform.Home) { f.TimeZone = "Local"; h.Home(f) }}
 			}
 		}},
-		{"changes that are not counted", "revisions", "no status said so", func(b *bad) {
+		{"changes that are not counted", "revisions", "its Rev is 1 as before", func(b *bad) {
 			b.host = func(h platform.Host) platform.Host {
-				return &hostWith{Host: h, status: func(s platform.Status) { s.Behind = s.Missed; h.Status(s) }}
+				return &hostWith{Host: h, status: func(s platform.Status) { s.Behind, s.Missed = 0, 0; h.Status(s) },
+					changed:   func(platform.Update) platform.Ack { return platform.Ack{NeedFull: true} },
+					directory: func(s platform.Snapshot) platform.Ack { s.Rev = 1; return h.Directory(s) }}
 			}
 		}},
-		{"losses that are forgotten", "revisions", "Missed 0 after", func(b *bad) {
+		{"losses that are forgotten", "revisions", "a status with Missed", func(b *bad) {
 			b.host = func(h platform.Host) platform.Host {
-				connected := false
 				return &hostWith{Host: h, status: func(s platform.Status) {
-					if connected && s.Connected {
-						s.Missed = 0
-					}
-					connected = s.Connected
 					h.Status(s)
+					if s.Missed > 1 {
+						fewer := s
+						fewer.Missed--
+						h.Status(fewer)
+						h.Status(s)
+					}
 				}}
 			}
 		}},
-		{"no states", "states", "the new state", func(b *bad) {
+		{"a state after the connection was lost", "reconnect", "a state update while not connected", afterALoss(func(h platform.Host) { h.States(platform.StateUpdate{}) })},
+		{"a wrong household from the second connection on", "reconnect", "of the household left out", func(b *bad) {
+			b.host = func(h platform.Host) platform.Host {
+				told := 0
+				return &hostWith{Host: h, home: func(f platform.Home) {
+					if told++; told > 1 {
+						f.TimeZone = "Local"
+					}
+					h.Home(f)
+				}}
+			}
+		}},
+		{"states that never change", "states", "another state", func(b *bad) {
+			b.host = func(h platform.Host) platform.Host {
+				var first platform.State
+				return &hostWith{Host: h, directory: func(s platform.Snapshot) platform.Ack {
+					if i := slices.IndexFunc(s.States, func(st platform.State) bool { return st.ID == house.HallLamp }); i >= 0 && first.ID == "" {
+						first = s.States[i]
+					}
+					return h.Directory(s)
+				}, states: func(u platform.StateUpdate) platform.Ack {
+					u.States = slices.Clone(u.States)
+					for i := range u.States {
+						if u.States[i].ID == first.ID {
+							u.States[i] = first
+						}
+					}
+					return h.States(u)
+				}}
+			}
+		}},
+		{"no states", "states", "another state", func(b *bad) {
 			b.host = func(h platform.Host) platform.Host {
 				told := 0
 				return &hostWith{Host: h, states: func(u platform.StateUpdate) platform.Ack {
@@ -506,6 +647,32 @@ func commandFaults() []fault {
 			}
 			return r
 		})},
+		{"sent again a second after the end of the context", "command_cancelled", "got 2 commands, want 1", execute(func(ctx context.Context, c platform.Command, next executor) platform.Result {
+			r := next(ctx, c)
+			if r.Outcome == platform.OutcomeUnknown && errors.Is(ctx.Err(), context.Canceled) {
+				go resend(c, next)
+			}
+			return r
+		})},
+		{"sent again a second after the deadline", "command_deadline", "got 2 commands, want 1", execute(func(ctx context.Context, c platform.Command, next executor) platform.Result {
+			r := next(ctx, c)
+			if r.Outcome == platform.OutcomeUnknown && !time.Now().Before(c.Deadline) && ctx.Err() == nil {
+				go resend(c, next)
+			}
+			return r
+		})},
+		{"a time limit of its own instead of the deadline", "command_deadline", "Execute did not return", execute(func(ctx context.Context, c platform.Command, next executor) platform.Result {
+			if left := time.Until(c.Deadline); left > 0 && left < ownLimit {
+				c.Deadline = time.Now().Add(ownLimit)
+			}
+			return next(ctx, c)
+		})},
+		{"a time limit of its own instead of the context", "command_cancelled", "Execute did not return", execute(func(ctx context.Context, c platform.Command, next executor) platform.Result {
+			if _, bounded := ctx.Deadline(); !bounded && ctx.Err() == nil && ctx.Done() != nil {
+				ctx, c.Deadline = context.WithoutCancel(ctx), time.Now().Add(ownLimit)
+			}
+			return next(ctx, c)
+		})},
 		{"kept until the connection is back", "command_away", "got 1 commands, want 0", func(b *bad) {
 			execute(func(ctx context.Context, c platform.Command, next executor) platform.Result {
 				r := next(ctx, c)
@@ -528,6 +695,32 @@ func commandFaults() []fault {
 				return r
 			})(b)
 		}},
+	}
+}
+
+// ownLimit is a time limit an adapter sets itself instead of the core's.
+const ownLimit = 4 * time.Second
+
+// resend sends c again after a second, as a new command.
+func resend(c platform.Command, next executor) {
+	time.Sleep(time.Second)
+	c.ID, c.Deadline = c.ID+"-again", time.Now().Add(time.Second)
+	next(context.Background(), c)
+}
+
+// afterALoss makes the adapter tell something once it said that the connection is lost.
+func afterALoss(tell func(platform.Host)) func(*bad) {
+	return func(b *bad) {
+		b.host = func(h platform.Host) platform.Host {
+			connected := false
+			return &hostWith{Host: h, status: func(s platform.Status) {
+				h.Status(s)
+				if connected && !s.Connected {
+					tell(h)
+				}
+				connected = s.Connected
+			}}
+		}
 	}
 }
 
@@ -568,6 +761,9 @@ func messageFaults() []fault {
 			b.host = func(h platform.Host) platform.Host {
 				return &hostWith{Host: h, answered: func(a platform.Answer) { a.User = ""; h.Answered(a) }}
 			}
+		}},
+		{"a dismissal without its person", "dismissals", "want one", func(b *bad) {
+			b.host = func(h platform.Host) platform.Host { return dismissedByNobody{h} }
 		}},
 		{"an answer of another adapter", "answers", "want one", func(b *bad) {
 			b.host = func(h platform.Host) platform.Host {

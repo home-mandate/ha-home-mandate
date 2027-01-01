@@ -54,6 +54,7 @@ type hostWith struct {
 	platform.Host
 	status    func(platform.Status)
 	directory func(platform.Snapshot) platform.Ack
+	changed   func(platform.Update) platform.Ack
 	states    func(platform.StateUpdate) platform.Ack
 	home      func(platform.Home)
 	answered  func(platform.Answer)
@@ -72,6 +73,13 @@ func (h *hostWith) Directory(s platform.Snapshot) platform.Ack {
 		return h.Host.Directory(s)
 	}
 	return h.directory(s)
+}
+
+func (h *hostWith) Changed(u platform.Update) platform.Ack {
+	if h.changed == nil {
+		return h.Host.Changed(u)
+	}
+	return h.changed(u)
 }
 
 func (h *hostWith) States(u platform.StateUpdate) platform.Ack {
@@ -96,6 +104,11 @@ func (h *hostWith) Answered(a platform.Answer) {
 	}
 	h.answered(a)
 }
+
+// dismissedByNobody leaves out who removed a message.
+type dismissedByNobody struct{ platform.Host }
+
+func (n dismissedByNobody) Dismissed(d platform.Dismissal) { d.User = ""; n.Host.Dismissed(d) }
 
 // resources changes every resource of a snapshot.
 func resources(edit func(*platform.Resource)) func(platform.Host) platform.Host {

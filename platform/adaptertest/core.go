@@ -33,6 +33,8 @@ type core struct {
 	got      int // messages so far
 
 	status platform.Status
+	// behind and missed are the highest Behind and Missed told so far.
+	behind, missed uint64
 	// since is when the connection was told, and told what came on it.
 	since      time.Time
 	connection int
@@ -42,6 +44,7 @@ type core struct {
 	rev        uint64             // of the last directory message of this connection
 	snapshots  int
 	states     []platform.StateUpdate
+	current    map[string]platform.State // the newest state of each resource, by ID
 	answers    []platform.Answer
 	dismissals []platform.Dismissal
 
@@ -54,7 +57,7 @@ type core struct {
 }
 
 func newCore(v platform.Vocabulary) *core {
-	return &core{vocabulary: v, news: make(chan struct{}), breaches: map[rule][]string{}}
+	return &core{vocabulary: v, news: make(chan struct{}), breaches: map[rule][]string{}, current: map[string]platform.State{}}
 }
 
 // look returns whether cond holds, and a channel closed with the next message.
@@ -110,12 +113,14 @@ func (c *core) settled() bool {
 func (c *core) Status(s platform.Status) {
 	c.mu.Lock()
 	defer c.done()
-	if s.Behind < c.status.Behind {
-		c.breach(ruleRevisions, "a status with Behind %d after %d", s.Behind, c.status.Behind)
+	// Zero says nothing: the adapter has sent every change it knows of, or leaves it out.
+	if s.Behind != 0 && s.Behind < c.behind {
+		c.breach(ruleRevisions, "a status with Behind %d after %d", s.Behind, c.behind)
 	}
-	if s.Missed < c.status.Missed {
-		c.breach(ruleRevisions, "a status with Missed %d after %d", s.Missed, c.status.Missed)
+	if s.Missed != 0 && s.Missed < c.missed {
+		c.breach(ruleRevisions, "a status with Missed %d after %d", s.Missed, c.missed)
 	}
+	c.behind, c.missed = max(c.behind, s.Behind), max(c.missed, s.Missed)
 	if s.Connected && !c.status.Connected {
 		c.connection++
 		c.since = time.Now()
@@ -144,6 +149,9 @@ func (c *core) Directory(s platform.Snapshot) platform.Ack {
 	c.snapshots++
 	if c.base != nil && s.Rev < c.base.Rev {
 		c.breach(ruleRevisions, "a snapshot with Rev %d after %d", s.Rev, c.base.Rev)
+	}
+	for _, st := range s.States {
+		c.current[st.ID] = st
 	}
 	return c.takeDirectory(s)
 }
@@ -243,6 +251,9 @@ func (c *core) States(u platform.StateUpdate) platform.Ack {
 		c.breach(ruleReports, "of the state of %q left out: %s", r.ID, r.Code)
 	}
 	c.states = append(c.states, got)
+	for _, st := range got.States {
+		c.current[st.ID] = st
+	}
 	return platform.Ack{Rejected: rejected}
 }
 

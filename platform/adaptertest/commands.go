@@ -5,6 +5,7 @@ package adaptertest
 import (
 	"context"
 	"maps"
+	"sync"
 	"time"
 
 	"github.com/home-mandate/ha-home-mandate/platform"
@@ -17,7 +18,13 @@ import (
 // after a while.
 func (e *env) commandsSince(before, want int) {
 	e.Helper()
-	time.Sleep(never)
+	e.commandsAfter(never, before, want)
+}
+
+// commandsAfter is commandsSince after a wait.
+func (e *env) commandsAfter(wait time.Duration, before, want int) {
+	e.Helper()
+	time.Sleep(wait)
 	if n := e.Commands() - before; n != want {
 		e.Errorf("the platform got %d commands, want %d", n, want)
 	}
@@ -33,8 +40,7 @@ func checkCommandOnce(e *env) {
 	e.commandsSince(before, 1)
 }
 
-// The parameters are the core's: the adapter changes none, and keeps none (the writes
-// after Execute returned make the race detector see a reader that is left).
+// The parameters are the core's: the adapter changes none.
 func checkCommandParams(e *env) {
 	e.running()
 	c := e.command(commandTime)
@@ -43,7 +49,18 @@ func checkCommandParams(e *env) {
 	if !maps.Equal(c.Params, want) {
 		e.Errorf("Execute changed the parameters from %v to %v", want, c.Params)
 	}
-	for name := range want {
+}
+
+// Nor does it keep them: the writes after Execute returned make the race detector see a
+// reader that is left.
+func checkCommandParamsKept(e *env) {
+	if !raceDetector {
+		e.Skip("built without -race: an adapter that reads the parameters of a command later was not looked for")
+	}
+	e.running()
+	c := e.command(commandTime)
+	e.outcome(e.execute(context.Background(), c), long)
+	for name := range c.Params {
 		c.Params[name] = platform.Value{Kind: platform.KindBool}
 	}
 	time.Sleep(never)
@@ -62,7 +79,7 @@ func checkCommandRefused(e *env) {
 		"an unknown parameter": func(c *platform.Command) { c.Params["adaptertest"] = platform.Value{Kind: platform.KindBool} },
 		"a parameter of another kind": func(c *platform.Command) {
 			for name := range c.Params {
-				c.Params[name] = platform.Value{Kind: platform.KindBool, Bool: true}
+				c.Params[name] = otherKind(c.Params[name])
 			}
 		},
 	} {
@@ -73,6 +90,14 @@ func checkCommandRefused(e *env) {
 		}
 	}
 	e.commandsSince(before, 0)
+}
+
+// otherKind is a valid value of another kind than v.
+func otherKind(v platform.Value) platform.Value {
+	if v.Kind == platform.KindText {
+		return platform.Value{Kind: platform.KindNumber, Number: 1}
+	}
+	return platform.Value{Kind: platform.KindText, Text: "adaptertest"}
 }
 
 func otherCategory(category string) string {
@@ -121,7 +146,7 @@ func checkCommandDeadline(e *env) {
 	x, before, release := e.held(context.Background(), shortTime)
 	e.unknown(x, shortTime+prompt, "whose deadline passed")
 	release()
-	e.commandsSince(before, 1)
+	e.commandsAfter(later, before, 1)
 }
 
 func checkCommandCancelled(e *env) {
@@ -132,7 +157,7 @@ func checkCommandCancelled(e *env) {
 	cancel()
 	e.unknown(x, prompt, "whose context ended")
 	release()
-	e.commandsSince(before, 1)
+	e.commandsAfter(later, before, 1)
 }
 
 // A command on its way when the connection is lost may have been carried out. It is not
@@ -145,7 +170,7 @@ func checkCommandLost(e *env) {
 	release()
 	e.Reconnect()
 	e.settle()
-	e.commandsSince(before, 1)
+	e.commandsAfter(later, before, 1)
 }
 
 // Without a connection a command is not sent, now or later.
@@ -169,34 +194,43 @@ func checkConcurrentUse(e *env) {
 	before := e.Commands()
 	outcomes := make(chan platform.Outcome, users*rounds)
 	commands := make(chan platform.Command)
-	done := make(chan struct{})
+	var working sync.WaitGroup
 	for range users {
-		go func() {
-			defer func() { done <- struct{}{} }()
+		working.Go(func() {
 			for c := range commands {
-				ctx, cancel := context.WithTimeout(context.Background(), commandTime)
-				outcomes <- e.parts.Executor.Execute(ctx, c).Outcome
-				for _, call := range e.questions() {
-					_ = call(ctx) // what it answers is the business of the other checks
+				if !e.everyCall(c, outcomes) {
+					return
 				}
-				cancel()
 			}
-		}()
+		})
 	}
+	over := make(chan struct{}) // closed when nobody works any more
+	go func() { defer close(over); working.Wait() }()
 	for i := range users * rounds {
 		if i == users*rounds/2 {
 			e.Disconnect()
 			e.Reconnect()
 			e.ChangeDirectory()
 		}
-		commands <- e.command(commandTime)
+		select {
+		case commands <- e.command(commandTime):
+		case <-over: // each of them met a call that did not return
+		}
 	}
 	close(commands)
-	for range users {
-		<-done
+	<-over // each call has a limit of its own
+	if e.Failed() {
+		return // a call is left, which could still answer
 	}
 	close(outcomes)
 	e.settle()
+	e.toldTruthfully(before, outcomes)
+}
+
+// toldTruthfully checks that the platform got as many commands since it had before as the
+// outcomes say, and that some were done.
+func (e *env) toldTruthfully(before int, outcomes <-chan platform.Outcome) {
+	e.Helper()
 	sent, maybe, seen := 0, 0, map[platform.Outcome]int{}
 	for o := range outcomes {
 		seen[o]++
@@ -214,4 +248,27 @@ func checkConcurrentUse(e *env) {
 	if seen[platform.OutcomeDone] == 0 {
 		e.Errorf("no command was done: %v", seen)
 	}
+}
+
+// everyCall executes c and then makes every other call of the parts, all within the time of
+// a command, and reports whether each of them returned.
+func (e *env) everyCall(c platform.Command, outcomes chan<- platform.Outcome) bool {
+	ctx, cancel := context.WithTimeout(context.Background(), commandTime)
+	defer cancel()
+	returned := func(what string, call func()) bool {
+		if within(commandTime+prompt, call) {
+			return true
+		}
+		e.Errorf("%s did not return within %v, %v after its context ended", what, commandTime+prompt, prompt)
+		return false
+	}
+	if !returned("Execute", func() { outcomes <- e.parts.Executor.Execute(ctx, c).Outcome }) {
+		return false
+	}
+	for what, call := range e.questions() {
+		if !returned(what, func() { _ = call(ctx) }) { // what it answers is the business of the other checks
+			return false
+		}
+	}
+	return true
 }

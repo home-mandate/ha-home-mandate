@@ -236,6 +236,7 @@ func peopleLies() []fault {
 			}
 			return l, nil
 		})},
+		{"nobody in the household", "identity", "HouseholdPersons names nobody", household(func([]platform.HouseholdPerson) ([]platform.HouseholdPerson, error) { return nil, nil })},
 		{"no household", "identity", "HouseholdPersons: broken", household(func([]platform.HouseholdPerson) ([]platform.HouseholdPerson, error) { return nil, errBroken })},
 		{"no household for the channels", "channels", "HouseholdPersons: broken", household(func([]platform.HouseholdPerson) ([]platform.HouseholdPerson, error) { return nil, errBroken })},
 		{"a member without an account", "identity", "has no account", household(func(l []platform.HouseholdPerson) ([]platform.HouseholdPerson, error) {
@@ -289,11 +290,10 @@ func signInLies() []fault {
 	}
 }
 
-// lyingReports changes the account and the dismissals an adapter reports.
+// lyingReports changes the account an adapter reports.
 type lyingReports struct{ platform.Host }
 
-func (l lyingReports) Account(platform.Account)       { l.Host.Account(platform.Account{}) }
-func (l lyingReports) Dismissed(d platform.Dismissal) { d.User = ""; l.Host.Dismissed(d) }
+func (l lyingReports) Account(platform.Account) { l.Host.Account(platform.Account{}) }
 
 func reportLies() []fault {
 	host := func(wrap func(platform.Host) platform.Host) func(*bad) { return func(b *bad) { b.host = wrap } }
@@ -305,7 +305,22 @@ func reportLies() []fault {
 	lying := host(func(h platform.Host) platform.Host { return lyingReports{h} })
 	return []fault{
 		{"an account without a subject", "reports", "the account: ", lying},
-		{"a dismissal of nobody", "answers", "dismissals ", lying},
+		{"the household after a loss", "reconnect", "the household while not connected", afterALoss(func(h platform.Host) { h.Home(platform.Home{TimeZone: "Europe/Berlin"}) })},
+		{"the account after a loss", "reconnect", "the account while not connected", afterALoss(func(h platform.Host) { h.Account(platform.Account{Subject: house.Service}) })},
+		{"a run that ends at once", "reports", "Run ended before its context did: broken", func(b *bad) {
+			b.run = func(context.Context, platform.Host, func(context.Context, platform.Host) error) error {
+				return errBroken
+			}
+		}},
+		{"a run that ends without an error", "command_once", "Run ended before its context did: <nil>", func(b *bad) {
+			b.run = func(context.Context, platform.Host, func(context.Context, platform.Host) error) error { return nil }
+		}},
+		{"a command that never returns", "concurrent_use", "Execute did not return", parts(func(p *platform.Parts) {
+			p.Executor = executor(func(context.Context, platform.Command) platform.Result { time.Sleep(forever); return platform.Result{} })
+		})},
+		{"a call that never returns", "concurrent_use", "Identity.Persons did not return", func(b *bad) {
+			b.people(func(context.Context, persons) ([]platform.Person, error) { time.Sleep(forever); return nil, nil })
+		}},
 		{"a state of an unknown device", "reports", "of the state of", host(func(h platform.Host) platform.Host {
 			return &hostWith{Host: h, states: func(u platform.StateUpdate) platform.Ack {
 				u.States = append(slices.Clone(u.States), platform.State{ID: "light.unknown"})
@@ -349,28 +364,31 @@ func reportLies() []fault {
 	}
 }
 
-// The hooks an adapter may leave out: without Dismiss its dismissals are not checked, with
-// Silent its calls are also made while the platform does not answer.
+// A hook an adapter may leave out skips the check that needs it, with the reason, and no
+// other: what was not looked at is seen in the results of the tests.
 func TestOptionalHooks(t *testing.T) {
 	good := faulty(nil)
-	list := checks()
-	silent := 0
-	for name, edit := range map[string]func(*Platform){
-		"answers": func(p *Platform) { p.Dismiss = nil },
-		"end_of_context": func(p *Platform) {
-			p.Silent = func() func() { silent++; return func() { silent++ } }
-		},
+	for hook, tc := range map[string]struct {
+		check, reason string
+		drop          func(*Platform)
+	}{
+		"Dismiss": {"dismissals", "Platform.Dismiss is missing: the adapter was not checked for dismissals", func(p *Platform) { p.Dismiss = nil }},
+		"Silent":  {"silent_platform", "Platform.Silent is missing: calls that wait for the platform were not checked", func(p *Platform) { p.Silent = nil }},
 	} {
-		synctest.Test(t, func(t *testing.T) {
-			k := list[slices.IndexFunc(list, func(k check) bool { return k.name == name })]
-			r := run(k, Config{Vocabulary: good.Vocabulary, New: func(t testing.TB) Platform { p := good.New(t); edit(&p); return p }})
-			if len(r.failures) > 0 {
-				t.Errorf("%s: %q", name, r.failures)
-			}
-		})
-	}
-	if silent != 2 {
-		t.Errorf("Silent and its release were called %d times, want 2", silent)
+		for _, k := range checks() {
+			synctest.Test(t, func(t *testing.T) {
+				want := ""
+				if k.name == tc.check {
+					want = tc.reason
+				} else if k.name == needsRace && !raceDetector {
+					want = noRace
+				}
+				r := run(k, Config{Vocabulary: good.Vocabulary, New: func(t testing.TB) Platform { p := good.New(t); tc.drop(&p); return p }})
+				if len(r.failures) > 0 || r.skipped != want {
+					t.Errorf("without %s, %s: %q, skipped %q, want %q", hook, k.name, r.failures, r.skipped, want)
+				}
+			})
+		}
 	}
 }
 

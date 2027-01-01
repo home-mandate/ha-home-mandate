@@ -62,6 +62,8 @@ func SameDevice(a, b Channel) bool {
 // Choice is an answer a person can give to a message, e.g. a button. The adapter reports
 // a choice made as an Answer with ID. A choice needs the person to unlock the device where
 // the platform can ask for it: whoever holds a locked phone must not be able to answer.
+// Destructive asks for the platform's style of an answer that refuses or removes something;
+// a platform without one shows the choice like the others.
 type Choice struct {
 	ID          string `json:"id"`
 	Label       string `json:"label"`
@@ -100,7 +102,8 @@ type Notifier interface {
 
 // Board shows a hint that belongs to nobody in particular in the platform's own interface,
 // e.g. Home Assistant's notification bell, which every user of the platform sees: it says
-// where to look, never what a request is about. A message on the board has no choices.
+// where to look, never what a request is about. A message on the board has no choices, and
+// Ring refuses one that has.
 // Ring shows or replaces the hint key, Clear removes it, and Leftovers lists the keys of
 // the hints of approval requests still shown, e.g. after a crash, so that the core can
 // remove them. Keys are the core's and have the form of Message.Key, never empty; an

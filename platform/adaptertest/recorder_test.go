@@ -22,8 +22,14 @@ type recorder struct {
 	cleanups []func()
 }
 
-func (r *recorder) Helper()    {}
-func (r *recorder) Log(...any) {}
+func (r *recorder) Helper()             {}
+func (r *recorder) Logf(string, ...any) {}
+
+func (r *recorder) Failed() bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return len(r.failures) > 0
+}
 
 func (r *recorder) Cleanup(f func()) {
 	r.mu.Lock()

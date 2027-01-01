@@ -69,7 +69,7 @@ func checkNotifier(e *env) {
 	e.notifier()
 	want := message(keyA, "1st")
 	e.send(want)
-	if got := e.Shown(); len(got) != 1 || got[0].Key != want.Key || got[0].Title != want.Title || got[0].Body != want.Body || !slices.Equal(got[0].Choices, want.Choices) {
+	if got := e.Shown(); len(got) != 1 || got[0].Key != want.Key || got[0].Title != want.Title || got[0].Body != want.Body || !slices.EqualFunc(got[0].Choices, want.Choices, sameChoice) {
 		e.Errorf("the device shows %+v, want %+v", got, want)
 	}
 	e.send(message(keyB, "2nd"))
@@ -82,6 +82,12 @@ func checkNotifier(e *env) {
 		}
 		e.shows(when, "2nd")
 	}
+}
+
+// sameChoice reports whether the device shows a choice as the core sent it. A platform
+// without a style for a destructive one shows it like the others (platform.Choice).
+func sameChoice(shown, sent platform.Choice) bool {
+	return shown.ID == sent.ID && shown.Label == sent.Label && (sent.Destructive || !shown.Destructive)
 }
 
 // What the contract does not admit is refused and reaches nobody.
@@ -168,7 +174,7 @@ func wrongMessages() map[string]platform.Message {
 	return out
 }
 
-// An answer names the adapter, the person and exactly the choice; a dismissal the key.
+// An answer names the adapter, the person and exactly the choice.
 func checkAnswers(e *env) {
 	e.notifier()
 	e.send(message(keyA, "1st"))
@@ -180,9 +186,13 @@ func checkAnswers(e *env) {
 			e.Errorf("answers %+v, want one %+v", c.answers, want)
 		}
 	})
+}
+
+// A message removed without an answer names the adapter, the person and the key.
+func checkDismissals(e *env) {
+	e.notifier()
 	if e.Dismiss == nil {
-		e.Log("Platform.Dismiss is missing: the adapter was not checked for dismissals")
-		return
+		e.Skip("Platform.Dismiss is missing: the adapter was not checked for dismissals")
 	}
 	e.send(message(keyB, "2nd"))
 	e.Dismiss(e.Person, keyB)

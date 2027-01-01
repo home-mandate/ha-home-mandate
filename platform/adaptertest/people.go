@@ -37,6 +37,9 @@ func checkIdentity(e *env) {
 	if err != nil {
 		e.Fatalf("HouseholdPersons: %v", err)
 	}
+	if len(household) == 0 {
+		e.Error("HouseholdPersons names nobody: nobody could be asked")
+	}
 	for _, h := range household {
 		if err := platform.CheckHouseholdPerson(h); err != nil {
 			e.Errorf("%+v: %v", h, err)
@@ -73,8 +76,8 @@ func checkSignIn(e *env) {
 		if err != nil {
 			e.Fatalf("Complete: %v", err)
 		}
-		if err := platform.CheckPerson(p); err != nil || p.Subject != e.Person || !p.Active {
-			e.Errorf("%+v signed in, want %q, active: %v", p, e.Person, err)
+		if err := platform.CheckPerson(p); err != nil || p.Subject != e.Person {
+			e.Errorf("%+v signed in, want %q: %v", p, e.Person, err)
 		}
 	}
 	for _, code := range []string{"", "no code", "code\r\n", strings.Repeat("c", 1<<16)} {

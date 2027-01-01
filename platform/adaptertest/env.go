@@ -21,6 +21,7 @@ type env struct {
 	core       *core
 	cancel     context.CancelFunc
 	ended      chan struct{} // closed when Run returned
+	runErr     error         // what Run returned, once ended is closed
 	commands   int           // for the IDs of the commands
 }
 
@@ -58,15 +59,24 @@ func (e *env) start() {
 	e.cancel, e.ended = cancel, make(chan struct{})
 	go func() {
 		defer close(e.ended)
-		_ = e.Adapter.Run(ctx, e.core) // how it ends is the check end_of_run
+		e.runErr = e.Adapter.Run(ctx, e.core)
 	}()
 	e.Cleanup(func() {
 		cancel()
-		select {
-		case <-e.ended:
-		case <-time.After(long):
+		if !within(long, func() { <-e.ended }) {
+			e.Logf("Run did not return within %v after its context ended: see end_of_run", long)
 		}
 	})
+}
+
+// runs fails the check if Run returned, which it must not before its context ends.
+func (e *env) runs() {
+	e.Helper()
+	select {
+	case <-e.ended:
+		e.Fatalf("Run ended before its context did: %v", e.runErr)
+	default:
+	}
 }
 
 // settle waits until the core has the directory of the connection, with every change the
@@ -93,8 +103,10 @@ func (e *env) wait(what string, cond func(*core) bool) {
 		if ok {
 			return
 		}
+		e.runs()
 		select {
 		case <-news:
+		case <-e.ended:
 		case <-limit.C:
 			e.Fatalf("the core did not get %s", what)
 		}
@@ -105,6 +117,7 @@ func (e *env) wait(what string, cond func(*core) bool) {
 func (e *env) eventually(what string, cond func() bool) {
 	e.Helper()
 	for end := time.Now().Add(long); !cond(); time.Sleep(poll) {
+		e.runs()
 		if time.Now().After(end) {
 			e.Fatalf("the platform did not get %s", what)
 		}
@@ -121,18 +134,26 @@ func (e *env) lose() {
 // promptly runs fn, which must not wait, and reports whether it returned in time.
 func (e *env) promptly(what string, fn func()) bool {
 	e.Helper()
+	if !within(prompt, fn) {
+		e.Errorf("%s did not return within %v", what, prompt)
+		return false
+	}
+	return true
+}
+
+// within runs fn and reports whether it returned within limit.
+func within(limit time.Duration, fn func()) bool {
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
 		fn()
 	}()
-	limit := time.NewTimer(prompt)
-	defer limit.Stop()
+	timer := time.NewTimer(limit)
+	defer timer.Stop()
 	select {
 	case <-done:
 		return true
-	case <-limit.C:
-		e.Errorf("%s did not return within %v", what, prompt)
+	case <-timer.C:
 		return false
 	}
 }
