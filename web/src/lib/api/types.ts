@@ -1139,7 +1139,8 @@ export interface AuditVerification extends ChainStatus {
 // answers with ApproverTestResult, or unavailable if it went to no device).
 // A change names the version of the approvers it is based on (PUT: base_version in the
 // body, DELETE: ?base_version=); the first change wins, a later one based on an older
-// version is answered with "conflict" and stores nothing.
+// version is answered with "conflict" and stores nothing. PUT answers with the list, or with
+// 204 if the change is stored but the list could not be read after it.
 
 /** A phone or computer with the Home Assistant app, as a change of an approver names it. */
 export interface ApproverDeviceUpdate {

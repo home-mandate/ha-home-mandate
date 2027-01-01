@@ -865,6 +865,9 @@ of the approvers ignores it, so binding a device changes no version). Issue #297
   by push as `unknown`, and offer nothing to choose. When the connection ends or is back,
   `system` and `approvers.changed` come; a list that still fails is read again after 2
   seconds, then ever less often, at most every 30, and so is a first load that failed.
+  A `PUT` that stored its change answers 204 if the list cannot be read after it, for which
+  it waits at most three seconds; the settings then show the change on the list they have,
+  with the person's devices as `unknown`, until a read works (#314).
 - **No audit event (F8):** binding, the need of a choice and refusing are logged only.
 - Handling of the `mobile_app_notification_action` event: the Home Assistant adapter reads
   it as an answer (`hass.Answers`: the button and `context.user_id`, as sent); the nonce must

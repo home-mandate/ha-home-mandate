@@ -174,7 +174,11 @@ export interface MockControls {
   admitByBrowser(name: string, template: string): string;
 }
 
-export type MockClient = ApiClient & { control: MockControls };
+/** The mock always answers a change of an approver with the list. */
+export type MockClient = Omit<ApiClient, 'putApprover'> & {
+  putApprover(...args: Parameters<ApiClient['putApprover']>): Promise<ApproverList>;
+  control: MockControls;
+};
 
 export interface MockOptions {
   /** Makes a method fail with this code, e.g. { agents: 'unavailable' }. */
@@ -854,7 +858,7 @@ export function createMockClient(options: MockOptions = {}): MockClient {
   }
 
   let signedOut = false;
-  const api: ApiClient = {
+  const api: Omit<MockClient, 'control'> = {
     async session() {
       if (signedOut) fail('unauthenticated');
       return copy({ ...state.session, sign_out: options.direct ?? false });
@@ -1396,7 +1400,7 @@ export function createMockClient(options: MockOptions = {}): MockClient {
 }
 
 /** withFailures wraps the methods named in failures so they reject with that code. */
-function withFailures(api: ApiClient, failures: NonNullable<MockOptions['failures']>): ApiClient {
+function withFailures<T extends object>(api: T, failures: NonNullable<MockOptions['failures']>): T {
   const wrapped = { ...api };
   for (const [name, code] of Object.entries(failures)) {
     if (code === undefined) continue;

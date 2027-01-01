@@ -21,6 +21,10 @@ const (
 	testLimitOverall     = 10
 	testPeriodOverall    = time.Minute
 	candidatesTimeout    = 10 * time.Second
+	// listAfterChangeTimeout is short: once a change is stored, its answer should come before
+	// the browser gives up (DEFAULT_TIMEOUT_MS in web/src/lib/api/client.ts), and the checks
+	// before it took some of that time.
+	listAfterChangeTimeout = 3 * time.Second
 )
 
 // wireApproverDevice is a device as a change names it. Binding is the administrator's
@@ -248,7 +252,8 @@ func approverID(r *request) (string, error) {
 // putApprover saves a person's channels (decision F2). The rules of internal/approval
 // apply, and the server checks against Home Assistant now: the person exists, each
 // device has the Companion App, and the UI channel is only for an administrator (fail
-// closed). Errors name only the field.
+// closed). Errors name only the field. It answers with the list, or with nothing if the
+// list cannot be read once the change is stored: that is no failure of the change.
 func (s *Server) putApprover(r *request) (any, error) {
 	id := r.PathValue("id")
 	if !platform.ValidSubject(id) {
@@ -315,10 +320,15 @@ func (s *Server) putApprover(r *request) (any, error) {
 	}
 	s.logReplaced(id, stored, ap.Devices)
 	s.publish(event{Type: "approvers.changed"})
-	s.SystemChanged()
-	out, err := s.approverList(r.Context())
+	s.later(s.SystemChanged) // it may ask the platform too; the answer does not wait for it
+	ctx, cancel := context.WithTimeout(r.Context(), listAfterChangeTimeout)
+	defer cancel()
+	out, err := s.approverList(ctx)
 	if err != nil {
-		return nil, unavailableOr(err)
+		if r.Context().Err() == nil { // else nobody waits for the list any more
+			s.cfg.Logger.Warn("approvers not read after a change, which is stored", "error", err)
+		}
+		return nil, nil
 	}
 	return out, nil
 }

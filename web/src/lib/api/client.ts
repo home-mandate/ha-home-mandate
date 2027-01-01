@@ -135,8 +135,11 @@ export interface ApiClient {
   verifyAudit(): Promise<AuditVerification>;
 
   approvers(): Promise<ApproverList>;
-  /** baseVersion: the version of the approvers the change is based on (ApproverList.version). */
-  putApprover(userId: string, update: ApproverUpdate, baseVersion: string): Promise<ApproverList>;
+  /**
+   * baseVersion: the version of the approvers the change is based on (ApproverList.version).
+   * Once it resolves the change is stored; without a list if that could not be read then.
+   */
+  putApprover(userId: string, update: ApproverUpdate, baseVersion: string): Promise<ApproverList | undefined>;
   testApprover(userId: string): Promise<ApproverTestResult>;
   deleteApprover(userId: string, baseVersion: string): Promise<void>;
 

@@ -358,6 +358,18 @@ func (c leftCT) Status(ctx context.Context) (ctwatch.Status, error) {
 	return ctwatch.Status{}, ctx.Err()
 }
 
+// awaitHooks returns once the hook worker has done what was queued before (Server.later).
+func (h *harness) awaitHooks() {
+	h.t.Helper()
+	done := make(chan struct{})
+	h.srv.later(func() { close(done) })
+	select {
+	case <-done:
+	case <-time.After(testwait.Long):
+		h.t.Fatal("the hook worker does not get to its queue")
+	}
+}
+
 // A change is announced to every open page as it is, also if the browser that made it went
 // away meanwhile.
 func TestAChangeIsAnnouncedAfterItsBrowserWentAway(t *testing.T) {
@@ -378,6 +390,7 @@ func TestAChangeIsAnnouncedAfterItsBrowserWentAway(t *testing.T) {
 		ctx, leave := context.WithCancel(context.Background())
 		h.srv.cfg.CT = leftCT{&fakeCT{}, leave}
 		h.do(req.method, req.path, req.body, func(r *http.Request) { *r = *r.WithContext(ctx) })
+		h.awaitHooks() // an approver's change is announced after its answer
 		if ctx.Err() == nil {
 			t.Errorf("%s %s read no status", req.method, req.path)
 		}
