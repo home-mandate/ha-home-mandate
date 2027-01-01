@@ -81,6 +81,8 @@ and every build tag included, and holds these rules:
   `platform` alone, tests included, as they will have to once the core is another module.
 - **R6:** nothing imports a package below `testdata` or a directory that begins with `_` or `.`:
   Go builds it, but the test does not read its imports.
+- **R7:** the directories below `e2e/` and `tools/` that belong to the core (`e2e/core`,
+  `tools/fakegateway`) import neither `internal/hass` nor anything that may import it.
 
 R2 watched over a list of files excepted from R1; it went with the list in step 7c.
 
@@ -241,6 +243,16 @@ tests of `internal/mcp` start from them. The core's behaviour of before the comm
 in `oldcall_test.go`: `mcp.FuzzVocabularyParams` proves which command stands for an old call,
 `hass.FuzzCommandCalls` that the adapter makes that call of it.
 
+Since step 8a the whole gateway also runs without Home Assistant, as a process
+([docs/TESTING.md](TESTING.md), section 3, "Without Home Assistant"). `platform/fake/house` is
+a complete adapter with a name of its own (`house`) and a house with a memory: lamps, a lock, a
+garage door, a blind, a thermostat, a camera and a player, three people with a phone each, the
+board and a sign-in page; a command changes the state, and the new state is reported back.
+`tools/fakegateway` is the program: `server` on that house, with the command line of
+`home-mandate` and a control port on loopback for the test. No release contains it: its test
+checks the dependencies of `cmd/home-mandate`, the image and the release workflow. `e2e/core`
+starts it and tests it over the network.
+
 The end-to-end tests and the tools stay where they are until the core is a module of its own.
 What they import of the core, and the side they then belong to:
 
@@ -249,6 +261,8 @@ What they import of the core, and the side they then belong to:
 | `e2e/ct_test.go` | `internal/ctwatch` (`ParseCert`, `Digest`: the digest of a certificate as the gateway shows it) | Adapter: the tests run the released program against a real Home Assistant. They need a digest of their own, computed from the certificate |
 | `e2e/dpop_test.go` | `internal/dpop/dpoptest` (keys, proofs, the client's transport) | Adapter; `dpoptest` has to become a package both sides can import, or be copied |
 | `e2e/ha_test.go`, `e2e/resend_test.go` | none (time limits of their own since 7c) | Adapter |
+| `e2e/core` | `internal/testwait`; `platform`, `platform/fake/house` | Core (R7): the gateway without Home Assistant |
+| `tools/fakegateway` | `server`; `platform`, `platform/fake/house`; its tests `internal/testwait` | Core (R7), with the check that no release contains it; the check of `cmd/home-mandate` and the image goes to the adapter's side too |
 | `tools/conformance` | `internal/pdp`, `internal/catalog`, `internal/mandate`; its test lists the dependencies of `cmd/home-mandate` | Core: it is the test interface of the decision point. The check that the released program does not contain it goes to the adapter's side |
 | `tools/ctserver` | `internal/ctwatch` (`ParseCert`, `Covers`, in its test the two sources) | Core: a stand-in for the CT log services `internal/ctwatch` asks. The end-to-end tests build and run it, as a program |
 | `tools/cimdserver` | none (time limit of its own since 7c) | Adapter: only the end-to-end tests run it |

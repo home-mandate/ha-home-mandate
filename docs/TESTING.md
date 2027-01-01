@@ -16,6 +16,7 @@ a negative test, no release without green end-to-end tests.**
 | Fuzzing | `go test -fuzz`, `make fuzz`, one target per parser of input from outside (below) | every pull request 15 s per target, after the inputs earlier runs found (the corpus); Wednesday and Saturday 10 min per target, which grows the corpus; every release candidate 20 min per target | No panic, no 5xx, unknown input becomes `deny`, a refusal changes nothing |
 | Integration | Real HA instance in a container | every pull request that touches the gateway | HA client, catalog, service calls |
 | End to end | MCP client + OAuth + HA container, UI with Playwright | every pull request that touches the gateway, for the UI alone the two scenarios with a browser; every release candidate against its published image, with an update from the previous version | Complete flows from the perspective of agent and human |
+| End to end without Home Assistant | The gateway as a process on a house for tests (`tools/fakegateway`), MCP client, OAuth, the UI's API and, with Playwright, the UI: `make e2e-core` | every pull request that touches the gateway, for the UI alone the test with a browser; every release candidate, in its release gate | The core does what it promises on a platform that is not Home Assistant; minutes instead of a container set-up |
 | UI unit | Vitest + Svelte Testing Library | every push to a branch | Components, form logic, formatting |
 | i18n | Own checks in CI (section 5) | every push to a branch | No missing, orphaned or broken translations |
 | Mutation | gremlins, `make mutation`, the security-relevant packages in `MUTATION_PKGS` (Makefile); the evaluator of `home-mandate/spec` in the specification's own release gate | every Sunday (`scheduled.yml`); every release candidate, in its release gate | Tests detect deliberately injected faults: at least 90 % of the covered mutants killed per package |
@@ -168,6 +169,48 @@ protection class, expired, not yet valid) needs its own named test.
   against the opposite system scheme. `web/src/lib/tokens/tokens.test.ts` keeps forced and
   system dark tokens equal and checks the contrast of the token pairs in both schemes.
 - Start and teardown via `docker compose` or Podman; every test run starts from a fresh state.
+
+### Without Home Assistant (`e2e/core`)
+
+`make e2e-core` builds `tools/fakegateway`, the whole gateway on the house for tests
+(`platform/fake/house`), and runs it as a process of its own: no container, no Home Assistant, a
+new data directory, CA and certificate for every run. These tests belong to the core and move
+with it; the tests above stay the ones of the released program with a real Home Assistant.
+
+- **Network:** the public URL is an address of the test, which forwards every connection to the
+  gateway; the gateway itself listens on a port the system picks (`HM_MCP_ADDR` with port 0), so
+  the URL stays the same over restarts and no free port is guessed. Every test client has a
+  loopback address of its own and is a sender of its own for the request limits, which stay as
+  they are; after a 429 it waits as long as the gateway says. This needs the whole of
+  127.0.0.0/8 on the loopback interface, as Linux has it.
+- **House:** its control port, on loopback only, presses the choices of notifications as one of
+  the three people (same names as above), loses and restores the connection, renames devices,
+  lets a command fail or hang and tells the states, the commands it got and the notifications
+  on the phones. The house lives in the process: after a restart it is a new one, so every
+  command it has is one the gateway sent after the start.
+- **People:** the sign-in page of the house, for the UI in direct mode and for the pages of the
+  authorization server. The approver is chosen in the UI's API as a person does it. People have
+  the gateway's own IDs (`hm-person-…`), which Home Assistant's people do not.
+- **Agents:** the official MCP Go SDK with tokens from the pairing by code. The Authorization Code
+  flow is not run here: the gateway fetches the client's metadata from public addresses only,
+  and no test may switch that off; it runs with Home Assistant (`web/e2e-live/oauth.spec.ts`).
+- **Browser:** with `E2E_PLAYWRIGHT=1` (needs `make web-install` and Playwright's Chromium; builds
+  the UI) `web/e2e-live/core.spec.ts` in German and English: sign-in, pairing in the UI and on
+  the pairing page, approving a request, emergency stop and lifting it. Its output folder is
+  `web/test-results-core`.
+
+Which of the scenarios below run here:
+
+| Scenario | Here |
+|---|---|
+| 1 to 13 | `TestScenario01…` to `TestScenario13…`; 6 and 7 through the UI's API, 7 with the reconnect to the entry, 9 also inside the window |
+| 14 | no: an update needs the images of two releases |
+| 15 | `TestScenario15…` |
+| 16 | no: it is about Home Assistant's names and units; the core's side is tested in `internal/mcp` |
+| Platform away and back while a request waits | `TestPlatformAwayAndBackAsksAgain`: asks again with a note, the answer counts once |
+| The gateway ends (SIGTERM, SIGKILL) while a request waits, in the middle of a command (confirmed or not), and after a command the agent has not heard of | `TestRestart…`: never sent twice, `outcome_unknown` or `approval_interrupted` for the agent and in the log, chain valid |
+| An answer in the UI, a dismissed request, renames, a device out of reach, a command that fails | `TestApprovalAnsweredInTheUI`, `TestDismissedRequestComesBack`, `TestTheHouseChanges` |
+| No secret in the logs, nothing of the house refused by the gateway | `TestZZ…` |
 
 ### Mandatory E2E scenarios
 
