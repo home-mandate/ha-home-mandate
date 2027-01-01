@@ -119,18 +119,15 @@ var approversVersionPattern = regexp.MustCompile(`^[0-9a-f]{32}$`)
 func (s *Server) candidates(ctx context.Context) (wireCandidates, error) {
 	ctx, cancel := context.WithTimeout(ctx, candidatesTimeout)
 	defer cancel()
-	people, household, err := s.household(ctx)
+	household, err := s.household(ctx)
 	if err != nil {
 		return wireCandidates{}, err
 	}
-	out := wireCandidates{People: people, Devices: []wireCandidateDevice{}}
+	out := wireCandidates{People: household.people, Devices: []wireCandidateDevice{}}
 	if s.cfg.Channels == nil {
 		return out, nil
 	}
-	isPerson := func(user string) bool {
-		return slices.ContainsFunc(people, func(p wirePerson) bool { return p.UserID == user })
-	}
-	channels, err := s.cfg.Channels.Channels(ctx, household)
+	channels, err := s.cfg.Channels.Channels(ctx, household.reported)
 	if err != nil {
 		return wireCandidates{}, errors.Join(errHAUnavailable, err)
 	}
@@ -145,8 +142,8 @@ func (s *Server) candidates(ctx context.Context) (wireCandidates, error) {
 		}
 		d := wireCandidateDevice{Service: c.Channel.Address, Name: c.Name, SuggestCritical: c.SuggestCritical, State: string(state),
 			Ambiguous: state == platform.ChannelAmbiguous, Binding: c.Channel.Binding, channel: c.Channel}
-		if isPerson(c.Owner) {
-			d.OwnerUserID = optional(c.Owner)
+		if owner, ok := household.ids[c.Owner]; ok {
+			d.OwnerUserID = optional(owner)
 		}
 		out.Devices = append(out.Devices, d)
 	}
@@ -198,7 +195,7 @@ func (s *Server) approverList(ctx context.Context) (wireApproverList, error) {
 	}
 	out := wireApproverList{Approvers: make([]wireApprover, 0, len(list)), Candidates: cand, Version: version}
 	for _, ap := range list {
-		admin, err := s.people.IsAdmin(ctx, ap.UserID)
+		admin, err := s.IsAdmin(ctx, ap.UserID)
 		if err != nil {
 			return wireApproverList{}, err
 		}
@@ -294,7 +291,7 @@ func (s *Server) putApprover(r *request) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	admin, err := s.people.IsAdmin(r.Context(), id)
+	admin, err := s.IsAdmin(r.Context(), id)
 	if err != nil {
 		return nil, fail(codeUnavailable)
 	}

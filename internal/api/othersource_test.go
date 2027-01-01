@@ -1,0 +1,111 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+package api
+
+import (
+	"net/http"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/home-mandate/ha-home-mandate/internal/approval"
+	"github.com/home-mandate/ha-home-mandate/internal/people"
+)
+
+// newOtherSourceHarness is the API of a gateway whose people sign in with another source
+// than Home Assistant's: their persons have IDs of the gateway's own.
+func newOtherSourceHarness(t *testing.T) *harness {
+	t.Helper()
+	h := newHarness(t)
+	persons, err := people.NewStore(h.st.DB(), people.StoreConfig{SignInSource: "house"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.persons = persons
+	h.adm.SetPersons(persons.IsPerson)
+	h.approvers = approval.NewApprovers(h.st.DB(), h.log, map[string]approval.ChannelCheck{testAdapter: h.home.CheckChannel}, persons)
+	h.build()
+	return h
+}
+
+// personOf is the ID of the person the candidates name name.
+func personOf(t *testing.T, list wireApproverList, name string) string {
+	t.Helper()
+	i := slices.IndexFunc(list.Candidates.People, func(p wirePerson) bool { return p.Name == name })
+	if i < 0 {
+		t.Fatalf("no candidate %q in %+v", name, list.Candidates.People)
+	}
+	return list.Candidates.People[i].UserID
+}
+
+// signedInAs makes requests of the account subject with the token of their session, as the UI
+// does: the harness makes tokens for the IDs of Home Assistant only.
+func (h *harness) signedInAs(subject string) reqOpt {
+	h.t.Helper()
+	var session wireSession
+	h.ok(http.MethodGet, "/api/session", nil, &session, as(subject))
+	return func(r *http.Request) { as(subject)(r); r.Header.Set("X-HM-CSRF", session.CSRFToken) }
+}
+
+// The API names everyone by their person, whatever the source calls them: candidates,
+// owners of phones, approvers with their rights, names, and who did what.
+func TestPeopleOfAnotherSourceAreNamedByTheirPerson(t *testing.T) {
+	h := newOtherSourceHarness(t)
+	var session wireSession
+	h.ok(http.MethodGet, "/api/session", nil, &session)
+	var list wireApproverList
+	h.ok(http.MethodGet, "/api/approvers", nil, &list)
+	markus, anna := personOf(t, list, "Markus M."), personOf(t, list, "Anna")
+	for _, id := range []string{markus, anna} {
+		if !strings.HasPrefix(id, people.IDPrefix) {
+			t.Errorf("person ID %q", id)
+		}
+	}
+	if session.User.ID != markus || session.User.Name != "Markus" {
+		t.Errorf("session of %+v, want the person %s", session.User, markus)
+	}
+	admin := h.signedInAs(adminID)
+	i := slices.IndexFunc(list.Candidates.Devices, func(d wireCandidateDevice) bool { return d.Service == "mobile_app_pixel_9" })
+	if owner := list.Candidates.Devices[i].OwnerUserID; owner == nil || *owner != anna {
+		t.Errorf("owner of Anna's phone = %v, want %s", owner, anna)
+	}
+
+	h.ok(http.MethodPut, "/api/approvers/"+markus, putBody([]map[string]any{dev("mobile_app_iphone_von_markus", true)}, true, true, nil), &list, admin)
+	if len(list.Approvers) != 1 || list.Approvers[0].UserID != markus || list.Approvers[0].Name != "Markus M." || list.Approvers[0].Reach.Critical == "none" {
+		t.Errorf("approvers = %+v", list.Approvers)
+	}
+	guest := personOf(t, list, "Gast")
+	if r := h.do(http.MethodPut, "/api/approvers/"+guest, putBody(nil, true, false, nil), admin); r.field() != "/ui" {
+		t.Errorf("the UI for a guest = %d %s", r.code, r.body)
+	}
+
+	a := h.admit("Voice")
+	h.ok(http.MethodPost, "/api/agents/revoke", map[string]any{"client_id": a.ClientID}, nil, admin)
+	var agents []wireAgent
+	h.ok(http.MethodGet, "/api/agents", nil, &agents)
+	if len(agents) != 1 || agents[0].RevokedByName == nil || *agents[0].RevokedByName != "Markus" {
+		t.Errorf("agents = %+v", agents)
+	}
+}
+
+// An approver of another source answers in the UI as their person; another administrator
+// does not, and the subject of the source is the name of no person here.
+func TestApproverOfAnotherSourceAnswersInTheUI(t *testing.T) {
+	h := newOtherSourceHarness(t)
+	var list wireApproverList
+	h.ok(http.MethodGet, "/api/approvers", nil, &list)
+	markus, admin, anna := personOf(t, list, "Markus M."), h.signedInAs(adminID), h.signedInAs(annaID)
+	if r := h.do(http.MethodPut, "/api/approvers/"+adminID, putBody(nil, true, false, nil), admin); r.field() != "/user_id" {
+		t.Errorf("approver by the subject = %d %s", r.code, r.body)
+	}
+	h.ok(http.MethodPut, "/api/approvers/"+markus, putBody(nil, true, false, nil), nil, admin)
+
+	id, done := h.ask(lightRequest(markus))
+	if r := h.do(http.MethodPost, "/api/approvals/"+id+"/answer", map[string]any{"approve": true}, anna); r.errCode() != codeNotFound {
+		t.Fatalf("answer of someone else = %d %s", r.code, r.body)
+	}
+	go h.do(http.MethodPost, "/api/approvals/"+id+"/answer", map[string]any{"approve": true}, admin)
+	if res := <-done; res.Outcome != approval.OutcomeApproved || res.By != markus {
+		t.Errorf("result = %+v, want the approval of %s", res, markus)
+	}
+}

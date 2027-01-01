@@ -49,7 +49,7 @@ func (s *Server) ApproversPreview(ctx context.Context, template string, by audit
 // Home Assistant.
 func (s *Server) reachOf(ctx context.Context, expected admission.Approvers) (approval.ReachPreview, error) {
 	preview, err := s.cfg.Approvers.ReachOf(ctx, approval.Expected{People: expected.People, Normal: expected.Normal,
-		Critical: expected.Critical}, s.cfg.Status().ServiceUser, s.people.IsAdmin)
+		Critical: expected.Critical}, s.cfg.Status().ServiceUser, s.IsAdmin)
 	if err != nil {
 		return approval.ReachPreview{}, err
 	}

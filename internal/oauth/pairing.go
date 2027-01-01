@@ -66,7 +66,7 @@ type PairingApproval struct {
 	TemplateDigest  string // the template as the UI showed it; empty if not shown
 	MandateName     string
 	ConfirmCritical bool
-	By              string // Home Assistant user ID
+	By              string // the person, by ID
 }
 
 // uiFailures are the wrong codes of one UI session.

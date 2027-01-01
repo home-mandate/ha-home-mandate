@@ -408,20 +408,16 @@ func storedBinding(ctx context.Context, q rowQuerier, user string, ch platform.C
 }
 
 // ensurePerson makes sure the approver userID is a person within tx, the transaction of
-// the change: a change refused (another version, a device) leaves no person behind. Their
-// user ID is a subject of the sign-in source, whose person has the same ID
-// (people.LegacySource). If the sign-in source gave another ID, the approver is refused:
-// the approvers name persons by the subjects of Home Assistant until the API names
-// persons otherwise. remember is to be called once tx is committed.
+// the change: a change refused (another version, a device) leaves no person behind. A
+// userID that is no person's is ErrInvalidUserID (people.Store.EnsureApproverTx).
+// remember is to be called once tx is committed.
 func (a *Approvers) ensurePerson(ctx context.Context, tx *sql.Tx, userID string) (remember func(), err error) {
-	id, remember, err := a.persons.EnsureSignInTx(ctx, tx, userID, people.SightingApprover)
+	remember, err = a.persons.EnsureApproverTx(ctx, tx, userID)
 	switch {
-	case errors.Is(err, people.ErrLoginConflict):
+	case errors.Is(err, people.ErrLoginConflict), errors.Is(err, people.ErrUnknownPerson):
 		return nil, fmt.Errorf("%w: %w", ErrInvalidUserID, err)
 	case err != nil:
 		return nil, fmt.Errorf("approval: store approver: %w", err)
-	case id != userID:
-		return nil, fmt.Errorf("%w: the person of the sign-in has another ID", ErrInvalidUserID)
 	}
 	return remember, nil
 }

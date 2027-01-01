@@ -62,6 +62,8 @@ var (
 	// ErrLoginConflict means a login would go to a person that is already someone else's:
 	// it is never attached silently.
 	ErrLoginConflict = errors.New("people: login belongs to another person")
+	// ErrUnknownPerson means an ID is no person with a login of the sign-in source.
+	ErrUnknownPerson = errors.New("people: unknown person")
 )
 
 // Login is an account of a source: the adapter's name and the platform's subject.
@@ -188,6 +190,52 @@ func (s *Store) EnsureSignInTx(ctx context.Context, tx *sql.Tx, subject string, 
 		return "", nil, err
 	}
 	return id, func() { s.remember(login, id) }, nil
+}
+
+// EnsureApproverTx makes sure id is a person who can be an approver, within the caller's
+// transaction tx, as EnsureSignInTx. With LegacySource an approver's ID is their subject,
+// so that adding one is a sighting; the login of another person is ErrLoginConflict. Of
+// any other source only a person who was seen before has an ID: else ErrUnknownPerson.
+func (s *Store) EnsureApproverTx(ctx context.Context, tx *sql.Tx, id string) (remember func(), err error) {
+	if s.cfg.SignInSource != LegacySource {
+		_, err := s.subjectOf(ctx, tx, id)
+		return func() {}, err
+	}
+	got, remember, err := s.EnsureSignInTx(ctx, tx, id, SightingApprover)
+	if err != nil {
+		return nil, err
+	}
+	if got != id {
+		return nil, fmt.Errorf("%w: the person of the sign-in has another ID", ErrLoginConflict)
+	}
+	return remember, nil
+}
+
+// SignInSubject returns the subject the person id signs in with: what the platform calls
+// them, e.g. to ask it for their name or their rights. It is ErrUnknownPerson if id is no
+// person with a login of the sign-in source. The IDs of LegacySource are its subjects.
+func (s *Store) SignInSubject(ctx context.Context, id string) (string, error) {
+	if s.cfg.SignInSource == LegacySource {
+		return id, nil
+	}
+	return s.subjectOf(ctx, s.db, id)
+}
+
+// subjectOf reads the subject of the person id; their first one, should they have several.
+func (s *Store) subjectOf(ctx context.Context, q querier, id string) (string, error) {
+	if id == CommandLine {
+		return "", ErrUnknownPerson
+	}
+	var subject string
+	err := q.QueryRowContext(ctx, `SELECT subject FROM person_logins WHERE person_id = ? AND source = ? ORDER BY since, subject LIMIT 1`,
+		id, s.cfg.SignInSource).Scan(&subject)
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
+		return "", ErrUnknownPerson
+	case err != nil:
+		return "", fmt.Errorf("people: read person: %w", err)
+	}
+	return subject, nil
 }
 
 func (s *Store) remembered(login Login) (string, bool) {

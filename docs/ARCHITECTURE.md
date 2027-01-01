@@ -116,8 +116,10 @@ account of a source (an adapter's sign-in: its name and the platform's subject),
 source and subject; a login never moves to another person. A person of Home Assistant
 keeps the Home Assistant user ID as their ID (G-E5: `people.LegacySource`, the source of
 the logins the migration made for every approver); a person of any other source gets an ID
-the gateway makes (`hm-person-` and 32 hexadecimal digits), a rule tested with a fake
-second source but not wired. Persons appear on first sighting: an administrator the
+the gateway makes (`hm-person-` and 32 hexadecimal digits). Inside the gateway, in mandates,
+in the API and in the log a person is always named by this ID; the platform is asked by the
+subject (`people.Store.SignInSubject`), so that approvers and admissions work for a source
+of any name (step 8a). Persons appear on first sighting: an administrator the
 sign-in names for a request of the UI (Ingress and direct mode) or who signs in at the
 authorization server, the household listed as candidates for approvers, an approver
 added (API and `approver add`); every approver is a person (foreign key). The gateway has

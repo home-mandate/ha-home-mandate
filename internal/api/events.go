@@ -333,7 +333,7 @@ func (s *Server) stream(ctx context.Context, conn *websocket.Conn, c *client) {
 				_ = conn.Close(closeSignedOut, "signed out")
 				return
 			}
-			admin, err := s.people.IsAdmin(ctx, c.user)
+			admin, err := s.IsAdmin(ctx, c.user)
 			switch {
 			case err != nil:
 				_ = conn.Close(websocket.StatusTryAgainLater, "unavailable")

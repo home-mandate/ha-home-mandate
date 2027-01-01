@@ -32,35 +32,51 @@ func unavailableOr(err error) error {
 // errNoPersons is the failure of a server without Config.Persons.
 var errNoPersons = errors.New("api: no persons")
 
-// ensurePerson makes subject of the sign-in source a person on its first sighting (how).
-func (s *Server) ensurePerson(ctx context.Context, subject string) error {
-	return s.ensureSighting(ctx, subject, people.SightingSignIn)
-}
+// The API names everyone by the ID of their person (internal/people.Store), the platform by
+// the subject of their account. For Home Assistant the two are the same.
 
-func (s *Server) ensureSighting(ctx context.Context, subject string, how people.Sighting) error {
+// ensurePerson makes subject of the sign-in source a person on its first sighting (how)
+// and returns the person's ID.
+func (s *Server) ensurePerson(ctx context.Context, subject string, how people.Sighting) (string, error) {
 	if s.cfg.Persons == nil {
-		return errNoPersons
+		return "", errNoPersons
 	}
-	_, err := s.cfg.Persons.EnsureSignIn(ctx, subject, how)
-	return err
+	return s.cfg.Persons.EnsureSignIn(ctx, subject, how)
 }
 
-// household are the people of the household (people.Directory.Household), sorted by user ID:
-// the candidates for approvers, and as the adapter reported them, in its order, for its
-// channel directory.
-func (s *Server) household(ctx context.Context) ([]wirePerson, []platform.HouseholdPerson, error) {
+// subjectOf is what the platform calls the person id.
+func (s *Server) subjectOf(ctx context.Context, id string) (string, error) {
+	if s.cfg.Persons == nil {
+		return "", errNoPersons
+	}
+	return s.cfg.Persons.SignInSubject(ctx, id)
+}
+
+// householdPeople are the people of the household: candidates for approvers.
+type householdPeople struct {
+	people []wirePerson // sorted by user ID
+	// reported are they as the adapter reported them, in its order, for its channel
+	// directory, and ids their persons by the subjects it uses.
+	reported []platform.HouseholdPerson
+	ids      map[string]string
+}
+
+// household are the people of the household (people.Directory.Household).
+func (s *Server) household(ctx context.Context) (householdPeople, error) {
 	members, err := s.people.Household(ctx)
 	if err != nil {
-		return nil, nil, err
+		return householdPeople{}, err
 	}
-	out := make([]wirePerson, 0, len(members))
+	out := householdPeople{people: make([]wirePerson, 0, len(members)), reported: people.Reported(members), ids: map[string]string{}}
 	for _, m := range members {
 		// A candidate for approvers is a sighting: the person exists before they are added.
-		if err := s.ensureSighting(ctx, m.Subject, people.SightingHousehold); err != nil {
-			return nil, nil, fmt.Errorf("api: store the person of the household: %w", err)
+		id, err := s.ensurePerson(ctx, m.Subject, people.SightingHousehold)
+		if err != nil {
+			return householdPeople{}, fmt.Errorf("api: store the person of the household: %w", err)
 		}
-		out = append(out, wirePerson{UserID: m.Subject, Name: m.Name, IsAdmin: m.Admin})
+		out.ids[m.Subject] = id
+		out.people = append(out.people, wirePerson{UserID: id, Name: m.Name, IsAdmin: m.Admin})
 	}
-	slices.SortFunc(out, func(a, b wirePerson) int { return strings.Compare(a.UserID, b.UserID) })
-	return out, people.Reported(members), nil
+	slices.SortFunc(out.people, func(a, b wirePerson) int { return strings.Compare(a.UserID, b.UserID) })
+	return out, nil
 }

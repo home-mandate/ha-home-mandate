@@ -62,7 +62,7 @@ func (s *Server) confirmAuditMode(r *request) (any, error) {
 	}
 	// The proposer confirms only when no other administrator could (SPEC-v0 section 11.6
 	// item 4); if that cannot be checked, another administrator has to.
-	other, otherErr := s.people.OtherAdmin(r.Context(), r.user)
+	other, otherErr := s.otherAdmin(r.Context(), r.user)
 	info, err := s.cfg.Mandates.ConfirmAuditMode(r.Context(), id, in.Digest, s.actor(r), otherErr == nil && !other)
 	if err != nil {
 		return nil, mandateError(err, "", nil)

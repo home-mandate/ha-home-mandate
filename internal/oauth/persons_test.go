@@ -80,3 +80,35 @@ func failingPersons(t *testing.T) Persons {
 	_ = st.Close()
 	return persons
 }
+
+// An administrator of another source than Home Assistant's admits agents as their person,
+// whose ID the gateway made, and is still asked for as the platform's account.
+func TestAnAdministratorOfAnotherSourceAdmitsAsTheirPerson(t *testing.T) {
+	h := newHarness(t)
+	st, err := store.Open(context.Background(), filepath.Join(t.TempDir(), "persons.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+	persons, err := people.NewStore(st.DB(), people.StoreConfig{SignInSource: "house"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.server.cfg.Persons = persons
+	h.adm.SetPersons(persons.IsPerson)
+	b := h.browser()
+	verifier, challenge := pkce()
+	code := b.approve(b.consentAs(challenge, "admin-code"))
+	status, tokens, _ := h.tokenRequest(exchangeForm(code, verifier))
+	if status != http.StatusOK {
+		t.Fatalf("token = %d %v", status, tokens)
+	}
+	want, err := persons.EnsureSignIn(context.Background(), adminUser.Subject, people.SightingSignIn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a, err := h.agents.Authenticate(context.Background(), tokens["access_token"].(string), testResource, "")
+	if err != nil || a.CreatedBy != want || !strings.HasPrefix(want, people.IDPrefix) {
+		t.Errorf("created by %q, want %q (%v)", a.CreatedBy, want, err)
+	}
+}

@@ -36,14 +36,21 @@ const (
 	purposePair      = "pair"
 )
 
+// signedInUser is an administrator who signed in: their account of the platform, which
+// names them to it, and the ID of their person, which names them in the gateway.
+type signedInUser struct {
+	platform.Person
+	id string
+}
+
 // session is one human's sign-in and admission in the browser. It lives in memory only,
 // for at most sessionTTL, and admits at most one agent.
 type session struct {
 	expires time.Time
 	sender  string // address the sign-in started from
 	purpose string
-	haState string           // pending Home Assistant sign-in; cleared when used
-	user    *platform.Person // set after a successful sign-in by an administrator
+	haState string        // pending Home Assistant sign-in; cleared when used
+	user    *signedInUser // set after a successful sign-in by an administrator
 	csrf    string
 	authz   *authzRequest // purposeAuthorize: the agent's authorization request
 	device  string        // purposePair: device code hash of the entered pairing code

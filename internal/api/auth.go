@@ -9,12 +9,14 @@ import (
 	"crypto/subtle"
 	"encoding/base64"
 	"encoding/binary"
+	"errors"
 	"net"
 	"net/http"
 	"net/netip"
 	"sync"
 	"time"
 
+	"github.com/home-mandate/ha-home-mandate/internal/people"
 	"github.com/home-mandate/ha-home-mandate/platform"
 )
 
@@ -43,14 +45,43 @@ func (s *Server) requestUser(r *http.Request) (string, bool) {
 	return user, true
 }
 
-// IsAdmin is the administrator check of the API, for internal/approval as well.
-func (s *Server) IsAdmin(ctx context.Context, user string) (bool, error) {
-	return s.people.IsAdmin(ctx, user)
+// IsAdmin tells whether the person id is an administrator now, for internal/approval as
+// well. Whoever is no person is none.
+func (s *Server) IsAdmin(ctx context.Context, id string) (bool, error) {
+	subject, err := s.subjectOf(ctx, id)
+	if errors.Is(err, people.ErrUnknownPerson) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return s.people.IsAdmin(ctx, subject)
 }
 
-// userName returns the name of a user, nil if unknown or not available.
+// otherAdmin tells whether there is an administrator besides the person id.
+func (s *Server) otherAdmin(ctx context.Context, id string) (bool, error) {
+	subject, err := s.subjectOf(ctx, id)
+	if err != nil {
+		return false, err
+	}
+	return s.people.OtherAdmin(ctx, subject)
+}
+
+// userName returns the name of the person id, nil if unknown or not available.
 func (s *Server) userName(ctx context.Context, id string) *string {
-	if name, ok := s.people.Name(ctx, id); ok {
+	subject, err := s.subjectOf(ctx, id)
+	if err != nil {
+		if !errors.Is(err, people.ErrUnknownPerson) {
+			s.cfg.Logger.Warn("name of a person not read", "user_id", id, "error", err)
+		}
+		return nil
+	}
+	return s.accountName(ctx, subject)
+}
+
+// accountName returns the name of the platform's account subject, as userName.
+func (s *Server) accountName(ctx context.Context, subject string) *string {
+	if name, ok := s.people.Name(ctx, subject); ok {
 		return &name
 	}
 	return nil
