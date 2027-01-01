@@ -108,6 +108,9 @@ type Catalog struct {
 	// so the last directory is not read until a snapshot of that connection is taken.
 	behindSince time.Time
 	fresh       uint64
+	// lost is when the adapter last told that its connection ended: a directory read before
+	// it is neither decided on nor read, whatever revisions the adapter names afterwards.
+	lost time.Time
 	// removed: a state update removed a resource's state since the last snapshot. Its ID
 	// may come back as another entity (a rename onto it) whose states would go to the old
 	// resource: while behind, the last directory is not read until a snapshot is taken.
@@ -176,7 +179,7 @@ func New(log *slog.Logger) *Catalog {
 func (c *Catalog) Ready() bool {
 	c.mu.RLock()
 	defer c.mu.RUnlock()
-	return c.has && !c.needFull && c.connected && c.rev >= c.behind && c.now().Sub(c.loaded) <= MaxAge &&
+	return c.has && !c.needFull && c.connected && !c.loaded.Before(c.lost) && c.rev >= c.behind && c.now().Sub(c.loaded) <= MaxAge &&
 		(c.aliases == nil || !c.aliases.Overflowing())
 }
 
@@ -191,7 +194,7 @@ func (c *Catalog) Readable() bool {
 	c.mu.RLock()
 	defer c.mu.RUnlock()
 	now := c.now()
-	return c.has && !c.needFull && c.connected && c.rev >= c.fresh && now.Sub(c.loaded) <= MaxAge &&
+	return c.has && !c.needFull && c.connected && !c.loaded.Before(c.lost) && c.rev >= c.fresh && now.Sub(c.loaded) <= MaxAge &&
 		(c.rev >= c.behind || !c.removed && now.Sub(c.behindSince) <= StaleReadMax) &&
 		(c.aliases == nil || !c.aliases.Overflowing())
 }

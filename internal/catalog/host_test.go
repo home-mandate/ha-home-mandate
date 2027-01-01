@@ -310,6 +310,41 @@ func TestReadyConditions(t *testing.T) {
 	}
 }
 
+// A directory read before a connection ended is not used on the next one, also if the
+// adapter names no newer revision then; one read afterwards is.
+func TestADirectoryFromBeforeALossIsNotUsed(t *testing.T) {
+	now := time.Now()
+	c := New(nil)
+	c.now = func() time.Time { return now }
+	s := hostHouse()
+	s.Started = now
+	c.Status(platform.Status{Connected: true})
+	c.Directory(s)
+	if !c.Ready() || !c.Readable() {
+		t.Fatal("not usable before the loss")
+	}
+	now = now.Add(time.Second)
+	c.Status(platform.Status{})
+	now = now.Add(time.Second)
+	c.Status(platform.Status{Connected: true})
+	for name, give := range map[string]func(){
+		"nothing":        func() {},
+		"the same again": func() { c.Directory(s) },
+		"states":         func() { c.States(platform.StateUpdate{States: []platform.State{on("light.a", "off")}}) },
+		"another status": func() { c.Status(platform.Status{Connected: true}) },
+	} {
+		give()
+		if c.Ready() || c.Readable() {
+			t.Errorf("after %s: ready %v, readable %v", name, c.Ready(), c.Readable())
+		}
+	}
+	s.Started = now
+	c.Directory(s)
+	if !c.Ready() || !c.Readable() {
+		t.Error("not usable with a directory of the new connection")
+	}
+}
+
 // A snapshot brings all states: a resource without one in it is no device until a state
 // comes, also if it had one before.
 func TestASnapshotReplacesAllStates(t *testing.T) {

@@ -25,6 +25,7 @@ type toldDirectory struct {
 	needFull      bool   // only a snapshot helps
 	rev           uint64
 	loaded        time.Time // when the adapter began to read what was taken last
+	lost          time.Time // when the last connection ended
 	fellBehind    time.Time // since when rev is before behind; zero while it is not
 	gone          bool      // a resource lost its state since
 	areas         map[string]bool
@@ -37,6 +38,9 @@ func (d *toldDirectory) status(s platform.Status) {
 	d.fresh = max(d.fresh, s.Missed)
 	if !s.Connected || !d.connected {
 		d.fresh = max(d.fresh, s.Behind)
+	}
+	if d.connected && !s.Connected {
+		d.lost = time.Now()
 	}
 	d.connected, d.behind = s.Connected, s.Behind
 	d.sinceWhen()
@@ -148,13 +152,13 @@ func (d *toldDirectory) states(u platform.StateUpdate) (refused bool) {
 
 // decides tells whether the directory is the platform's of now: nothing is decided else.
 func (d *toldDirectory) decides() bool {
-	return d.connected && !d.needFull && d.rev >= d.behind && time.Since(d.loaded) <= directoryLasts
+	return d.connected && !d.needFull && !d.loaded.Before(d.lost) && d.rev >= d.behind && time.Since(d.loaded) <= directoryLasts
 }
 
 // reads tells whether the directory may be read: also for a while behind a change, never
 // one from before a connection or a gap.
 func (d *toldDirectory) reads() bool {
-	return d.connected && !d.needFull && d.rev >= d.fresh && time.Since(d.loaded) <= directoryLasts &&
+	return d.connected && !d.needFull && !d.loaded.Before(d.lost) && d.rev >= d.fresh && time.Since(d.loaded) <= directoryLasts &&
 		(d.rev >= d.behind || !d.gone && time.Since(d.fellBehind) <= readBehind)
 }
 

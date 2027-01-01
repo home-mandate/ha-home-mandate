@@ -81,6 +81,9 @@ func (c *Catalog) Status(st platform.Status) {
 	if !st.Connected || !c.connected {
 		c.fresh = max(c.fresh, st.Behind)
 	}
+	if c.connected && !st.Connected {
+		c.lost = c.now()
+	}
 	c.connected, c.behind = st.Connected, st.Behind
 	c.markBehindLocked()
 }
