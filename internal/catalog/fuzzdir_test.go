@@ -33,12 +33,12 @@ const (
 // dirModel is what the catalog must hold: the adapter's last status and the last
 // snapshot it took, as sent, with the states of the state updates since.
 type dirModel struct {
-	t           *testing.T
-	in          []byte
-	start       time.Time
-	clock, lost time.Time // the time now; when the connection ended last
-	connected   bool
-	behind      uint64
+	t            *testing.T
+	in           []byte
+	start        time.Time
+	clock, since time.Time // the time now; when the newest connection was made
+	connected    bool
+	behind       uint64
 	// freshRev is the revision of the newest connection: no snapshot before it is read.
 	freshRev uint64
 	// removed: a state update removed the state of a resource of the snapshot taken.
@@ -148,7 +148,8 @@ func (m *dirModel) started() time.Time {
 	if m.next()%8 == 0 {
 		return time.Time{}
 	}
-	if m.next()%4 == 0 {
+	switch m.next() % 4 {
+	case 0:
 		return m.start
 	}
 	return m.clock
@@ -178,7 +179,7 @@ func (m *dirModel) fresh() *Catalog {
 // adapter sends, valid or not, the catalog never panics, answers as the rules of platform
 // say, offers what a fresh catalog given only the last snapshot it took offers, with the
 // states of the state updates since, and is ready exactly when that snapshot covers the
-// status and nothing was refused since; it is readable as well, and also behind the status
+// status, was not begun before the newest connection, and nothing was refused since; it is readable as well, and also behind the status
 // while that snapshot is of the newest connection.
 func FuzzDirectory(f *testing.F) {
 	for _, seed := range [][]byte{
@@ -195,7 +196,7 @@ func FuzzDirectory(f *testing.F) {
 		c := New(nil)
 		h := fake.JSON(t, fake.DirectoryOnly(c))
 		start := time.Now()
-		m := &dirModel{t: t, in: in, start: start, clock: start, connected: true}
+		m := &dirModel{t: t, in: in, start: start, clock: start, since: start, connected: true}
 		c.now = func() time.Time { return m.clock }
 		h.Status(platform.Status{Connected: true})
 		for n := 0; len(m.in) > 0 && n < maxFuzzOps; n++ {
@@ -235,8 +236,8 @@ func FuzzDirectory(f *testing.F) {
 					m.freshRev = max(m.freshRev, uint64(b>>1)%5)
 				}
 				m.clock = m.clock.Add(time.Millisecond)
-				if m.connected && !now {
-					m.lost = m.clock
+				if !m.connected && now {
+					m.since = m.clock
 				}
 				m.connected, m.behind = now, uint64(b>>1)%5
 				h.Status(platform.Status{Connected: m.connected, Behind: m.behind, Missed: missed})
@@ -261,7 +262,7 @@ func FuzzDirectory(f *testing.F) {
 				t.Fatalf("catalog %v %v\nfresh %v %v", devicesOf(c), c.Areas(), devicesOf(fresh), fresh.Areas())
 			}
 			// Of the newest connection, whatever the revisions say.
-			usable := m.taken != nil && !m.refused && m.connected && !m.taken.Started.Before(m.lost)
+			usable := m.taken != nil && !m.refused && m.connected && !m.taken.Started.Before(m.since)
 			want := usable && m.taken.Rev >= m.behind
 			if c.Ready() != want {
 				t.Fatalf("ready %v, want %v", c.Ready(), want)

@@ -239,6 +239,17 @@ func TestAStaleDirectory(t *testing.T) {
 			w.agent.reads("light.hall")
 			w.livesOn()
 		},
+		"read while it was away": func(w *world) { // and the numbers are those of before
+			w.send(fake.Step{Status: &platform.Status{}})
+			w.passes(time.Second)
+			s := w.house()
+			w.send(fake.Step{Snapshot: &s})
+			w.passes(time.Second)
+			w.send(connected(0)...)
+			w.agent.asks("light.hall", "turn_off")
+			w.agent.reads("light.hall")
+			w.livesOn()
+		},
 		"events were missed": func(w *world) { // on the same connection
 			now := w.house()
 			w.send(fake.Step{Status: &platform.Status{Connected: true, Behind: now.Rev, Missed: now.Rev}})

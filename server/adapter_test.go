@@ -44,6 +44,7 @@ type fakePlatform struct {
 	stop     context.CancelFunc
 	done     chan int
 	rev      uint64
+	met      time.Time   // when the newest connection was told of
 	over     atomic.Bool // the adapter's Run has returned
 	// before, if set, changes the gateway before it runs.
 	before func(*gateway)
@@ -128,8 +129,18 @@ func (f *fakePlatform) send(steps ...fake.Step) {
 	f.t.Helper()
 	ctx, cancel := context.WithTimeout(f.t.Context(), testwait.Long)
 	defer cancel()
-	if err := f.adapter.Send(ctx, steps...); err != nil {
-		f.t.Fatal(err)
+	for _, step := range steps {
+		switch {
+		case step.Status != nil && step.Status.Connected:
+			f.met = time.Now()
+		case step.Snapshot != nil && step.Snapshot.Started.Before(f.met):
+			read := *step.Snapshot // the steps were made before the connection, an adapter reads on it
+			read.Started = time.Now()
+			step.Snapshot = &read
+		}
+		if err := f.adapter.Send(ctx, step); err != nil {
+			f.t.Fatal(err)
+		}
 	}
 }
 

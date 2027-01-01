@@ -81,8 +81,8 @@ func (c *Catalog) Status(st platform.Status) {
 	if !st.Connected || !c.connected {
 		c.fresh = max(c.fresh, st.Behind)
 	}
-	if c.connected && !st.Connected {
-		c.lost = c.now()
+	if !c.connected && st.Connected {
+		c.since = c.now()
 	}
 	c.connected, c.behind = st.Connected, st.Behind
 	c.markBehindLocked()
@@ -289,7 +289,8 @@ func (c *Catalog) take(s platform.Snapshot) platform.Ack {
 	for id := range c.dir {
 		c.deviceLocked(id)
 	}
-	c.has, c.needFull, c.rev, c.loaded, c.removed = true, false, checked.Rev, checked.Started, false
+	c.has, c.needFull, c.rev, c.removed = true, false, checked.Rev, false
+	c.loaded = checked.Started
 	c.markBehindLocked()
 	c.sent, c.base = s, true
 	for id := range c.stateRejections {

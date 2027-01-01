@@ -325,6 +325,9 @@ func TestADirectoryFromBeforeALossIsNotUsed(t *testing.T) {
 	}
 	now = now.Add(time.Second)
 	c.Status(platform.Status{})
+	away := s
+	away.Started = now
+	c.Directory(away) // read and sent without a connection
 	now = now.Add(time.Second)
 	c.Status(platform.Status{Connected: true})
 	for name, give := range map[string]func(){
@@ -416,10 +419,11 @@ const hostileScriptLimit = 60 * time.Second
 // A hostile adapter never makes the catalog ready on what it must refuse, never makes it
 // panic, and never replaces the last valid snapshot with an invalid one.
 func TestHostileAdapters(t *testing.T) {
-	base := hostHouse()
-	for name, script := range fake.Hostile(base) {
+	for name := range fake.Hostile(hostHouse()) {
 		t.Run(name, func(t *testing.T) {
 			c, h := hostCatalog(t)
+			base := hostHouse() // read on the connection
+			script := fake.Hostile(base)[name]
 			if name == "garbage" { // a name that is not UTF-8 has no JSON form
 				h = fake.DirectoryOnly(c)
 			}
