@@ -556,7 +556,7 @@ Every line is at least one test. New attack ideas are added here before they are
 - 1000 messages of a kind without a pause => neither goroutines nor memory grow without limit
 - A part of the adapter that panics => an error of that one call, or nobody where there is no error, never the end of the gateway; one that always does, with an owed notice at the next start => the gateway starts, and a refusal is recorded with its reason (`TestANotifierThatAlwaysPanics`)
 - Each hostile part is really called: a script whose part the core never called fails
-- Emergency stop, mandate, token, category, device, state or directory changed while a command waits for its turn, direct or confirmed => nothing is sent (`TestWhatChangesWhileACommandWaits`)
+- Emergency stop, mandate, token, category, critical mark, entity ID, state or directory changed while a command waits for its turn, direct or confirmed => nothing is sent, also if the mandate allows it for what the device is now (`TestWhatChangesWhileACommandWaits`). Another device under the same ID is not seen by the core: the command goes to the adapter with the identity that was decided on, and the adapter refuses it (`platform/adaptertest`, check `command_refused`)
 - Device renamed that is critical or has a rule => it stays critical and the rule applies until an administrator decides (`TestARenamedDeviceKeepsWhatWasDecided`)
 - Connection that ends and comes back again and again => an open request asks once more, never more often (`TestAnOpenRequestAsksAgainOnce`)
 - Administrator who is no approver of the rule, or an approver who is no administrator any more => is not asked, or cannot answer in the UI
