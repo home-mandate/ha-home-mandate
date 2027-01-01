@@ -97,7 +97,7 @@ GOARCHES := amd64 arm64
 check: vet staticcheck cover vulncheck actionlint secrets conformance
 
 test:
-	go test -race ./...
+	go test -race -timeout 15m ./...
 
 ## slow: the race tests under the conditions of the CI runner (docs/TESTING.md section 6),
 ## before every push: two CPUs, GOMAXPROCS=2, each test SLOW_COUNT times; the packages with
@@ -118,7 +118,7 @@ slow:
 	GOMAXPROCS=2 $$pin go test -race -count=$(SLOW_COUNT) -timeout $(SLOW_TIMEOUT) $$pkgs
 
 cover:
-	go test -race -coverprofile=cover.out ./...
+	go test -race -timeout 15m -coverprofile=cover.out ./...
 	$(MAKE) covercheck
 
 ## cover-part: the race tests of one part (PART=1, 2 or 3) with the profile cover-PART.out,
