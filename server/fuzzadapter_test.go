@@ -300,9 +300,16 @@ func seeds() [][]byte {
 // kept corpus would grow until a run has no time left for anything else. Every run starts
 // from the seeds and from testdata/fuzz.
 func FuzzAdapter(f *testing.F) {
-	if err := flag.Set("test.fuzzcachedir", f.TempDir()); err != nil {
+	const cache = "test.fuzzcachedir"
+	before := flag.Lookup(cache).Value.String()
+	if err := flag.Set(cache, f.TempDir()); err != nil {
 		f.Fatal(err)
 	}
+	f.Cleanup(func() {
+		if err := flag.Set(cache, before); err != nil {
+			f.Error(err)
+		}
+	})
 	for _, seed := range seeds() {
 		f.Add(seed)
 	}
