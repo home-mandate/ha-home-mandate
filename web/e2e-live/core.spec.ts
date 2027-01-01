@@ -2,7 +2,7 @@
 
 // The UI in direct mode and the pairing page against the real gateway without Home Assistant
 // (docs/TESTING.md section 3): a person signs in on the page of the house for tests, pairs an
-// agent, approves what it asks for and stops all agents. The spec plays the agent too: it asks
+// agent, approves what it asks for and stops all agents, and signs out. The spec plays the agent too: it asks
 // for a pairing code and calls the MCP endpoint. Started by e2e/core/browser_test.go (make
 // e2e-core with E2E_PLAYWRIGHT=1), which checks afterwards what the house was told to do.
 // Every test fails on CSP violations, console errors and page errors (../e2e/support.ts).
@@ -88,7 +88,7 @@ async function call(token: string, name: string, args: Record<string, unknown>):
   return { error: result.isError ? (result.content?.[0]?.text ?? 'error') : '', out: result.structuredContent ?? {} };
 }
 
-test('a person signs in, pairs an agent, approves its request and stops all agents', async ({ page, problems }, info) => {
+test('a person signs in, pairs an agent, approves its request, stops all agents and signs out', async ({ page, problems }, info) => {
   const t = texts(info.project.name).ui;
   const name = `Browser agent ${info.project.name}`;
   let token = '';
@@ -153,6 +153,18 @@ test('a person signs in, pairs an agent, approves its request and stops all agen
     await estop.getByRole('button', { name: t('set_estop_lift_confirm'), exact: true }).click();
     await expect(estop.getByRole('button', { name: t('set_estop_trigger') })).toBeVisible();
     expect((await call(token, 'get_state', { entity_id: device })).error).toBe('');
+  });
+
+  await test.step('sign-out', async () => {
+    await page.getByRole('button', { name: t('signout_button'), exact: true }).click();
+    await expect(page.getByRole('link', { name: t('signin_action') })).toBeVisible();
+    await page.goto(`${gateway}/ui/`);
+    await expect(page.getByRole('link', { name: t('signin_action') })).toBeVisible();
+    // Nobody is signed in any more, which Chromium reports as at the start.
+    expect((await page.request.get(`${gateway}/ui/api/session`)).status()).toBe(401);
+    const expected = problems.filter((p) => p.startsWith('Failed to load resource: the server responded with a status of 401 '));
+    expect(problems).toEqual(expected);
+    problems.length = 0;
   });
 });
 
