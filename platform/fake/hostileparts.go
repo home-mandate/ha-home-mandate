@@ -407,7 +407,11 @@ func HostileAnswers(good platform.Answer, others ...string) map[string][]Step {
 		"with an unknown nonce":          with(func(a *platform.Answer) { a.Choice = "HM_" + prefix + "_" + strings.Repeat("0", len(nonce)) }),
 		"with more behind it":            with(func(a *platform.Answer) { a.Choice += "0" }),
 		"cut":                            with(func(a *platform.Answer) { a.Choice = a.Choice[:len(a.Choice)-1] }),
-		"with hostile text":              with(func(a *platform.Answer) { a.Choice += HostileText }),
+		"of a hostile user, cut":         with(func(a *platform.Answer) { a.User, a.Choice = HostileText, a.Choice[:len(a.Choice)-1] }),
+		"of a hostile user, with an unknown nonce": with(func(a *platform.Answer) {
+			a.User, a.Choice = HostileText, "HM_"+prefix+"_"+strings.Repeat("0", len(nonce))
+		}),
+		"with hostile text": with(func(a *platform.Answer) { a.Choice += HostileText }),
 	}
 	for _, user := range others {
 		out["of "+user] = with(func(a *platform.Answer) { a.User = user })

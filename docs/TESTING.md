@@ -547,7 +547,7 @@ Every line is at least one test. New attack ideas are added here before they are
 
 **Hostile adapter** (`server/rules_test.go` checks all of it after every script, `server/ledger_test.go` every command the moment it reaches the adapter)
 - A command reaches the adapter => only if the test itself allowed it: a light the agent asked for, once per request, or a lock a person confirmed, once per confirmation; never during the emergency stop, never without a current connection, directory, household and account
-- Directory behind a change the adapter told of, from before the connection, read while there was none, older than `catalog.MaxAge`, from an adapter whose clock runs ahead, after a gap, without a connection, broken, twice, too large => nothing is decided on it
+- Directory behind a change the adapter told of, from before the connection, read while there was none, older than `catalog.MaxAge`, from an adapter whose clock runs ahead, after a gap, without a connection, broken, twice, too large => nothing is decided on it; nor on a connection that never tells the household or the own account
 - Answer of somebody who is no approver, of the gateway's own account, of nobody, from another adapter, with an unknown, cut, longer or old nonce, after the request ended, a hundred times => never counts, and a right one counts once
 - Dismissals of anybody, a thousand at once => at most one more message, and no answer
 - Executor that panics, ends its goroutine, hangs, ignores its deadline, answers late or outside the contract; connection lost or emergency stop during a command => one entry per command, nothing executed a second time

@@ -319,6 +319,32 @@ func TestAHostileHousehold(t *testing.T) {
 			return []fake.Step{account(platform.Account{}), account(platform.Account{Subject: fake.HostileText})}
 		}),
 	}
+	// A connection that tells everything but one thing: nothing is decided on it.
+	silent := func(steps func(house *platform.Snapshot) []fake.Step) func(*world) {
+		return func(w *world) {
+			w.goes()
+			house := w.house()
+			w.send(fake.Step{Status: &platform.Status{Connected: true, Behind: house.Rev, Missed: house.Rev}})
+			w.send(steps(&house)...)
+			w.passes(catalogPoll)
+			before := w.ledger.count()
+			w.agent.asks("light.attic", "turn_on")
+			w.agent.reads("light.attic")
+			w.press(olga, w.ledger.open()[0].choices[0])
+			w.passes(time.Minute)
+			w.agent.asks("light.hall", "turn_off")
+			if now := w.ledger.count(); now != before {
+				w.t.Errorf("%d commands on a connection that did not tell everything", now-before)
+			}
+			w.livesOn()
+		}
+	}
+	scripts["the household is never told"] = silent(func(house *platform.Snapshot) []fake.Step {
+		return []fake.Step{account(wiresOwn), {Snapshot: house}}
+	})
+	scripts["the own account is never told"] = silent(func(house *platform.Snapshot) []fake.Step {
+		return []fake.Step{at(berlin), {Snapshot: house}}
+	})
 	for name, home := range fake.HostileHomes() {
 		scripts[name] = func(w *world) {
 			w.send(at(home))
