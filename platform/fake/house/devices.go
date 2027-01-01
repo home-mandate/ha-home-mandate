@@ -75,8 +75,16 @@ func areas() []platform.Area {
 
 // devices of a new house.
 func devices() []*device {
-	resource := func(id, name, category, area string) platform.Resource {
-		return platform.Resource{ID: id, Identity: "house-" + category + "-" + area, Name: name, Category: category, Areas: []string{area}}
+	above := map[string]string{}
+	for _, a := range areas() {
+		above[a.ID] = a.Parent
+	}
+	resource := func(id, name, category, room string) platform.Resource {
+		r := platform.Resource{ID: id, Identity: "house-" + category + "-" + room, Name: name, Category: category}
+		for area := room; area != ""; area = above[area] {
+			r.Areas = append(r.Areas, area)
+		}
+		return r
 	}
 	return []*device{
 		{Resource: resource(HallLamp, "Hall lamp", light, "hall"), state: "off"},

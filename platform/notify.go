@@ -103,8 +103,9 @@ type Notifier interface {
 // where to look, never what a request is about. A message on the board has no choices.
 // Ring shows or replaces the hint key, Clear removes it, and Leftovers lists the keys of
 // the hints of approval requests still shown, e.g. after a crash, so that the core can
-// remove them. Keys are the core's. An adapter without a board leaves the hint to the
-// gateway's own interface.
+// remove them. Keys are the core's and have the form of Message.Key, never empty; an
+// adapter refuses any other. An adapter without a board leaves the hint to the gateway's
+// own interface.
 type Board interface {
 	Ring(ctx context.Context, key string, m Message) error
 	Clear(ctx context.Context, key string) error

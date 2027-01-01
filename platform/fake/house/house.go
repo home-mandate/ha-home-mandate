@@ -49,6 +49,7 @@ type House struct {
 	// with one as soon as it runs.
 	connected bool
 	rev       uint64 // the newest change of the directory or the connection
+	missed    uint64 // the newest change of the connection, the host may have missed something before it
 	areas     []platform.Area
 	devices   []*device
 	// untold is what the host does not know yet. Run alone tells it, each message made of
@@ -231,9 +232,10 @@ func (h *House) rouse() {
 func (h *House) connect() {
 	h.connected = true
 	h.rev++
+	h.missed = h.rev
 	h.told, h.untold = nil, untold{home: true, account: true, directory: true}
 	if h.host != nil {
-		h.host.Status(platform.Status{Connected: true, Behind: h.rev, Missed: h.rev})
+		h.host.Status(platform.Status{Connected: true, Behind: h.rev, Missed: h.missed})
 	}
 	h.rouse()
 	h.changed()
@@ -250,8 +252,9 @@ func (h *House) Disconnect() error {
 	h.connected = false
 	close(h.lost)
 	h.rev++
+	h.missed = h.rev
 	if h.host != nil {
-		h.host.Status(platform.Status{Behind: h.rev, Missed: h.rev})
+		h.host.Status(platform.Status{Behind: h.rev, Missed: h.missed})
 	}
 	h.changed()
 	return nil
@@ -290,7 +293,7 @@ func (h *House) reportDirectory() {
 	h.rev++
 	h.untold.directory = true
 	if h.connected && h.host != nil {
-		h.host.Status(platform.Status{Connected: true, Behind: h.rev})
+		h.host.Status(platform.Status{Connected: true, Behind: h.rev, Missed: h.missed})
 	}
 	h.rouse()
 	h.changed()
