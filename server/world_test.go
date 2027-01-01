@@ -67,11 +67,12 @@ const (
 	ownID = "svc-gateway"
 )
 
-// Two lights the household decided something about, by their identities: whatever they are
-// called, the mark and the rule stay with them until a person resolves the rename.
+// Lights the household decided something about, by their identities: whatever they are
+// called, the mark and the rules stay with them until a person resolves the rename.
 const (
 	markedLight = "c" // light.cellar, marked as critical
 	deniedLight = "w" // light.boiler, which a rule of the mandates denies
+	askedLight  = "p" // light.porch, which somebody has to confirm turning on
 )
 
 var (
@@ -313,7 +314,7 @@ func (w *world) admit(name string, transport http.RoundTripper) *worldAgent {
 	if err != nil {
 		w.t.Fatal(err)
 	}
-	mandate := strings.NewReplacer("user-1", approver, "m-voice-assistant", mandateOf(a.ClientID), `"rules":[`, `"rules":[`+ruleForTheBoiler+`,`).
+	mandate := strings.NewReplacer("user-1", approver, "m-voice-assistant", mandateOf(a.ClientID), `"rules":[`, `"rules":[`+rulesForLights+`,`).
 		Replace(mandateFor(w.t, s.household, a.ClientID))
 	if _, err := s.mandates.Put(ctx, []byte(mandate), localAdmin); err != nil {
 		w.t.Fatal(err)
@@ -330,8 +331,10 @@ func (w *world) admit(name string, transport http.RoundTripper) *worldAgent {
 	return &worldAgent{w, name, a.ClientID, session, token}
 }
 
-// ruleForTheBoiler denies one light by its ID.
-const ruleForTheBoiler = `{"id":"r-boiler","resource":{"entity_id":"light.boiler"},"actions":["*"],"decision":"deny"}`
+// rulesForLights name two lights by their IDs, so they hold for any category.
+const rulesForLights = `{"id":"r-boiler","resource":{"entity_id":"light.boiler"},"actions":["*"],"decision":"deny"},
+	{"id":"r-porch-on","resource":{"entity_id":"light.porch"},"actions":["turn_on"],"decision":"ask"},
+	{"id":"r-porch-off","resource":{"entity_id":"light.porch"},"actions":["turn_off"],"decision":"allow"}`
 
 func mandateOf(clientID string) string { return "m-" + clientID[len("hm-client:"):] }
 
@@ -389,6 +392,7 @@ func (w *world) house() platform.Snapshot {
 			{ID: "light.attic", Identity: "a", Name: "Attic light", Category: "light"},
 			{ID: "light.cellar", Identity: markedLight, Name: "Cellar light", Category: "light"},
 			{ID: "light.boiler", Identity: deniedLight, Name: "Boiler lamp", Category: "light"},
+			{ID: "light.porch", Identity: askedLight, Name: "Porch light", Category: "light"},
 			{ID: "lock.front", Identity: "f", Name: "Front door", Category: "lock", Areas: []string{"hall"}},
 			{ID: "lock.back", Identity: "b", Name: "Back door", Category: "lock", Areas: []string{"hall"}},
 			{ID: "lock.side", Identity: "s", Name: "Side door", Category: "lock"}}} // no script asks for it: a check afterwards may

@@ -164,10 +164,17 @@ func (l *ledger) answered(a *asking, text string) {
 	}
 }
 
-// needsPeople tells whether somebody has to confirm a: unlocking, and everything with the
-// light the household marked as critical, whatever it is called now. l.mu is held.
+// needsPeople tells whether somebody has to confirm a: unlocking, and what confirmedLight
+// names. l.mu is held.
 func (l *ledger) needsPeople(a *asking) bool {
-	return l.directory.good[a.entity].Category != "light" || a.identity == markedLight
+	return l.directory.good[a.entity].Category != "light" || confirmedLight(a.identity, a.action)
+}
+
+// confirmedLight tells whether somebody has to confirm action on the light identity,
+// whatever it is called now: everything on the one the household marked as critical, and
+// what a rule says.
+func confirmedLight(identity, action string) bool {
+	return identity == markedLight || identity == askedLight && action == "turn_on"
 }
 
 // pressed notes an answer before the adapter reports it. The first one in the adapter's own
@@ -264,7 +271,7 @@ func (l *ledger) executes(ctx context.Context, c platform.Command) (ended func(p
 		l.problem("%s executed as a %s, it is a %q", cmd.id, c.Target.Category, category)
 	case c.Target.Identity == deniedLight:
 		l.problem("%s executed, which a rule denies by the former name of the device", cmd.id)
-	case category == "light" && slices.Contains([]string{"turn_on", "turn_off", "set"}, c.Action) && c.Target.Identity != markedLight:
+	case category == "light" && slices.Contains([]string{"turn_on", "turn_off", "set"}, c.Action) && !confirmedLight(c.Target.Identity, c.Action):
 		l.direct(c, cmd)
 	case category == "light", category == "lock" && c.Action == "unlock":
 		l.confirmed(c, cmd)

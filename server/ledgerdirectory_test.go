@@ -178,10 +178,10 @@ func areasOf(list []platform.Area) (map[string]bool, bool) {
 	return out, true
 }
 
-// admitted tells whether the core may take r: the categories are those the house has.
+// admitted tells whether the core may take r: the categories are those the scripts use.
 func admitted(r platform.Resource, areas map[string]bool) bool {
 	return printable(r.ID, platform.MaxIDLength) && (r.Identity == "" || printable(r.Identity, platform.MaxIDLength)) &&
-		(r.Category == "light" || r.Category == "lock") && utf8.ValidString(r.Name) && len(r.Name) <= platform.MaxNameBytes &&
+		slices.Contains([]string{"light", "lock", "switch"}, r.Category) && utf8.ValidString(r.Name) && len(r.Name) <= platform.MaxNameBytes &&
 		len(r.Areas) <= platform.MaxResourceAreas && !twice(r.Areas) && !slices.ContainsFunc(r.Areas, func(a string) bool { return !areas[a] })
 }
 

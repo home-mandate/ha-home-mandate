@@ -35,17 +35,23 @@ func inState(id, state string) platform.State {
 		"state": {Value: platform.Value{Kind: platform.KindText, Text: state}, Quality: platform.QualityReported}}}
 }
 
+// changes sends a directory in which change was done to entity.
+func (w *world) changes(entity string, change func(*platform.Resource)) {
+	w.t.Helper()
+	house := w.house()
+	for i := range house.Resources {
+		if house.Resources[i].ID == entity {
+			change(&house.Resources[i])
+		}
+	}
+	w.send(fake.Step{Snapshot: &house})
+}
+
 // changes are what may happen while a command of a for entity waits for its turn.
 func changes() map[string]func(w *world, a *worldAgent, entity string) {
 	directory := func(change func(*platform.Resource)) func(*world, *worldAgent, string) {
 		return func(w *world, _ *worldAgent, entity string) {
-			house := w.house()
-			for i := range house.Resources {
-				if house.Resources[i].ID == entity {
-					change(&house.Resources[i])
-				}
-			}
-			w.send(fake.Step{Snapshot: &house})
+			w.changes(entity, change)
 		}
 	}
 	ui := func(w *world, method, path string, body any) {
@@ -86,22 +92,35 @@ func TestWhatChangesWhileACommandWaits(t *testing.T) {
 	direct := func(w *world, a *worldAgent) func() {
 		return func() { a.asksBeside("light.attic", "turn_on") }
 	}
-	confirmed := func(w *world, a *worldAgent) func() {
-		r := w.question(a, "lock.back", "unlock")
-		if r == nil {
-			w.t.FailNow()
+	confirms := func(entity, action string) func(*world, *worldAgent) func() {
+		return func(w *world, a *worldAgent) func() {
+			r := w.question(a, entity, action)
+			if r == nil {
+				w.t.FailNow()
+			}
+			return func() { w.press(olga, r.choices[0]) }
 		}
-		return func() { w.press(olga, r.choices[0]) }
 	}
+	confirmed := confirms("lock.back", "unlock")
 	add("direct", "light.attic", changes(), direct)
 	add("confirmed", "lock.back", changes(), confirmed)
-	add("direct", "light.attic", map[string]func(*world, *worldAgent, string){
-		"the device is marked as critical": func(w *world, _ *worldAgent, entity string) {
-			if rec := w.ui(http.MethodPut, "/api/devices/critical", olga, map[string]any{"entity_id": entity, "critical": true}); rec.Code >= http.StatusMultipleChoices {
-				w.t.Errorf("marked: %d %s", rec.Code, rec.Body)
-			}
-		},
-	}, direct)
+	marked := func(w *world, _ *worldAgent, entity string) {
+		if rec := w.ui(http.MethodPut, "/api/devices/critical", olga, map[string]any{"entity_id": entity, "critical": true}); rec.Code >= http.StatusMultipleChoices {
+			w.t.Errorf("marked: %d %s", rec.Code, rec.Body)
+		}
+	}
+	add("direct", "light.attic", map[string]func(*world, *worldAgent, string){"the device is marked as critical": marked}, direct)
+	// The mandate says of this one what it said before: only that it is another device than
+	// the one decided on, or shown to the approver, holds the command back.
+	becomesASwitch := func(w *world, _ *worldAgent, entity string) {
+		w.changes(entity, func(r *platform.Resource) { r.Category = "switch" })
+	}
+	add("direct, by a rule for the device", "light.porch", map[string]func(*world, *worldAgent, string){"the device is a switch": becomesASwitch},
+		func(w *world, a *worldAgent) func() { return func() { a.asksBeside("light.porch", "turn_off") } })
+	add("confirmed, by a rule for the device", "light.porch", map[string]func(*world, *worldAgent, string){
+		"the device is a switch":           becomesASwitch,
+		"the device is marked as critical": marked,
+	}, confirms("light.porch", "turn_on"))
 	add("confirmed", "lock.back", map[string]func(*world, *worldAgent, string){
 		"the door is in another state": func(w *world, _ *worldAgent, entity string) {
 			w.send(fake.Step{States: &platform.StateUpdate{States: []platform.State{inState(entity, "jammed")}}})
