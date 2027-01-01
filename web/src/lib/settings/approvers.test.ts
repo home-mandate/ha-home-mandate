@@ -3,6 +3,7 @@
 import { describe, expect, it } from 'vitest';
 import type { Approver, ApproverCandidates, ApproverDevice, ApproverList, CandidateDevice } from '../api/types.ts';
 import {
+  afterChange,
   ambiguousDevices,
   freeDevices,
   getsCritical,
@@ -306,5 +307,56 @@ describe('phones of the devices (issue #297)', () => {
     expect(shown.approvers[0]?.devices).toEqual([stored('one', 'unknown', 'p1', true), stored('two', 'unknown', 'p2')]);
     expect(shown).toMatchObject({ candidates: list.candidates, version: '1' });
     expect(list.approvers[0]?.devices[0]?.state).toBe('ok');
+  });
+});
+
+describe('a stored change without the list', () => {
+  const known: ApproverList = {
+    approvers: [approver('a', R('push', 'push'), { ui: true }), approver('b', R('push', 'push'))],
+    candidates,
+    version: '1',
+  };
+  const change = { ui: false, ui_critical: false, language: null };
+
+  it('shows what was saved, with devices not checked, and nobody else changed', () => {
+    const devices = [
+      { service: 'mobile_app_pixel', critical: false },
+      { service: 'mobile_app_mac', critical: true, binding: 'dev-mac' },
+      { service: 'mobile_app_gone', critical: false },
+    ];
+    const shown = afterChange(known, { user_id: 'a', name: 'other' }, { ...change, devices, language: 'de' });
+    expect(shown.approvers[0]).toStrictEqual({
+      user_id: 'a',
+      name: 'a',
+      devices: [
+        { service: 'mobile_app_pixel', critical: false, state: 'unknown', name: 'Pixel', binding: 'dev-pixel' },
+        { service: 'mobile_app_mac', critical: true, state: 'unknown', name: 'Mac', binding: 'dev-mac' },
+        { service: 'mobile_app_gone', critical: false, state: 'unknown', name: null },
+      ],
+      ui: false,
+      ui_critical: false,
+      language: 'de',
+      reach: R('unknown', 'unknown'),
+    });
+    expect(shown.approvers[1]).toBe(known.approvers[1]);
+    expect(shown).toMatchObject({ candidates, version: '1' });
+  });
+
+  it('shows the phone chosen, not the one it replaced under the same service', () => {
+    const stored = approver('a', R('none', 'none'), { devices: [{ service: 'mobile_app_pixel', critical: true, state: 'changed', name: 'Old Pixel', binding: 'dev-old' }] });
+    const devices = [{ service: 'mobile_app_pixel', critical: false, binding: 'dev-pixel' }];
+    const shown = afterChange({ ...known, approvers: [stored] }, stored, { ...change, devices });
+    expect(shown.approvers[0]?.devices).toStrictEqual([{ service: 'mobile_app_pixel', critical: false, state: 'unknown', name: 'Pixel', binding: 'dev-pixel' }]);
+  });
+
+  it.each([
+    [{ devices: [], ui: true, ui_critical: false }, R('ui', 'none')],
+    [{ devices: [], ui: true, ui_critical: true }, R('ui', 'ui')],
+    [{ devices: [{ service: 'mobile_app_pixel', critical: true }], ui: true, ui_critical: false }, R('ui', 'unknown')],
+    [{ devices: [{ service: 'mobile_app_pixel', critical: false }], ui: false, ui_critical: false }, R('unknown', 'none')],
+  ])('adds a person, reached as far as is known: %o', (update, reach) => {
+    const shown = afterChange(known, { user_id: 'c', name: 'Kim' }, { ...update, language: null });
+    expect(shown.approvers).toHaveLength(3);
+    expect(shown.approvers[2]).toMatchObject({ user_id: 'c', name: 'Kim', reach });
   });
 });

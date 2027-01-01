@@ -16,11 +16,14 @@ import (
 
 const (
 	// Test notifications: per approver one in 30 seconds, ten a minute overall.
-	testLimitPerApprover = 1
-	testPeriodApprover   = 30 * time.Second
-	testLimitOverall     = 10
-	testPeriodOverall    = time.Minute
-	candidatesTimeout    = 10 * time.Second
+	testLimitPerApprover   = 1
+	testPeriodApprover     = 30 * time.Second
+	testLimitOverall       = 10
+	testPeriodOverall      = time.Minute
+	candidatesTimeout      = 10 * time.Second
+	// listAfterChangeTimeout leaves the answer to a stored change time before the browser
+	// gives up (DEFAULT_TIMEOUT_MS in web/src/lib/api/client.ts) after the checks before it.
+	listAfterChangeTimeout = 3 * time.Second
 )
 
 // wireApproverDevice is a device as a change names it. Binding is the administrator's
@@ -248,7 +251,8 @@ func approverID(r *request) (string, error) {
 // putApprover saves a person's channels (decision F2). The rules of internal/approval
 // apply, and the server checks against Home Assistant now: the person exists, each
 // device has the Companion App, and the UI channel is only for an administrator (fail
-// closed). Errors name only the field.
+// closed). Errors name only the field. It answers with the list, or with nothing if the
+// list cannot be read once the change is stored: that is no failure of the change.
 func (s *Server) putApprover(r *request) (any, error) {
 	id := r.PathValue("id")
 	if !platform.ValidSubject(id) {
@@ -316,9 +320,14 @@ func (s *Server) putApprover(r *request) (any, error) {
 	s.logReplaced(id, stored, ap.Devices)
 	s.publish(event{Type: "approvers.changed"})
 	s.SystemChanged()
-	out, err := s.approverList(r.Context())
+	ctx, cancel := context.WithTimeout(r.Context(), listAfterChangeTimeout)
+	defer cancel()
+	out, err := s.approverList(ctx)
 	if err != nil {
-		return nil, unavailableOr(err)
+		if r.Context().Err() == nil { // else nobody waits for the list any more
+			s.cfg.Logger.Warn("approvers not read after a change, which is stored", "error", err)
+		}
+		return nil, nil
 	}
 	return out, nil
 }

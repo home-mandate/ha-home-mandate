@@ -6,7 +6,7 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/svelte';
-import { ApiError } from '../../api/client.ts';
+import { ApiError, type ApiClient } from '../../api/client.ts';
 import type { MockClient } from '../../api/mock.ts';
 import type { ApproverDeviceUpdate, ApproverUpdate } from '../../api/types.ts';
 import { setLocale } from '../../paraglide/runtime.js';
@@ -203,5 +203,53 @@ describe('a list that cannot be read after a change', () => {
     language.focus();
     await readable();
     expect(document.activeElement).toBe(language);
+  });
+});
+
+// Home Assistant goes away right after the change is stored (#314): the answer comes without
+// the list, and no read works until it is back.
+describe('a change stored just before Home Assistant goes away', () => {
+  async function goesAway() {
+    const api = await start();
+    const [put, approvers] = [api.putApprover.bind(api), api.approvers.bind(api)];
+    let gone = false;
+    api.approvers = async () => (gone ? Promise.reject(new ApiError('unavailable', 503)) : approvers());
+    const unlisted = async (...args: Parameters<typeof put>) => {
+      gone = true;
+      await put(...args);
+      return undefined;
+    };
+    (api as ApiClient).putApprover = unlisted;
+    return async () => {
+      gone = false;
+      api.control.emit({ type: 'approvers.changed' });
+      await settled();
+    };
+  }
+  const announced = () => plain(screen.getAllByRole('status').map((s) => s.textContent).join(' '));
+  const language = () => within(card('Alex')).getByLabelText<HTMLSelectElement>('Notification language');
+
+  it('shows as saved', async () => {
+    const back = await goesAway();
+    await fireEvent.change(language(), { target: { value: 'de' } });
+    await waitFor(() => expect(announced()).toContain('Alex: saved.'));
+    await settled();
+    expect(alertOf(card('Alex'))).toBe('');
+    expect(language().value).toBe('de');
+    await back();
+    expect(language().value).toBe('de');
+  });
+
+  it('shows a person added', async () => {
+    const back = await goesAway();
+    await fireEvent.change(within(row()).getByLabelText('Person from Home Assistant'), { target: { value: 'u-guest' } });
+    await fireEvent.change(within(row()).getByLabelText('Device'), { target: { value: 'dev-pixel_7-2' } });
+    await fireEvent.click(button(row(), 'Add person'));
+    await waitFor(() => expect(device('Kim', 'mobile_app_pixel_7')).toBeTruthy());
+    await settled();
+    expect(alertOf(row())).toBe('');
+    expect(card('Kim')).toBeTruthy();
+    await back();
+    expect(device('Kim', 'mobile_app_pixel_7')).toBeTruthy();
   });
 });

@@ -168,6 +168,33 @@ export function whileUnreachable(list: ApproverList): ApproverList {
   };
 }
 
+/**
+ * afterChange is the list last read with a stored change of a person whose answer brought no
+ * list: what was saved, with the devices not checked, so nothing counts as reached by push.
+ * The next read shows what the server finds. The version stays the one of the list read.
+ */
+export function afterChange(list: ApproverList, person: { user_id: string; name: string }, u: ApproverUpdate): ApproverList {
+  const before = list.approvers.find((a) => a.user_id === person.user_id);
+  const devices = u.devices.map((d): ApproverDevice => {
+    const stored = before?.devices.find((s) => s.service === d.service && (d.binding === undefined || d.binding === s.binding));
+    const known = stored ?? list.candidates.devices.find((c) => c.service === d.service);
+    const binding = d.binding ?? known?.binding;
+    return { service: d.service, critical: d.critical, state: 'unknown', name: known?.name ?? null, ...(binding === undefined ? {} : { binding }) };
+  });
+  const reach = (ui: boolean, device: boolean): ApproverReach => (ui ? 'ui' : device ? 'unknown' : 'none');
+  const after: Approver = {
+    user_id: person.user_id,
+    name: before?.name ?? person.name,
+    devices,
+    ui: u.ui,
+    ui_critical: u.ui_critical,
+    language: u.language,
+    // The server stores the UI channel only for an administrator.
+    reach: { normal: reach(u.ui, devices.length > 0), critical: reach(u.ui_critical, devices.some((d) => d.critical)) },
+  };
+  return { ...list, approvers: before ? list.approvers.map((a) => (a === before ? after : a)) : [...list.approvers, after] };
+}
+
 /** phoneKey tells phones to choose apart: by the phone itself, so another one under its service is not it. */
 export function phoneKey(d: Candidate): string {
   return d.binding ?? d.service;
