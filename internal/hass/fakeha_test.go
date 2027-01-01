@@ -26,12 +26,12 @@ const (
 // fakeHA is a scriptable stand-in for the Home Assistant WebSocket API, modelled on
 // homeassistant/components/websocket_api. The E2E environment tests against a real HA.
 type fakeHA struct {
-	t     *testing.T
+	t     testing.TB
 	srv   *httptest.Server
 	token string
 
 	mu            sync.Mutex
-	authMode      string // "ok" (default), "invalid", "silent"
+	authMode      string // "ok" (default), "invalid", "silent", "away" (ends every connection)
 	ignorePing    bool
 	failSubscribe bool
 	refuseEvents  []string      // subscribe_events for these event types fails
@@ -52,7 +52,7 @@ func (m fakeMsg) id() int64   { f, _ := m["id"].(float64); return int64(f) }
 
 const fakeToken = "test-token-5f1c9a0e7b2d"
 
-func newFakeHA(t *testing.T) *fakeHA {
+func newFakeHA(t testing.TB) *fakeHA {
 	t.Helper()
 	f := &fakeHA{
 		t:        t,
@@ -116,6 +116,9 @@ func (f *fakeHA) serve(w http.ResponseWriter, r *http.Request) {
 }
 
 func (f *fakeHA) authenticate(ctx context.Context, conn *websocket.Conn, mode string) bool {
+	if mode == "away" {
+		return false
+	}
 	f.write(ctx, conn, map[string]any{"type": "auth_required", "ha_version": "2026.9.4"})
 	_, data, err := conn.Read(ctx)
 	if err != nil {
