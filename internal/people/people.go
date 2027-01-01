@@ -13,7 +13,6 @@ import (
 	"fmt"
 	"log/slog"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/home-mandate/ha-home-mandate/platform"
@@ -49,7 +48,9 @@ type Config struct {
 type Directory struct {
 	cfg Config
 
-	mu        sync.Mutex
+	// turn holds a value while one caller uses the fields below, also during its call of the
+	// platform, so that waiting for it can end with the caller's context.
+	turn      chan struct{}
 	at        time.Time
 	bySubject map[string]platform.Person
 	failedAt  time.Time
@@ -67,14 +68,34 @@ func New(cfg Config) *Directory {
 	if cfg.Service == nil {
 		cfg.Service = func() string { return "" }
 	}
-	return &Directory{cfg: cfg}
+	return &Directory{cfg: cfg, turn: make(chan struct{}, 1)}
 }
+
+// take waits for the caller's turn at the accounts, at most as long as ctx lasts; an
+// error means it was not given. The turn ends with leave.
+func (d *Directory) take(ctx context.Context) error {
+	select {
+	case d.turn <- struct{}{}:
+		return nil
+	default:
+	}
+	select {
+	case d.turn <- struct{}{}:
+		return nil
+	case <-ctx.Done():
+		return fmt.Errorf("%w: %w", ErrUnavailable, ctx.Err())
+	}
+}
+
+func (d *Directory) leave() { <-d.turn }
 
 // all returns the accounts, asking the platform when the last answer is older than TTL.
 // A failed answer is never replaced by an older list.
 func (d *Directory) all(ctx context.Context) (map[string]platform.Person, error) {
-	d.mu.Lock()
-	defer d.mu.Unlock()
+	if err := d.take(ctx); err != nil {
+		return nil, err
+	}
+	defer d.leave()
 	now := d.cfg.Now()
 	if d.bySubject != nil && now.Sub(d.at) < TTL && !now.Before(d.at) {
 		return d.bySubject, nil
@@ -88,8 +109,8 @@ func (d *Directory) all(ctx context.Context) (map[string]platform.Person, error)
 	return d.refresh(ctx)
 }
 
-// refresh asks the platform for the accounts and keeps the answer, also a failure; d.mu
-// is held. The call is shared by everyone waiting for it, so it does not end with the
+// refresh asks the platform for the accounts and keeps the answer, also a failure; the
+// caller has its turn. The call is shared by everyone waiting for it, so it does not end with the
 // caller's context, only after Timeout. Accounts whose subject the contract refuses, and
 // administrators that are not active, are left out; a name the contract refuses is
 // dropped, the account stays. A later account with the same subject replaces an earlier
@@ -177,14 +198,21 @@ func (d *Directory) IsAdminNow(ctx context.Context, subject string) (bool, error
 	if d.cfg.Identity == nil {
 		return false, ErrUnavailable
 	}
-	d.mu.Lock()
-	all, err := d.refresh(ctx)
-	d.mu.Unlock()
+	all, err := d.askNow(ctx)
 	if err != nil {
 		return false, err
 	}
 	p, ok := all[subject]
 	return ok && admin(p), nil
+}
+
+// askNow is refresh in the caller's turn.
+func (d *Directory) askNow(ctx context.Context) (map[string]platform.Person, error) {
+	if err := d.take(ctx); err != nil {
+		return nil, err
+	}
+	defer d.leave()
+	return d.refresh(ctx)
 }
 
 // OtherAdmin tells whether an administrator other than subject exists: an active person,
