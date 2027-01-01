@@ -216,7 +216,7 @@
         if (!update) throw new ApiError('conflict', 0);
         const known = list.data;
         // The change shows now, whether or not the list can be read.
-        list.set((await app.api.putApprover(userId, update, known.version)) ?? afterChange(known, current, update));
+        list.set((await app.api.putApprover(userId, update, known.version)) ?? afterChange(list.data ?? known, current, update));
         ok = true;
         return m.set_approver_saved({ person: isolate(name) });
       },
@@ -305,7 +305,7 @@
         // Someone else added them meanwhile: this would replace what they set up.
         if (list.data.approvers.some((a) => a.user_id === p.user_id)) throw new ApiError('conflict', 0);
         const known = list.data;
-        list.set((await app.api.putApprover(p.user_id, update, known.version)) ?? afterChange(known, p, update));
+        list.set((await app.api.putApprover(p.user_id, update, known.version)) ?? afterChange(list.data ?? known, p, update));
         ok = true;
         return m.set_approver_added({ person: isolate(cleanUntrusted(p.name)) });
       },

@@ -16,13 +16,14 @@ import (
 
 const (
 	// Test notifications: per approver one in 30 seconds, ten a minute overall.
-	testLimitPerApprover   = 1
-	testPeriodApprover     = 30 * time.Second
-	testLimitOverall       = 10
-	testPeriodOverall      = time.Minute
-	candidatesTimeout      = 10 * time.Second
-	// listAfterChangeTimeout leaves the answer to a stored change time before the browser
-	// gives up (DEFAULT_TIMEOUT_MS in web/src/lib/api/client.ts) after the checks before it.
+	testLimitPerApprover = 1
+	testPeriodApprover   = 30 * time.Second
+	testLimitOverall     = 10
+	testPeriodOverall    = time.Minute
+	candidatesTimeout    = 10 * time.Second
+	// listAfterChangeTimeout is short: once a change is stored, its answer should come before
+	// the browser gives up (DEFAULT_TIMEOUT_MS in web/src/lib/api/client.ts), and the checks
+	// before it took some of that time.
 	listAfterChangeTimeout = 3 * time.Second
 )
 
@@ -319,7 +320,7 @@ func (s *Server) putApprover(r *request) (any, error) {
 	}
 	s.logReplaced(id, stored, ap.Devices)
 	s.publish(event{Type: "approvers.changed"})
-	s.SystemChanged()
+	s.later(s.SystemChanged) // it may ask the platform too; the answer does not wait for it
 	ctx, cancel := context.WithTimeout(r.Context(), listAfterChangeTimeout)
 	defer cancel()
 	out, err := s.approverList(ctx)

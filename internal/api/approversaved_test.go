@@ -6,6 +6,7 @@ import (
 	"context"
 	"net/http"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -79,5 +80,27 @@ func TestAStoredChangeDoesNotWaitForAnAdapterThatHangs(t *testing.T) {
 	h.wantSaved(r)
 	if left <= 0 || left > listAfterChangeTimeout {
 		t.Errorf("time for the adapter = %v", left)
+	}
+}
+
+// The announcement of the new status may ask the platform as well: the answer does not wait
+// for it.
+func TestAStoredChangeDoesNotWaitForTheAnnouncement(t *testing.T) {
+	h := newHarness(t)
+	release, busy := make(chan struct{}), make(chan struct{})
+	h.srv.later(func() { close(busy); <-release }) // what is announced before it takes long
+	<-busy
+	var asked atomic.Int32
+	status := h.srv.cfg.Status
+	h.srv.cfg.Status = func() Status { asked.Add(1); return status() }
+	h.ok(http.MethodPut, "/api/approvers/"+annaID, putBody(nil, true, false, nil), nil)
+	answered := asked.Load()
+	announced := make(chan struct{})
+	h.srv.later(func() { close(announced) })
+	close(release)
+	<-announced
+	// One more question than until the answer: the announcement came after it.
+	if asked.Load() <= answered {
+		t.Errorf("status asked %d times until the answer and never after it", answered)
 	}
 }
