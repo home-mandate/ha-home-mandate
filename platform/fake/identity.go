@@ -9,7 +9,6 @@ import (
 	"net/url"
 	"slices"
 	"sync"
-	"testing"
 
 	"github.com/home-mandate/ha-home-mandate/platform"
 )
@@ -106,12 +105,12 @@ func cloneHousehold(h []platform.HouseholdPerson) []platform.HouseholdPerson {
 // IdentityJSON returns an identity that passes every answer of id through encoding/json,
 // as the wire to an adapter in another process will; what does not come back the same is
 // reported to tb, as with JSON. Errors pass as they are.
-func IdentityJSON(tb testing.TB, id platform.Identity) platform.Identity {
+func IdentityJSON(tb Reporter, id platform.Identity) platform.Identity {
 	return jsonIdentity{tb: tb, id: id}
 }
 
 type jsonIdentity struct {
-	tb testing.TB
+	tb Reporter
 	id platform.Identity
 }
 
