@@ -99,7 +99,7 @@ func (d *Directory) refresh(ctx context.Context) (map[string]platform.Person, er
 	defer cancel()
 	list, err := d.cfg.Identity.Persons(ctx)
 	if err != nil {
-		d.bySubject, d.failure, d.failedAt = nil, errors.Join(ErrUnavailable, err), d.cfg.Now()
+		d.bySubject, d.failure, d.failedAt = nil, fmt.Errorf("%w: %w", ErrUnavailable, err), d.cfg.Now()
 		return nil, d.failure
 	}
 	d.failure = nil
@@ -241,7 +241,7 @@ func (d *Directory) Household(ctx context.Context) ([]Member, error) {
 	defer cancel()
 	list, err := d.cfg.Identity.HouseholdPersons(hctx)
 	if err != nil {
-		return nil, errors.Join(ErrUnavailable, err)
+		return nil, fmt.Errorf("%w: %w", ErrUnavailable, err)
 	}
 	service := d.cfg.Service()
 	out := []Member{}

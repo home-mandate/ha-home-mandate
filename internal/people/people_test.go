@@ -162,6 +162,9 @@ func TestFailsClosed(t *testing.T) {
 	if ok || !errors.Is(err, ErrUnavailable) || !errors.Is(err, boom) {
 		t.Fatalf("IsAdmin during the failure = %v, %v", ok, err)
 	}
+	if text := err.Error(); strings.Contains(text, "\n") {
+		t.Errorf("error %q, want one line for the log", text)
+	}
 	h.id.Fail(nil)
 	h.now.add(Retry - time.Nanosecond)
 	if ok, err := h.dir.IsAdmin(ctx, markus); ok || !errors.Is(err, ErrUnavailable) {
