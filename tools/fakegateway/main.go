@@ -11,6 +11,8 @@
 //	HOUSE_PASSWORD      password of everyone on the house's sign-in page (required)
 //	HOUSE_CONTROL_ADDR  listen address of the control port, loopback only (127.0.0.1:0)
 //	HOUSE_SIGNIN_ADDR   listen address of the sign-in page, loopback only (127.0.0.1:0)
+//	HOUSE_STDIN         "hold": it stops once its standard input ends, so that it never
+//	                    outlives the test that started it
 //
 // Once both listen, it prints one line of JSON with their addresses on stdout (Addresses).
 // What the control port takes is in control.go.
@@ -21,6 +23,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"net/netip"
@@ -38,6 +41,8 @@ const (
 	envPassword = "HOUSE_PASSWORD"
 	envControl  = "HOUSE_CONTROL_ADDR"
 	envSignIn   = "HOUSE_SIGNIN_ADDR"
+	envStdin    = "HOUSE_STDIN"
+	stdinHolds  = "hold"
 	anyPort     = "127.0.0.1:0"
 
 	readTimeout = 10 * time.Second
@@ -84,6 +89,15 @@ func serve(ctx context.Context, e server.Env) (int, error) {
 	}
 	if err := e.Unsetenv(envPassword); err != nil {
 		return 0, err
+	}
+	if e.Getenv(envStdin) == stdinHolds {
+		var stop context.CancelFunc
+		ctx, stop = context.WithCancel(ctx)
+		defer stop()
+		go func() {
+			_, _ = io.Copy(io.Discard, e.Stdin) // an input that cannot be read has ended
+			stop()
+		}()
 	}
 	control, err := listen(e, envControl)
 	if err != nil {

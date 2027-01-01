@@ -141,3 +141,30 @@ func TestTheControlPortAlsoListensOnIPv6Loopback(t *testing.T) {
 		t.Error("the house has the name of Home Assistant's adapter")
 	}
 }
+
+// A test that dies closes the standard input of the programs it started: they stop.
+func TestServeEndsWithItsInput(t *testing.T) {
+	vars, logs := settings(t), &lockedBuffer{}
+	vars[envStdin] = stdinHolds
+	e := environment(vars, io.Discard, logs)
+	in, held := io.Pipe()
+	e.Stdin = in
+	code := make(chan int, 1)
+	go func() { code <- commandLine(e).Run(t.Context(), []string{"serve"}) }()
+	select {
+	case got := <-code:
+		t.Fatalf("serve = %d while its input is open\n%s", got, logs)
+	case <-time.After(testwait.Never):
+	}
+	if err := held.Close(); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case got := <-code:
+		if got != 0 {
+			t.Errorf("serve = %d\n%s", got, logs)
+		}
+	case <-time.After(testwait.Long):
+		t.Fatal("serve outlives its input")
+	}
+}
