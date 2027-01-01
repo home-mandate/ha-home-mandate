@@ -3,6 +3,7 @@
 package approval
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"slices"
@@ -27,7 +28,7 @@ func TestOpenRequestAsksAgainAfterAReconnect(t *testing.T) {
 	third := je.notifier.next(t)
 
 	je.delivered(t, 3)
-	je.svc.Reconnected(je.now.Add(time.Second), true)
+	je.svc.Reconnected(t.Context(), je.now.Add(time.Second), true)
 
 	got := map[string]sent{}
 	for range 3 {
@@ -60,7 +61,7 @@ func TestAskingAgainUsesTheApproversLanguage(t *testing.T) {
 		je.notifier.next(t)
 	}
 	je.delivered(t, 3)
-	je.svc.Reconnected(je.now.Add(time.Second), true)
+	je.svc.Reconnected(t.Context(), je.now.Add(time.Second), true)
 	want := map[string]string{
 		"mobile_app_markus": i18n.T(i18n.DE, i18n.ApprovalReconnected, nil),
 		"mobile_app_anna":   i18n.T(i18n.EN, i18n.ApprovalReconnected, nil),
@@ -83,7 +84,7 @@ func TestOnlyOpenRequestsAskAgainOnDevicesThatHadThem(t *testing.T) {
 	je.notifier.setFail("mobile_app_tablet", false)
 
 	je.delivered(t, 2)
-	je.svc.Reconnected(je.now.Add(time.Second), true)
+	je.svc.Reconnected(t.Context(), je.now.Add(time.Second), true)
 	again := []string{je.notifier.next(t).service, je.notifier.next(t).service}
 	if slices.Contains(again, "mobile_app_tablet") {
 		t.Errorf("asked again on %v", again)
@@ -93,7 +94,7 @@ func TestOnlyOpenRequestsAskAgainOnDevicesThatHadThem(t *testing.T) {
 	wait(t, ch)
 	je.svc.background.Wait()
 	before := je.notifier.count()
-	je.svc.Reconnected(je.now.Add(time.Second), true)
+	je.svc.Reconnected(t.Context(), je.now.Add(time.Second), true)
 	if je.notifier.count() != before {
 		t.Error("an ended request asked again")
 	}
@@ -115,14 +116,14 @@ func TestRemovalMissedDuringTheGapFollowsWithTheReconnect(t *testing.T) {
 	je.clearer.err = nil
 	je.clearer.mu.Unlock()
 	before := je.notifier.count()
-	je.svc.Reconnected(je.now.Add(time.Second), true)
+	je.svc.Reconnected(t.Context(), je.now.Add(time.Second), true)
 	if got := je.clearer.list()[failed:]; len(got) != failed {
 		t.Errorf("after the reconnect cleared %+v, want %d", got, failed)
 	}
 	if je.notifier.count() != before {
 		t.Error("an ended request asked again")
 	}
-	je.svc.Reconnected(je.now.Add(time.Second), true)
+	je.svc.Reconnected(t.Context(), je.now.Add(time.Second), true)
 	if got := len(je.clearer.list()); got != 2*failed {
 		t.Errorf("cleared %d times, want %d", got, 2*failed)
 	}
@@ -149,12 +150,12 @@ func TestARequestAsksAgainOnce(t *testing.T) {
 		je.notifier.next(t)
 	}
 	je.delivered(t, 3)
-	je.svc.Reconnected(je.now.Add(time.Second), true)
+	je.svc.Reconnected(t.Context(), je.now.Add(time.Second), true)
 	for range 3 {
 		je.notifier.next(t)
 	}
 	before := je.notifier.count()
-	je.svc.Reconnected(je.now.Add(time.Second), true)
+	je.svc.Reconnected(t.Context(), je.now.Add(time.Second), true)
 	if je.notifier.count() != before {
 		t.Error("asked again a second time")
 	}
@@ -172,11 +173,11 @@ func TestARequestMadeAfterTheReconnectAsksAgainOnlyAfterTheNextGap(t *testing.T)
 			}
 			je.delivered(t, 3)
 			before := je.notifier.count()
-			je.svc.Reconnected(je.now.Add(up), true)
+			je.svc.Reconnected(t.Context(), je.now.Add(up), true)
 			if got := je.notifier.count() - before; got != 0 {
 				t.Fatalf("a request made after the reconnect asked again %d times", got)
 			}
-			je.svc.Reconnected(je.now.Add(time.Second), true)
+			je.svc.Reconnected(t.Context(), je.now.Add(time.Second), true)
 			for range 3 {
 				if s := je.notifier.next(t); !strings.Contains(s.n.Body, "\n") {
 					t.Errorf("%s: no note after the next gap: %q", s.service, s.n.Body)
@@ -195,7 +196,7 @@ func TestNothingAsksAgainAfterAnswersStopped(t *testing.T) {
 	}
 	before := je.notifier.count()
 	je.svc.StopAnswers()
-	je.svc.Reconnected(je.now.Add(time.Second), true)
+	je.svc.Reconnected(t.Context(), je.now.Add(time.Second), true)
 	if je.notifier.count() != before {
 		t.Error("asked again after StopAnswers")
 	}
@@ -215,7 +216,7 @@ func TestRemovalIsRetriedWhileTheNotifyServiceIsNotThereYet(t *testing.T) {
 	je.svc.background.Wait()
 
 	before := len(je.clearer.list())
-	je.svc.Reconnected(je.now.Add(time.Second), true)
+	je.svc.Reconnected(t.Context(), je.now.Add(time.Second), true)
 	waitUntil(t, func() bool { return len(je.clearer.list()) > before+3 }, "the removal is tried again")
 
 	je.clearer.mu.Lock()
@@ -241,7 +242,7 @@ func TestAskingAgainIsRetriedWhileTheNotifyServiceIsNotThereYet(t *testing.T) {
 	je.delivered(t, 3)
 	je.notifier.setFail(s.service, true)
 
-	je.svc.Reconnected(je.now.Add(time.Second), true)
+	je.svc.Reconnected(t.Context(), je.now.Add(time.Second), true)
 	for range 2 {
 		if got := je.notifier.next(t); got.service == s.service {
 			t.Fatalf("%s should have failed", s.service)
@@ -269,7 +270,7 @@ func TestRetryDoesNotAskForAnEndedRequest(t *testing.T) {
 	}
 	je.delivered(t, 3)
 	je.notifier.setFail(s.service, true)
-	je.svc.Reconnected(je.now.Add(time.Second), true)
+	je.svc.Reconnected(t.Context(), je.now.Add(time.Second), true)
 	for range 2 {
 		je.notifier.next(t)
 	}
@@ -328,7 +329,7 @@ func TestRemovalForAnUnreachableDeviceIsGivenUpWithOneLine(t *testing.T) {
 	wait(t, ch)
 	waitUntil(t, func() bool { return len(je.clearer.list()) == devices }, "the first removals fail")
 	je.svc.background.Wait()
-	je.svc.Reconnected(je.now.Add(time.Second), true)
+	je.svc.Reconnected(t.Context(), je.now.Add(time.Second), true)
 	waitUntil(t, func() bool { return strings.Count(je.logs.String(), "given up") == devices }, "the removals are given up")
 	time.Sleep(20 * time.Millisecond) // no retry left to run
 	if n := len(je.clearer.list()); n != devices*reconnectAttempts {
@@ -339,7 +340,7 @@ func TestRemovalForAnUnreachableDeviceIsGivenUpWithOneLine(t *testing.T) {
 		t.Errorf("%d log lines for %d devices:\n%s", n, devices, logs)
 	}
 	before := len(je.clearer.list())
-	je.svc.Reconnected(je.now.Add(time.Second), true)
+	je.svc.Reconnected(t.Context(), je.now.Add(time.Second), true)
 	je.svc.background.Wait()
 	if n := len(je.clearer.list()); n != before {
 		t.Errorf("tried again after giving up: %d", n-before)
@@ -385,7 +386,7 @@ func TestARequestStillBeingSentKeepsItsOneTime(t *testing.T) {
 	}
 	je.ask(journaled())
 	<-sending
-	je.svc.Reconnected(je.now.Add(time.Second), true)
+	je.svc.Reconnected(t.Context(), je.now.Add(time.Second), true)
 	if n := je.notifier.count(); n != 0 {
 		t.Fatalf("asked again %d times before the first notification was sent", n)
 	}
@@ -394,7 +395,7 @@ func TestARequestStillBeingSentKeepsItsOneTime(t *testing.T) {
 		je.notifier.next(t)
 	}
 	je.delivered(t, 3)
-	je.svc.Reconnected(je.now.Add(time.Second), true)
+	je.svc.Reconnected(t.Context(), je.now.Add(time.Second), true)
 	for range 3 {
 		if s := je.notifier.next(t); !strings.Contains(s.n.Body, "\n") {
 			t.Errorf("%s: no note after the gap: %q", s.service, s.n.Body)
@@ -413,7 +414,7 @@ func TestNothingAsksAgainWithoutAnswers(t *testing.T) {
 	je.delivered(t, 3)
 	before := je.notifier.count()
 	je.svc.missedRemoval(removal{channel: phone("mobile_app_markus"), tag: "hm_request_old"})
-	je.svc.Reconnected(je.now.Add(time.Second), false)
+	je.svc.Reconnected(t.Context(), je.now.Add(time.Second), false)
 	if got := je.notifier.count(); got != before {
 		t.Fatalf("asked again %d times", got-before)
 	}
@@ -429,7 +430,7 @@ func TestNothingAsksAgainWithoutAnswers(t *testing.T) {
 	if !strings.Contains(je.logs.String(), "do not ask again") {
 		t.Errorf("log %s", je.logs.String())
 	}
-	je.svc.Reconnected(je.now.Add(time.Second), true)
+	je.svc.Reconnected(t.Context(), je.now.Add(time.Second), true)
 	for range 3 {
 		je.notifier.next(t)
 	}
@@ -447,17 +448,17 @@ func TestAFailedAskWaitsForAnswers(t *testing.T) {
 	}
 	je.delivered(t, 3)
 	je.notifier.setFail(s.service, true)
-	je.svc.Reconnected(je.now.Add(time.Second), true)
+	je.svc.Reconnected(t.Context(), je.now.Add(time.Second), true)
 	for range 2 {
 		je.notifier.next(t)
 	}
 	je.notifier.setFail(s.service, false)
 	before := je.notifier.count()
-	je.svc.Reconnected(je.now.Add(time.Second), false)
+	je.svc.Reconnected(t.Context(), je.now.Add(time.Second), false)
 	if je.svc.catchUp() || je.notifier.count() != before {
 		t.Errorf("tried without answers: %d sent", je.notifier.count()-before)
 	}
-	je.svc.Reconnected(je.now.Add(time.Second), true)
+	je.svc.Reconnected(t.Context(), je.now.Add(time.Second), true)
 	if again := je.notifier.next(t); again.service != s.service {
 		t.Errorf("asked again on %s, want %s", again.service, s.service)
 	}
@@ -486,13 +487,13 @@ func TestARetryCutOffByAReconnectIsTakenOver(t *testing.T) {
 	hold.Store(true)
 	lost := make(chan struct{})
 	go func() {
-		je.svc.Reconnected(je.now.Add(time.Second), true)
+		je.svc.Reconnected(t.Context(), je.now.Add(time.Second), true)
 		close(lost)
 	}()
 	<-sending
 	back := make(chan struct{})
 	go func() {
-		je.svc.Reconnected(je.now.Add(time.Second), true)
+		je.svc.Reconnected(t.Context(), je.now.Add(time.Second), true)
 		close(back)
 	}()
 	waitUntil(t, func() bool {
@@ -515,5 +516,80 @@ func TestARetryCutOffByAReconnectIsTakenOver(t *testing.T) {
 		case <-deadline:
 			t.Fatal("the failed notification was not tried again")
 		}
+	}
+}
+
+// After the connection is lost a retry of it asks nobody: the next connection may report
+// no answers, and the request would have used up its one time. Once one reports them, it asks.
+func TestARetryAsksNobodyBeforeTheNewConnectionIsKnown(t *testing.T) {
+	je := newJournalEnv(t)
+	je.svc.cfg.ReconnectRetry = time.Hour // only the calls below try
+	je.ask(journaled())
+	s := je.notifier.next(t)
+	for range 2 {
+		je.notifier.next(t)
+	}
+	je.delivered(t, 3)
+	je.notifier.setFail(s.service, true)
+	je.svc.Reconnected(t.Context(), je.now.Add(time.Second), true)
+	for range 2 {
+		je.notifier.next(t)
+	}
+	je.notifier.setFail(s.service, false)
+	before := je.notifier.count()
+	je.svc.Disconnected()
+	je.svc.catchUp() // the retry of the lost connection
+	if got := je.notifier.count() - before; got != 0 {
+		t.Fatalf("asked again %d times before the new connection was known", got)
+	}
+	je.svc.Reconnected(t.Context(), je.now.Add(time.Second), false)
+	je.svc.Disconnected()
+	je.svc.Reconnected(t.Context(), je.now.Add(time.Second), true)
+	if again := je.notifier.next(t); again.service != s.service {
+		t.Errorf("asked again on %s, want %s", again.service, s.service)
+	}
+}
+
+// The connection is lost while several are being asked again: those not asked yet wait for
+// the next one.
+func TestALossWhileAskingAgainKeepsTheRest(t *testing.T) {
+	je := newJournalEnv(t)
+	je.ask(journaled())
+	for range 3 {
+		je.notifier.next(t)
+	}
+	je.delivered(t, 3)
+	var lost sync.Once
+	je.notifier.before = func(string) { lost.Do(je.svc.Disconnected) }
+	before := je.notifier.count()
+	je.svc.Reconnected(t.Context(), je.now.Add(time.Second), true)
+	first := je.notifier.count() - before
+	if first == 0 || first == 3 {
+		t.Fatalf("%d devices asked before the loss", first)
+	}
+	je.svc.Reconnected(t.Context(), je.now.Add(time.Second), true)
+	if got := je.notifier.count() - before; got != 3 {
+		t.Errorf("%d devices asked again, want each of 3 once", got)
+	}
+}
+
+// A connection that ended already asks nobody, and its answers say nothing of the next one.
+func TestAnEndedConnectionAsksNobody(t *testing.T) {
+	je := newJournalEnv(t)
+	je.ask(journaled())
+	for range 3 {
+		je.notifier.next(t)
+	}
+	je.delivered(t, 3)
+	je.svc.Disconnected()
+	ctx, end := context.WithCancel(t.Context())
+	end()
+	before := je.notifier.count()
+	je.svc.Reconnected(ctx, je.now.Add(time.Second), true)
+	je.svc.mu.Lock()
+	deaf := je.svc.deaf
+	je.svc.mu.Unlock()
+	if je.notifier.count() != before || !deaf {
+		t.Errorf("%d sent, deaf %v", je.notifier.count()-before, deaf)
 	}
 }

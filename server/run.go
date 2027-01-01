@@ -38,7 +38,7 @@ func (g *gateway) askAgain(ctx context.Context, since time.Time, answers bool) {
 		case <-time.After(catalogPoll):
 		}
 	}
-	g.approvals.Reconnected(since, answers)
+	g.approvals.Reconnected(ctx, since, answers)
 	g.notices.connected(ctx)
 }
 

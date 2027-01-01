@@ -284,7 +284,8 @@ type Service struct {
 	unasked []missedAsk
 	// retryRun identifies the latest reconnect; retries of an earlier one stop.
 	retryRun uint64
-	// deaf: the latest connection reports no answers (Reconnected); unasked waits.
+	// deaf: there is no connection that reports answers (Disconnected, Reconnected);
+	// unasked waits.
 	deaf bool
 	// catching lets one catchUp run at a time: what one started before the connection was
 	// lost still fails is seen by the one of the next connection. Taken before mu.

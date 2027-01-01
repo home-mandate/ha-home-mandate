@@ -37,6 +37,9 @@ type coreHost struct {
 	// ctx ends with the connection, since is when it came up, and answers says whether it
 	// reports what people answer. It must not block.
 	ready func(ctx context.Context, since time.Time, answers bool)
+	// disconnected runs when a connection ended, before anything of the next one. It must not
+	// block.
+	disconnected func()
 	// changed runs when what the UI shows of the platform changed. It must not block.
 	changed func()
 
@@ -144,14 +147,19 @@ func (h *coreHost) up(st platform.Status) {
 // attempt that failed is as well.
 func (h *coreHost) lost(attempt bool) bool {
 	h.mu.Lock()
-	defer h.mu.Unlock()
-	if !h.conn.up && !attempt {
+	up := h.conn.up
+	if !up && !attempt {
+		h.mu.Unlock()
 		return false
 	}
-	if h.conn.up {
+	if up {
 		h.conn.end()
 	}
 	h.conn, h.since, h.home.TimeZone = connection{}, h.now(), ""
+	h.mu.Unlock()
+	if up {
+		h.disconnected()
+	}
 	return true
 }
 

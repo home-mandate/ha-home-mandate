@@ -35,7 +35,7 @@ func ReadSecret(e Env, setting string) (platform.Secret, error) {
 }
 
 // secretFile reads a secret from a regular file that neither group nor others can read or
-// replace the content of;
+// write to;
 // option names the variable that pointed to it.
 func secretFile(e Env, option, file string) (platform.Secret, error) {
 	info, err := e.Stat(file)

@@ -48,8 +48,15 @@ type missedAsk struct {
 // first notification is still being sent, keeps its one time as well. Without answers, which
 // the connection then does not report, none asks: its answer would be lost like the first.
 // Removals that failed during the gap follow.
-func (s *Service) Reconnected(since time.Time, answers bool) {
+//
+// ctx is the connection's and ends before Disconnected is called for it: once it has
+// ended, Reconnected does nothing, as the next connection may be there already.
+func (s *Service) Reconnected(ctx context.Context, since time.Time, answers bool) {
 	s.mu.Lock()
+	if ctx.Err() != nil {
+		s.mu.Unlock()
+		return
+	}
 	s.deaf = !answers
 	if s.deaf && len(s.pending) > 0 && !s.stopped {
 		s.cfg.Logger.Warn("open approval requests do not ask again: this connection reports no answers from the devices")
@@ -77,6 +84,14 @@ func (s *Service) Reconnected(since time.Time, answers bool) {
 	}
 }
 
+// Disconnected runs when the connection is lost. Retries of it go on, but ask nobody: until
+// Reconnected, nothing says that an answer would arrive on the next one.
+func (s *Service) Disconnected() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.deaf = true
+}
+
 // retryLater runs catchUp again after a wait, until nothing is left, the attempts are used
 // up or another reconnect took over. Removals left then wait for the next connection. Not
 // waited for on shutdown, like a resend.
@@ -93,19 +108,15 @@ func (s *Service) retryLater(run uint64, attempt int) {
 }
 
 // catchUp carries out the missed removals and asks and reports whether any failed again.
-// Asks wait while the connection reports no answers (deaf).
+// Asks wait while no connection reports answers (deaf).
 func (s *Service) catchUp() bool {
 	s.catching.Lock()
 	defer s.catching.Unlock()
 	ctx, cancel := context.WithTimeout(context.Background(), deliverTimeout)
 	defer cancel()
 	s.mu.Lock()
-	missed := s.missed
-	s.missed = nil
-	var unasked []missedAsk
-	if !s.deaf {
-		unasked, s.unasked = s.unasked, nil
-	}
+	missed, unasked := s.missed, s.unasked
+	s.missed, s.unasked = nil, nil
 	s.mu.Unlock()
 	for _, m := range missed {
 		s.remove(ctx, m)
@@ -119,10 +130,15 @@ func (s *Service) catchUp() bool {
 }
 
 // askAgain sends the person's notification of a request again, with the note, to the
-// devices that had it; those it fails for wait for the next try.
+// devices that had it; those it fails for wait for the next try, all of them if the
+// connection was lost meanwhile.
 func (s *Service) askAgain(ctx context.Context, a missedAsk) {
 	s.mu.Lock()
 	n, ok := a.p.notices[a.person.UserID]
+	if ok && s.deaf {
+		s.unasked = append(s.unasked, a)
+		ok = false
+	}
 	s.mu.Unlock()
 	if !ok {
 		return
