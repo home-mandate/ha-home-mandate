@@ -355,7 +355,7 @@ func (g *gateway) connectHost() {
 	h.channelsChanged = g.phones.changed
 	h.zoneRead = g.recordTimeZone
 	h.ready, h.disconnected = g.connected, g.approvals.Disconnected
-	h.changed = func() { g.background.Go(g.api.SystemChanged) }
+	h.changed = (&announcer{background: &g.background, tell: g.api.SystemChanged}).changed
 }
 
 func (g *gateway) householdTimeZone() string { return g.host.facts().home.TimeZone }
