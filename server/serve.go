@@ -118,7 +118,7 @@ func (srv *Server) serve(ctx context.Context) int {
 	g, err := newGateway(ctx, s, srv.adapter, offers, logger)
 	if ctx.Err() != nil {
 		if g != nil {
-			g.closeListeners()
+			g.abandon()
 		}
 		return ExitOK
 	}
