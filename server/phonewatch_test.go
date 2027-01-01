@@ -85,7 +85,7 @@ func TestPhoneLooksDiffer(t *testing.T) {
 }
 
 // While a device waits for a phone, the phones that can be chosen count too: one more, one
-// less or one under another service differs. Without such a device nobody asks for them.
+// less or one under another service differs.
 func TestPhoneLooksDifferWithThePhonesOffered(t *testing.T) {
 	list := []approval.Approver{{UserID: "anna", Devices: []approval.Device{{Channel: phoneChannel("mobile_app_pixel"), State: platform.ChannelMissing}}}}
 	var looks phoneLooks
@@ -107,13 +107,22 @@ func TestPhoneLooksDifferWithThePhonesOffered(t *testing.T) {
 	}
 }
 
+// The phones to choose are looked at while a device waits for one and while the adapter can
+// be asked, also if nobody has a device: the settings offer them at any time.
 func TestDevicesThatWaitForAPhone(t *testing.T) {
-	for state, want := range map[platform.ChannelState]bool{platform.ChannelOK: false, platform.ChannelUnknown: false, platform.ChannelChanged: true,
+	for state, want := range map[platform.ChannelState]bool{platform.ChannelOK: true, platform.ChannelUnknown: false, platform.ChannelChanged: true,
 		platform.ChannelMissing: true, platform.ChannelNeedsChoice: true, platform.ChannelAmbiguous: true, platform.ChannelUnsupported: true} {
 		list := []approval.Approver{{UserID: "anna", Devices: []approval.Device{{State: platform.ChannelOK}, {State: state}}}}
 		if got := anyWaiting(list); got != want {
 			t.Errorf("%s: %v", state, got)
 		}
+	}
+	unknown, missing := approval.Device{State: platform.ChannelUnknown}, approval.Device{State: platform.ChannelMissing}
+	if !anyWaiting(nil) || !anyWaiting([]approval.Approver{{UserID: "bob", UI: true}}) {
+		t.Error("nobody has a device: the phones to choose are not looked at")
+	}
+	if !anyWaiting([]approval.Approver{{UserID: "anna", Devices: []approval.Device{unknown, missing}}}) {
+		t.Error("a device waits beside one that is unknown")
 	}
 }
 

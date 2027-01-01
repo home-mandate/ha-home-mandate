@@ -100,7 +100,8 @@ func newGateway(ctx context.Context, s *state, adapter platform.Adapter, offers 
 	g.notices = newNoticeSender(g.announceRecovered)
 	g.phones = newPhoneWatch(phoneLookEvery, func(ctx context.Context) bool {
 		defer g.notices.try() // a phone may be there now that was not before
-		return g.lookAtPhones(ctx)
+		// Without a connection no look is repeated: the next connection makes one.
+		return g.lookAtPhones(ctx) || !g.host.connected()
 	})
 	g.host = newCoreHost(adapter.Name(), g.catalog, logger)
 	g.parts = newGuard(g.host.gone, logger).parts(offers)

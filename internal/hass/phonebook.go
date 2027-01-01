@@ -33,6 +33,11 @@ const phoneBookTTL = 30 * time.Second
 // still starting, or a phone's derived service is not offered.
 const phoneUnsettledTTL = 5 * time.Second
 
+// phoneLooksAfterChange is how often the phones are looked at again after a change whose
+// read missed a phone's service: first after phoneUnsettledTTL, then after twice the wait
+// before each time, so about 5, 15, 35 and 75 seconds after the change.
+const phoneLooksAfterChange = 4
+
 // phoneChangeWait is the first wait before a third read when changes keep coming.
 const phoneChangeWait = 100 * time.Millisecond
 
@@ -253,9 +258,10 @@ type phoneBook struct {
 	now  func() time.Time
 	// onChange, if set before use, is told of every change seen (invalidate), and again
 	// a while after a read that found Home Assistant starting (unsettledTTL) or failed on
-	// a connection (retry), so that the phones are looked at once it has started; and once
-	// more a while after a change whose read missed a phone's service (unsettledTTL), which
-	// Home Assistant registers only after the phone's new name. It must not block.
+	// a connection (retry), so that the phones are looked at once it has started; and a few
+	// times more, ever later (phoneLooksAfterChange), after a change whose read missed a
+	// phone's service, which Home Assistant registers only after the phone's new name. It
+	// must not block.
 	onChange func()
 	// unsettledTTL and retry are phoneUnsettledTTL and phoneBookTTL; tests shorten them.
 	unsettledTTL, retry time.Duration
@@ -268,6 +274,7 @@ type phoneBook struct {
 	inflight *phoneCall
 	unread   bool        // a change came in since the last read
 	again    *time.Timer // the next look onChange is told of; nil if none
+	looks    int         // looks still to come after a change that missed a service
 }
 
 // phoneCall is a read in flight that callers wait for.
@@ -387,15 +394,33 @@ func (b *phoneBook) finish(call *phoneCall, view *phoneView, services []string, 
 	switch {
 	case err == nil && view.starting:
 		b.lookAgain(b.unsettledTTL, true)
-	case err == nil && change && len(view.strays) > 0:
-		b.lookAgain(b.unsettledTTL, false) // once: a phone without push never has a service
+	case err == nil && !change && b.again != nil:
+		// Read for someone else before the next look, which is still to come: only a look
+		// tells of a service that is there now.
+	case err == nil && len(view.strays) > 0:
+		b.lookForService(change)
 	case err != nil && !errors.Is(err, ErrDisconnected) && !errors.Is(err, ErrStopped):
 		b.lookAgain(b.retry, true) // without a connection, the next one is told of
 	default:
+		b.looks = 0
 		b.lookAgain(0, false)
 	}
 	close(call.done)
 	return true
+}
+
+// lookForService sets the next look after a read that missed a phone's service, if one is
+// left: a change starts them anew, and they end, since a phone without push never has a
+// service. b.mu is held.
+func (b *phoneBook) lookForService(change bool) {
+	if change {
+		b.looks = phoneLooksAfterChange
+	}
+	if b.looks == 0 {
+		return
+	}
+	b.lookAgain(b.unsettledTTL<<(phoneLooksAfterChange-b.looks), false)
+	b.looks--
 }
 
 // lookAgain replaces the next look by one after wait, none for 0, which counts as a change
@@ -406,6 +431,18 @@ func (b *phoneBook) lookAgain(wait time.Duration, change bool) {
 		b.again = nil
 	}
 	if wait > 0 && b.onChange != nil {
-		b.again = time.AfterFunc(wait, func() { b.drop(change) })
+		var t *time.Timer
+		t = time.AfterFunc(wait, func() {
+			b.mu.Lock()
+			replaced := b.again != t
+			if !replaced {
+				b.again = nil
+			}
+			b.mu.Unlock()
+			if !replaced {
+				b.drop(change)
+			}
+		})
+		b.again = t
 	}
 }

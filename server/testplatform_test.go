@@ -79,6 +79,7 @@ type onePhone struct {
 
 	mu       sync.Mutex
 	name     string
+	shown    string // the name given on the platform, which changes no address; "" for name
 	offered  string // "" for the address of the name
 	starting bool   // the platform cannot tell yet
 	away     bool   // the platform cannot be asked
@@ -113,7 +114,7 @@ func (p *onePhone) Channels(context.Context, []platform.HouseholdPerson) ([]plat
 		return []platform.ChannelCandidate{{Channel: ch, Name: ch.Address, State: platform.ChannelNoDevice}}, nil
 	}
 	ch.Binding = p.id
-	return []platform.ChannelCandidate{{Channel: ch, Name: p.name, State: platform.ChannelOK}}, nil
+	return []platform.ChannelCandidate{{Channel: ch, Name: cmp.Or(p.shown, p.name), State: platform.ChannelOK}}, nil
 }
 
 func (p *onePhone) CheckChannel(ch platform.Channel) error { return checkPhone(ch) }
@@ -142,10 +143,10 @@ func (p *onePhone) resolve(ch platform.Channel) platform.ChannelStatus {
 		return platform.ChannelStatus{Channel: ch, State: platform.ChannelMissing}
 	case ch.Address == now:
 		ch.Binding = p.id
-		return platform.ChannelStatus{Channel: ch, State: platform.ChannelOK, Name: p.name}
+		return platform.ChannelStatus{Channel: ch, State: platform.ChannelOK, Name: cmp.Or(p.shown, p.name)}
 	case ch.Binding == "":
 		return platform.ChannelStatus{Channel: ch, State: platform.ChannelNoDevice}
 	}
 	ch.Address = now
-	return platform.ChannelStatus{Channel: ch, State: platform.ChannelChanged, Name: p.name}
+	return platform.ChannelStatus{Channel: ch, State: platform.ChannelChanged, Name: cmp.Or(p.shown, p.name)}
 }

@@ -5,7 +5,6 @@ package server
 import (
 	"context"
 	"maps"
-	"slices"
 	"time"
 
 	"github.com/home-mandate/ha-home-mandate/internal/approval"
@@ -86,11 +85,11 @@ type phoneLooks struct {
 	offered map[string]string
 }
 
-// differs takes over what a look found (list, and the addresses of the phones offered for a
-// choice by their binding, nil if no device waits for one: anyWaiting) and reports whether
+// differs takes over what a look found (list, and the phones offered for a choice as
+// offeredPhones gives them, nil if they were not asked for: anyWaiting) and reports whether
 // that is something else than the look before found: another state, name or binding of a
 // device, other devices, or other phones to choose, e.g. a renamed one under its new
-// service. The first look differs if there is a device.
+// service or name. The first look differs if there is a device or a phone.
 func (l *phoneLooks) differs(list []approval.Approver, offered map[string]string) bool {
 	found := map[approverPhone]phoneFound{}
 	for _, ap := range list {
@@ -104,18 +103,28 @@ func (l *phoneLooks) differs(list []approval.Approver, offered map[string]string
 	return changed
 }
 
-// anyWaiting tells whether a device of list gets nothing until another phone is chosen or
-// something changes. One that is unknown does not count: the adapter cannot be asked, for
-// the phones to choose neither.
+// anyWaiting tells whether anyone may wait for a phone to choose: for a device of list that
+// gets nothing until then, or in the settings, which offer the phones for a person or a
+// device to add at any time, also while nobody has a device. Only while a device is unknown
+// and none waits nobody does: the adapter cannot be asked, for the phones to choose neither.
 func anyWaiting(list []approval.Approver) bool {
-	return slices.ContainsFunc(list, func(ap approval.Approver) bool {
-		return slices.ContainsFunc(ap.Devices, func(d approval.Device) bool {
-			return d.State != platform.ChannelOK && d.State != platform.ChannelUnknown
-		})
-	})
+	unknown := false
+	for _, ap := range list {
+		for _, d := range ap.Devices {
+			switch d.State {
+			case platform.ChannelOK:
+			case platform.ChannelUnknown:
+				unknown = true
+			default:
+				return true
+			}
+		}
+	}
+	return !unknown
 }
 
-// offeredPhones are the addresses of the phones channels offers for a choice, by binding.
+// offeredPhones are the phones channels offers for a choice, by binding: the address and the
+// name of each, which the settings show, in one text (an address has no line break).
 func offeredPhones(ctx context.Context, channels platform.ChannelDirectory) (map[string]string, error) {
 	candidates, err := channels.Channels(ctx, nil)
 	if err != nil {
@@ -124,7 +133,7 @@ func offeredPhones(ctx context.Context, channels platform.ChannelDirectory) (map
 	offered := map[string]string{}
 	for _, c := range candidates {
 		if c.State == platform.ChannelOK {
-			offered[c.Channel.Binding] = c.Channel.Address
+			offered[c.Channel.Binding] = c.Channel.Address + "\n" + c.Name
 		}
 	}
 	return offered, nil
