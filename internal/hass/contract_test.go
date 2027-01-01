@@ -40,7 +40,7 @@ func (v contractVocabulary) Action(category, action string) bool {
 // The devices and people of contractHA.
 const (
 	contractLamp   = "light.kitchen"
-	contractPerson = "markus"
+	contractPerson = "resident"
 )
 
 // contractHA is a fake Home Assistant that keeps what it was told: the service calls for
@@ -67,7 +67,9 @@ func newContractPlatform(t testing.TB) adaptertest.Platform {
 	h.answer()
 	// The sign-in asks Home Assistant who signed in, on a connection with that token.
 	people := newFakeHA(t)
-	people.handle("auth/current_user", func(fakeMsg) (any, *CommandError) { return map[string]any{"id": contractPerson, "name": "Markus"}, nil })
+	people.handle("auth/current_user", func(fakeMsg) (any, *CommandError) {
+		return map[string]any{"id": contractPerson, "name": "Resident"}, nil
+	})
 
 	a, err := NewAdapter(AdapterConfig{RetryMin: time.Millisecond, Slug: "local_home_mandate",
 		Connection: Config{URL: h.url(), Token: platform.Secret(fakeToken), ReconnectMin: time.Millisecond, ReconnectMax: 5 * time.Millisecond,
@@ -122,7 +124,7 @@ func (h *contractHA) answer() {
 		"config/device_registry/list": list(map[string]any{"id": "dev-pixel", "name": "Pixel 9", "identifiers": [][]string{{"mobile_app", "app-pixel"}}}),
 		"config/area_registry/list":   list(map[string]any{"area_id": "kitchen", "name": "Kitchen", "floor_id": "ground"}),
 		"config/floor_registry/list":  list(map[string]any{"floor_id": "ground", "name": "Ground floor"}),
-		"config/auth/list": list(map[string]any{"id": contractPerson, "name": "Markus", "is_owner": true, "is_active": true},
+		"config/auth/list": list(map[string]any{"id": contractPerson, "name": "Resident", "is_owner": true, "is_active": true},
 			map[string]any{"id": "own", "name": "Home-Mandate", "is_active": true, "group_ids": []string{groupAdmin}},
 			map[string]any{"id": "supervisor", "name": "Supervisor", "is_active": true, "system_generated": true, "group_ids": []string{groupAdmin}}),
 		"get_services": func(fakeMsg) (any, *CommandError) {
@@ -173,8 +175,8 @@ func (h *contractHA) states() []any {
 	defer h.mu.Unlock()
 	return []any{h.lamp(),
 		map[string]any{"entity_id": "device_tracker.pixel", "state": "home", "attributes": map[string]any{}},
-		map[string]any{"entity_id": "person.markus", "state": "home", "attributes": map[string]any{
-			"friendly_name": "Markus", "user_id": contractPerson, "device_trackers": []string{"device_tracker.pixel"}}}}
+		map[string]any{"entity_id": "person.resident", "state": "home", "attributes": map[string]any{
+			"friendly_name": "Resident", "user_id": contractPerson, "device_trackers": []string{"device_tracker.pixel"}}}}
 }
 
 func (h *contractHA) hints() []any {
