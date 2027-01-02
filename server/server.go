@@ -6,7 +6,8 @@
 // platform decides about the gateway.
 //
 // With the packages platform and server, code outside this module can build a gateway for
-// a platform; no exported name uses a type of an internal package.
+// a platform; no exported name uses a type of an internal package. Every such program has the
+// time zones of platform.CheckHome, also where the system has none.
 package server
 
 import (
@@ -16,6 +17,7 @@ import (
 	"log/slog"
 	"os"
 	"sync/atomic"
+	_ "time/tzdata" // the time zones of platform.CheckHome
 
 	"github.com/home-mandate/ha-home-mandate/platform"
 )

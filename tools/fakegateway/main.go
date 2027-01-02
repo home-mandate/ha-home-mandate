@@ -33,7 +33,6 @@ import (
 	"os/signal"
 	"syscall"
 	"time"
-	_ "time/tzdata" // the time zones of platform.CheckHome, also where the system has none
 
 	"github.com/home-mandate/ha-home-mandate/platform/fake/house"
 	"github.com/home-mandate/ha-home-mandate/server"
