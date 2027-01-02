@@ -126,7 +126,8 @@ func gateway(ctx context.Context, e server.Env, args []string) int {
 Call it from `main` with `server.ProcessEnv()`, `os.Args[1:]` and a context that ends on a signal.
 Three things decide what works then:
 
-- **`HM_PUBLIC_URL`** is the address agents and browsers use. Without it nobody can sign in.
+- **`HM_PUBLIC_URL`** is the address agents and browsers use. Without it OAuth is off:
+  no agent is admitted, and nobody signs in there.
 - **The UI** is served there if you have a `SignIn`, the address is https, and the gateway has a
   certificate or a reverse proxy. The settings are those of the
   [container installation](install-container.md).
