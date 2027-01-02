@@ -53,8 +53,9 @@ type Device struct {
 	Name     string
 	Category string
 	// Identity is the resource's identity in the directory (platform.Resource); empty if
-	// the platform has none. A command carries the identity its decision used, so that
-	// the adapter refuses it if the ID meanwhile names another device.
+	// the platform has none. A command carries the identity its decision used: the core
+	// compares it right before the call, the adapter when it sends, and both refuse if the
+	// ID meanwhile names another device.
 	Identity string
 	// Areas is the set of areas (SPEC-v0 section 3.4): its room, then its floor; nil if
 	// it has none.
@@ -112,6 +113,9 @@ type Catalog struct {
 	// since is when the adapter told of its newest connection: a directory read before it is
 	// neither decided on nor read, whatever revisions the adapter names.
 	since time.Time
+	// whole: a snapshot begun on the newest connection was taken. Until then an update is
+	// refused: it would keep the states of before the connection.
+	whole bool
 	// removed: a state update removed a resource's state since the last snapshot. Its ID
 	// may come back as another entity (a rename onto it) whose states would go to the old
 	// resource: while behind, the last directory is not read until a snapshot is taken.

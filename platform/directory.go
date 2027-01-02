@@ -47,9 +47,11 @@ type Resource struct {
 	ID string `json:"id"`
 	// Identity changes exactly when the resource may be another device: an ID that
 	// stays with a new identity is a new resource, an identity that comes back under
-	// another ID is a renamed one. Opaque to the core. A new identity drops the state, and
-	// requests and commands for the old one are not carried out; it does not protect from
-	// rules, which name IDs, categories and areas, never identities. Empty if the platform
+	// another ID is a renamed one. Opaque to the core. A new identity drops the state, and the
+	// core carries out no request and no command for the old one. What changes right before the
+	// call only the adapter can see (Target.Identity). It does not protect from rules, which
+	// name IDs, categories and areas, never identities: they hold for the new resource.
+	// Empty if the platform
 	// cannot follow the resource across a change of its ID: then the ID is its identity, and
 	// a new ID is a new resource.
 	Identity string `json:"identity"`
@@ -80,7 +82,8 @@ type Snapshot struct {
 }
 
 // Update is what changed between the snapshot with Rev From and the one with Rev To:
-// resources added or changed, in full, and resources removed. With SetAreas, Areas
+// resources added or changed, in full, and resources removed. It only follows a Snapshot that
+// was begun on the same connection (Status). With SetAreas, Areas
 // replaces every area; otherwise the areas stay. States come apart from it (StateUpdate);
 // the state of a removed resource goes with it.
 type Update struct {
@@ -104,7 +107,9 @@ type Update struct {
 // well, also from an adapter that leaves Missed out. Whatever the numbers
 // say, the core waits for a snapshot or update whose Started is not before the connection:
 // not before the first status with Connected after one without, or after none. Started in
-// the future counts as the time the message came.
+// the future counts as the time the message came. The first one of a connection is a whole
+// Snapshot: before it the core refuses every Update (Ack.NeedFull), as the states it keeps
+// would be those of before the connection.
 //
 // NoAnswers says that this connection does not report what people answer on their devices,
 // e.g. because the platform refused the events; the first status of a connection counts.

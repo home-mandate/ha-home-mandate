@@ -360,6 +360,44 @@ func TestADirectoryFromBeforeALossIsNotUsed(t *testing.T) {
 	}
 }
 
+// An update never brings back the states of before a loss: the first directory of a connection
+// is a whole one that was begun on it, whatever the revisions and the times of an update say.
+func TestAnUpdateIsNotTheFirstOfAConnection(t *testing.T) {
+	now := time.Now()
+	c := New(nil)
+	c.now = func() time.Time { return now }
+	s := hostHouse()
+	s.Started = now
+	c.Status(platform.Status{Connected: true})
+	c.Directory(s)
+	update := func(from uint64) platform.Ack {
+		return c.Changed(platform.Update{From: from, To: from + 1, Started: now})
+	}
+	if ack := update(s.Rev); ack.NeedFull || !c.Ready() {
+		t.Fatalf("on the same connection: %+v, ready %v", ack, c.Ready())
+	}
+	c.Status(platform.Status{Behind: s.Rev + 1}) // no time passes: the number alone tells
+	c.Status(platform.Status{Connected: true, Behind: s.Rev + 2})
+	refused := func(what string, ack platform.Ack) {
+		t.Helper()
+		if !ack.NeedFull || c.Ready() || c.Readable() {
+			t.Errorf("%s: %+v, ready %v, readable %v", what, ack, c.Ready(), c.Readable())
+		}
+	}
+	refused("first on the next connection", update(s.Rev+1))
+	now = now.Add(time.Second)
+	c.Status(platform.Status{})
+	c.Status(platform.Status{Connected: true, Behind: s.Rev + 2})
+	s.Rev += 2
+	c.Directory(s) // read before the connection
+	refused("after a snapshot of before", update(s.Rev))
+	s.Started = now
+	c.Directory(s)
+	if ack := update(s.Rev); ack.NeedFull || !c.Ready() {
+		t.Errorf("after a snapshot of the connection: %+v, ready %v", ack, c.Ready())
+	}
+}
+
 // A clock of the adapter that runs ahead makes no directory newer than its message: it
 // counts neither on the next connection nor longer than MaxAge.
 func TestADirectoryFromTheFutureCountsAsOfNow(t *testing.T) {

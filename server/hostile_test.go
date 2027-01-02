@@ -250,6 +250,16 @@ func TestAStaleDirectory(t *testing.T) {
 			w.agent.reads("light.hall")
 			w.livesOn()
 		},
+		"only an update on the next connection": func(w *world) { // with the states of before
+			w.goes()
+			w.passes(time.Second)
+			at := w.rev
+			w.send(connected(at + 1)...)
+			w.send(fake.Step{Update: &platform.Update{From: at - 1, To: at + 1, Started: time.Now()}})
+			w.agent.asks("light.hall", "turn_off")
+			w.agent.reads("light.hall")
+			w.livesOn()
+		},
 		"clock runs ahead": func(w *world) {
 			s := w.house()
 			s.Started = time.Now().Add(24 * time.Hour)

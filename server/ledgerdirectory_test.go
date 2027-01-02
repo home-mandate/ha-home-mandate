@@ -23,6 +23,7 @@ type toldDirectory struct {
 	connected     bool
 	behind, fresh uint64 // the newest change told of; what a directory to read has to cover
 	needFull      bool   // only a snapshot helps
+	whole         bool   // a snapshot begun on the newest connection was taken
 	rev           uint64
 	loaded        time.Time // when the adapter began to read what was taken last
 	met           time.Time // when the newest connection was told of
@@ -40,7 +41,7 @@ func (d *toldDirectory) status(s platform.Status) {
 		d.fresh = max(d.fresh, s.Behind)
 	}
 	if s.Connected && !d.connected {
-		d.met = time.Now()
+		d.met, d.whole = time.Now(), false
 	}
 	d.connected, d.behind = s.Connected, s.Behind
 	d.sinceWhen()
@@ -65,11 +66,13 @@ func (d *toldDirectory) snapshot(s platform.Snapshot) (refused bool) {
 		d.needFull = true
 		return true
 	}
-	return d.take(s.Resources, areas, s.Rev, s.Started)
+	refused = d.take(s.Resources, areas, s.Rev, s.Started)
+	d.whole = !refused && !d.loaded.Before(d.met)
+	return refused
 }
 
-// update notes an update and tells whether the core has to refuse it: one that does not
-// begin where the directory ends, or that cannot be right.
+// update notes an update and tells whether the core has to refuse it: one that comes before
+// the first snapshot of the connection, that does not begin where the directory ends, or that cannot be right.
 func (d *toldDirectory) update(u platform.Update) (refused bool) {
 	sent, ok := d.changed(u)
 	areas := d.areas
@@ -78,7 +81,7 @@ func (d *toldDirectory) update(u platform.Update) (refused bool) {
 		areas, good = areasOf(u.Areas)
 		ok = ok && good
 	}
-	if !ok || d.needFull || u.From != d.rev || u.To <= u.From || u.Started.IsZero() || !u.SetAreas && len(u.Areas) > 0 {
+	if !ok || !d.whole || d.needFull || u.From != d.rev || u.To <= u.From || u.Started.IsZero() || !u.SetAreas && len(u.Areas) > 0 {
 		d.needFull = true
 		return true
 	}
