@@ -352,10 +352,10 @@ func TestTheCoreRefusesAnotherDeviceUnderTheSameID(t *testing.T) {
 	for name, id := range map[string][2]string{"another": {"reg-1", "reg-2"}, "one appears": {"", "reg-2"}, "it goes": {"reg-1", ""}} {
 		before := func(d *testDevice) { d.Identity = id[0] }
 		after := func(d *testDevice) { d.Identity = id[1] }
-		refused := func(t *testing.T, h *harness, answer string) {
+		refused := func(t *testing.T, h *harness, answer, want string) {
 			t.Helper()
-			if !strings.HasSuffix(answer, codeNotFound) {
-				t.Errorf("answer = %q, want %s", answer, codeNotFound)
+			if answer != want {
+				t.Errorf("answer = %q, want %q", answer, want)
 			}
 			if e := h.lastEntry(); path(e, "result", "status") != "failed" || path(e, "result", "error") != codeNotFound {
 				t.Errorf("audit entry = %s", mustJSON(e))
@@ -371,7 +371,7 @@ func TestTheCoreRefusesAnotherDeviceUnderTheSameID(t *testing.T) {
 			s := h.session()
 			h.catalog.onNextLookup(func() { h.changeDevice("light.kitchen", after) })
 			_, errText := h.call(s, "perform_action", map[string]any{"entity_id": "light.kitchen", "action": "turn_on"})
-			refused(t, h, errText)
+			refused(t, h, errText, codeFailed+": "+codeNotFound)
 		})
 		t.Run("confirmed/"+name, func(t *testing.T) {
 			h, f := heldHarness(t, nil)
@@ -382,19 +382,33 @@ func TestTheCoreRefusesAnotherDeviceUnderTheSameID(t *testing.T) {
 			h.changeDevice("lock.front_door", after)
 			f.end(held, approvedNow(h))
 			out, errText := settledStatus(t, h, ref)
-			refused(t, h, statusText(out, errText))
+			refused(t, h, statusText(out, errText), codeFailed+": "+codeNotFound)
 		})
 		// The state is that of the other device; the confirmation was not for it.
-		t.Run("confirmed read/"+name, func(t *testing.T) {
+		read := func(t *testing.T, want string, hook func(h *harness, change func())) {
 			f := &fakeApprover{result: approval.Result{Outcome: approval.OutcomeApproved, By: approverID, At: answeredAt}}
 			h := askReadHarness(t, f, 0)
 			h.changeDevice("lock.front_door", before)
-			h.catalog.onNextLookup(func() { h.changeDevice("lock.front_door", after) })
+			hook(h, func() { h.changeDevice("lock.front_door", after) })
 			out, errText := readLock(h)
-			refused(t, h, errText)
+			refused(t, h, errText, want)
 			if out["state"] != nil {
 				t.Errorf("the agent got %v", out)
 			}
+		}
+		t.Run("confirmed read/"+name, func(t *testing.T) {
+			read(t, codeFailed+": "+codeNotFound, func(h *harness, change func()) { h.catalog.onNextLookup(change) })
+		})
+		// The change comes after the checks that follow the confirmation (the sixth
+		// lookup): the read itself refuses.
+		t.Run("confirmed read, late/"+name, func(t *testing.T) {
+			read(t, codeNotFound, func(h *harness, change func()) {
+				for range 5 {
+					next := change
+					change = func() { h.catalog.onNextLookup(next) }
+				}
+				h.catalog.onNextLookup(change)
+			})
 		})
 	}
 }
