@@ -110,11 +110,11 @@ func (d *Directory) all(ctx context.Context) (map[string]platform.Person, error)
 }
 
 // refresh asks the platform for the accounts and keeps the answer, also a failure; the
-// caller has its turn. The call is shared by everyone waiting for it, so it does not end with the
-// caller's context, only after Timeout. Accounts whose subject the contract refuses, and
-// administrators that are not active, are left out; a name the contract refuses is
-// dropped, the account stays. A later account with the same subject replaces an earlier
-// one.
+// caller has its turn. The call is shared by everyone waiting for it, so it does not end
+// with the caller's context, only after Timeout. Accounts whose subject the contract
+// refuses, and administrators that are not active, are left out; a name the contract
+// refuses is dropped, the account stays. A later account with the same subject replaces an
+// earlier one.
 func (d *Directory) refresh(ctx context.Context) (map[string]platform.Person, error) {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), Timeout)
 	defer cancel()

@@ -395,6 +395,21 @@ func TestHostileExecutors(t *testing.T) {
 		w.connects()
 		w.livesOn()
 	}
+	scripts["no command returns for a long time"] = func(w *world) {
+		release := make(chan struct{})
+		w.parts.executor.set(fake.HostileExecutors(release)["ignores ctx"])
+		before := w.ledger.count()
+		for range maxLeftBehind + 5 {
+			w.agent.asks("light.attic", "turn_on")
+			w.passes(10 * time.Second) // no rate limit counts, and the directory stays young enough
+		}
+		if got := w.ledger.count() - before; got != maxLeftBehind {
+			w.t.Errorf("the adapter got %d commands it did not return from, want %d", got, maxLeftBehind)
+		}
+		close(release)
+		w.passes(time.Minute)
+		w.livesOn() // with all of them back the gateway goes on
+	}
 	scripts["the emergency stop comes during a command"] = func(w *world) {
 		hangs(w)
 		w.press(olga, w.ledger.open()[0].choices[0])
@@ -496,7 +511,8 @@ func failsAtOnce(call func() error) (fails bool) {
 func TestHostileIdentities(t *testing.T) {
 	eachWorld(t, scriptsOf(fake.HostileIdentities(worldIdentity(), nil), func(name string) func(*world) {
 		return with(func(w *world) *swap[platform.Identity] { return &w.parts.identity },
-			func(w *world) platform.Identity { return fake.HostileIdentities(worldIdentity(), w.released)[name] }, "Persons")
+			func(w *world) platform.Identity { return fake.HostileIdentities(worldIdentity(), w.released)[name] },
+			"Persons", "HouseholdPersons")
 	}))
 }
 

@@ -94,6 +94,8 @@ func (e *env) questions() map[string]func(context.Context) error {
 func checkConnectionOrder(e *env) {
 	e.running()
 	e.wait("the household and the account", (*core).complete)
+	// The core decides on no other (platform.Status).
+	e.wait("a directory whose Started is not before the connection", func(c *core) bool { return c.settled() && !c.started.Before(c.since) })
 	e.newDirectory(func() {
 		e.ChangeDirectory()
 		e.ChangeState()

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/home-mandate/ha-home-mandate/platform"
 )
@@ -179,6 +180,7 @@ func checkAnswers(e *env) {
 	e.send(message(keyA, "1st"))
 	e.Press(e.Person, denyID)
 	e.wait("the answer", func(c *core) bool { return len(c.answers) > 0 })
+	time.Sleep(never) // for one told again
 	want := platform.Answer{Adapter: e.Channel.Adapter, User: e.Person, Choice: denyID}
 	e.core.read(func(c *core) {
 		if len(c.answers) != 1 || c.answers[0] != want {
@@ -196,6 +198,7 @@ func checkDismissals(e *env) {
 	e.send(message(keyB, "2nd"))
 	e.Dismiss(e.Person, keyB)
 	e.wait("the dismissal", func(c *core) bool { return len(c.dismissals) > 0 })
+	time.Sleep(never) // for one told again
 	gone := platform.Dismissal{Adapter: e.Channel.Adapter, User: e.Person, Key: keyB}
 	e.core.read(func(c *core) {
 		if len(c.dismissals) != 1 || c.dismissals[0] != gone {
@@ -235,16 +238,26 @@ func checkBoard(e *env) {
 	if err != nil || !slices.Equal(left, []string{hintA, hintB}) {
 		e.Errorf("Leftovers = %q, %v, want both hints", left, err)
 	}
+	wipe := func(key string) error {
+		e.Helper()
+		return e.call("Board.Clear", func(ctx context.Context) error { return e.parts.Board.Clear(ctx, key) })
+	}
 	for range 2 { // one that is gone already is no error
-		if err := e.call("Board.Clear", func(ctx context.Context) error { return e.parts.Board.Clear(ctx, hintA) }); err != nil {
+		if err := wipe(hintA); err != nil {
 			e.Errorf("Clear: %v", err)
+		}
+	}
+	for _, key := range wrongKeys() {
+		if wipe(key) == nil {
+			e.Errorf("Clear takes the key %q", key)
+		}
+		if e.ring(key, hint("wrong")) == nil {
+			e.Errorf("Ring takes the key %q", key)
 		}
 	}
 	for what, err := range map[string]error{
 		"a hint with choices":   e.ring(hintA, message("", "wrong")),
 		"a hint without a body": e.ring(hintA, hint("")),
-		"a hint without a key":  e.ring("", hint("wrong")),
-		"a hint with a bad key": e.ring("no key\n", hint("wrong")),
 	} {
 		if err == nil {
 			e.Errorf("Ring takes %s", what)

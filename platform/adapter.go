@@ -102,7 +102,8 @@ type Adapter interface {
 //
 // A call of the core that panics fails, and only that call: it counts as an error, a command
 // as unknown, and a call without an error as no answer (no page, no user, no link). A panic
-// in a goroutine the adapter started, or in Run, cannot be caught and ends the gateway.
+// in a goroutine the adapter started, in Run, in Name, in Parts or in a method of an error the
+// adapter returned (Is, As, Unwrap) is not caught and ends the gateway.
 type Parts struct {
 	// Executor carries out commands.
 	Executor Executor

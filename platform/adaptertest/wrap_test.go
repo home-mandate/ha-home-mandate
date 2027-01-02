@@ -6,6 +6,7 @@ import (
 	"context"
 	"net/http"
 	"slices"
+	"time"
 
 	"github.com/home-mandate/ha-home-mandate/platform"
 	"github.com/home-mandate/ha-home-mandate/platform/fake/house"
@@ -110,6 +111,14 @@ type dismissedByNobody struct{ platform.Host }
 
 func (n dismissedByNobody) Dismissed(d platform.Dismissal) { d.User = ""; n.Host.Dismissed(d) }
 
+// dismissedAgain tells every dismissal twice, the second time a little later.
+type dismissedAgain struct{ platform.Host }
+
+func (a dismissedAgain) Dismissed(d platform.Dismissal) {
+	a.Host.Dismissed(d)
+	time.AfterFunc(never/4, func() { a.Host.Dismissed(d) })
+}
+
 // resources changes every resource of a snapshot.
 func resources(edit func(*platform.Resource)) func(platform.Host) platform.Host {
 	return func(h platform.Host) platform.Host {
@@ -129,6 +138,16 @@ type deafBoard struct{ platform.Board }
 func (d deafBoard) Clear(ctx context.Context, key string) error {
 	_, err := d.Leftovers(ctx) // as reachable as before
 	return err
+}
+
+// carelessBoard takes an empty key for a hint that is gone already.
+type carelessBoard struct{ platform.Board }
+
+func (b carelessBoard) Clear(ctx context.Context, key string) error {
+	if key == "" {
+		return nil
+	}
+	return b.Board.Clear(ctx, key)
 }
 
 // owned names an owner for every channel, whoever is in the household.

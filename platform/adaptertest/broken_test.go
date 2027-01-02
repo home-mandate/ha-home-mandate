@@ -479,12 +479,8 @@ func directoryFaults() []fault {
 				return &hostWith{Host: h, home: func(f platform.Home) { once.Do(func() { h.Home(f) }) }}
 			}
 		}},
-		{"an old directory on a new connection", "reconnect", "was read", func(b *bad) {
-			b.host = func(h platform.Host) platform.Host {
-				begun := time.Now()
-				return &hostWith{Host: h, directory: func(s platform.Snapshot) platform.Ack { s.Started = begun.Add(-time.Second); return h.Directory(s) }}
-			}
-		}},
+		{"a directory from before the first connection", "connection_order", "whose Started is not before", oldDirectory(func(connection int) bool { return connection == 1 })},
+		{"an old directory on a new connection", "reconnect", "was read", oldDirectory(func(connection int) bool { return connection > 1 })},
 		{"a category the vocabulary lacks", "reports", "left out of the directory: category", func(b *bad) {
 			b.host = resources(func(r *platform.Resource) {
 				if r.ID == house.PorchCamera {
@@ -586,6 +582,35 @@ func directoryFaults() []fault {
 				}
 			})
 		}},
+	}
+}
+
+// oldDirectory names a time from before the connection as the start of the directories of
+// the connections that are old, counted from 1.
+func oldDirectory(old func(connection int) bool) func(*bad) {
+	return func(b *bad) {
+		b.host = func(h platform.Host) platform.Host {
+			var mu sync.Mutex
+			var connection int
+			var connected bool
+			var since time.Time
+			return &hostWith{Host: h, status: func(s platform.Status) {
+				mu.Lock()
+				if s.Connected && !connected {
+					connection, since = connection+1, time.Now()
+				}
+				connected = s.Connected
+				mu.Unlock()
+				h.Status(s)
+			}, directory: func(s platform.Snapshot) platform.Ack {
+				mu.Lock()
+				if old(connection) {
+					s.Started = since.Add(-time.Second)
+				}
+				mu.Unlock()
+				return h.Directory(s)
+			}}
+		}
 	}
 }
 
@@ -762,6 +787,17 @@ func messageFaults() []fault {
 				return &hostWith{Host: h, answered: func(a platform.Answer) { a.User = ""; h.Answered(a) }}
 			}
 		}},
+		{"an answer told again", "answers", "want one", func(b *bad) {
+			b.host = func(h platform.Host) platform.Host {
+				return &hostWith{Host: h, answered: func(a platform.Answer) {
+					h.Answered(a)
+					time.AfterFunc(never/4, func() { h.Answered(a) })
+				}}
+			}
+		}},
+		{"a dismissal told again", "dismissals", "want one", func(b *bad) {
+			b.host = func(h platform.Host) platform.Host { return dismissedAgain{h} }
+		}},
 		{"a dismissal without its person", "dismissals", "want one", func(b *bad) {
 			b.host = func(h platform.Host) platform.Host { return dismissedByNobody{h} }
 		}},
@@ -772,6 +808,9 @@ func messageFaults() []fault {
 		}},
 		{"a hint that stays", "board", "after Clear", func(b *bad) {
 			b.parts = func(p platform.Parts) platform.Parts { p.Board = deafBoard{p.Board}; return p }
+		}},
+		{"a hint without a key removed", "board", "Clear takes the key", func(b *bad) {
+			b.parts = func(p platform.Parts) platform.Parts { p.Board = carelessBoard{p.Board}; return p }
 		}},
 		{"an owner nobody asked for", "channels", "who is not in the household", func(b *bad) {
 			b.parts = func(p platform.Parts) platform.Parts { p.Channels = owned{p.Channels}; return p }
