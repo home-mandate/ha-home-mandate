@@ -25,8 +25,8 @@
 // sets itself (-timeout, ten minutes) is far off for an adapter that works.
 //
 // What the checks cannot see is left to the adapter's own tests: that Home and Account
-// were read on the connection they are sent on, that the directory is complete, and that
-// the texts and values of commands mean on the platform what they mean in the vocabulary.
+// were read on the connection they are sent on, that the directory is complete and sent
+// again before it is too old (platform.MaxDirectoryAge), and that the texts and values of commands mean on the platform what they mean in the vocabulary.
 //
 // No program uses this package, only tests (internal/boundary).
 package adaptertest
@@ -61,7 +61,8 @@ type Platform struct {
 	// ChangeDirectory changes a resource or an area, e.g. a name, another way each time.
 	// Required.
 	ChangeDirectory func()
-	// ChangeState changes the state of the device of Command. Required.
+	// ChangeState changes the state of the device of Command. Required. Best it takes the
+	// device out of reach and back: the state reported then is checked as well.
 	ChangeState func()
 
 	// Command is a command the platform carries out on one of its devices, with at least

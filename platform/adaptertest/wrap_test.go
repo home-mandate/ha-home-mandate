@@ -4,6 +4,7 @@ package adaptertest
 
 import (
 	"context"
+	"maps"
 	"net/http"
 	"slices"
 	"time"
@@ -129,6 +130,24 @@ func resources(edit func(*platform.Resource)) func(platform.Host) platform.Host 
 			}
 			return h.Directory(s)
 		}}
+	}
+}
+
+// unreachable changes the states of devices out of reach in the state updates.
+func unreachable(edit func(*platform.State)) func(*bad) {
+	return func(b *bad) {
+		b.host = func(h platform.Host) platform.Host {
+			return &hostWith{Host: h, states: func(u platform.StateUpdate) platform.Ack {
+				u.States = slices.Clone(u.States)
+				for i := range u.States {
+					if st := &u.States[i]; !st.Available {
+						st.Readings = maps.Clone(st.Readings)
+						edit(st)
+					}
+				}
+				return h.States(u)
+			}}
+		}
 	}
 }
 

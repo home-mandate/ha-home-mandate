@@ -20,6 +20,10 @@ const Name = "house"
 // Version is the version the house reports.
 const Version = "house 1.0"
 
+// resend is how often the house tells everything again although nothing changed, well within
+// platform.MaxDirectoryAge.
+const resend = platform.MaxDirectoryAge / 3
+
 // Options are what a house needs to know of its surroundings.
 type Options struct {
 	// SignInPage is the address SignInPage is served at, and Gateway the origin of the
@@ -119,11 +123,17 @@ func (h *House) Run(ctx context.Context, host platform.Host) error {
 			h.lost = make(chan struct{})
 		}
 	}()
+	again := time.NewTicker(resend)
+	defer again.Stop()
 	for {
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
 		case <-h.wake:
+		case <-again.C:
+			h.mu.Lock()
+			h.told, h.untold.directory = nil, true // a whole snapshot: an update needs a change
+			h.mu.Unlock()
 		}
 		for send := h.next(); send != nil && ctx.Err() == nil; send = h.next() {
 			h.acknowledge(send(host))

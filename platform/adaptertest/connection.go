@@ -197,7 +197,8 @@ func sameDirectory(a, b platform.Snapshot) bool {
 	return reflect.DeepEqual(a.Areas, b.Areas) && reflect.DeepEqual(a.Resources, b.Resources)
 }
 
-// A change of a state reaches the core without a question, in a state update.
+// A change of a state reaches the core without a question, in a state update, and a device
+// out of reach, if the platform has one, is reported as one whose state nobody knows.
 func checkStates(e *env) {
 	e.running()
 	id := e.Command.Target.ID
@@ -209,6 +210,9 @@ func checkStates(e *env) {
 		e.wait("another state of the device of Platform.Command than before", func(c *core) bool {
 			return len(c.states) > updates && !reflect.DeepEqual(c.current[id], before)
 		})
+	}
+	for _, b := range e.core.broken(ruleStates) {
+		e.Error(b)
 	}
 }
 

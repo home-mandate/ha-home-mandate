@@ -491,6 +491,10 @@ func directoryFaults() []fault {
 		{"a room without its floor", "reports", "which is above it", func(b *bad) {
 			b.host = resources(func(r *platform.Resource) { r.Areas = r.Areas[:1] })
 		}},
+		{"the last state of a device out of reach", "states", "hall/lamp\" cannot be reached", unreachable(func(st *platform.State) {
+			st.Readings["state"] = platform.Reading{Value: platform.Value{Kind: platform.KindText, Text: "on"}, Quality: platform.QualityReported}
+		})},
+		{"no state of a device out of reach", "states", "hall/lamp\" cannot be reached", unreachable(func(st *platform.State) { delete(st.Readings, "state") })},
 		{"an unknown time zone", "reports", "of the household left out", func(b *bad) {
 			b.host = func(h platform.Host) platform.Host {
 				return &hostWith{Host: h, home: func(f platform.Home) { f.TimeZone = "Local"; h.Home(f) }}

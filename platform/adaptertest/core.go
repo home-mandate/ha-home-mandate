@@ -20,6 +20,7 @@ const (
 	ruleOrder     rule = "order"
 	ruleReports   rule = "reports"
 	ruleRevisions rule = "revisions"
+	ruleStates    rule = "states"
 )
 
 // core is the gateway as an adapter sees it (platform.Host). It keeps what it gets, holds
@@ -153,6 +154,7 @@ func (c *core) Directory(s platform.Snapshot) platform.Ack {
 	for _, st := range s.States {
 		c.current[st.ID] = st
 	}
+	c.outOfReach(s.States, categoriesOf(s))
 	return c.takeDirectory(s)
 }
 
@@ -211,6 +213,26 @@ func (c *core) takeDirectory(s platform.Snapshot) platform.Ack {
 	return platform.Ack{Rejected: rejected}
 }
 
+func categoriesOf(s platform.Snapshot) map[string]string {
+	out := make(map[string]string, len(s.Resources))
+	for _, r := range s.Resources {
+		out[r.ID] = r.Category
+	}
+	return out
+}
+
+// outOfReach notes the devices out of reach that are reported as if their state were known
+// (platform.State.Available), or as if nobody might read it: only a device of category
+// "other" may have a state the adapter keeps to itself. c.mu is held.
+func (c *core) outOfReach(states []platform.State, categories map[string]string) {
+	for _, st := range states {
+		r, ok := st.Readings["state"]
+		if !st.Available && (ok || categories[st.ID] != "other") && r.Quality != platform.QualityUnknown {
+			c.breach(ruleStates, "%q cannot be reached, but its reading \"state\" is not of quality %q: %+v", st.ID, platform.QualityUnknown, r)
+		}
+	}
+}
+
 // missingAreas names the resources whose areas lack one above an area they have
 // (platform.Resource.Areas).
 func missingAreas(s platform.Snapshot) []string {
@@ -238,10 +260,8 @@ func (c *core) States(u platform.StateUpdate) platform.Ack {
 		c.breach(ruleOrder, "a state update without a directory")
 		return platform.Ack{NeedFull: true}
 	}
-	categories := map[string]string{}
-	for _, r := range c.base.Resources {
-		categories[r.ID] = r.Category
-	}
+	categories := categoriesOf(*c.base)
+	c.outOfReach(u.States, categories)
 	got, rejected, err := platform.CheckStates(u, func(id string) (string, bool) { k, ok := categories[id]; return k, ok }, c.vocabulary)
 	if err != nil {
 		c.breach(ruleReports, "a state update refused: %v", err)
