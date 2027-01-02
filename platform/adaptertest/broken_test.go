@@ -566,16 +566,18 @@ func directoryFaults() []fault {
 		}},
 		{"only what changed on a new connection", "reconnect", "an update before a snapshot on this connection", func(b *bad) {
 			b.host = func(h platform.Host) platform.Host {
-				lost := false
+				var lost atomic.Bool // the house tells the status from elsewhere
 				var last uint64
 				return &hostWith{Host: h, status: func(s platform.Status) {
-					lost = lost || !s.Connected
+					if !s.Connected {
+						lost.Store(true)
+					}
 					h.Status(s)
 				}, directory: func(s platform.Snapshot) platform.Ack {
-					if lost && last > 0 {
+					if lost.Swap(false) && last > 0 {
 						h.Changed(platform.Update{From: last, To: s.Rev, Started: s.Started, Changed: s.Resources})
 					}
-					lost, last = false, s.Rev
+					last = s.Rev
 					return h.Directory(s)
 				}}
 			}
