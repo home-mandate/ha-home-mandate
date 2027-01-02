@@ -8,7 +8,7 @@ For people who work on Home-Mandate itself. Users start with the [README](../REA
 |---|---|
 | `cmd/home-mandate` | The program: builds the gateway (`server`) with the Home Assistant adapter |
 | `server/` | The gateway and its administration commands, with its own configuration; knows only `platform` |
-| `platform/` | The contract between the gateway and its platform adapters |
+| `platform/` | The contract between the gateway and its platform adapters; how to write one is in [adapters.md](adapters.md), with the code of `platform/example` |
 | `internal/…` | Packages of the gateway: `hassconfig` (Home Assistant's part of the configuration), `hass` (Home Assistant adapter), `catalog` (device directory), `mandate`, `pdp`, `mcp`, `oauth`, `admission`, `agent`, `approval`, `audit`, `store`, `api` (JSON API of the UI), `webui`, `tlscert`, `i18n`, `untrusted`; see [ARCHITECTURE.md](ARCHITECTURE.md), section 3 |
 | `web/` | The local UI: Svelte 5, Vite, Paraglide (translations in `web/messages`) |
 | `e2e/` | End-to-end tests against a real Home Assistant container and the release image |

@@ -279,6 +279,11 @@ says of a resource, a device or a failure is cleaned and cut before it is logged
 messages about the connection, the household and the account start at most one goroutine at a
 time that announces the change (`announcer`).
 
+Since step 8c there is a guide for people who write an adapter, [adapters.md](adapters.md). Its
+code is that of `platform/example`, a small adapter on a simulated bus that passes `adaptertest`
+and runs under `server` in a test; a test compares the two, and the names the guide uses with the
+contract.
+
 The end-to-end tests and the tools stay where they are until the core is a module of its own.
 What they import of the core, and the side they then belong to:
 

@@ -11,6 +11,9 @@
 # the next morning.
 scopes: go web
 
+# The guide for adapters shows code that a Go test compares with the example.
+docs/adapters.md                         go
+
 # Text for people. No test reads it.
 *.md                                     -
 
