@@ -827,16 +827,29 @@ func sinceALoss(wait time.Duration, tell func(platform.Host)) func(*bad) {
 	return func(b *bad) {
 		b.host = func(h platform.Host) platform.Host {
 			connected := false
-			return &hostWith{Host: h, status: func(s platform.Status) {
+			// The directory and states still come one at a time; a channel, as the clock of the
+			// test does not see a mutex.
+			telling := make(chan struct{}, 1)
+			one := func(report func() platform.Ack) platform.Ack {
+				telling <- struct{}{}
+				defer func() { <-telling }()
+				return report()
+			}
+			told := &hostWith{Host: h,
+				directory: func(s platform.Snapshot) platform.Ack { return one(func() platform.Ack { return h.Directory(s) }) },
+				changed:   func(u platform.Update) platform.Ack { return one(func() platform.Ack { return h.Changed(u) }) },
+				states:    func(u platform.StateUpdate) platform.Ack { return one(func() platform.Ack { return h.States(u) }) }}
+			told.status = func(s platform.Status) {
 				h.Status(s)
 				if connected && !s.Connected {
 					go func() {
 						time.Sleep(wait)
-						tell(h)
+						tell(told)
 					}()
 				}
 				connected = s.Connected
-			}}
+			}
+			return told
 		}
 	}
 }
