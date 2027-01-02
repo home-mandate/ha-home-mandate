@@ -45,7 +45,7 @@ func newPlatform(testing.TB) adaptertest.Platform {
 			b.change(setupChanged, func() { b.find(Thermo).name = fmt.Sprintf("Thermometer %d", changes) })
 		},
 		ChangeState: func() { reachable = !reachable; b.SetReachable(Lamp, reachable) },
-		Command: platform.Command{Target: platform.Target{ID: Lamp, Identity: LampSerial, Category: "light"}, Action: "set",
+		Command: platform.Command{Target: platform.Target{ID: Lamp, Identity: Lamp, Category: "light"}, Action: "set",
 			Params: map[string]platform.Value{"brightness": {Kind: platform.KindNumber, Number: 40}}},
 		Commands:     b.written,
 		HoldCommands: func() func() { return b.hold(&b.quiet) },

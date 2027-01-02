@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"math"
+	"time"
 
 	"github.com/home-mandate/ha-home-mandate/platform"
 )
@@ -15,9 +16,6 @@ import (
 func (a *Adapter) Execute(ctx context.Context, c platform.Command) platform.Result {
 	ctx, cancel := context.WithDeadline(ctx, c.Deadline)
 	defer cancel()
-	if ctx.Err() != nil {
-		return platform.Result{Outcome: platform.OutcomeNotSent, Detail: "its time was over"}
-	}
 	a.mu.Lock()
 	l, known := a.line, a.known
 	a.mu.Unlock()
@@ -32,11 +30,15 @@ func (a *Adapter) Execute(ctx context.Context, c platform.Command) platform.Resu
 	if !ok {
 		return platform.Result{Outcome: platform.OutcomeRefusedByAdapter, Detail: "nothing the bus can do"}
 	}
-	return resultOf(l.Write(ctx, d.address, level))
+	if ctx.Err() != nil || !time.Now().Before(c.Deadline) {
+		return platform.Result{Outcome: platform.OutcomeNotSent, Detail: "its time was over"}
+	}
+	return resultOf(l.Write(ctx, d, level))
 }
 
-// levelOf is the level that carries out c on d, false if there is none that is exactly what
-// c says.
+// levelOf is the level that carries out c on d, false if the bus cannot do what c says. Of
+// its levels brightness gets the nearest: every whole percent has one of its own, which
+// reads back as that percent when rounded.
 func levelOf(d device, c platform.Command) (int, bool) {
 	if d.kind != dimmer {
 		return 0, false

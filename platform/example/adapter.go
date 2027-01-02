@@ -51,8 +51,8 @@ type Adapter struct {
 	// rev counts the changes of the directory the adapter heard of, and missed is the newest
 	// it may not have heard of in full: that of the connection.
 	rev, missed uint64
-	// known are the devices by address as the directory of rev has them, nil while it was not
-	// read yet. The map is replaced, never changed.
+	// known are the devices by ID as the directory of rev has them, nil while it was not read
+	// yet. The map is replaced, never changed.
 	known map[string]device
 }
 
@@ -115,14 +115,14 @@ func (a *Adapter) connection(run context.Context, h platform.Host) error {
 	}()
 	err = a.listen(h, l)
 
-	// Nothing read on this connection may reach the core after its end, so the other
-	// goroutine ends first. It does at once: without a line every question fails.
+	// From here on the other goroutine starts no report. The core hears of the loss at once,
+	// also while it still takes the last one. Only the next connection waits for its end.
 	a.disconnected()
 	cancel()
-	<-telling
 	if run.Err() == nil {
 		a.status(h, false)
 	}
+	<-telling
 	return err
 }
 
@@ -138,6 +138,18 @@ func (a *Adapter) disconnected() {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	a.line = nil
+}
+
+// send makes one report of what was read on l, unless that connection is lost by now. The
+// lock is free again before the core is called: it may ask the adapter meanwhile.
+func (a *Adapter) send(l *line, report func()) bool {
+	a.mu.Lock()
+	still := a.line == l
+	a.mu.Unlock()
+	if still {
+		report()
+	}
+	return still
 }
 
 // changed counts a change of the directory. No command is sent before it was read.
@@ -221,16 +233,19 @@ func (a *Adapter) report(ctx context.Context, h platform.Host, l *line, last *to
 	}
 	now := &told{rev: rev, states: map[string]platform.State{}}
 	for _, d := range s.devices {
-		now.states[d.address] = stateOf(d)
+		now.states[idOf(d)] = stateOf(d)
 	}
 	current := a.learn(rev, s.devices)
 	var ack platform.Ack
+	var sent bool
 	switch {
 	case last == nil || last.rev != rev:
-		h.Home(platform.Home{TimeZone: s.timeZone, Language: s.language, Version: s.version,
-			Units: map[string]string{platform.UnitTemperature: "°C"}})
-		h.Account(platform.Account{Subject: s.account})
-		ack = h.Directory(snapshotOf(s, rev, started))
+		a.send(l, func() {
+			h.Home(platform.Home{TimeZone: s.timeZone, Language: s.language, Version: s.version,
+				Units: map[string]string{platform.UnitTemperature: "°C"}})
+		})
+		a.send(l, func() { h.Account(platform.Account{Subject: s.account}) })
+		sent = a.send(l, func() { ack = h.Directory(snapshotOf(s, rev, started)) })
 	case !current:
 		return last, nil // the devices changed meanwhile: these may be others, read again
 	default:
@@ -243,7 +258,10 @@ func (a *Adapter) report(ctx context.Context, h platform.Host, l *line, last *to
 		if len(u.States) == 0 {
 			return last, nil
 		}
-		ack = h.States(u)
+		sent = a.send(l, func() { ack = h.States(u) })
+	}
+	if !sent {
+		return nil, errLost
 	}
 	if len(ack.Rejected) > 0 {
 		a.log.Warn("the core left something out", "rejected", ack.Rejected)
@@ -264,10 +282,15 @@ func (a *Adapter) learn(rev uint64, devices []device) bool {
 	}
 	a.known = make(map[string]device, len(devices))
 	for _, d := range devices {
-		a.known[d.address] = d
+		a.known[idOf(d)] = d
 	}
 	return true
 }
+
+// idOf is the ID of d in the directory. Rules name it, and they hold for whatever device has
+// it. So it is made from the serial number, which no other device ever gets, and not from the
+// address, which the bus gives to another one.
+func idOf(d device) string { return d.serial }
 
 // snapshotOf puts the whole bus in the terms of the contract.
 func snapshotOf(s setup, rev uint64, started time.Time) platform.Snapshot {
@@ -278,9 +301,11 @@ func snapshotOf(s setup, rev uint64, started time.Time) platform.Snapshot {
 		out.Areas = append(out.Areas, platform.Area{ID: p.id, Name: p.name, Floor: p.floor, Parent: p.in})
 	}
 	for _, d := range s.devices {
-		r := platform.Resource{ID: d.address, Identity: d.serial, Name: d.name, Category: categoryOf(d)}
-		for place := d.place; place != ""; place = above[place] {
-			r.Areas = append(r.Areas, place) // the room and every area above it
+		r := platform.Resource{ID: idOf(d), Identity: d.serial, Name: d.name, Category: categoryOf(d)}
+		// The room and every area above it, however wrong the bus is: areas that lie in each
+		// other have no end, and the core refuses them.
+		for place := d.place; place != "" && len(r.Areas) <= len(s.places); place = above[place] {
+			r.Areas = append(r.Areas, place)
 		}
 		out.Resources = append(out.Resources, r)
 		out.States = append(out.States, stateOf(d))
@@ -300,11 +325,11 @@ func categoryOf(d device) string {
 
 // stateOf is the state of d in the names and units of the vocabulary.
 func stateOf(d device) platform.State {
-	st := platform.State{ID: d.address, Available: d.reachable, Readings: map[string]platform.Reading{},
+	st := platform.State{ID: idOf(d), Available: d.reachable, Readings: map[string]platform.Reading{},
 		Caps: map[string]platform.ActionCap{"read": {}}}
 	if d.kind == dimmer {
-		st.Caps["turn_on"], st.Caps["turn_off"] = platform.ActionCap{Params: []string{}}, platform.ActionCap{Params: []string{}}
-		st.Caps["set"] = platform.ActionCap{Params: []string{"brightness"}}
+		st.Caps["turn_on"], st.Caps["turn_off"] = platform.ActionCap{}, platform.ActionCap{}
+		st.Caps["set"] = platform.ActionCap{Modes: []string{"brightness"}} // and no color
 	}
 	switch {
 	case !d.reachable:

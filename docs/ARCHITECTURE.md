@@ -283,7 +283,7 @@ time that announces the change (`announcer`).
 Since step 8c there is a guide for people who write an adapter, [adapters.md](adapters.md). Its
 code is that of `platform/example`, a small adapter on a simulated bus that passes `adaptertest`
 and runs under `server` in a test; a test compares the two, and the names the guide uses with the
-contract.
+contract. Its tables of categories, actions, words and parameters are compared with `internal/mcp`.
 
 The end-to-end tests and the tools stay where they are until the core is a module of its own.
 What they import of the core, and the side they then belong to:

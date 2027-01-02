@@ -23,9 +23,13 @@ import (
 type host struct {
 	platform.Host // what the example never calls
 
+	// home and directory, if set, run while the host takes one.
+	home, directory func()
+
 	mu        sync.Mutex
 	status    []platform.Status
 	homes     []platform.Home
+	accounts  int
 	snapshots []platform.Snapshot
 	at        []time.Time // when each of snapshots came
 	updates   []platform.StateUpdate
@@ -40,13 +44,23 @@ func (h *host) Status(s platform.Status) {
 
 func (h *host) Home(f platform.Home) {
 	h.mu.Lock()
-	defer h.mu.Unlock()
 	h.homes = append(h.homes, f)
+	h.mu.Unlock()
+	if h.home != nil {
+		h.home()
+	}
 }
 
-func (h *host) Account(platform.Account) {}
+func (h *host) Account(platform.Account) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.accounts++
+}
 
 func (h *host) Directory(s platform.Snapshot) platform.Ack {
+	if h.directory != nil {
+		h.directory()
+	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	h.snapshots, h.at = append(h.snapshots, s), append(h.at, time.Now())
@@ -63,7 +77,14 @@ func (h *host) States(u platform.StateUpdate) platform.Ack {
 // runs starts the adapter of b in a bubble of synctest and waits until it has nothing to do.
 func runs(t *testing.T, b *Bus) (*Adapter, *host) {
 	t.Helper()
-	a, h := New(b, password, slog.New(slog.DiscardHandler)), &host{}
+	h := &host{}
+	return runsOn(t, b, h), h
+}
+
+// runsOn is runs with a host of the test.
+func runsOn(t *testing.T, b *Bus, h *host) *Adapter {
+	t.Helper()
+	a := New(b, password, slog.New(slog.DiscardHandler))
 	ctx, cancel := context.WithCancel(t.Context())
 	ended := make(chan error, 1)
 	go func() { ended <- a.Run(ctx, h) }()
@@ -74,7 +95,7 @@ func runs(t *testing.T, b *Bus) (*Adapter, *host) {
 		}
 	})
 	synctest.Wait()
-	return a, h
+	return a
 }
 
 func TestTheDirectoryIsComplete(t *testing.T) {
@@ -96,10 +117,72 @@ func TestTheDirectoryIsComplete(t *testing.T) {
 				t.Errorf("the areas of the lamp: %v, want the hall and the floor above it", r.Areas)
 			}
 		}
-		if want := map[string]string{Lamp: "light", Thermo: "sensor", "1/1/3": "other"}; !maps.Equal(categories, want) {
+		if want := map[string]string{Lamp: "light", Thermo: "sensor", "new-0001": "other"}; !maps.Equal(categories, want) {
 			t.Errorf("categories %v, want %v", categories, want)
 		}
 	})
+}
+
+// Places that lie in each other have no end. The adapter sends what it read, and the core
+// refuses it.
+func TestPlacesInsideEachOther(t *testing.T) {
+	for name, places := range map[string][]place{
+		"in itself":      {{id: "hall", name: "Hall", in: "hall"}},
+		"in one another": {{id: "ground", name: "Ground floor", in: "hall", floor: true}, {id: "hall", name: "Hall", in: "ground"}},
+	} {
+		s := NewBus(password).setup
+		s.places = places
+		if _, _, err := platform.Check(snapshotOf(s, 1, time.Now()), known); !errors.Is(err, platform.ErrAreas) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+}
+
+// A lost connection is told at once, also while the core still takes what was reported
+// before, and then nothing more of that connection is reported.
+func TestALossWhileTheCoreTakesAReport(t *testing.T) {
+	for name, hold := range map[string]func(h *host, wait func()){
+		"the household": func(h *host, wait func()) { h.home = wait },
+		"the directory": func(h *host, wait func()) { h.directory = wait },
+	} {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				b, h, release := NewBus(password), &host{}, make(chan struct{})
+				hold(h, func() { <-release })
+				runsOn(t, b, h)
+				if len(h.homes) != 1 || len(h.status) != 1 {
+					t.Fatalf("%d households, statuses %+v", len(h.homes), h.status)
+				}
+				accounts, started := h.accounts, len(h.snapshots)
+				b.setAway(true)
+				synctest.Wait()
+				if len(h.status) != 2 || h.status[1].Connected {
+					t.Errorf("statuses %+v while the core is busy, want the loss", h.status)
+				}
+				b.setAway(false)
+				time.Sleep(3 * retry)
+				synctest.Wait()
+				if len(h.status) != 2 {
+					t.Errorf("statuses %+v, want no new connection while a report of the last one is not done", h.status)
+				}
+				b.setAway(true)
+				close(release)
+				synctest.Wait()
+				if name == "the directory" {
+					started++ // the one that was on its way
+				}
+				if len(h.homes) != 1 || h.accounts != accounts || len(h.snapshots) != started {
+					t.Errorf("%d households, %d accounts and %d directories, want nothing after the loss", len(h.homes), h.accounts, len(h.snapshots))
+				}
+				b.setAway(false)
+				time.Sleep(3 * retry)
+				synctest.Wait()
+				if last := h.status[len(h.status)-1]; !last.Connected || len(h.snapshots) != started+1 {
+					t.Errorf("status %+v and %d directories on the next connection", last, len(h.snapshots))
+				}
+			})
+		})
+	}
 }
 
 // The core neither decides nor reads on a directory that is too old, also if nothing ever
@@ -141,7 +224,8 @@ func TestADeviceOutOfReach(t *testing.T) {
 	})
 }
 
-// A device that took the address of another is not the one a command was decided for.
+// A device that took the address of another is a new one: it has an ID of its own, so no
+// rule for the old one holds for it, and a command for the old one is not sent to it.
 func TestAnAddressUsedAgain(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		b := NewBus(password)
@@ -152,19 +236,53 @@ func TestAnAddressUsedAgain(t *testing.T) {
 			t.Errorf("%+v after %d writes", r, b.written())
 		}
 		if n := len(h.snapshots); n != 2 || h.snapshots[1].Rev <= h.snapshots[0].Rev {
-			t.Errorf("%d directories, want a second one with a higher Rev", n)
+			t.Fatalf("%d directories, want a second one with a higher Rev", n)
+		}
+		if r := h.snapshots[1].Resources[0]; r.ID != "dimmer-0002" || r.Identity != "dimmer-0002" {
+			t.Errorf("the new device: %+v", r)
 		}
 	})
 }
 
-// From an event until the directory was read again the adapter does not know which device
-// has an address: nothing is sent.
+// A device with another address is the one it was, and commands reach it there.
+func TestADeviceWithAnotherAddress(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		b := NewBus(password)
+		a, h := runs(t, b)
+		b.change(setupChanged, func() { b.find(Lamp).address = "1/1/9" })
+		synctest.Wait()
+		if r := h.snapshots[len(h.snapshots)-1].Resources[0]; r.ID != Lamp || r.Identity != Lamp {
+			t.Errorf("the lamp: %+v", r)
+		}
+		if r := a.Execute(t.Context(), command("turn_on", nil)); r.Outcome != platform.OutcomeDone || b.find(Lamp).level != fullLevel {
+			t.Errorf("%+v, level %d", r, b.find(Lamp).level)
+		}
+	})
+}
+
+// The bus itself compares the serial number: a device that changed just before the command
+// came, and of which the adapter did not hear yet, does not get it.
+func TestTheBusComparesTheDevice(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		b := NewBus(password)
+		a, _ := runs(t, b)
+		b.mu.Lock()
+		b.find(Lamp).serial = "dimmer-0002" // the event is still to come
+		b.mu.Unlock()
+		if r := a.Execute(t.Context(), command("turn_on", nil)); r.Outcome != platform.OutcomeRefusedByPlatform || b.find("dimmer-0002").level != 0 {
+			t.Errorf("%+v, level %d", r, b.find("dimmer-0002").level)
+		}
+	})
+}
+
+// From an event until the directory was read again the adapter does not know what it has:
+// nothing is sent.
 func TestNoCommandWhileTheDirectoryIsRead(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		b := NewBus(password)
 		a, _ := runs(t, b)
 		release := b.hold(&b.silent)
-		b.change(setupChanged, func() { b.find(Lamp).serial = "dimmer-0002" })
+		b.change(setupChanged, func() { b.find(Lamp).address = "1/1/9" })
 		synctest.Wait()
 		if r := a.Execute(t.Context(), command("turn_on", nil)); r.Outcome != platform.OutcomeNotSent || b.written() != 0 {
 			t.Errorf("%+v after %d writes", r, b.written())
@@ -216,7 +334,7 @@ func TestARefusedPasswordEndsTheAdapter(t *testing.T) {
 }
 
 func command(action string, params map[string]platform.Value) platform.Command {
-	return platform.Command{ID: "c", Target: platform.Target{ID: Lamp, Identity: LampSerial, Category: "light"}, Action: action, Params: params,
+	return platform.Command{ID: "c", Target: platform.Target{ID: Lamp, Identity: Lamp, Category: "light"}, Action: action, Params: params,
 		Deadline: time.Now().Add(time.Minute)}
 }
 

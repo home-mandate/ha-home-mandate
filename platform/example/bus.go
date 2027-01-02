@@ -12,12 +12,10 @@ import (
 // The simulated platform: a bus with a few devices, and the client of it that a real adapter
 // would have. Nothing here is part of the contract.
 
-// The devices of NewBus that others name.
+// The serial numbers of the devices of NewBus that others name.
 const (
-	Lamp         = "1/1/1"
-	LampSerial   = "dimmer-0001"
-	Thermo       = "1/1/2"
-	ThermoSerial = "thermo-0001"
+	Lamp   = "dimmer-0001"
+	Thermo = "thermo-0001"
 )
 
 // The account of NewBus that lives in the house and administers it.
@@ -96,14 +94,14 @@ func NewBus(password string) *Bus {
 	return &Bus{password: password,
 		setup: setup{timeZone: "Europe/Berlin", language: "de", version: "1.0", account: "gateway",
 			places: []place{{id: "ground", name: "Ground floor", floor: true}, {id: "hall", name: "Hall", in: "ground"}},
-			devices: []device{{address: Lamp, serial: LampSerial, name: "Hall lamp", place: "hall", kind: dimmer, reachable: true},
-				{address: Thermo, serial: ThermoSerial, name: "Hall temperature", place: "hall", kind: thermometer, level: 215, reachable: true}}},
+			devices: []device{{address: "1/1/1", serial: Lamp, name: "Hall lamp", place: "hall", kind: dimmer, reachable: true},
+				{address: "1/1/2", serial: Thermo, name: "Hall temperature", place: "hall", kind: thermometer, level: 215, reachable: true}}},
 		users: []user{{id: Resident, name: "Anna", admin: true, active: true, resident: true}, {id: "gateway", name: "Gateway", active: true, service: true}}}
 }
 
-// SetReachable says whether the bus reaches the device at address.
-func (b *Bus) SetReachable(address string, reachable bool) {
-	b.change(levelChanged, func() { b.find(address).reachable = reachable })
+// SetReachable says whether the bus reaches the device with serial.
+func (b *Bus) SetReachable(serial string, reachable bool) {
+	b.change(levelChanged, func() { b.find(serial).reachable = reachable })
 }
 
 // change changes the bus with fn and tells of it.
@@ -114,10 +112,10 @@ func (b *Bus) change(e event, fn func()) {
 	b.send(message{event: e})
 }
 
-// find returns the device at address, one of no kind if there is none; b.mu is held.
-func (b *Bus) find(address string) *device {
+// find returns the device with serial, one of no kind if there is none; b.mu is held.
+func (b *Bus) find(serial string) *device {
 	for i := range b.setup.devices {
-		if b.setup.devices[i].address == address {
+		if b.setup.devices[i].serial == serial {
 			return &b.setup.devices[i]
 		}
 	}
@@ -215,13 +213,14 @@ func (l *line) Users(ctx context.Context) ([]user, error) {
 	return ask(ctx, l, false, func(b *Bus) ([]user, error) { return slices.Clone(b.users), nil })
 }
 
-// Write sets the level of the device at address. The error wraps errNotSent if nothing was
-// sent, and errRefused if the bus said no; any other leaves open what became of it.
-func (l *line) Write(ctx context.Context, address string, level int) error {
+// Write sets the level of to. It names the address and the serial number: the bus refuses it
+// if another device has the address by now. The error wraps errNotSent if nothing was sent,
+// and errRefused if the bus said no; any other leaves open what became of it.
+func (l *line) Write(ctx context.Context, to device, level int) error {
 	_, err := ask(ctx, l, true, func(b *Bus) (struct{}, error) {
 		b.writes++
-		d := b.find(address)
-		if !d.reachable {
+		d := b.find(to.serial)
+		if d.address != to.address || !d.reachable {
 			return struct{}{}, errRefused
 		}
 		d.level = level

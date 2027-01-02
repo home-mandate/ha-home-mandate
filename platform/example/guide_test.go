@@ -15,12 +15,18 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/home-mandate/ha-home-mandate/platform"
 )
 
 // The guide shows code of this package and names things of the contract. These tests keep it
 // true: a change here or there that the guide does not follow fails.
 
-const guide = "../../docs/adapters.md"
+const (
+	guide = "../../docs/adapters.md"
+	// program is the gateway the guide builds on the example, which runs in a test of server.
+	program = "../../server/build_test.go"
+)
 
 func read(t *testing.T, path string) string {
 	t.Helper()
@@ -40,7 +46,37 @@ func flat(code string) string {
 	return "\n" + strings.Join(lines, "\n") + "\n"
 }
 
-var goBlock = regexp.MustCompile("(?s)```go\n(.*?)```")
+var (
+	goBlock = regexp.MustCompile("(?s)```go\n(.*?)```")
+	fence   = regexp.MustCompile("(?m)^[ \t]*(?:```|~~~)(.*)$")
+)
+
+// oddFences returns the openings of blocks in text that are neither Go, which is compared
+// with the source, nor commands, which are not.
+func oddFences(text string) []string {
+	var odd []string
+	inside := false
+	for _, m := range fence.FindAllStringSubmatch(text, -1) {
+		if inside = !inside; inside && m[0] != "```go" && m[0] != "```bash" {
+			odd = append(odd, m[0])
+		}
+	}
+	if inside {
+		odd = append(odd, "a block without an end")
+	}
+	return odd
+}
+
+func TestOddFences(t *testing.T) {
+	for text, want := range map[string]int{
+		"```go\na()\n```\n```bash\nls\n```": 0, "": 0,
+		"```golang\na()\n```": 1, "```\na()\n```": 1, "```go \na()\n```": 1, "~~~go\na()\n~~~": 1, "  ```go\na()\n  ```": 1, "```go\na()\n": 1,
+	} {
+		if odd := oddFences(text); len(odd) != want {
+			t.Errorf("%q: %q, want %d", text, odd, want)
+		}
+	}
+}
 
 // strange returns the Go code of text that is in none of sources, and how much there is.
 func strange(text string, sources []string) (missing []string, blocks int) {
@@ -71,10 +107,13 @@ func TestTheCodeOfTheGuideIsTheExample(t *testing.T) {
 		t.Fatal(err)
 	}
 	var sources []string
-	for _, f := range files {
+	for _, f := range append(files, program) {
 		sources = append(sources, read(t, f))
 	}
 	text := read(t, guide)
+	if odd := oddFences(text); len(odd) > 0 {
+		t.Errorf("blocks nobody compares: %q", odd)
+	}
 	missing, blocks := strange(text, sources)
 	for _, m := range missing {
 		t.Errorf("not in the source of the example:\n%s", m)
@@ -223,20 +262,58 @@ func TestTheGuideNamesWhatTheContractHas(t *testing.T) {
 	}
 }
 
+// outcomes are the outcomes of the contract by the names the guide has for them.
+var outcomes = map[string]platform.Outcome{
+	"OutcomeDone": platform.OutcomeDone, "OutcomeNotSent": platform.OutcomeNotSent, "OutcomeRefusedByAdapter": platform.OutcomeRefusedByAdapter,
+	"OutcomeRefusedByPlatform": platform.OutcomeRefusedByPlatform, "OutcomeUnknown": platform.OutcomeUnknown,
+}
+
+// wrongOutcomes returns the outcomes of which the table in text does not say, in its last
+// column, whether the command may have been sent (platform.Outcome.Sent).
+func wrongOutcomes(text string) []string {
+	var wrong []string
+	for name, o := range outcomes {
+		says := map[bool]string{true: "Yes", false: "No"}[o.Sent()]
+		if !regexp.MustCompile("(?m)^\\| `platform\\." + name + "` \\|.*\\| " + says + " \\|$").MatchString(text) {
+			wrong = append(wrong, name)
+		}
+	}
+	slices.Sort(wrong)
+	return wrong
+}
+
+func TestTheGuideSaysWhatMayHaveBeenSent(t *testing.T) {
+	for name, kind := range exported(t, "..") {
+		if _, ok := outcomes[name]; !ok && kind == token.CONST && strings.HasPrefix(name, "Outcome") {
+			t.Errorf("%s is not compared", name)
+		}
+	}
+	text := read(t, guide)
+	if wrong := wrongOutcomes(text); len(wrong) > 0 {
+		t.Errorf("the table of outcomes is wrong about %q", wrong)
+	}
+	// The same look finds what is wrong.
+	swapped := strings.NewReplacer(" | Yes |\n", " | No |\n", " | No |\n", " | Yes |\n").Replace(text)
+	if wrong := wrongOutcomes(swapped); len(wrong) != len(outcomes) {
+		t.Errorf("with every answer swapped only %q are wrong", wrong)
+	}
+}
+
 var (
 	link    = regexp.MustCompile(`\]\(([^)\s]+)\)`)
 	heading = regexp.MustCompile(`(?m)^#+ (.+)$`)
 	noSlug  = regexp.MustCompile(`[^a-z0-9 -]`)
 )
 
-// deadLinks returns the links of text that lead to no file seen from dir and to no heading.
-func deadLinks(text, dir string) []string {
+// deadLinks returns the links of text that lead to no file seen from dir and to no heading,
+// and how many links there are.
+func deadLinks(text, dir string) (dead []string, seen int) {
 	anchors := map[string]bool{}
 	for _, h := range heading.FindAllStringSubmatch(text, -1) {
 		anchors["#"+strings.ReplaceAll(noSlug.ReplaceAllString(strings.ToLower(h[1]), ""), " ", "-")] = true
 	}
-	var dead []string
 	for _, m := range link.FindAllStringSubmatch(text, -1) {
+		seen++
 		to := m[1]
 		if strings.HasPrefix(to, "https://") || anchors[to] {
 			continue
@@ -245,15 +322,19 @@ func deadLinks(text, dir string) []string {
 			dead = append(dead, to)
 		}
 	}
-	return dead
+	return dead, seen
 }
 
 func TestTheLinksOfTheGuideLeadSomewhere(t *testing.T) {
-	if dead := deadLinks(read(t, guide), filepath.Dir(guide)); len(dead) > 0 {
+	dead, seen := deadLinks(read(t, guide), filepath.Dir(guide))
+	if len(dead) > 0 {
 		t.Errorf("dead links: %q", dead)
 	}
+	if seen < 25 {
+		t.Errorf("only %d links: is this the guide?", seen)
+	}
 	const text = "# 1. A name\n[a](#1-a-name) [b](#2-none) [c](%s) [d](none.go)"
-	if got := deadLinks(fmt.Sprintf(text, "bus.go"), "."); !slices.Equal(got, []string{"#2-none", "none.go"}) {
-		t.Errorf("dead links: %q", got)
+	if got, seen := deadLinks(fmt.Sprintf(text, "bus.go"), "."); seen != 4 || !slices.Equal(got, []string{"#2-none", "none.go"}) {
+		t.Errorf("dead links: %q of %d", got, seen)
 	}
 }
