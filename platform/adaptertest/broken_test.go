@@ -564,6 +564,22 @@ func directoryFaults() []fault {
 				}}
 			}
 		}},
+		{"only what changed on a new connection", "reconnect", "an update before a snapshot on this connection", func(b *bad) {
+			b.host = func(h platform.Host) platform.Host {
+				lost := false
+				var last uint64
+				return &hostWith{Host: h, status: func(s platform.Status) {
+					lost = lost || !s.Connected
+					h.Status(s)
+				}, directory: func(s platform.Snapshot) platform.Ack {
+					if lost && last > 0 {
+						h.Changed(platform.Update{From: last, To: s.Rev, Started: s.Started, Changed: s.Resources})
+					}
+					lost, last = false, s.Rev
+					return h.Directory(s)
+				}}
+			}
+		}},
 		{"a state after the connection was lost", "reconnect", "a state update while not connected", afterALoss(func(h platform.Host) { h.States(platform.StateUpdate{}) })},
 		{"a wrong household from the second connection on", "reconnect", "of the household left out", func(b *bad) {
 			b.host = func(h platform.Host) platform.Host {
