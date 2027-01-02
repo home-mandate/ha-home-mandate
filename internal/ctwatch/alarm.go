@@ -117,7 +117,7 @@ func (w *Watcher) tellApprovers(ctx context.Context, notice func(i18n.Lang) plat
 		}
 	}
 	if reached == 0 {
-		w.failed(ctx, slog.LevelWarn, "certificate monitoring: no approver's device reached; the bell and the UI show it")
+		w.failed(ctx, slog.LevelWarn, "certificate monitoring: no approver's device reached; the hint on the platform and the UI show it")
 	}
 	return reached > 0 || tried == 0 && !unclear
 }

@@ -71,8 +71,8 @@ COVER_FLAGS   := -default $(COVER_DEFAULT) $(foreach p,$(STRICT_PKGS),$(if $(wil
 
 # The parts of the Go tests on the CI (cover-part), about as long as each other: the slowest
 # packages in parts 1 and 2, every other package in part 3, so a new package can't be left
-# out. A runner tests two packages at a time in this order: the slowest comes first, as one
-# that starts last runs alone at the end.
+# out. go test starts the packages in this order, a few at a time: the slowest comes first, as
+# one that starts last runs alone at the end.
 COVER_PART1 := ./server ./internal/ctwatch
 COVER_PART2 := ./internal/mcp ./internal/approval ./internal/oauth
 COVER_PROFILES ?= cover.out

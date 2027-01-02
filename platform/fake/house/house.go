@@ -20,8 +20,9 @@ const Name = "house"
 // Version is the version the house reports.
 const Version = "house 1.0"
 
-// resend is how often the house tells everything again although nothing changed, well within
-// platform.MaxDirectoryAge.
+// resend is how often the house sends the directory and the states again although nothing
+// changed, well within platform.MaxDirectoryAge. The household and the account it tells once
+// per connection.
 const resend = platform.MaxDirectoryAge / 3
 
 // Options are what a house needs to know of its surroundings.

@@ -86,9 +86,10 @@ and every build tag included, and holds these rules:
 - **R8:** only test files import `platform/adaptertest`, which needs `testing`, and
   `platform/example`, the adapter of the guide: no program contains them.
 
-A second check there reads every string of the core's programs: none names Home Assistant. What
+A second check there reads every string in the Go code of the core: none names Home Assistant. What
 the core logs or returns as an error speaks of "the platform" or names the adapter, as it does
-not know which one it runs on. The codes of the audit log (`ha_*`) stay until a new audit
+not know which one it runs on. The message catalogs for people (`internal/i18n`) are not part of
+the check: their texts still name Home Assistant. The codes of the audit log (`ha_*`) stay until a new audit
 version.
 
 R2 watched over a list of files excepted from R1; it went with the list in step 7c.

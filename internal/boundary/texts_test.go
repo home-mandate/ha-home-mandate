@@ -75,7 +75,10 @@ func textsNaming(root string, dirs, skip []string) ([]string, error) {
 }
 
 // The core does not know which platform it runs on: what it logs or returns as an error
-// speaks of the platform, or names the adapter.
+// speaks of the platform, or names the adapter. Not looked for are "Ingress" and
+// "Supervisor" (server/listen.go, internal/api/api.go): they name how the gateway runs as an
+// app of Home Assistant, a feature of the core until the adapter brings its own. Nor are the
+// texts for people looked at (internal/i18n/messages): they still name Home Assistant.
 func TestNoTextOfTheCoreNamesHomeAssistant(t *testing.T) {
 	found, err := textsNaming(filepath.Join("..", ".."), []string{"server", "internal", "platform", "tools/fakegateway"},
 		[]string{"internal/hass", "internal/hassconfig", "internal/boundary"}) // the adapter, and this check
