@@ -20,6 +20,7 @@ import (
 	"github.com/home-mandate/ha-home-mandate/internal/audit"
 	"github.com/home-mandate/ha-home-mandate/internal/i18n"
 	"github.com/home-mandate/ha-home-mandate/internal/people"
+	"github.com/home-mandate/ha-home-mandate/internal/untrusted"
 	"github.com/home-mandate/ha-home-mandate/platform"
 )
 
@@ -575,7 +576,7 @@ func (a *Approvers) lastSeen(key deviceKey) platform.ChannelState {
 // a device's first resolution its binding or the need of a choice. It reports whether it
 // warned already.
 func (a *Approvers) apply(ctx context.Context, user string, d *Device, st platform.ChannelStatus, log *slog.Logger) (warned bool) {
-	d.State, d.Name, d.BlockedBy = st.State, st.Name, st.BlockedBy
+	d.State, d.Name, d.BlockedBy = st.State, st.Name, untrusted.Clean(st.BlockedBy, platform.MaxAddressLength)
 	if !st.State.Valid() {
 		d.State = platform.ChannelUnknown
 	}
@@ -720,7 +721,7 @@ func warnDevice(log *slog.Logger, user string, d *Device, now platform.Channel) 
 	case platform.ChannelChanged:
 		args := []any{"approver", user, "adapter", ch.Adapter, "binding", ch.Binding, "address", ch.Address}
 		if now.Address != ch.Address { // else the adapter delivers to none it has now
-			args = append(args, "new_address", now.Address)
+			args = append(args, "new_address", untrusted.Clean(now.Address, platform.MaxAddressLength))
 		}
 		log.Warn("approver's device has another address now: nothing is sent to it until an administrator chooses it again", args...)
 	case platform.ChannelNeedsChoice:

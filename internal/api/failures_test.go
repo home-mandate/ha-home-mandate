@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/home-mandate/ha-home-mandate/internal/approval"
@@ -253,6 +254,34 @@ func TestTailAndHooksWhenStuck(t *testing.T) {
 	case <-time.After(testwait.Long):
 		t.Error("later waited for the queue")
 	}
+}
+
+// Close waits for the announcement under way, which reads the database, and leaves out what
+// is still queued; what is reported afterwards is no announcement any more.
+func TestCloseEndsTheAnnouncements(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		s := New(Config{})
+		release := make(chan struct{})
+		over, closed := false, false
+		s.later(func() { <-release; over = true })
+		synctest.Wait()
+		s.later(func() { t.Error("ran what was queued at the end") })
+		go func() { s.Close(); closed = true }()
+		synctest.Wait()
+		if closed {
+			t.Fatal("closed during an announcement")
+		}
+		close(release)
+		synctest.Wait()
+		if !over || !closed {
+			t.Errorf("announcement over %v, closed %v", over, closed)
+		}
+		for range hookQueue + 1 { // neither blocks nor runs
+			s.later(func() { t.Error("ran after the end") })
+		}
+		synctest.Wait()
+		s.Close() // again: no harm
+	})
 }
 
 // The tail starts at the end of the log once it can be read; it never replays the log.

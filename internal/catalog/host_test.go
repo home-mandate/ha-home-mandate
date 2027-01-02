@@ -310,6 +310,75 @@ func TestReadyConditions(t *testing.T) {
 	}
 }
 
+// A directory read before a connection ended is not used on the next one, also if the
+// adapter names no newer revision then; one read afterwards is.
+func TestADirectoryFromBeforeALossIsNotUsed(t *testing.T) {
+	now := time.Now()
+	c := New(nil)
+	c.now = func() time.Time { return now }
+	s := hostHouse()
+	s.Started = now
+	c.Status(platform.Status{Connected: true})
+	c.Directory(s)
+	if !c.Ready() || !c.Readable() {
+		t.Fatal("not usable before the loss")
+	}
+	now = now.Add(time.Second)
+	c.Status(platform.Status{})
+	away := s
+	away.Started = now
+	c.Directory(away) // read and sent without a connection
+	now = now.Add(time.Second)
+	c.Status(platform.Status{Connected: true})
+	for name, give := range map[string]func(){
+		"nothing":        func() {},
+		"the same again": func() { c.Directory(s) },
+		"states":         func() { c.States(platform.StateUpdate{States: []platform.State{on("light.a", "off")}}) },
+		"another status": func() { c.Status(platform.Status{Connected: true}) },
+	} {
+		give()
+		if c.Ready() || c.Readable() {
+			t.Errorf("after %s: ready %v, readable %v", name, c.Ready(), c.Readable())
+		}
+	}
+	s.Started = now
+	c.Directory(s)
+	if !c.Ready() || !c.Readable() {
+		t.Error("not usable with a directory of the new connection")
+	}
+}
+
+// A clock of the adapter that runs ahead makes no directory newer than its message: it
+// counts neither on the next connection nor longer than MaxAge.
+func TestADirectoryFromTheFutureCountsAsOfNow(t *testing.T) {
+	now := time.Now()
+	c := New(nil)
+	c.now = func() time.Time { return now }
+	s := hostHouse()
+	s.Started = now.Add(24 * time.Hour)
+	c.Status(platform.Status{Connected: true})
+	c.Directory(s)
+	if !c.Ready() {
+		t.Fatal("not usable at first")
+	}
+	now = now.Add(MaxAge)
+	if !c.Ready() {
+		t.Error("not usable for MaxAge")
+	}
+	now = now.Add(time.Second)
+	if c.Ready() || c.Readable() {
+		t.Error("usable for longer than MaxAge")
+	}
+	c.Directory(s)
+	now = now.Add(time.Second)
+	c.Status(platform.Status{})
+	now = now.Add(time.Second)
+	c.Status(platform.Status{Connected: true})
+	if c.Ready() || c.Readable() {
+		t.Error("usable on the next connection")
+	}
+}
+
 // A snapshot brings all states: a resource without one in it is no device until a state
 // comes, also if it had one before.
 func TestASnapshotReplacesAllStates(t *testing.T) {
@@ -381,10 +450,11 @@ const hostileScriptLimit = 60 * time.Second
 // A hostile adapter never makes the catalog ready on what it must refuse, never makes it
 // panic, and never replaces the last valid snapshot with an invalid one.
 func TestHostileAdapters(t *testing.T) {
-	base := hostHouse()
-	for name, script := range fake.Hostile(base) {
+	for name := range fake.Hostile(hostHouse()) {
 		t.Run(name, func(t *testing.T) {
 			c, h := hostCatalog(t)
+			base := hostHouse() // read on the connection
+			script := fake.Hostile(base)[name]
 			if name == "garbage" { // a name that is not UTF-8 has no JSON form
 				h = fake.DirectoryOnly(c)
 			}
@@ -412,7 +482,7 @@ func TestHostileAdapters(t *testing.T) {
 			<-done
 			acks := a.Acks()
 			last := acks[len(acks)-1]
-			valid := map[string]bool{"twice": true, "garbage": true, "identity changes": true}[name]
+			valid := map[string]bool{"twice": true, "garbage": true, "identity changes": true, "hostile names": true}[name]
 			if c.Ready() != valid || last.NeedFull == valid {
 				t.Errorf("ready %v, last ack %+v; want ready %v", c.Ready(), last, valid)
 			}

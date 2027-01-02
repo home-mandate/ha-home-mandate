@@ -179,10 +179,18 @@ func (n notifier) Send(ctx context.Context, ch platform.Channel, m platform.Mess
 }
 
 func (n notifier) Clear(ctx context.Context, ch platform.Channel, key string) error {
+	if err := checkKey(key); err != nil {
+		return err
+	}
+	return n.deliver(ctx, ch, func(address string) { n.h.phone.hide(address, key) })
+}
+
+// checkKey refuses a key no message can have, and none.
+func checkKey(key string) error {
 	if key == "" {
 		return fmt.Errorf("%w: key", platform.ErrInvalidMessage)
 	}
-	return n.deliver(ctx, ch, func(address string) { n.h.phone.hide(address, key) })
+	return platform.CheckMessage(platform.Message{Key: key, Body: "a body, for the check"})
 }
 
 // checkChannel is the check without asking the house: a push channel of this adapter.
@@ -265,13 +273,19 @@ func (b hints) Ring(ctx context.Context, key string, m platform.Message) error {
 	if err := platform.CheckMessage(m); err != nil {
 		return err
 	}
-	if key == "" || len(m.Choices) > 0 {
-		return fmt.Errorf("%w: a hint has a key and no choices", platform.ErrInvalidMessage)
+	if len(m.Choices) > 0 {
+		return fmt.Errorf("%w: a hint has no choices", platform.ErrInvalidMessage)
+	}
+	if err := checkKey(key); err != nil {
+		return err
 	}
 	return b.change(ctx, func(next board) { next[key] = m })
 }
 
 func (b hints) Clear(ctx context.Context, key string) error {
+	if err := checkKey(key); err != nil {
+		return err
+	}
 	return b.change(ctx, func(next board) { delete(next, key) })
 }
 

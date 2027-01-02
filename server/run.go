@@ -123,6 +123,7 @@ func (g *gateway) run(ctx context.Context) int {
 	last.Wait()
 	wg.Wait()           // nothing may use the database after this returns
 	g.background.Wait() // the host is closed, no message of the adapter starts more
+	g.api.Close()       // the announcements these made for the UI read the database as well
 	switch {
 	case errors.Is(err, platform.ErrCredentialsRefused):
 		g.logger.Error("Home Assistant rejected the access token")

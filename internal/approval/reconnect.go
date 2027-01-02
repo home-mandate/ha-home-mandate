@@ -79,7 +79,7 @@ func (s *Service) Reconnected(ctx context.Context, since time.Time, answers bool
 	s.retryRun++
 	run := s.retryRun
 	s.mu.Unlock()
-	if s.catchUp() {
+	if s.catchUp(ctx) {
 		s.retryLater(run, 0)
 	}
 }
@@ -101,17 +101,24 @@ func (s *Service) retryLater(run uint64, attempt int) {
 		s.mu.Lock()
 		current := run == s.retryRun && !s.stopped
 		s.mu.Unlock()
-		if current && s.catchUp() && attempt+1 < reconnectAttempts {
+		if current && s.catchUp(context.Background()) && attempt+1 < reconnectAttempts {
 			s.retryLater(run, attempt+1)
 		}
 	})
 }
 
 // catchUp carries out the missed removals and asks and reports whether any failed again.
-// Asks wait while no connection reports answers (deaf).
-func (s *Service) catchUp() bool {
-	s.catching.Lock()
-	defer s.catching.Unlock()
+// Asks wait while no connection reports answers (deaf). It waits for another one under way
+// until wait ends, the context of the connection: what is left is then for the next one, and
+// a platform that reconnects without end does not leave one waiting for each connection.
+func (s *Service) catchUp(wait context.Context) bool {
+	select {
+	case s.catching <- struct{}{}:
+		defer func() { <-s.catching }()
+	case <-wait.Done():
+		s.cfg.Logger.Debug("a connection ended before its turn to ask open approval requests again; left to the next one")
+		return false
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), deliverTimeout)
 	defer cancel()
 	s.mu.Lock()

@@ -566,6 +566,35 @@ func TestListWarnsOfEachDeviceThatDoesNotReach(t *testing.T) {
 	}
 }
 
+// What an adapter says of a device that does not reach is its raw text: the log and the
+// settings show nothing hidden of it, and not all of a text without an end.
+func TestWarningsShowNoRawTextOfTheAdapter(t *testing.T) {
+	a, _ := newApproversDB(t)
+	ctx := context.Background()
+	if err := a.Put(ctx, Approver{UserID: u1, Devices: []Device{{Channel: boundPhone("mobile_app_old", "dev-1")},
+		{Channel: boundPhone("mobile_app_twin", "dev-2")}}}, changer); err != nil {
+		t.Fatal(err)
+	}
+	raw := "dev\u202e-3\n" + strings.Repeat("x", 2*platform.MaxAddressLength)
+	r := &resolver{status: map[string]platform.ChannelStatus{
+		"mobile_app_old":  {Channel: boundPhone(raw, "dev-1"), State: platform.ChannelChanged},
+		"mobile_app_twin": {Channel: boundPhone("mobile_app_twin", "dev-2"), State: platform.ChannelAmbiguous, BlockedBy: raw},
+	}}
+	var logs lockedLog
+	a.SetResolver(LegacyAdapter, r.resolve, slog.New(slog.NewJSONHandler(&logs, nil)))
+	list, err := a.List(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := logs.String() + fmt.Sprint(shownOf(list))
+	if n := strings.Count(out, "dev-3 xxx"); n != 3 { // both warnings, and the settings
+		t.Errorf("the device in the way or the new address is named %d times, want 3: %s", n, out)
+	}
+	if strings.Contains(out, "\u202e") || strings.Contains(out, strings.Repeat("x", platform.MaxAddressLength)) {
+		t.Errorf("raw text of the adapter: %s", out)
+	}
+}
+
 // What a first resolution found is stored only if nobody changed the device meanwhile:
 // another list that stored first is no warning (debug), and the device has what that one
 // stored; a database that refuses is, and the device is unknown until the next list.

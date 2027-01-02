@@ -7,6 +7,8 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net/http"
+	"net/http/httptest"
 	"runtime"
 	"strings"
 	"testing"
@@ -162,17 +164,14 @@ func TestAnswersOfTheAdapterComeThrough(t *testing.T) {
 	})
 }
 
-// A panic of the adapter reaches whoever called it, as without the guard, and a call that
-// ended its goroutine is an error.
-func TestAPanicOfTheAdapterReachesTheCaller(t *testing.T) {
-	func() {
-		defer func() {
-			if got := recover(); got != "boom" {
-				t.Errorf("recovered %v", got)
-			}
-		}()
-		_ = withinErr(t.Context(), unbounded(), "x", func(context.Context) error { panic("boom") })
-	}()
+// A panic of the adapter, whatever its value, is an error of the call it happened in, and so
+// is a call that ended its goroutine.
+func TestAPanicOfTheAdapterIsAnErrorOfTheCall(t *testing.T) {
+	for name, v := range map[string]any{"text": "boom", "error": errors.New("boom"), "nil": nil} {
+		if err := withinErr(t.Context(), unbounded(), "x", func(context.Context) error { panic(v) }); !errors.Is(err, errPanicked) {
+			t.Errorf("panic of %s: error %v", name, err)
+		}
+	}
 	if err := withinErr(t.Context(), unbounded(), "x", func(context.Context) error { runtime.Goexit(); return nil }); !errors.Is(err, errNoReturn) {
 		t.Errorf("error %v", err)
 	}
@@ -219,13 +218,18 @@ func (f failingBoard) Leftovers(context.Context) ([]string, error)          { re
 // whose answer is a result.
 func failingCalls(t *testing.T, f fails) map[string]func(context.Context) error {
 	t.Helper()
-	parts := unbounded().parts(platform.Parts{Executor: f, Identity: f, Notifier: f, Board: failingBoard{f}, Channels: f,
+	return failingCallsOf(t, unbounded(), f)
+}
+
+func failingCallsOf(t *testing.T, g *guard, f fails) map[string]func(context.Context) error {
+	t.Helper()
+	parts := g.parts(platform.Parts{Executor: f, Identity: f, Notifier: f, Board: failingBoard{f}, Channels: f,
 		SignIn: func(string) (platform.SignIn, error) { return f, nil }})
 	calls := everyCall(t, parts)
 	delete(calls, "execute")
 	calls["check channel"] = func(context.Context) error { return parts.Channels.CheckChannel(platform.Channel{}) }
 	calls["make a sign-in"] = func(context.Context) error {
-		_, err := unbounded().parts(platform.Parts{SignIn: func(string) (platform.SignIn, error) { return nil, f.fail() }}).SignIn("/c")
+		_, err := g.parts(platform.Parts{SignIn: func(string) (platform.SignIn, error) { return nil, f.fail() }}).SignIn("/c")
 		return err
 	}
 	return calls
@@ -249,20 +253,54 @@ func TestErrorsOfTheAdapterAreFitForTheLog(t *testing.T) {
 	}
 }
 
-// So does a panic of the adapter that goes on in its caller.
+// So does whoever logs the error of a call that panicked; the stack is in the log once.
 func TestAPanicOfTheAdapterIsFitForTheLog(t *testing.T) {
-	calls := failingCalls(t, fails{err: errors.New(hostile), panics: true})
-	delete(calls, "check channel") // answered at once, in the caller's own goroutine
-	delete(calls, "make a sign-in")
+	var logs lockedBuffer
+	g := newGuard(context.Background(), slog.New(slog.NewJSONHandler(&logs, nil)))
+	calls := failingCallsOf(t, g, fails{err: errors.New(hostile), panics: true})
 	for name, call := range calls {
-		func() {
-			defer func() {
-				if got := recover(); got != "no wire" {
-					t.Errorf("%s: recovered %q", name, got)
-				}
-			}()
-			_ = call(t.Context())
-		}()
+		before := strings.Count(logs.String(), "\n")
+		err := call(t.Context())
+		if !errors.Is(err, errPanicked) || err.Error() != errPanicked.Error()+": no wire" {
+			t.Errorf("%s: error %q", name, err)
+		}
+		lines := strings.Split(strings.TrimSpace(logs.String()), "\n")[before:]
+		if len(lines) != 1 || !strings.Contains(lines[0], `"panic":"no wire"`) || !strings.Contains(lines[0], "fails.fail") {
+			t.Errorf("%s: logged %q, want one line with the adapter's stack", name, lines)
+		}
+	}
+}
+
+// A command in whose execution the adapter panicked may have been sent.
+func TestAPanicDuringACommandIsUnknown(t *testing.T) {
+	p := unbounded().parts(platform.Parts{Executor: fake.HostileExecutors(nil)["panics"], Identity: fake.NewIdentity(nil, nil)})
+	if r := p.Executor.Execute(t.Context(), platform.Command{}); r.Outcome != platform.OutcomeUnknown {
+		t.Errorf("result %+v", r)
+	}
+}
+
+// panicsAtOnce panics in every call that is answered at once and has no error.
+type panicsAtOnce struct{ hangs }
+
+func (panicsAtOnce) SignInURL(string) string                  { panic("boom") }
+func (panicsAtOnce) RequestUser(*http.Request) (string, bool) { panic("boom") }
+
+// Calls without an error let nobody in after a panic: no page, no user, no link.
+func TestAPanicWithoutAnErrorIsTheClosedAnswer(t *testing.T) {
+	p := unbounded().parts(platform.Parts{Executor: panicsAtOnce{}, Identity: panicsAtOnce{}, Frontend: panicsAtOnce{},
+		SignIn: func(string) (platform.SignIn, error) { return panicsAtOnce{}, nil }, Page: func(string) string { panic("boom") }})
+	signIn, err := p.SignIn("/c")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if url := signIn.SignInURL("state"); url != "" {
+		t.Errorf("sign-in page %q", url)
+	}
+	if link := p.Page(""); link != "" {
+		t.Errorf("link %q", link)
+	}
+	if user, ok := p.Frontend.RequestUser(httptest.NewRequest(http.MethodGet, "/", nil)); user != "" || ok {
+		t.Errorf("user %q, %v", user, ok)
 	}
 }
 

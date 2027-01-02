@@ -221,7 +221,12 @@ func (s *Server) startSignIn(w http.ResponseWriter, r *http.Request, target stri
 	http.SetCookie(w, &http.Cookie{Name: signInCookie, Value: state, Path: "/", MaxAge: int(signInTTL / time.Second),
 		Secure: true, HttpOnly: true, SameSite: http.SameSiteLaxMode})
 	w.Header().Set("Cache-Control", "no-store")
-	http.Redirect(w, r, s.cfg.Direct.SignInURL(state), http.StatusSeeOther)
+	page := s.cfg.Direct.SignInURL(state)
+	if page == "" {
+		s.cfg.Logger.Warn("UI sign-in refused: the platform has no sign-in page")
+		page = signInFailed
+	}
+	http.Redirect(w, r, page, http.StatusSeeOther)
 }
 
 func (s *Server) finishSignIn(w http.ResponseWriter, r *http.Request) {

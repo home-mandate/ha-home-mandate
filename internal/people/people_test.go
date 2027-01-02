@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/home-mandate/ha-home-mandate/internal/testwait"
 	"github.com/home-mandate/ha-home-mandate/platform"
 	"github.com/home-mandate/ha-home-mandate/platform/fake"
 )
@@ -161,6 +162,9 @@ func TestFailsClosed(t *testing.T) {
 	ok, err := h.dir.IsAdmin(ctx, markus)
 	if ok || !errors.Is(err, ErrUnavailable) || !errors.Is(err, boom) {
 		t.Fatalf("IsAdmin during the failure = %v, %v", ok, err)
+	}
+	if text := err.Error(); strings.Contains(text, "\n") {
+		t.Errorf("error %q, want one line for the log", text)
 	}
 	h.id.Fail(nil)
 	h.now.add(Retry - time.Nanosecond)
@@ -423,6 +427,49 @@ func TestTheRefreshOutlivesItsCaller(t *testing.T) {
 	}
 	if p, _ := g.Calls(); p != 1 {
 		t.Errorf("Persons answered %d times, want once", p)
+	}
+}
+
+// Who waits for the call of another waits only as long as their own context lasts, and is
+// then refused: a platform that hangs must not hold callers that have given up.
+func TestWaitingForTheRefreshEndsWithTheCaller(t *testing.T) {
+	asks := map[string]func(*Directory, context.Context) (bool, error){
+		"IsAdmin":    func(d *Directory, ctx context.Context) (bool, error) { return d.IsAdmin(ctx, markus) },
+		"IsAdminNow": func(d *Directory, ctx context.Context) (bool, error) { return d.IsAdminNow(ctx, markus) },
+	}
+	for name, ask := range asks {
+		t.Run(name, func(t *testing.T) {
+			g := newGate()
+			d := New(Config{Identity: g})
+			first := make(chan error, 1)
+			go func() {
+				_, err := d.IsAdmin(context.Background(), markus)
+				first <- err
+			}()
+			<-g.entered
+			ctx, cancel := context.WithCancel(context.Background())
+			cancel()
+			second := make(chan error, 1)
+			go func() {
+				ok, err := ask(d, ctx)
+				if ok {
+					err = errors.New("taken for an administrator")
+				}
+				second <- err
+			}()
+			select {
+			case err := <-second:
+				if !errors.Is(err, ErrUnavailable) || !errors.Is(err, context.Canceled) {
+					t.Errorf("gave up with %v, want unavailable and canceled", err)
+				}
+			case <-time.After(testwait.Long):
+				t.Error("still waits for the call of another")
+			}
+			close(g.release)
+			if err := <-first; err != nil {
+				t.Errorf("first caller = %v", err)
+			}
+		})
 	}
 }
 

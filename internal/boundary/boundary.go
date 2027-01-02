@@ -19,6 +19,8 @@
 //   - R7: the core's own tests and tools below directories that may import the adapter (the
 //     end-to-end tests without Home Assistant, the program they run) belong to the core:
 //     they import neither the adapter nor what may import it.
+//   - R8: only test files import the packages that test (platform/adaptertest): they are in
+//     no program.
 //
 // Test files count like any other: the tests move with their packages. R2 was the check of
 // a list of files excepted from R1, which is gone.
@@ -48,11 +50,12 @@ type Rules struct {
 	Gateway      string   // directory of the package that runs the core, e.g. server
 	Wiring       []string // directories that build the program of Gateway and Adapter; R5
 	CoreOnly     []string // directories below AdapterUsers that belong to the core; R7
+	TestOnly     []string // directories of packages for tests, e.g. platform/adaptertest; R8
 }
 
 // Violation is a file that crosses a boundary.
 type Violation struct {
-	Rule   string // R1, R3, R4, R5, R6 or R7
+	Rule   string // R1 or R3 to R8
 	File   string // relative to the root, with slashes
 	Import string // the import that crosses it
 }
@@ -67,6 +70,8 @@ func (v Violation) String() string {
 		return v.Rule + ": " + v.File + " imports " + v.Import + "; the program uses the core through the packages server and platform only"
 	case "R7":
 		return v.Rule + ": " + v.File + " imports " + v.Import + "; the tests and tools that move with the core know no Home Assistant"
+	case "R8":
+		return v.Rule + ": " + v.File + " imports " + v.Import + "; only tests use this package"
 	case "R6":
 		return v.Rule + ": " + v.File + " imports " + v.Import + "; the imports of a package below testdata, _x or .x are not checked"
 	default:
@@ -81,7 +86,7 @@ func Check(root string, r Rules) ([]Violation, error) {
 	if r.Module == "" || r.Adapter == "" || r.Leaf == "" || r.Gateway == "" || len(r.Wiring) == 0 {
 		return nil, errors.New("boundary: Module, Adapter, Leaf, Gateway and Wiring are required")
 	}
-	for _, dir := range slices.Concat([]string{r.Adapter, r.Leaf, r.Gateway}, r.Wiring, r.CoreOnly) {
+	for _, dir := range slices.Concat([]string{r.Adapter, r.Leaf, r.Gateway}, r.Wiring, r.CoreOnly, r.TestOnly) {
 		if info, err := os.Stat(filepath.Join(root, filepath.FromSlash(dir))); err != nil || !info.IsDir() {
 			return nil, fmt.Errorf("boundary: %s is not a directory below %s", dir, root)
 		}
@@ -128,6 +133,9 @@ func (r Rules) file(rel string, imports []string) []Violation {
 	dir := path.Dir(rel)
 	var found []Violation
 	for _, imp := range imports {
+		if !strings.HasSuffix(rel, "_test.go") && !r.testOnly(dir) && r.testOnly(strings.TrimPrefix(imp, r.Module+"/")) {
+			found = append(found, Violation{Rule: "R8", File: rel, Import: imp})
+		}
 		switch {
 		case r.unread(imp):
 			found = append(found, Violation{Rule: "R6", File: rel, Import: imp})
@@ -168,6 +176,11 @@ func (r Rules) usesAdapter(dir string) bool {
 // coreOnly reports whether dir belongs to the core although it lies below AdapterUsers.
 func (r Rules) coreOnly(dir string) bool {
 	return slices.ContainsFunc(r.CoreOnly, func(c string) bool { return within(dir, c) })
+}
+
+// testOnly reports whether dir holds a package for tests.
+func (r Rules) testOnly(dir string) bool {
+	return slices.ContainsFunc(r.TestOnly, func(t string) bool { return within(dir, t) })
 }
 
 // unread reports whether an import is a package of the module that Check skips.

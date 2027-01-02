@@ -22,6 +22,7 @@ func rules() Rules {
 		Gateway:      "server",
 		Wiring:       []string{"cmd/home-mandate", "internal/hassconfig"},
 		CoreOnly:     []string{"e2e/core", "tools/fakegateway"},
+		TestOnly:     []string{"platform/adaptertest"},
 	}
 }
 
@@ -29,7 +30,7 @@ func rules() Rules {
 func tree(t *testing.T, files map[string]string) string {
 	t.Helper()
 	root := t.TempDir()
-	for _, dir := range []string{"internal/hass", "internal/hassconfig", "platform", "server", "cmd/home-mandate", "e2e/core", "tools/fakegateway"} {
+	for _, dir := range []string{"internal/hass", "internal/hassconfig", "platform", "server", "cmd/home-mandate", "e2e/core", "tools/fakegateway", "platform/adaptertest"} {
 		if err := os.MkdirAll(filepath.Join(root, filepath.FromSlash(dir)), 0o755); err != nil {
 			t.Fatal(err)
 		}
@@ -89,6 +90,8 @@ func TestCheckAcceptsTheIntendedLayout(t *testing.T) {
 		"platform/fake/house/house.go":  src("house", "net/http", mod+"/platform", mod+"/platform/fake"),
 		"internal/core/core.go":         src("core", mod+"/platform", "github.com/other/lib"),
 		"internal/core/core_test.go":    src("core", mod+"/platform/fake", mod+"/server"),
+		"platform/adaptertest/a.go":     src("adaptertest", "testing", mod+"/platform", mod+"/platform/adaptertest/sub"),
+		"internal/hass/house_test.go":   src("hass", mod+"/platform/adaptertest"),
 	})
 	if got := check(t, root, rules()); len(got) != 0 {
 		t.Fatalf("violations in the intended layout: %q", got)
@@ -108,6 +111,13 @@ func TestCheckFindsEachViolation(t *testing.T) {
 			want: []string{"R7 e2e/core/a_test.go " + mod + "/internal/hass", "R7 e2e/core/a_test.go " + mod + "/e2e",
 				"R7 tools/fakegateway/a.go " + mod + "/cmd/home-mandate", "R7 tools/fakegateway/a.go " + mod + "/internal/hassconfig",
 				"R7 tools/fakegateway/a.go " + mod + "/tools/x"},
+		},
+		{
+			name: "R8 a file that is no test imports a package for tests",
+			files: map[string]string{"internal/hass/a.go": src("hass", mod+"/platform/adaptertest"), "platform/fake/a.go": src("fake", mod+"/platform/adaptertest/sub"),
+				"platform/fake/a_test.go": src("fake", mod+"/platform/adaptertest"), "tools/x/main.go": src("main", mod+"/platform/adaptertest", mod+"/platform/adaptertestx")},
+			want: []string{"R8 internal/hass/a.go " + mod + "/platform/adaptertest", "R8 platform/fake/a.go " + mod + "/platform/adaptertest/sub",
+				"R8 tools/x/main.go " + mod + "/platform/adaptertest"},
 		},
 		{
 			name:  "R3 the house of the tests imports the core",
@@ -279,6 +289,7 @@ func TestCheckRefusesRulesThatMatchNothing(t *testing.T) {
 		"leaf is a file":    func(r *Rules) { r.Leaf = "internal/core/a.go" },
 		"gateway missing":   func(r *Rules) { r.Gateway = "serverx" },
 		"core only missing": func(r *Rules) { r.CoreOnly = append(r.CoreOnly, "e2e/cor") },
+		"test only missing": func(r *Rules) { r.TestOnly = append(r.TestOnly, "platform/adaptertests") },
 		"wiring missing":    func(r *Rules) { r.Wiring = append(r.Wiring, "internal/hasscfg") },
 	} {
 		r := rules()
@@ -352,6 +363,7 @@ func TestViolationSaysWhatToDo(t *testing.T) {
 		{Violation{Rule: "R6", File: "a/a.go", Import: "m/a/testdata/h"}, "a/a.go imports m/a/testdata/h"},
 		{Violation{Rule: "R5", File: "cmd/a.go", Import: "m/internal/a"}, "cmd/a.go imports m/internal/a"},
 		{Violation{Rule: "R7", File: "e2e/core/a.go", Import: "m/internal/hass"}, "e2e/core/a.go imports m/internal/hass"},
+		{Violation{Rule: "R8", File: "server/a.go", Import: "m/platform/adaptertest"}, "server/a.go imports m/platform/adaptertest"},
 	} {
 		got := tc.v.String()
 		if !strings.HasPrefix(got, tc.v.Rule+": ") || !strings.Contains(got, tc.want) {

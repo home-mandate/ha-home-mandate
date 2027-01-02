@@ -13,6 +13,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -243,4 +244,32 @@ func isFree(t *testing.T, listens *regexp.Regexp, log string) {
 		return
 	}
 	_ = l.Close()
+}
+
+// Neither leaves a goroutine: its bubble would not end.
+func TestAStartThatEndsEarlyLeavesNothingRunning(t *testing.T) {
+	cfg := Config{InPlatform: true, MCPAddr: "127.0.0.1:0", UIAddr: "127.0.0.1:0"}
+	t.Run("stopped", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			cfg.DataDir = dataDirFor(t)
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			if code := New(cfg, wholeAdapter(), Program{}, endsOn{"UI listening for Ingress", cancel}).Run(ctx); code != ExitOK {
+				t.Errorf("exit %d", code)
+			}
+		})
+	})
+	t.Run("failed", func(t *testing.T) {
+		taken, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer taken.Close()
+		synctest.Test(t, func(t *testing.T) {
+			cfg.DataDir, cfg.UIAddr = dataDirFor(t), taken.Addr().String()
+			if code := New(cfg, wholeAdapter(), Program{}, io.Discard).Run(t.Context()); code != ExitFailure {
+				t.Errorf("exit %d", code)
+			}
+		})
+	})
 }

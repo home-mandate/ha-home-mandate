@@ -9,7 +9,9 @@
 // the way, as the wire to an adapter in another process will. Executor carries out commands
 // from a script; HostileExecutors and HostileResults break the command contract. Notifier
 // and Board deliver messages and record them, Press and Dismiss report a person's answer to
-// an inbox. Channels, Identity, SignIn and Frontend are the other parts.
+// an inbox. Channels, Identity, SignIn and Frontend are the other parts. HostileNotifiers,
+// HostileBoards, HostileChannels, HostileIdentities and HostileSignIns are parts that fail,
+// hang or lie, HostileAnswers and HostileDismissals what must not count.
 package fake
 
 import (

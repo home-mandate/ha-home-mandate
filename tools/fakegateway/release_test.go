@@ -23,7 +23,7 @@ const (
 )
 
 // forTests are the packages no release contains.
-var forTests = []string{module + "platform/fake", module + "tools", module + "e2e"}
+var forTests = []string{module + "platform/fake", module + "platform/adaptertest", module + "tools", module + "e2e"}
 
 // dependencies are the packages that are built into pkg.
 func dependencies(t *testing.T, pkg string) []string {
@@ -93,7 +93,7 @@ func TestTheReleaseBuildsNothingForTests(t *testing.T) {
 			t.Fatal(err)
 		}
 		text := string(data)
-		for _, word := range []string{"fakegateway", "platform/fake", "e2e/core"} {
+		for _, word := range []string{"fakegateway", "platform/fake", "platform/adaptertest", "e2e/core"} {
 			if strings.Contains(text, word) {
 				t.Errorf("%s names %s", file, word)
 			}

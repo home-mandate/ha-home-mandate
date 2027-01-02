@@ -13,9 +13,9 @@ ACTIONLINT  := github.com/rhysd/actionlint/cmd/actionlint@v1.7.12
 GITLEAKS    := github.com/zricethezav/gitleaks/v8@v8.28.0
 GREMLINS    := github.com/go-gremlins/gremlins/cmd/gremlins@v0.6.0
 
-# Fuzz targets as package:target, one for every parser of input from outside (docs/TESTING.md
-# section 1); FUZZTIME each (15 s in pull requests, about 8 min twice a week for the corpus, longer
-# for a release candidate).
+# Fuzz targets as package:target, one for every parser of input from outside and one for the
+# whole gateway on a hostile adapter (docs/TESTING.md section 1); FUZZTIME each (15 s in pull
+# requests, about 8 min twice a week for the corpus, longer for a release candidate).
 FUZZTIME     ?= 10m
 FUZZ_TARGETS := \
 	internal/hass:FuzzDecodeMessage \
@@ -54,7 +54,14 @@ FUZZ_TARGETS := \
 	internal/catalog:FuzzEvents \
 	internal/catalog:FuzzDirectory \
 	internal/approval:FuzzDecodeNotified \
-	internal/untrusted:FuzzClean
+	internal/untrusted:FuzzClean \
+	server:FuzzAdapter
+
+# One input of these targets is a whole life of the gateway (about 0.1 s), and which code runs
+# depends on the order of its goroutines too: to make each new input as small as it gets, as Go
+# does by default, would take all of the time. A failing input is made smaller all the same, with
+# a few tries.
+FUZZ_SLOW := server:FuzzAdapter
 
 # Coverage thresholds per package (docs/TESTING.md section 2). The strict packages are
 # enforced as soon as their directory exists.
@@ -90,7 +97,7 @@ GOARCHES := amd64 arm64
 check: vet staticcheck cover vulncheck actionlint secrets conformance
 
 test:
-	go test -race ./...
+	go test -race -timeout 15m ./...
 
 ## slow: the race tests under the conditions of the CI runner (docs/TESTING.md section 6),
 ## before every push: two CPUs, GOMAXPROCS=2, each test SLOW_COUNT times; the packages with
@@ -111,12 +118,13 @@ slow:
 	GOMAXPROCS=2 $$pin go test -race -count=$(SLOW_COUNT) -timeout $(SLOW_TIMEOUT) $$pkgs
 
 cover:
-	go test -race -coverprofile=cover.out ./...
+	go test -race -timeout 15m -coverprofile=cover.out ./...
 	$(MAKE) covercheck
 
 ## cover-part: the race tests of one part (PART=1, 2 or 3) with the profile cover-PART.out,
 ## as the CI runs them; make covercheck COVER_PROFILES='cover-1.out cover-2.out cover-3.out'
-## checks the parts together
+## checks the parts together. The limit is above the 10 minutes Go has by default, as part 3
+## shares its CPUs among many packages, and below that of the job
 cover-part:
 	@case '$(PART)' in \
 	1) pkgs='$(COVER_PART1)' ;; \
@@ -125,8 +133,8 @@ cover-part:
 	   pkgs=$$(go list ./... | grep -vxF "$$skip") || exit 1 ;; \
 	*) echo "usage: make cover-part PART=1|2|3" >&2; exit 2 ;; \
 	esac; \
-	echo go test -race -coverprofile=cover-$(PART).out $$pkgs | tr '\n' ' '; echo; \
-	go test -race -coverprofile=cover-$(PART).out $$pkgs
+	echo go test -race -timeout 15m -coverprofile=cover-$(PART).out $$pkgs | tr '\n' ' '; echo; \
+	go test -race -timeout 15m -coverprofile=cover-$(PART).out $$pkgs
 
 ## covercheck: the thresholds on the profiles COVER_PROFILES
 covercheck:
@@ -161,8 +169,9 @@ fuzz:
 	*) echo "make fuzz: FUZZ_PART=$(FUZZ_PART) is not k/n" >&2; exit 2 ;; esac; \
 	i=0; for spec in $(FUZZ_TARGETS); do \
 		i=$$((i + 1)); [ $$(( (i - 1) % n + 1 )) -eq "$$k" ] || continue; \
-		pkg=$${spec%%:*}; target=$${spec#*:}; \
-		go test ./$$pkg/ -run '^$$' -fuzz "^$$target\$$" -fuzztime $(FUZZTIME) || exit 1; \
+		pkg=$${spec%%:*}; target=$${spec#*:}; few=; \
+		case " $(FUZZ_SLOW) " in *" $$spec "*) few="-fuzzminimizetime 5x" ;; esac; \
+		go test ./$$pkg/ -run '^$$' -fuzz "^$$target\$$" -fuzztime $(FUZZTIME) $$few || exit 1; \
 	done
 
 ## fuzz-targets: FUZZ_TARGETS as a JSON array, for the matrix of the long runs

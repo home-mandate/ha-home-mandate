@@ -89,7 +89,10 @@ type Update struct {
 // be lost (a lost connection, an event the adapter could not read, more events than it
 // keeps): the core reads nothing from a snapshot older than it, also while it may read
 // one that is behind. A status while not connected, and the first one after, count as
-// such a change as well, also from an adapter that leaves Missed out.
+// such a change as well, also from an adapter that leaves Missed out. Whatever the numbers
+// say, the core waits for a snapshot or update whose Started is not before the connection:
+// not before the first status with Connected after one without, or after none. Started in
+// the future counts as the time the message came.
 //
 // NoAnswers says that this connection does not report what people answer on their devices,
 // e.g. because the platform refused the events; the first status of a connection counts.

@@ -74,7 +74,7 @@ func newJournalEnv(t *testing.T) *journalEnv {
 	}
 	je := &journalEnv{db: st.DB(), log: log, clearer: &fakeClearer{}, logs: &safeBuffer{},
 		now: time.Date(2026, 10, 10, 12, 0, 0, 0, time.UTC)}
-	logger := slog.New(slog.NewTextHandler(je.logs, nil))
+	logger := slog.New(slog.NewTextHandler(je.logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
 	je.journal = NewJournal(st.DB(), logger)
 	je.journal.SetClock(func() time.Time { return je.now })
 	n := newFakeNotifier()

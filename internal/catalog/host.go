@@ -9,6 +9,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/home-mandate/ha-home-mandate/internal/untrusted"
 	"github.com/home-mandate/ha-home-mandate/platform"
 	"github.com/home-mandate/spec/vocabulary"
 )
@@ -56,6 +57,19 @@ var vocabularyV0 = sync.OnceValue(func() specVocabulary {
 // maxLoggedRejections bounds the rejected resources one log entry names.
 const maxLoggedRejections = 20
 
+// maxLoggedID bounds what the log shows of a rejected resource's ID, in characters.
+const maxLoggedID = 100
+
+// loggable returns the first of rejected as the log shows them: the ID of a resource that
+// was left out is the adapter's raw text, so control and format characters go and it is cut.
+func loggable(rejected []platform.Rejection) []platform.Rejection {
+	out := slices.Clone(rejected[:min(len(rejected), maxLoggedRejections)])
+	for i := range out {
+		out[i].ID = untrusted.Clean(out[i].ID, maxLoggedID)
+	}
+	return out
+}
+
 // Status takes the adapter's status: its connection, and the revision of the newest
 // change it knows of. Until a snapshot or update covers that revision, nothing is decided.
 func (c *Catalog) Status(st platform.Status) {
@@ -66,6 +80,9 @@ func (c *Catalog) Status(st platform.Status) {
 	c.fresh = max(c.fresh, st.Missed)
 	if !st.Connected || !c.connected {
 		c.fresh = max(c.fresh, st.Behind)
+	}
+	if !c.connected && st.Connected {
+		c.since = c.now()
 	}
 	c.connected, c.behind = st.Connected, st.Behind
 	c.markBehindLocked()
@@ -150,7 +167,7 @@ func (c *Catalog) States(u platform.StateUpdate) platform.Ack {
 	switch {
 	case len(news) > 0:
 		c.log.Warn("states or parts of them left out", "count", len(news),
-			"rejected", news[:min(len(news), maxLoggedRejections)])
+			"rejected", loggable(news))
 	case len(rejected) > 0:
 		c.log.Debug("states or parts of them left out, as before", "count", len(rejected))
 	}
@@ -272,7 +289,12 @@ func (c *Catalog) take(s platform.Snapshot) platform.Ack {
 	for id := range c.dir {
 		c.deviceLocked(id)
 	}
-	c.has, c.needFull, c.rev, c.loaded, c.removed = true, false, checked.Rev, checked.Started, false
+	c.has, c.needFull, c.rev, c.removed = true, false, checked.Rev, false
+	c.loaded = checked.Started
+	// Of an adapter whose clock runs ahead: nothing is newer than its message.
+	if now := c.now(); c.loaded.After(now) {
+		c.loaded = now
+	}
 	c.markBehindLocked()
 	c.sent, c.base = s, true
 	for id := range c.stateRejections {
@@ -287,7 +309,7 @@ func (c *Catalog) take(s platform.Snapshot) platform.Ack {
 	c.mu.Unlock()
 	if changed && len(rejected) > 0 {
 		c.log.Warn("resources or parts of their states left out of the directory", "count", len(rejected),
-			"rejected", rejected[:min(len(rejected), maxLoggedRejections)])
+			"rejected", loggable(rejected))
 	}
 	if fn != nil {
 		fn(renames)

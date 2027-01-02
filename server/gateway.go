@@ -79,9 +79,12 @@ type gateway struct {
 	direct http.Handler
 }
 
-// closeListeners frees the addresses of a gateway that does not run: afterwards they belong
-// to the servers (stopServers).
-func (g *gateway) closeListeners() {
+// abandon gives up what a gateway that does not run holds: its addresses, which otherwise
+// belong to the servers (stopServers), and what the API does outside its requests.
+func (g *gateway) abandon() {
+	if g.api != nil {
+		g.api.Close()
+	}
 	for _, ln := range []net.Listener{g.listener, g.ingressL} {
 		if ln != nil {
 			_ = ln.Close()
@@ -141,7 +144,7 @@ func newGateway(ctx context.Context, s *state, adapter platform.Adapter, offers 
 		return nil, err
 	}
 	if err := g.serveUI(ctx, as, &uiAPI); err != nil {
-		g.closeListeners()
+		g.abandon()
 		return nil, err
 	}
 	g.connectHost()
@@ -355,7 +358,7 @@ func (g *gateway) connectHost() {
 	h.channelsChanged = g.phones.changed
 	h.zoneRead = g.recordTimeZone
 	h.ready, h.disconnected = g.connected, g.approvals.Disconnected
-	h.changed = func() { g.background.Go(g.api.SystemChanged) }
+	h.changed = (&announcer{background: &g.background, tell: g.api.SystemChanged}).changed
 }
 
 func (g *gateway) householdTimeZone() string { return g.host.facts().home.TimeZone }

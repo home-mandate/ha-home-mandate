@@ -26,9 +26,10 @@ type fakeHAAuth struct {
 	forms    []url.Values
 	revoked  []string
 	exchange int
+	codes    map[string]bool // if set, the codes /auth/token takes, each once
 }
 
-func newFakeHAAuth(t *testing.T) *fakeHAAuth {
+func newFakeHAAuth(t testing.TB) *fakeHAAuth {
 	t.Helper()
 	f := &fakeHAAuth{status: http.StatusOK,
 		body: `{"access_token":"ha-access","refresh_token":"ha-refresh","token_type":"Bearer","expires_in":1800}`}
@@ -40,6 +41,12 @@ func newFakeHAAuth(t *testing.T) *fakeHAAuth {
 		case "/auth/token":
 			f.exchange++
 			f.forms = append(f.forms, r.PostForm)
+			if code := r.PostForm.Get("code"); f.codes != nil && !f.codes[code] {
+				w.WriteHeader(http.StatusBadRequest)
+				return
+			} else if f.codes != nil {
+				f.codes[code] = false
+			}
 			w.Header().Set("Content-Type", "application/json")
 			w.WriteHeader(f.status)
 			_, _ = w.Write([]byte(f.body))
