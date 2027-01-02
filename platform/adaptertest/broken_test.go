@@ -379,7 +379,7 @@ func adapterFaults() []fault {
 				return house.Name
 			}
 		}},
-		{"a name with a space", "name", "is not printable ASCII", func(b *bad) { b.name = func() string { return "my house" } }},
+		{"a name with a dot", "name", "platform.ValidAdapterName", func(b *bad) { b.name = func() string { return "my.house" } }},
 		{"no identity", "required_parts", "no identity", func(b *bad) {
 			b.parts = func(p platform.Parts) platform.Parts { p.Identity = nil; return p }
 		}},

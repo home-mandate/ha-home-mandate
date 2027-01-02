@@ -15,10 +15,8 @@ import (
 
 func checkName(e *env) {
 	name := e.name()
-	// CheckChannel takes an adapter's name under the rule CheckAdapter has for it.
-	ch := platform.Channel{Adapter: name, Kind: platform.ChannelPush, Address: "a"}
-	if err := platform.CheckChannel(ch); err != nil {
-		e.Errorf("the name %q is not printable ASCII without space within %d characters", name, platform.MaxTermLength)
+	if !platform.ValidAdapterName(name) {
+		e.Errorf("the name %q is not 1 to %d letters, digits, \"_\" or \"-\" (platform.ValidAdapterName)", name, platform.MaxTermLength)
 	}
 	e.start()
 	e.settle()

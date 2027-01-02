@@ -74,8 +74,9 @@ type Host interface {
 // Adapter connects a platform to the core.
 type Adapter interface {
 	// Name names the adapter in its channels, answers and the logins of its people, e.g.
-	// "hass"; it never changes. It must equal the source people sign in with, which
-	// the gateway sets; otherwise the gateway does not start.
+	// "hass" (ValidAdapterName). It never changes: the persons and phones the gateway stored
+	// under another name are not found again. The gateway's commands have to be given the same
+	// name (server.CommandLine).
 	Name() string
 	// Parts are what the adapter offers. The core asks once, before Run; the parts are used
 	// from any goroutine, also before Run and after it returned, and then answer with an
@@ -129,14 +130,20 @@ type Parts struct {
 	Operations []string
 }
 
-// CheckAdapter asks a for its parts and returns them if a has a name (printable ASCII
-// without space within MaxTermLength) and the required ones, else ErrIncompleteAdapter
-// wrapped with what is missing. The core uses the parts returned and asks for no others.
+// ValidAdapterName reports whether name can be the name of an adapter: 1 to MaxTermLength
+// letters or digits of ASCII, "_" or "-". It is the source of the logins of the adapter's
+// people, so it has the form of a subject.
+func ValidAdapterName(name string) bool {
+	return len(name) <= MaxTermLength && ValidSubject(name)
+}
+
+// CheckAdapter asks a for its parts and returns them if a has a name (ValidAdapterName) and
+// the required ones, else ErrIncompleteAdapter wrapped with what is missing. The core uses the parts returned and asks for no others.
 func CheckAdapter(a Adapter) (Parts, error) {
 	if a == nil {
 		return Parts{}, fmt.Errorf("%w: none", ErrIncompleteAdapter)
 	}
-	if !identifier(a.Name(), MaxTermLength) {
+	if !ValidAdapterName(a.Name()) {
 		return Parts{}, fmt.Errorf("%w: name", ErrIncompleteAdapter)
 	}
 	p := a.Parts()
