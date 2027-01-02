@@ -213,6 +213,26 @@ func TestAGoodAdapterPasses(t *testing.T) {
 	}
 }
 
+// A report that an adapter was about to make when the connection was lost may still arrive
+// after the status: nobody can hold it back, and the gateway decides nothing on it.
+func TestAReportUnderWayAtALossIsNoFault(t *testing.T) {
+	for name, tell := range map[string]func(platform.Host){
+		"the household": func(h platform.Host) { h.Home(platform.Home{TimeZone: "Europe/Berlin"}) },
+		"the account":   func(h platform.Host) { h.Account(platform.Account{Subject: house.Service}) },
+		"a state":       func(h platform.Host) { h.States(platform.StateUpdate{}) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			for _, wait := range []time.Duration{0, underWay / 2} {
+				synctest.Test(t, func(t *testing.T) {
+					if r := run(check{"reconnect", checkReconnect}, faulty(sinceALoss(wait, tell))); len(r.failures) > 0 {
+						t.Errorf("%v after the loss: %q", wait, r.failures)
+					}
+				})
+			}
+		})
+	}
+}
+
 // What the contract leaves to an adapter is no fault.
 func TestAnAdapterMayDoLess(t *testing.T) {
 	status := func(edit func(before, s *platform.Status)) func(*bad) {
@@ -691,6 +711,12 @@ func commandFaults() []fault {
 			maps.DeleteFunc(c.Params, func(string, platform.Value) bool { return true })
 			return r
 		})},
+		{"a missing identity taken for any", "command_refused", "no identity, though the directory has one: done", execute(func(ctx context.Context, c platform.Command, next executor) platform.Result {
+			if c.Target.Identity == "" {
+				c.Target.Identity = "house-light-hall"
+			}
+			return next(ctx, c)
+		})},
 		{"another target repaired", "command_refused", "another identity: done", execute(func(ctx context.Context, c platform.Command, next executor) platform.Result {
 			c.Target.Identity = strings.TrimSuffix(c.Target.Identity, "x")
 			return next(ctx, c)
@@ -777,15 +803,21 @@ func resend(c platform.Command, next executor) {
 	next(context.Background(), c)
 }
 
-// afterALoss makes the adapter tell something once it said that the connection is lost.
-func afterALoss(tell func(platform.Host)) func(*bad) {
+// afterALoss makes the adapter tell something a while after it said that the connection is lost.
+func afterALoss(tell func(platform.Host)) func(*bad) { return sinceALoss(underWay+never/2, tell) }
+
+// sinceALoss makes the adapter tell something wait after it said that the connection is lost.
+func sinceALoss(wait time.Duration, tell func(platform.Host)) func(*bad) {
 	return func(b *bad) {
 		b.host = func(h platform.Host) platform.Host {
 			connected := false
 			return &hostWith{Host: h, status: func(s platform.Status) {
 				h.Status(s)
 				if connected && !s.Connected {
-					tell(h)
+					go func() {
+						time.Sleep(wait)
+						tell(h)
+					}()
 				}
 				connected = s.Connected
 			}}

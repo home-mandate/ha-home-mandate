@@ -115,6 +115,9 @@ const (
 	long = 30 * time.Second
 	// never is how long a check waits for something that must not come.
 	never = 200 * time.Millisecond
+	// underWay is how long after a loss a report still counts as one that was on its way: an
+	// adapter cannot hold back a call it is just about to make.
+	underWay = time.Second
 	// later is how long a check waits for something that must not come and that an adapter
 	// may do after a wait of its own, such as sending a command again.
 	later = 3 * time.Second

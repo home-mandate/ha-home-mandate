@@ -38,12 +38,14 @@ type core struct {
 	behind, missed uint64
 	// since is when the connection was told, and told what came on it.
 	since      time.Time
+	lost       time.Time // when the last connection was lost, zero before the first one
 	connection int
 	told       struct{ home, account, directory int }
 	base       *platform.Snapshot // the directory as the adapter sent it
 	started    time.Time          // of the last directory message
 	rev        uint64             // of the last directory message of this connection
 	snapshots  int
+	whole      bool // a snapshot came on this connection
 	states     []platform.StateUpdate
 	current    map[string]platform.State // the newest state of each resource, by ID
 	away       bool                      // a state told of a device out of reach
@@ -89,11 +91,11 @@ func (c *core) breach(r rule, format string, args ...any) {
 }
 
 // take notes a message of kind, which needs a connection as it starts; one that was under way
-// when the connection was lost is no fault. c.mu is held until the function
+// when the connection was lost (underWay) is no fault. c.mu is held until the function
 // it returns is called.
 func (c *core) take(kind string) func() {
 	c.mu.Lock()
-	if !c.status.Connected {
+	if !c.status.Connected && time.Since(c.lost) >= underWay {
 		c.breach(ruleOrder, "%s while not connected", kind)
 	}
 	return c.done
@@ -127,7 +129,10 @@ func (c *core) Status(s platform.Status) {
 	if s.Connected && !c.status.Connected {
 		c.connection++
 		c.since = time.Now()
-		c.told.home, c.told.account, c.told.directory, c.rev = 0, 0, 0, 0
+		c.told.home, c.told.account, c.told.directory, c.rev, c.whole = 0, 0, 0, 0, false
+	}
+	if !s.Connected && c.status.Connected {
+		c.lost = time.Now()
 	}
 	c.status = s
 }
@@ -157,7 +162,9 @@ func (c *core) Directory(s platform.Snapshot) platform.Ack {
 		c.current[st.ID] = st
 	}
 	c.outOfReach(s.States, categoriesOf(s))
-	return c.takeDirectory(s)
+	ack := c.takeDirectory(s)
+	c.whole = !ack.NeedFull
+	return ack
 }
 
 func (c *core) Changed(u platform.Update) platform.Ack {
@@ -168,6 +175,10 @@ func (c *core) Changed(u platform.Update) platform.Ack {
 	defer c.done()
 	if c.base == nil {
 		c.breach(ruleRevisions, "an update without a snapshot")
+		return platform.Ack{NeedFull: true}
+	}
+	if !c.whole {
+		c.breach(ruleOrder, "an update before a snapshot on this connection")
 		return platform.Ack{NeedFull: true}
 	}
 	next, err := platform.Apply(*c.base, u)

@@ -128,6 +128,7 @@ func checkReconnect(e *env) {
 		early[r] = len(e.core.broken(r)) > 0
 	}
 	e.lose()
+	time.Sleep(underWay) // what comes from now on was started after the loss
 	e.ChangeState()
 	e.ChangeDirectory()
 	time.Sleep(never)
@@ -260,7 +261,9 @@ func checkLossDuringDirectory(e *env) {
 	}()
 	e.wait("a status that is not connected while it still takes a directory", func(c *core) bool { return !c.status.Connected })
 	release()
-	<-lost
+	if !within(e.left(long), func() { <-lost }) {
+		e.Fatal("Platform.Disconnect did not return")
+	}
 }
 
 // The core may call the parts before it answers a directory: to store it, it tells people.
