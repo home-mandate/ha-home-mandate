@@ -131,9 +131,9 @@ type Catalog struct {
 	now func() time.Time
 }
 
-// MaxAge is the age of the snapshot beyond which the catalog is not ready: the adapter
-// reads the directory only now and then, and events cannot tell that none was missed.
-const MaxAge = 30 * time.Minute
+// MaxAge is the age of the snapshot beyond which the catalog is not ready, as the contract
+// tells the adapters.
+const MaxAge = platform.MaxDirectoryAge
 
 // StaleReadMax is how long the last directory is still read after it fell behind a
 // change, while the adapter fetches a new one (Readable).

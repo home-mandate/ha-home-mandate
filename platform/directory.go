@@ -23,6 +23,12 @@ const (
 	MaxAreas         = 4096   // areas of a snapshot
 )
 
+// MaxDirectoryAge is how old a directory may be, counted from its Started: on an older one
+// the core neither decides nor reads, as events alone cannot tell that none was missed. An
+// adapter therefore reads everything again in time, also if nothing changed, and sends it as
+// a Snapshot, whose Rev may be that of the one before (an Update needs a higher one).
+const MaxDirectoryAge = 30 * time.Minute
+
 // Area is a room, a floor or another place the platform groups resources by. Parent is the
 // area it lies in, e.g. the floor of a room; empty if none.
 type Area struct {
@@ -48,8 +54,8 @@ type Resource struct {
 	// Category is its category in the vocabulary (SPEC-v0 section 5).
 	Category string `json:"category"`
 	// Areas is its set of areas: its room and every area above it (SPEC-v0 section 3.4).
-	// Check only makes sure each is known and named once; an area missing here makes a
-	// mandate for it match less, never more.
+	// Check only makes sure each is known and named once: with an area missing here no rule
+	// of a mandate for that area applies to the resource, also none that denies.
 	Areas []string `json:"areas"`
 }
 
@@ -60,7 +66,7 @@ type Snapshot struct {
 	// Rev numbers the adapter's knowledge: it grows with every change the adapter sees.
 	// A snapshot with Rev n contains every change up to n.
 	Rev uint64 `json:"rev"`
-	// Started is when the adapter began to read what the snapshot holds.
+	// Started is when the adapter began to read what the snapshot holds (MaxDirectoryAge).
 	Started   time.Time  `json:"started"`
 	Areas     []Area     `json:"areas"`
 	Resources []Resource `json:"resources"`

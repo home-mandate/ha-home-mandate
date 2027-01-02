@@ -72,7 +72,10 @@ type ActionCap struct {
 // State is the state of one resource, in full: it replaces the one before.
 type State struct {
 	ID string `json:"id"`
-	// Available is false while the platform cannot reach the device.
+	// Available is false while the platform cannot reach the device. Its reading "state" is
+	// then one nobody knows (QualityUnknown), and so is every other whose last value may no
+	// longer hold: a reading left as it was is shown as if it held now, and without a reading
+	// "state" the core takes the device for one whose state nobody may read.
 	Available bool `json:"available"`
 	// Readings by name (ReadingKind).
 	Readings map[string]Reading `json:"readings"`

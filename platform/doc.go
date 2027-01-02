@@ -23,9 +23,9 @@
 //
 // The states: a snapshot carries the state of each resource, a StateUpdate new ones, each
 // in full. A state holds readings under names the gateway fixes per category (ReadingKind),
-// each a bool, number or text with its unit, in the platform's scale; its quality says
-// whether the device reported it, the platform assumes it, or nobody knows it, apart from
-// whether the device is available. Caps say what the resource can do with each action;
+// each a bool, number or text, numbers in the units of the vocabulary and temperatures in the
+// household's; its quality says whether the device reported it, the platform assumes it, or
+// nobody knows it, as while the device is not available. Caps say what the resource can do with each action;
 // without them the core asks as before. Check and CheckStates leave out what is invalid:
 // a reading, the caps, or the state of a resource the directory does not have.
 //
