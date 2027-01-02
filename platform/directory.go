@@ -100,7 +100,8 @@ type Update struct {
 // change the adapter knows of but has not sent yet; the core decides nothing until a
 // snapshot or update reaches it. Missed is the Rev of the newest change whose events may
 // be lost (a lost connection, an event the adapter could not read, more events than it
-// keeps): the core decides nothing on a snapshot older than it, whatever Behind says, and
+// keeps). Such a loss is a change of its own with a new Rev, also if only states were lost:
+// a Missed the core already has a snapshot for changes nothing. The core decides nothing on a snapshot older than it, whatever Behind says, and
 // reads nothing from one either, also while it may read one that is only behind. It never
 // goes back: a status with a lower Missed, or without one, takes nothing away. The Behind of
 // a status while not connected, and of the first one after, counts as such a change as

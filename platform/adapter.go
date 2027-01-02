@@ -51,7 +51,8 @@ type DirectoryHost interface {
 // status says that answers do not arrive (NoAnswers). A status that is not connected ends
 // the connection for the core at once: an adapter tells it as soon as it knows, also while
 // Directory or Changed has not returned, and starts no report after it. One that was on its
-// way may still arrive; nothing is decided on it.
+// way may still arrive; nothing is decided on it. The next connection is told only after it
+// returned: otherwise it counts as a message of that one.
 //
 // On every connection the adapter then sends Home and Account, in any order and beside the
 // directory, each as soon as it was read: the core decides nothing before it has a time

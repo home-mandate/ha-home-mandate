@@ -204,7 +204,9 @@ the example only one goroutine sends each of them.
 The order matters. `Host.Directory` can take a while, and if you wait for it first, the core goes on
 deciding for that time. And start no report after the loss: each one asks first. One that passed this
 question just before may still arrive after the status. That does no harm: the core ignores the
-household and the account then, and decides nothing on the directory.
+household and the account then, and decides nothing on the directory. But it has to have returned
+before you report the next connection, or the core takes it for news of that one: so the example
+waits for `telling` at the end.
 
 ```go
 // send makes one report of what was read on l, unless that connection is lost by now. The
@@ -229,8 +231,11 @@ read timeout, and end the connection if none comes. The example has no such thin
 its next question.
 
 If events can get lost without a lost connection (a queue that is full, a message you cannot read),
-treat it like a lost connection, or count it in `Missed` ([section 5](#5-revisions)). Never go on
-as if nothing happened.
+treat it like a lost connection, or count it in `Missed`. Never go on as if nothing happened.
+**Such a loss needs a number of its own**, also if only states were lost: raise your counter first
+([section 5](#5-revisions)), report a status with the new number in `Behind` and `Missed`, read
+everything again, and send it as a snapshot with that `Rev`. A `Missed` that the core already has a
+directory for changes nothing: it goes on deciding on the old states.
 
 ## 4. The directory and identity
 
@@ -367,7 +372,7 @@ snapshot, after a short pause. Until it comes, the core decides nothing.
 
 The core must never decide on an old picture of the home. Three numbers and one time see to that.
 All numbers come from one counter in your adapter. It goes up with every change of the directory
-you hear of, and it never goes down.
+you hear of and with every loss, and it never goes down.
 
 - `Rev` in a snapshot: this contains every change up to number `Rev`.
 - `Behind` in a status: I have heard of change number `Behind`. The core decides nothing until a
@@ -452,7 +457,8 @@ request for it is denied. If a state goes away, name the device in `Gone` of
   see such a word only if it is a mode of `set_mode`, such as `sleep`; otherwise they see no state.
 - **Report new states at once.** That check only knows what you reported by then: if `opening` comes
   after the second command, the second command goes out. If your platform is slow with its states,
-  remember the command yourself, and refuse a second one while the first still moves.
+  remember the command yourself, and refuse a second `open` or `close` while the first still moves.
+  Never refuse `stop` for that.
 - **`position` is how far open** a cover or gate is, in readings and in commands: 100 is open. KNX
   counts how far it is closed, so turn it round.
 - **Numbers** are in the units of the vocabulary: brightness in percent, not 0 to 255. Do not round
@@ -1003,7 +1009,7 @@ Connection and directory:
 - [ ] The name is fixed and passes `platform.ValidAdapterName`.
 - [ ] The first status comes after the events are confirmed and before anything is read.
 - [ ] `Connected: false` comes at once after a loss, also while `Host.Directory` runs, and no report
-      starts after it.
+      starts after it. The next connection is reported only when the reports of the old one returned.
 - [ ] A connection that dies without a word is noticed.
 - [ ] The household and the account are read again on every connection.
 - [ ] The time zone is that of the house, not of the machine.
@@ -1011,7 +1017,8 @@ Connection and directory:
 - [ ] The first directory of every connection, and after a raised `Missed`, is a whole snapshot.
 - [ ] `Directory`, `Changed` and `States` come one at a time and in order.
 - [ ] `Started` is the time before the first question, and `Rev` is taken before it too.
-- [ ] Every change raises `Rev`; lost events are counted in `Missed`.
+- [ ] Every change raises the counter, and so does every loss, also of states only. The number of a loss
+      goes into `Missed`, and a whole snapshot follows.
 - [ ] The whole directory is sent again well before `platform.MaxDirectoryAge`.
 - [ ] `NeedFull` leads to a whole snapshot, after a pause.
 
