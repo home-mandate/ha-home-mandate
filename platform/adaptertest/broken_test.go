@@ -333,6 +333,30 @@ func TestChecksOfAbsentPartsAreSkipped(t *testing.T) {
 	}
 }
 
+// A platform whose devices are never out of reach leaves something unchecked, and says so.
+func TestAPlatformWithoutADeviceOutOfReachIsSaid(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		whole := faulty(nil)
+		c := Config{Vocabulary: whole.Vocabulary, New: func(t testing.TB) Platform {
+			p := whole.New(t)
+			level := 0.0
+			p.ChangeState = func() {
+				level++
+				c := p.Command
+				c.ID, c.Deadline = fmt.Sprintf("level-%v", level), time.Now().Add(time.Second)
+				c.Params = map[string]platform.Value{"brightness": {Kind: platform.KindNumber, Number: level}}
+				if r := p.Adapter.Parts().Executor.Execute(context.Background(), c); r.Outcome != platform.OutcomeDone {
+					t.Errorf("%+v", r)
+				}
+			}
+			return p
+		}}
+		if r := run(check{"states", checkStates}, c); r.skipped != neverAway || len(r.failures) > 0 {
+			t.Errorf("skipped %q; %q", r.skipped, r.failures)
+		}
+	})
+}
+
 // A hook that is missing for a part the adapter has fails its checks: nothing is left out
 // silently.
 func TestMissingHooksFail(t *testing.T) {
@@ -565,6 +589,22 @@ func directoryFaults() []fault {
 		{"no whole directory for a refused one", "whole_directory_again", "a whole directory", func(b *bad) {
 			b.host = func(h platform.Host) platform.Host {
 				return &hostWith{Host: h, directory: func(s platform.Snapshot) platform.Ack { h.Directory(s); return platform.Ack{} }}
+			}
+		}},
+		{"a loss told only after the directory", "loss_during_directory", "while it still takes a directory", func(b *bad) {
+			b.host = func(h platform.Host) platform.Host {
+				taking := make(chan struct{}, 1) // a lock the clock of the test sees
+				return &hostWith{Host: h, status: func(s platform.Status) {
+					if !s.Connected {
+						taking <- struct{}{}
+						defer func() { <-taking }()
+					}
+					h.Status(s)
+				}, changed: func(u platform.Update) platform.Ack {
+					taking <- struct{}{}
+					defer func() { <-taking }()
+					return h.Changed(u)
+				}}
 			}
 		}},
 		{"a lock held while the directory is told", "parts_during_directory", "nor with a lock held", func(b *bad) {

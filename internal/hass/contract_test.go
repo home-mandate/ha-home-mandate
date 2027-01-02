@@ -52,6 +52,7 @@ type contractHA struct {
 	mu       sync.Mutex
 	renamed  int
 	lampOn   bool
+	lampAway bool // Home Assistant does not reach the lamp
 	commands int
 	hold     chan struct{} // if set, the next command waits for it
 	silent   chan struct{} // if set, no question is answered before it is closed
@@ -84,7 +85,7 @@ func newContractPlatform(t testing.TB) adaptertest.Platform {
 		Disconnect:      func() { h.set(func(f *fakeHA) { f.authMode = "away" }); h.dropAll() },
 		Reconnect:       func() { h.set(func(f *fakeHA) { f.authMode = "ok" }) },
 		ChangeDirectory: h.rename,
-		ChangeState:     h.toggle,
+		ChangeState:     h.change,
 		Command: platform.Command{Target: platform.Target{ID: contractLamp, Identity: "reg-kitchen", Category: "light"}, Action: "set",
 			Params: map[string]platform.Value{"brightness": {Kind: platform.KindNumber, Number: 40}}},
 		Commands:     func() int { h.mu.Lock(); defer h.mu.Unlock(); return h.commands },
@@ -166,6 +167,9 @@ func (h *contractHA) lamp() map[string]any {
 	if h.lampOn {
 		state = "on"
 	}
+	if h.lampAway {
+		state = "unavailable"
+	}
 	return map[string]any{"entity_id": contractLamp, "state": state, "attributes": map[string]any{
 		"friendly_name": "Lamp " + strconv.Itoa(h.renamed), "supported_color_modes": []string{"brightness"}}}
 }
@@ -197,10 +201,13 @@ func (h *contractHA) rename() {
 	h.pushEvent("entity_registry_updated", map[string]any{"data": map[string]any{"action": "update", "entity_id": contractLamp}})
 }
 
-// toggle switches the lamp.
-func (h *contractHA) toggle() {
+// change takes the lamp out of reach, or back with the other state than it had.
+func (h *contractHA) change() {
 	h.mu.Lock()
-	h.lampOn = !h.lampOn
+	h.lampAway = !h.lampAway
+	if !h.lampAway {
+		h.lampOn = !h.lampOn
+	}
 	lamp := h.lamp()
 	h.mu.Unlock()
 	h.pushEvent(EventStateChanged, map[string]any{"data": map[string]any{"entity_id": contractLamp, "new_state": lamp}})

@@ -13,7 +13,8 @@
 //
 // Every check is a subtest with a fresh platform. What was not checked is skipped with the
 // reason: the checks of a part the adapter does not offer, those of a hook a platform may
-// lack (Silent, Dismiss), and, in tests built without -race, whether the adapter reads the
+// lack (Silent, Dismiss), what an adapter reports of a device out of reach if ChangeState
+// takes none there, and, in tests built without -race, whether the adapter reads the
 // parameters of a command after Execute returned. A part that is offered without the other
 // hooks its checks need fails them.
 //
@@ -63,7 +64,8 @@ type Platform struct {
 	// Required.
 	ChangeDirectory func()
 	// ChangeState changes the state of the device of Command. Required. Best it takes the
-	// device out of reach and back: the state reported then is checked as well.
+	// device out of reach and back: the state reported then is checked as well, else that is
+	// skipped.
 	ChangeState func()
 
 	// Command is a command the platform carries out on one of its devices, with at least
@@ -155,6 +157,7 @@ func checks() []check {
 		{"revisions", checkRevisions},
 		{"states", checkStates},
 		{"whole_directory_again", checkWholeDirectoryAgain},
+		{"loss_during_directory", checkLossDuringDirectory},
 		{"parts_during_directory", checkPartsDuringDirectory},
 		{"end_of_run", checkEndOfRun},
 		{"parts_away", checkPartsAway},

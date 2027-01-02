@@ -46,6 +46,7 @@ type core struct {
 	snapshots  int
 	states     []platform.StateUpdate
 	current    map[string]platform.State // the newest state of each resource, by ID
+	away       bool                      // a state told of a device out of reach
 	answers    []platform.Answer
 	dismissals []platform.Dismissal
 
@@ -87,7 +88,8 @@ func (c *core) breach(r rule, format string, args ...any) {
 	c.breaches[r] = append(c.breaches[r], fmt.Sprintf(format, args...))
 }
 
-// take notes a message of kind, which needs a connection; c.mu is held until the function
+// take notes a message of kind, which needs a connection as it starts; one that was under way
+// when the connection was lost is no fault. c.mu is held until the function
 // it returns is called.
 func (c *core) take(kind string) func() {
 	c.mu.Lock()
@@ -226,6 +228,7 @@ func categoriesOf(s platform.Snapshot) map[string]string {
 // "other" may have a state the adapter keeps to itself. c.mu is held.
 func (c *core) outOfReach(states []platform.State, categories map[string]string) {
 	for _, st := range states {
+		c.away = c.away || !st.Available
 		r, ok := st.Readings["state"]
 		if !st.Available && (ok || categories[st.ID] != "other") && r.Quality != platform.QualityUnknown {
 			c.breach(ruleStates, "%q cannot be reached, but its reading \"state\" is not of quality %q: %+v", st.ID, platform.QualityUnknown, r)
