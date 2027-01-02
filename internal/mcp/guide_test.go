@@ -114,10 +114,7 @@ func guideFaults(text string) []string {
 	}
 	same("parameters", slices.Sorted(maps.Keys(params)), all)
 
-	for _, f := range capsFaults(text) {
-		wrong = append(wrong, f)
-	}
-
+	wrong = append(wrong, capsFaults(text)...)
 	same("categories not served", names(between(text, "- **Not served yet:**", ". ")), notServed())
 	return wrong
 }
