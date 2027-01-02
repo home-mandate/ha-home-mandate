@@ -36,19 +36,19 @@ type Marks struct {
 func LoadMarks(ctx context.Context, db *sql.DB) (*Marks, error) {
 	rows, err := db.QueryContext(ctx, `SELECT entity_id FROM critical_entities`)
 	if err != nil {
-		return nil, fmt.Errorf("catalog: read critical entities: %w", err)
+		return nil, fmt.Errorf("catalog: read critical devices: %w", err)
 	}
 	defer rows.Close()
 	m := &Marks{db: db, set: map[string]struct{}{}}
 	for rows.Next() {
 		var id string
 		if err := rows.Scan(&id); err != nil {
-			return nil, fmt.Errorf("catalog: read critical entities: %w", err)
+			return nil, fmt.Errorf("catalog: read critical devices: %w", err)
 		}
 		m.set[id] = struct{}{}
 	}
 	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("catalog: read critical entities: %w", err)
+		return nil, fmt.Errorf("catalog: read critical devices: %w", err)
 	}
 	return m, nil
 }
@@ -73,16 +73,16 @@ func (m *Marks) change(ctx context.Context, entry audit.Entry, query string, arg
 	m.mu.RUnlock()
 	tx, err := m.db.BeginTx(ctx, nil)
 	if err != nil {
-		return false, fmt.Errorf("catalog: store critical entity: %w", err)
+		return false, fmt.Errorf("catalog: store critical device: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
 	res, err := tx.ExecContext(ctx, query, args...)
 	if err != nil {
-		return false, fmt.Errorf("catalog: store critical entity: %w", err)
+		return false, fmt.Errorf("catalog: store critical device: %w", err)
 	}
 	n, err := res.RowsAffected()
 	if err != nil {
-		return false, fmt.Errorf("catalog: store critical entity: %w", err)
+		return false, fmt.Errorf("catalog: store critical device: %w", err)
 	}
 	if n > 0 && rec != nil {
 		if _, err := rec.AppendTx(ctx, tx, entry); err != nil {
@@ -90,7 +90,7 @@ func (m *Marks) change(ctx context.Context, entry audit.Entry, query string, arg
 		}
 	}
 	if err := tx.Commit(); err != nil {
-		return false, fmt.Errorf("catalog: store critical entity: %w", err)
+		return false, fmt.Errorf("catalog: store critical device: %w", err)
 	}
 	return n > 0, nil
 }
@@ -124,7 +124,7 @@ func (m *Marks) All() []string {
 // it was stored. by is the user who made it.
 func (m *Marks) Set(ctx context.Context, entityID string, critical bool, by string) error {
 	if !opaque(entityID) {
-		return errors.New("catalog: not a valid entity ID")
+		return errors.New("catalog: not a valid device ID")
 	}
 	if by == "" {
 		return errors.New("catalog: no user")
@@ -177,7 +177,7 @@ func (m *Marks) Hold(oldID, newID string) bool {
 // Hold). It reports whether the database had no mark for newID before.
 func (m *Marks) Carry(ctx context.Context, oldID, newID string) (bool, error) {
 	if !opaque(newID) {
-		return false, errors.New("catalog: not a valid entity ID")
+		return false, errors.New("catalog: not a valid device ID")
 	}
 	if !m.Critical(oldID) {
 		return false, nil

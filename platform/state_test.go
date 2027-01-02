@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"math"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -46,6 +47,17 @@ func categoryOf(resources ...Resource) func(string) (string, bool) {
 			}
 		}
 		return "", false
+	}
+}
+
+func TestKnownStates(t *testing.T) {
+	words := KnownStates("gate")
+	if !slices.Equal(words, []string{"open", "opening", "closed", "closing", "stopped"}) || KnownStates("sensor") != nil {
+		t.Errorf("gate %q, sensor %q", words, KnownStates("sensor"))
+	}
+	words[0] = "ajar"
+	if KnownStates("gate")[0] != "open" {
+		t.Error("a caller can change the words")
 	}
 }
 

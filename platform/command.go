@@ -40,8 +40,9 @@ type Target struct {
 	// ID is the resource's ID in the directory.
 	ID string `json:"id"`
 	// Identity is the resource's identity in the directory the decision used; empty if the
-	// core knew none. An adapter refuses the command if it now knows the resource under
-	// another identity, or under one at all where Identity is empty.
+	// core knew none. The core compares it with its directory right before the call; what
+	// changed since, only the adapter knows. It refuses the command if it now knows the
+	// resource under another identity, or under one at all where Identity is empty.
 	Identity string `json:"identity"`
 	// Category is the resource's category in the vocabulary (SPEC-v0 section 5). An
 	// adapter refuses the command if the category it has for the ID is another.
@@ -56,7 +57,8 @@ type Command struct {
 	// Action is an action of the target's category in the vocabulary.
 	Action string `json:"action"`
 	// Params are the parameters by their names in the vocabulary, each number a whole
-	// number of the vocabulary's unit (e.g. brightness in percent, temperature in 0.01 °C).
+	// number of the vocabulary's unit (e.g. brightness in percent). A temperature is in hundredths of a degree, unlike in a
+	// reading: 2150 is 21.5 °C, and the names of those in Fahrenheit end in "_f".
 	// Nil and empty both mean none.
 	Params map[string]Value `json:"params"`
 	// Deadline is the time after which nothing is sent.

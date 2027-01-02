@@ -83,8 +83,14 @@ and every build tag included, and holds these rules:
   Go builds it, but the test does not read its imports.
 - **R7:** the directories below `e2e/` and `tools/` that belong to the core (`e2e/core`,
   `tools/fakegateway`) import neither `internal/hass` nor anything that may import it.
-- **R8:** only test files import `platform/adaptertest`, which needs `testing`: no program
-  contains it.
+- **R8:** only test files import `platform/adaptertest`, which needs `testing`, and
+  `platform/example`, the adapter of the guide: no program contains them.
+
+A second check there reads every string in the Go code of the core: none names Home Assistant. What
+the core logs or returns as an error speaks of "the platform" or names the adapter, as it does
+not know which one it runs on. The message catalogs for people (`internal/i18n`) are not part of
+the check: their texts still name Home Assistant. The codes of the audit log (`ha_*`) stay until a new audit
+version.
 
 R2 watched over a list of files excepted from R1; it went with the list in step 7c.
 
@@ -184,6 +190,9 @@ reports goes to `coreHost` (`server/host.go`), which keeps this order:
   decisions; of language, country and version the last valid one stays. The UI learns of a
   refused time zone or account, and the log says that requests are refused.
 - An answer or a dismissal in the name of another adapter is dropped with a warning.
+- The first directory of a connection is a whole snapshot that was begun on it. Before it the
+  catalog refuses every update and asks for a snapshot: an update would keep the states of
+  before the loss (`Catalog.Changed`).
 - While it takes a snapshot or an update the core may ask the adapter for its people and
   channels and send messages; an adapter therefore never hands them over from the goroutine
   that reads its platform's answers. No other message leads back into the adapter.
@@ -273,6 +282,11 @@ safe with an adapter that does not, is tested on the whole gateway with the host
 says of a resource, a device or a failure is cleaned and cut before it is logged, and its
 messages about the connection, the household and the account start at most one goroutine at a
 time that announces the change (`announcer`).
+
+Since step 8c there is a guide for people who write an adapter, [adapters.md](adapters.md). Its
+code is that of `platform/example`, a small adapter on a simulated bus that passes `adaptertest`
+and runs under `server` in a test; a test compares the two, and the names the guide uses with the
+contract. Its tables of categories, actions, words and parameters are compared with `internal/mcp`.
 
 The end-to-end tests and the tools stay where they are until the core is a module of its own.
 What they import of the core, and the side they then belong to:
@@ -449,8 +463,10 @@ and a deadline at most two minutes ahead. The adapter sends it at most once and 
 after the deadline or the end of its context; it may only narrow: it refuses what it does
 not allow, a target whose identity or category is not the one it has now (or that has an
 identity now where the core knew none), and what it cannot put in the platform's terms,
-and sends nothing then. So the Home Assistant adapter refuses (`ha_error`, nothing sent) a
-temperature when Home Assistant's temperature unit changed between the request and the
+and sends nothing then. The core compares the identity with its directory right before the
+call as well (`mcp/recheck.go`): another device under the ID is gone for it, as `not_found`.
+The adapter's check is for what changed since. So the Home Assistant adapter refuses
+(`ha_error`, nothing sent) a temperature when Home Assistant's temperature unit changed between the request and the
 call, and a target for the short moment in which the directory already has a newer
 identity than the catalog (fail-closed). An entity without identity (no entry in the entity
 registry) that is replaced under the same ID is not noticed by the identity check, as
@@ -1043,7 +1059,8 @@ of the approvers ignores it, so binding a device changes no version). Issue #297
     command waits for its device's turn (one command per device at a time, whichever
     agent; at most the call timeout of 10 seconds, and one waiting command per agent and device), then
     the emergency stop, the token, availability, the clock, the mandate, the device
-    (removed or renamed: `failed`/`not_found`, direct or confirmed; for a confirmed request
+    (removed or renamed, or another device under its ID, told by the identity:
+    `failed`/`not_found`, direct or confirmed; for a confirmed request
     another category or newly critical: `approval_stale`), the household's temperature unit
     (changed: `failed`/`temperature_unit_changed`, the agent gets `unavailable`, direct or
     confirmed) and for a confirmed request the state that was shown are checked again, with

@@ -116,10 +116,12 @@ type Board interface {
 }
 
 // Answer is a choice a person made on a message, as the adapter reports it. User is the
-// platform's ID of the person whose device answered, empty if the platform did not say;
-// Choice is the choice's ID as the platform reported it. Both are untrusted: the core
-// takes an answer only from an adapter it sent the message over, and only an exact ID of
-// a choice it is waiting for.
+// platform's ID of the person whose device answered, as the platform authenticated it, never
+// taken from the message; empty if the platform did not say. An answer without one approves
+// nothing: it ends the request it is for as refused, whatever the choice. Choice is the
+// choice's ID as the platform reported it. Both are untrusted: the core takes an answer only
+// from an adapter it sent the message over, and only an exact ID of a choice it is waiting
+// for.
 type Answer struct {
 	Adapter string `json:"adapter"`
 	User    string `json:"user"`

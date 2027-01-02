@@ -543,7 +543,7 @@ func (s *Service) recipients(ctx context.Context, req Request) ([]recipient, err
 			continue
 		}
 		if s.isOwnAccount(ctx, a.UserID) {
-			s.cfg.Logger.Warn("Home-Mandate's own Home Assistant user is set up as approver; it is never asked")
+			s.cfg.Logger.Warn("Home-Mandate's own account on the platform is set up as approver; it is never asked")
 			continue
 		}
 		ch := a.Channels(req.Critical, a.UI && s.isAdmin(ctx, a.UserID))
@@ -597,7 +597,7 @@ func (s *Service) tapTarget(id string) string {
 	}
 	target := s.cfg.TapTarget(id)
 	if target != "" && !platform.ValidLink(target) {
-		s.cfg.Logger.Warn("approval notifications get no tap target: it must be an https address or a path of Home Assistant")
+		s.cfg.Logger.Warn("approval notifications get no tap target: it must be an https address or a path of the platform's own interface")
 		return ""
 	}
 	return target
@@ -618,7 +618,7 @@ func (s *Service) ring(ctx context.Context, p *pending) bool {
 	lang := s.householdLanguage()
 	n := platform.Message{Title: i18n.T(lang, i18n.ApprovalBellTitle, nil), Body: bellText(lang, s.cfg.App, s.requestAddress(p.id))}
 	if err := s.cfg.Bell.Ring(ctx, p.bellID, n); err != nil {
-		s.cfg.Logger.Warn("approval hint in Home Assistant not shown", "error", err)
+		s.cfg.Logger.Warn("approval hint on the platform not shown", "error", err)
 	}
 	return true // clear even after an error: the hint may have arrived
 }
@@ -628,7 +628,7 @@ func (s *Service) clear(id string) {
 	ctx, cancel := context.WithTimeout(context.Background(), warnTimeout)
 	defer cancel()
 	if err := s.cfg.Bell.Clear(ctx, id); err != nil {
-		s.cfg.Logger.Warn("approval hint in Home Assistant not removed", "error", err)
+		s.cfg.Logger.Warn("approval hint on the platform not removed", "error", err)
 	}
 }
 

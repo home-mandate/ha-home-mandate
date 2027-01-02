@@ -213,6 +213,26 @@ func TestAGoodAdapterPasses(t *testing.T) {
 	}
 }
 
+// A report that an adapter was about to make when the connection was lost may still arrive
+// after the status: nobody can hold it back, and the gateway decides nothing on it.
+func TestAReportUnderWayAtALossIsNoFault(t *testing.T) {
+	for name, tell := range map[string]func(platform.Host){
+		"the household": func(h platform.Host) { h.Home(platform.Home{TimeZone: "Europe/Berlin"}) },
+		"the account":   func(h platform.Host) { h.Account(platform.Account{Subject: house.Service}) },
+		"a state":       func(h platform.Host) { h.States(platform.StateUpdate{}) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			for _, wait := range []time.Duration{0, underWay / 2} {
+				synctest.Test(t, func(t *testing.T) {
+					if r := run(check{"reconnect", checkReconnect}, faulty(sinceALoss(wait, tell))); len(r.failures) > 0 {
+						t.Errorf("%v after the loss: %q", wait, r.failures)
+					}
+				})
+			}
+		})
+	}
+}
+
 // What the contract leaves to an adapter is no fault.
 func TestAnAdapterMayDoLess(t *testing.T) {
 	status := func(edit func(before, s *platform.Status)) func(*bad) {
@@ -333,6 +353,30 @@ func TestChecksOfAbsentPartsAreSkipped(t *testing.T) {
 	}
 }
 
+// A platform whose devices are never out of reach leaves something unchecked, and says so.
+func TestAPlatformWithoutADeviceOutOfReachIsSaid(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		whole := faulty(nil)
+		c := Config{Vocabulary: whole.Vocabulary, New: func(t testing.TB) Platform {
+			p := whole.New(t)
+			level := 0.0
+			p.ChangeState = func() {
+				level++
+				c := p.Command
+				c.ID, c.Deadline = fmt.Sprintf("level-%v", level), time.Now().Add(time.Second)
+				c.Params = map[string]platform.Value{"brightness": {Kind: platform.KindNumber, Number: level}}
+				if r := p.Adapter.Parts().Executor.Execute(context.Background(), c); r.Outcome != platform.OutcomeDone {
+					t.Errorf("%+v", r)
+				}
+			}
+			return p
+		}}
+		if r := run(check{"states", checkStates}, c); r.skipped != neverAway || len(r.failures) > 0 {
+			t.Errorf("skipped %q; %q", r.skipped, r.failures)
+		}
+	})
+}
+
 // A hook that is missing for a part the adapter has fails its checks: nothing is left out
 // silently.
 func TestMissingHooksFail(t *testing.T) {
@@ -379,7 +423,7 @@ func adapterFaults() []fault {
 				return house.Name
 			}
 		}},
-		{"a name with a space", "name", "is not printable ASCII", func(b *bad) { b.name = func() string { return "my house" } }},
+		{"a name with a dot", "name", "platform.ValidAdapterName", func(b *bad) { b.name = func() string { return "my.house" } }},
 		{"no identity", "required_parts", "no identity", func(b *bad) {
 			b.parts = func(p platform.Parts) platform.Parts { p.Identity = nil; return p }
 		}},
@@ -491,6 +535,10 @@ func directoryFaults() []fault {
 		{"a room without its floor", "reports", "which is above it", func(b *bad) {
 			b.host = resources(func(r *platform.Resource) { r.Areas = r.Areas[:1] })
 		}},
+		{"the last state of a device out of reach", "states", "hall/lamp\" cannot be reached", unreachable(func(st *platform.State) {
+			st.Readings["state"] = platform.Reading{Value: platform.Value{Kind: platform.KindText, Text: "on"}, Quality: platform.QualityReported}
+		})},
+		{"no state of a device out of reach", "states", "hall/lamp\" cannot be reached", unreachable(func(st *platform.State) { delete(st.Readings, "state") })},
 		{"an unknown time zone", "reports", "of the household left out", func(b *bad) {
 			b.host = func(h platform.Host) platform.Host {
 				return &hostWith{Host: h, home: func(f platform.Home) { f.TimeZone = "Local"; h.Home(f) }}
@@ -513,6 +561,24 @@ func directoryFaults() []fault {
 						h.Status(fewer)
 						h.Status(s)
 					}
+				}}
+			}
+		}},
+		{"only what changed on a new connection", "reconnect", "an update before a snapshot on this connection", func(b *bad) {
+			b.host = func(h platform.Host) platform.Host {
+				var lost atomic.Bool // the house tells the status from elsewhere
+				var last uint64
+				return &hostWith{Host: h, status: func(s platform.Status) {
+					if !s.Connected {
+						lost.Store(true)
+					}
+					h.Status(s)
+				}, directory: func(s platform.Snapshot) platform.Ack {
+					if lost.Swap(false) && last > 0 {
+						h.Changed(platform.Update{From: last, To: s.Rev, Started: s.Started, Changed: s.Resources})
+					}
+					last = s.Rev
+					return h.Directory(s)
 				}}
 			}
 		}},
@@ -561,6 +627,22 @@ func directoryFaults() []fault {
 		{"no whole directory for a refused one", "whole_directory_again", "a whole directory", func(b *bad) {
 			b.host = func(h platform.Host) platform.Host {
 				return &hostWith{Host: h, directory: func(s platform.Snapshot) platform.Ack { h.Directory(s); return platform.Ack{} }}
+			}
+		}},
+		{"a loss told only after the directory", "loss_during_directory", "while it still takes a directory", func(b *bad) {
+			b.host = func(h platform.Host) platform.Host {
+				taking := make(chan struct{}, 1) // a lock the clock of the test sees
+				return &hostWith{Host: h, status: func(s platform.Status) {
+					if !s.Connected {
+						taking <- struct{}{}
+						defer func() { <-taking }()
+					}
+					h.Status(s)
+				}, changed: func(u platform.Update) platform.Ack {
+					taking <- struct{}{}
+					defer func() { <-taking }()
+					return h.Changed(u)
+				}}
 			}
 		}},
 		{"a lock held while the directory is told", "parts_during_directory", "nor with a lock held", func(b *bad) {
@@ -646,6 +728,12 @@ func commandFaults() []fault {
 			r := next(ctx, c)
 			maps.DeleteFunc(c.Params, func(string, platform.Value) bool { return true })
 			return r
+		})},
+		{"a missing identity taken for any", "command_refused", "no identity, though the directory has one: done", execute(func(ctx context.Context, c platform.Command, next executor) platform.Result {
+			if c.Target.Identity == "" {
+				c.Target.Identity = "house-light-hall"
+			}
+			return next(ctx, c)
 		})},
 		{"another target repaired", "command_refused", "another identity: done", execute(func(ctx context.Context, c platform.Command, next executor) platform.Result {
 			c.Target.Identity = strings.TrimSuffix(c.Target.Identity, "x")
@@ -733,18 +821,37 @@ func resend(c platform.Command, next executor) {
 	next(context.Background(), c)
 }
 
-// afterALoss makes the adapter tell something once it said that the connection is lost.
-func afterALoss(tell func(platform.Host)) func(*bad) {
+// afterALoss makes the adapter tell something a while after it said that the connection is lost.
+func afterALoss(tell func(platform.Host)) func(*bad) { return sinceALoss(underWay+never/2, tell) }
+
+// sinceALoss makes the adapter tell something wait after it said that the connection is lost.
+func sinceALoss(wait time.Duration, tell func(platform.Host)) func(*bad) {
 	return func(b *bad) {
 		b.host = func(h platform.Host) platform.Host {
 			connected := false
-			return &hostWith{Host: h, status: func(s platform.Status) {
+			// The directory and states still come one at a time; a channel, as the clock of the
+			// test does not see a mutex.
+			telling := make(chan struct{}, 1)
+			one := func(report func() platform.Ack) platform.Ack {
+				telling <- struct{}{}
+				defer func() { <-telling }()
+				return report()
+			}
+			told := &hostWith{Host: h,
+				directory: func(s platform.Snapshot) platform.Ack { return one(func() platform.Ack { return h.Directory(s) }) },
+				changed:   func(u platform.Update) platform.Ack { return one(func() platform.Ack { return h.Changed(u) }) },
+				states:    func(u platform.StateUpdate) platform.Ack { return one(func() platform.Ack { return h.States(u) }) }}
+			told.status = func(s platform.Status) {
 				h.Status(s)
 				if connected && !s.Connected {
-					tell(h)
+					go func() {
+						time.Sleep(wait)
+						tell(told)
+					}()
 				}
 				connected = s.Connected
-			}}
+			}
+			return told
 		}
 	}
 }

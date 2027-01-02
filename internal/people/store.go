@@ -74,7 +74,7 @@ type Login struct {
 }
 
 func (l Login) valid() bool {
-	return platform.ValidSubject(l.Source) && platform.ValidSubject(l.Subject) && l.Subject != CommandLine
+	return platform.ValidAdapterName(l.Source) && platform.ValidSubject(l.Subject) && l.Subject != CommandLine
 }
 
 // Logins are persons by their logins, a snapshot (SignInLogins).
@@ -121,7 +121,7 @@ type Store struct {
 
 // NewStore returns the persons in db.
 func NewStore(db *sql.DB, cfg StoreConfig) (*Store, error) {
-	if !platform.ValidSubject(cfg.SignInSource) {
+	if !platform.ValidAdapterName(cfg.SignInSource) {
 		return nil, fmt.Errorf("%w: sign-in source", ErrInvalidLogin)
 	}
 	if db == nil {

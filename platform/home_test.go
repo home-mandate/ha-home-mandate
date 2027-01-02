@@ -141,9 +141,22 @@ func TestCheckAdapterNamesTheMissingPart(t *testing.T) {
 		"knx has no executor":   partsAdapter{name: "knx", parts: Parts{Identity: identity{}}},
 		"knx has no identity":   partsAdapter{name: "knx", parts: Parts{Executor: executor{}}},
 		"incomplete adapter: n": partsAdapter{name: strings.Repeat("a", MaxTermLength+1), parts: whole},
+		"adapter: name":         partsAdapter{name: "knx.tp", parts: whole}, // no source of a login either
 	} {
 		if _, err := CheckAdapter(a); !errors.Is(err, ErrIncompleteAdapter) || !strings.Contains(err.Error(), want) {
 			t.Errorf("%v, want %q", err, want)
+		}
+	}
+}
+
+// The name is the source of the logins of an adapter's people, so what is no source is no name.
+func TestValidAdapterName(t *testing.T) {
+	for name, want := range map[string]bool{
+		"hass": true, "knx-tp": true, "knx_tp": true, "KNX2": true, strings.Repeat("a", MaxTermLength): true,
+		"": false, "knx.tp": false, "knx/tp": false, "knx tp": false, "knx:tp": false, "küche": false, "knx\n": false, strings.Repeat("a", MaxTermLength+1): false,
+	} {
+		if got := ValidAdapterName(name); got != want {
+			t.Errorf("%q: %v, want %v", name, got, want)
 		}
 	}
 }

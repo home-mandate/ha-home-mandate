@@ -84,8 +84,9 @@ func (g *Gateway) recheck(ctx context.Context, a agent.Agent, d pdp.Decision, ca
 	}
 	t := g.lookUp(d.Resource.EntityID)
 	// A device removed or renamed while the command waited is gone, direct or confirmed, as
-	// after a confirmation (afterApproval); the directory is current here (checked above).
-	if !t.known {
+	// after a confirmation (afterApproval), and so is one whose ID another device has now; the
+	// directory is current here (checked above).
+	if !t.is(call) {
 		return audit.Result{Status: audit.StatusFailed, Error: codeNotFound}, errors.New(codeFailed + ": " + codeNotFound)
 	}
 	// A direct command is decided again; it goes out only as it was decided, so a device

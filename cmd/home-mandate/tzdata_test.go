@@ -10,7 +10,7 @@ import (
 )
 
 // The image has no time zones of its own, and without one nothing is decided: the program
-// brings them along itself, not only because a module it uses happens to.
+// has them from the package server, which imports them (its TestTheGatewayBringsTheTimeZones).
 func TestTheProgramBringsTheTimeZones(t *testing.T) {
 	file, err := parser.ParseFile(token.NewFileSet(), "main.go", nil, parser.ImportsOnly)
 	if err != nil {
@@ -20,7 +20,7 @@ func TestTheProgramBringsTheTimeZones(t *testing.T) {
 	for _, i := range file.Imports {
 		imports = append(imports, i.Path.Value)
 	}
-	if !slices.Contains(imports, `"time/tzdata"`) {
-		t.Errorf("main.go does not import time/tzdata: %v", imports)
+	if !slices.Contains(imports, `"github.com/home-mandate/ha-home-mandate/server"`) {
+		t.Errorf("main.go does not import the package server: %v", imports)
 	}
 }

@@ -275,6 +275,9 @@ func (h *harness) build() {
 		Now:      h.now.Now})
 	h.log.OnCommit(srv.AuditCommitted)
 	h.srv, h.h = srv, srv.Handler()
+	// Before the store is closed: an announcement still running would write beside it while
+	// its directory is removed.
+	h.t.Cleanup(srv.Close)
 }
 
 type reqOpt func(*http.Request)

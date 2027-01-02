@@ -76,13 +76,17 @@ func (c *Catalog) Status(st platform.Status) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	// A status while disconnected, and the first one after, carry the revision of a lost
-	// connection, Missed that of other lost events: no snapshot before it is read any more.
+	// connection, Missed that of other lost events: nothing is decided on
+	// a snapshot before it, and none is read.
 	c.fresh = max(c.fresh, st.Missed)
 	if !st.Connected || !c.connected {
 		c.fresh = max(c.fresh, st.Behind)
 	}
 	if !c.connected && st.Connected {
-		c.since = c.now()
+		c.since, c.whole = c.now(), false
+	}
+	if c.rev < c.fresh {
+		c.whole = false
 	}
 	c.connected, c.behind = st.Connected, st.Behind
 	c.markBehindLocked()
@@ -103,15 +107,16 @@ func (c *Catalog) markBehindLocked() {
 // not devices; a snapshot it refuses is not taken: the last one stays, the catalog is not
 // ready until a snapshot is taken, and the adapter is asked for one.
 func (c *Catalog) Directory(s platform.Snapshot) platform.Ack {
-	return c.take(s)
+	return c.take(s, true)
 }
 
 // Changed takes an update: applied to the last snapshot as the adapter sent it, it is
-// taken as that snapshot would be. An update that does not follow it, or any update
-// after a refusal, is not taken, and the adapter is asked for a snapshot.
+// taken as that snapshot would be. An update that does not follow it, any update before a
+// snapshot that was begun on the newest connection and has every loss, and any after a
+// refusal is not taken, and the adapter is asked for a snapshot.
 func (c *Catalog) Changed(u platform.Update) platform.Ack {
 	c.mu.Lock()
-	base, ok := c.sent, c.base
+	base, ok := c.sent, c.base && c.whole
 	c.mu.Unlock()
 	if !ok {
 		return c.refuse(platform.ErrGap)
@@ -120,7 +125,7 @@ func (c *Catalog) Changed(u platform.Update) platform.Ack {
 	if err != nil {
 		return c.refuse(err)
 	}
-	return c.take(next)
+	return c.take(next, false)
 }
 
 // States takes a state update: each state checked with platform.CheckStates replaces
@@ -262,8 +267,9 @@ func refusal(err error) string {
 
 // take checks s and puts it in force: the renames it brings first, then its resources,
 // areas and states; a resource without a state in it is no device until a state comes.
+// snapshot tells that the adapter sent all of s, not an update that made it.
 // OnRefresh's function runs afterwards, outside the lock.
-func (c *Catalog) take(s platform.Snapshot) platform.Ack {
+func (c *Catalog) take(s platform.Snapshot, snapshot bool) platform.Ack {
 	checked, rejected, err := platform.Check(s, vocabularyV0())
 	if err != nil {
 		return c.refuse(err)
@@ -294,6 +300,9 @@ func (c *Catalog) take(s platform.Snapshot) platform.Ack {
 	// Of an adapter whose clock runs ahead: nothing is newer than its message.
 	if now := c.now(); c.loaded.After(now) {
 		c.loaded = now
+	}
+	if snapshot {
+		c.whole = !c.loaded.Before(c.since) && c.rev >= c.fresh
 	}
 	c.markBehindLocked()
 	c.sent, c.base = s, true

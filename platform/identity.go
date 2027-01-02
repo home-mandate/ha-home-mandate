@@ -43,9 +43,10 @@ type Person struct {
 }
 
 // HouseholdPerson is a person of the household as the platform knows them apart from the
-// accounts, e.g. Home Assistant's person.*: the people that can be approvers.
+// accounts, e.g. Home Assistant's person.*: the people that can be approvers. The core leaves
+// out one whose account is not in Identity.Persons, not active or a system account.
 type HouseholdPerson struct {
-	// Subject is the account the person signs in with (ValidSubject).
+	// Subject is the account the person signs in with (ValidSubject), that of a Person.
 	Subject string `json:"subject"`
 	// Name is the person's name, empty if the platform has none (the core then shows the
 	// account's); untrusted text.
@@ -69,8 +70,11 @@ type Identity interface {
 
 // SignIn signs a human in with the platform's own sign-in, for an adapter that has one:
 // SignInURL is the platform's page the browser is sent to, with the core's state; the
-// platform sends the browser back to a callback of the core, which hands the code to
-// Complete. Complete returns who signed in, at least Subject and Name; the adapter keeps
+// platform sends the browser back to a callback of the core with the query parameters code
+// and state, each once, the state unchanged, and the core hands the code to Complete. The
+// address is the gateway's public one, from the adapter's settings, with the callback after
+// it; an adapter never takes it from a request. Complete returns who signed in, at least
+// Subject and Name; the adapter keeps
 // no token of the human and ends the platform's session of the sign-in. Administrator
 // rights are not taken from it: the core checks them with Identity.Persons, so that one
 // rule holds everywhere. An error means nobody signed in. SignInURL answers at once,

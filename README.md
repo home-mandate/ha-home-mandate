@@ -178,6 +178,7 @@ The threat model and how to report vulnerabilities: [SECURITY.md](SECURITY.md).
 | [SECURITY.md](SECURITY.md) | Threat model, reporting vulnerabilities |
 | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | Architecture and design decisions (for developers and reviewers) |
 | [docs/TESTING.md](docs/TESTING.md) | Test strategy (for developers and reviewers) |
+| [docs/adapters.md](docs/adapters.md) | Connecting another platform: how to write an adapter (for developers; the contract is not stable yet) |
 | [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md) | Repository layout, development setup, checks, building the image |
 | [RELEASING.md](RELEASING.md) | What is published and how it is tested; the rules are in the organization's RELEASING.md |
 | [app/CHANGELOG.md](app/CHANGELOG.md) | Changes per version |

@@ -23,6 +23,12 @@ const (
 	MaxAreas         = 4096   // areas of a snapshot
 )
 
+// MaxDirectoryAge is how old a directory may be, counted from its Started: on an older one
+// the core neither decides nor reads, as events alone cannot tell that none was missed. An
+// adapter therefore reads everything again in time, also if nothing changed, and sends it as
+// a Snapshot, whose Rev may be that of the one before (an Update needs a higher one).
+const MaxDirectoryAge = 30 * time.Minute
+
 // Area is a room, a floor or another place the platform groups resources by. Parent is the
 // area it lies in, e.g. the floor of a room; empty if none.
 type Area struct {
@@ -35,21 +41,27 @@ type Area struct {
 // Resource is what an adapter reports of one resource: who it is and where, not its state.
 type Resource struct {
 	// ID is the resource's identifier (SPEC-v0 section 3.4), stable as long as the platform
-	// keeps it; mandates name it.
+	// keeps it. Mandates name it, and a rule that does holds for whatever resource has the ID
+	// now: an adapter never gives the ID of one device to another. If the platform can use an
+	// address again, the ID is made from something that belongs to the device.
 	ID string `json:"id"`
 	// Identity changes exactly when the resource may be another device: an ID that
 	// stays with a new identity is a new resource, an identity that comes back under
-	// another ID is a renamed one. Opaque to the core. Empty if the platform cannot
-	// follow the resource across a change of its ID: then the ID is its identity, and a
-	// new ID is a new resource.
+	// another ID is a renamed one. Opaque to the core. A new identity drops the state, and the
+	// core carries out no request and no command for the old one. What changes right before the
+	// call only the adapter can see (Target.Identity). It does not protect from rules, which
+	// name IDs, categories and areas, never identities: they hold for the new resource.
+	// Empty if the platform
+	// cannot follow the resource across a change of its ID: then the ID is its identity, and
+	// a new ID is a new resource.
 	Identity string `json:"identity"`
 	// Name is the platform's name for it, as shown to people; untrusted text.
 	Name string `json:"name"`
 	// Category is its category in the vocabulary (SPEC-v0 section 5).
 	Category string `json:"category"`
 	// Areas is its set of areas: its room and every area above it (SPEC-v0 section 3.4).
-	// Check only makes sure each is known and named once; an area missing here makes a
-	// mandate for it match less, never more.
+	// Check only makes sure each is known and named once: with an area missing here no rule
+	// of a mandate for that area applies to the resource, also none that denies.
 	Areas []string `json:"areas"`
 }
 
@@ -60,7 +72,7 @@ type Snapshot struct {
 	// Rev numbers the adapter's knowledge: it grows with every change the adapter sees.
 	// A snapshot with Rev n contains every change up to n.
 	Rev uint64 `json:"rev"`
-	// Started is when the adapter began to read what the snapshot holds.
+	// Started is when the adapter began to read what the snapshot holds (MaxDirectoryAge).
 	Started   time.Time  `json:"started"`
 	Areas     []Area     `json:"areas"`
 	Resources []Resource `json:"resources"`
@@ -70,7 +82,8 @@ type Snapshot struct {
 }
 
 // Update is what changed between the snapshot with Rev From and the one with Rev To:
-// resources added or changed, in full, and resources removed. With SetAreas, Areas
+// resources added or changed, in full, and resources removed. It only follows a Snapshot that
+// was begun on the same connection and reaches Missed (Status). With SetAreas, Areas
 // replaces every area; otherwise the areas stay. States come apart from it (StateUpdate);
 // the state of a removed resource goes with it.
 type Update struct {
@@ -87,12 +100,18 @@ type Update struct {
 // change the adapter knows of but has not sent yet; the core decides nothing until a
 // snapshot or update reaches it. Missed is the Rev of the newest change whose events may
 // be lost (a lost connection, an event the adapter could not read, more events than it
-// keeps): the core reads nothing from a snapshot older than it, also while it may read
-// one that is behind. A status while not connected, and the first one after, count as
-// such a change as well, also from an adapter that leaves Missed out. Whatever the numbers
+// keeps). Such a loss is a change of its own with a new Rev, also if only states were lost:
+// a Missed the core already has a snapshot for changes nothing. The core decides nothing on a snapshot older than it, whatever Behind says, and
+// reads nothing from one either, also while it may read one that is only behind. It never
+// goes back: a status with a lower Missed, or without one, takes nothing away. The Behind of
+// a status while not connected, and of the first one after, counts as such a change as
+// well, also from an adapter that leaves Missed out. Whatever the numbers
 // say, the core waits for a snapshot or update whose Started is not before the connection:
 // not before the first status with Connected after one without, or after none. Started in
-// the future counts as the time the message came.
+// the future counts as the time the message came. The first one of a connection, and the first
+// one that reaches a higher Missed, is a whole Snapshot: before it the core refuses every
+// Update (Ack.NeedFull), as the states it keeps would be those of before the connection or
+// the loss.
 //
 // NoAnswers says that this connection does not report what people answer on their devices,
 // e.g. because the platform refused the events; the first status of a connection counts.

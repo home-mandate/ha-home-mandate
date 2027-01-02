@@ -265,7 +265,7 @@ func TestEnsureSignIn(t *testing.T) {
 // The store needs a sign-in source of the contract's form.
 func TestNewStoreNeedsASignInSource(t *testing.T) {
 	db := openDB(t)
-	for _, source := range []string{"", "ha ss", strings.Repeat("s", platform.MaxSubjectLength+1)} {
+	for _, source := range []string{"", "ha ss", "knx.tp", strings.Repeat("s", platform.MaxSubjectLength+1)} {
 		if s, err := people.NewStore(db, people.StoreConfig{SignInSource: source}); !errors.Is(err, people.ErrInvalidLogin) || s != nil {
 			t.Errorf("NewStore(%q) = %v, %v", source, s, err)
 		}

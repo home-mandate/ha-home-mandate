@@ -49,7 +49,10 @@ type DirectoryHost interface {
 // its subscriptions are confirmed and before it reads anything again, so that nothing
 // falls between. Requests the core made before then ask their approvers again, unless the
 // status says that answers do not arrive (NoAnswers). A status that is not connected ends
-// the connection for the core at once.
+// the connection for the core at once: an adapter tells it as soon as it knows, also while
+// Directory or Changed has not returned, and starts no report after it. One that was on its
+// way may still arrive; nothing is decided on it. The next connection is told only after it
+// returned: otherwise it counts as a message of that one.
 //
 // On every connection the adapter then sends Home and Account, in any order and beside the
 // directory, each as soon as it was read: the core decides nothing before it has a time
@@ -57,6 +60,10 @@ type DirectoryHost interface {
 // they were read on: the core ignores them while not connected, and an adapter must not
 // send what it read on an earlier connection. Either may come again when it changed. They
 // may wait for the core's database.
+//
+// The other messages are not ignored without a connection. An answer or a dismissal counts
+// whenever it comes, so an adapter never keeps one back to send it later; a directory is
+// taken, but nothing is decided or read on it.
 type Host interface {
 	DirectoryHost
 	Inbox
@@ -74,8 +81,9 @@ type Host interface {
 // Adapter connects a platform to the core.
 type Adapter interface {
 	// Name names the adapter in its channels, answers and the logins of its people, e.g.
-	// "hass"; it never changes. It must equal the source people sign in with, which
-	// the gateway sets; otherwise the gateway does not start.
+	// "hass" (ValidAdapterName). It never changes: the persons and phones the gateway stored
+	// under another name are not found again. The gateway's commands have to be given the same
+	// name (server.CommandLine).
 	Name() string
 	// Parts are what the adapter offers. The core asks once, before Run; the parts are used
 	// from any goroutine, also before Run and after it returned, and then answer with an
@@ -129,14 +137,20 @@ type Parts struct {
 	Operations []string
 }
 
-// CheckAdapter asks a for its parts and returns them if a has a name (printable ASCII
-// without space within MaxTermLength) and the required ones, else ErrIncompleteAdapter
-// wrapped with what is missing. The core uses the parts returned and asks for no others.
+// ValidAdapterName reports whether name can be the name of an adapter: 1 to MaxTermLength
+// letters or digits of ASCII, "_" or "-". It is the source of the logins of the adapter's
+// people, so it has the form of a subject.
+func ValidAdapterName(name string) bool {
+	return len(name) <= MaxTermLength && ValidSubject(name)
+}
+
+// CheckAdapter asks a for its parts and returns them if a has a name (ValidAdapterName) and
+// the required ones, else ErrIncompleteAdapter wrapped with what is missing. The core uses the parts returned and asks for no others.
 func CheckAdapter(a Adapter) (Parts, error) {
 	if a == nil {
 		return Parts{}, fmt.Errorf("%w: none", ErrIncompleteAdapter)
 	}
-	if !identifier(a.Name(), MaxTermLength) {
+	if !ValidAdapterName(a.Name()) {
 		return Parts{}, fmt.Errorf("%w: name", ErrIncompleteAdapter)
 	}
 	p := a.Parts()

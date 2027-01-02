@@ -717,7 +717,7 @@ func TestBellErrorsAreLogged(t *testing.T) {
 	e.admins.put(u2, true)
 	wait(t, e.ask(request()))
 	out := buf.String()
-	if !strings.Contains(out, "approval hint in Home Assistant not shown") || !strings.Contains(out, "approval hint in Home Assistant not removed") ||
+	if !strings.Contains(out, "approval hint on the platform not shown") || !strings.Contains(out, "approval hint on the platform not removed") ||
 		strings.Contains(out, "Front door") {
 		t.Errorf("log:\n%s", out)
 	}

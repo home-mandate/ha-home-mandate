@@ -13,7 +13,8 @@
 //
 // Every check is a subtest with a fresh platform. What was not checked is skipped with the
 // reason: the checks of a part the adapter does not offer, those of a hook a platform may
-// lack (Silent, Dismiss), and, in tests built without -race, whether the adapter reads the
+// lack (Silent, Dismiss), what an adapter reports of a device out of reach if ChangeState
+// takes none there, and, in tests built without -race, whether the adapter reads the
 // parameters of a command after Execute returned. A part that is offered without the other
 // hooks its checks need fails them.
 //
@@ -25,8 +26,9 @@
 // sets itself (-timeout, ten minutes) is far off for an adapter that works.
 //
 // What the checks cannot see is left to the adapter's own tests: that Home and Account
-// were read on the connection they are sent on, that the directory is complete, and that
-// the texts and values of commands mean on the platform what they mean in the vocabulary.
+// were read on the connection they are sent on, that the directory is complete and sent
+// again before it is too old (platform.MaxDirectoryAge), and that the texts and values of
+// commands mean on the platform what they mean in the vocabulary.
 //
 // No program uses this package, only tests (internal/boundary).
 package adaptertest
@@ -61,7 +63,9 @@ type Platform struct {
 	// ChangeDirectory changes a resource or an area, e.g. a name, another way each time.
 	// Required.
 	ChangeDirectory func()
-	// ChangeState changes the state of the device of Command. Required.
+	// ChangeState changes the state of the device of Command. Required. Best it takes the
+	// device out of reach and back: the state reported then is checked as well, else that is
+	// skipped.
 	ChangeState func()
 
 	// Command is a command the platform carries out on one of its devices, with at least
@@ -111,6 +115,9 @@ const (
 	long = 30 * time.Second
 	// never is how long a check waits for something that must not come.
 	never = 200 * time.Millisecond
+	// underWay is how long after a loss a report still counts as one that was on its way: an
+	// adapter cannot hold back a call it is just about to make.
+	underWay = time.Second
 	// later is how long a check waits for something that must not come and that an adapter
 	// may do after a wait of its own, such as sending a command again.
 	later = 3 * time.Second
@@ -153,6 +160,7 @@ func checks() []check {
 		{"revisions", checkRevisions},
 		{"states", checkStates},
 		{"whole_directory_again", checkWholeDirectoryAgain},
+		{"loss_during_directory", checkLossDuringDirectory},
 		{"parts_during_directory", checkPartsDuringDirectory},
 		{"end_of_run", checkEndOfRun},
 		{"parts_away", checkPartsAway},

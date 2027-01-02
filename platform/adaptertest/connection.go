@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"reflect"
+	"sync"
 	"time"
 
 	"github.com/home-mandate/ha-home-mandate/platform"
@@ -15,10 +16,8 @@ import (
 
 func checkName(e *env) {
 	name := e.name()
-	// CheckChannel takes an adapter's name under the rule CheckAdapter has for it.
-	ch := platform.Channel{Adapter: name, Kind: platform.ChannelPush, Address: "a"}
-	if err := platform.CheckChannel(ch); err != nil {
-		e.Errorf("the name %q is not printable ASCII without space within %d characters", name, platform.MaxTermLength)
+	if !platform.ValidAdapterName(name) {
+		e.Errorf("the name %q is not 1 to %d letters, digits, \"_\" or \"-\" (platform.ValidAdapterName)", name, platform.MaxTermLength)
 	}
 	e.start()
 	e.settle()
@@ -129,6 +128,7 @@ func checkReconnect(e *env) {
 		early[r] = len(e.core.broken(r)) > 0
 	}
 	e.lose()
+	time.Sleep(underWay) // what comes from now on was started after the loss
 	e.ChangeState()
 	e.ChangeDirectory()
 	time.Sleep(never)
@@ -197,7 +197,8 @@ func sameDirectory(a, b platform.Snapshot) bool {
 	return reflect.DeepEqual(a.Areas, b.Areas) && reflect.DeepEqual(a.Resources, b.Resources)
 }
 
-// A change of a state reaches the core without a question, in a state update.
+// A change of a state reaches the core without a question, in a state update, and a device
+// out of reach, if the platform has one, is reported as one whose state nobody knows.
 func checkStates(e *env) {
 	e.running()
 	id := e.Command.Target.ID
@@ -210,7 +211,17 @@ func checkStates(e *env) {
 			return len(c.states) > updates && !reflect.DeepEqual(c.current[id], before)
 		})
 	}
+	for _, b := range e.core.broken(ruleStates) {
+		e.Error(b)
+	}
+	var away bool
+	e.core.read(func(c *core) { away = c.away })
+	if !away && !e.Failed() {
+		e.Skip(neverAway)
+	}
 }
+
+const neverAway = "no device was out of reach, also not after Platform.ChangeState: what the adapter reports then was not checked"
 
 // A core that refuses a directory gets a whole one.
 func checkWholeDirectoryAgain(e *env) {
@@ -221,6 +232,38 @@ func checkWholeDirectoryAgain(e *env) {
 	e.core.read(func(c *core) { c.refuse, n = 1, c.snapshots })
 	e.ChangeDirectory()
 	e.wait("a whole directory after it refused a change", func(c *core) bool { return c.refuse == 0 && c.snapshots > n && c.settled() })
+}
+
+// A lost connection is told at once, also while the core still takes a directory.
+func checkLossDuringDirectory(e *env) {
+	taking, held := make(chan struct{}, 1), make(chan struct{})
+	release := sync.OnceFunc(func() { close(held) })
+	e.running()
+	e.Cleanup(release) // before the adapter has to end
+	e.wait("the household and the account", (*core).complete)
+	e.core.read(func(c *core) {
+		c.during = func() {
+			select {
+			case taking <- struct{}{}:
+			default:
+			}
+			<-held
+		}
+	})
+	e.ChangeDirectory()
+	if !within(e.left(long), func() { <-taking }) {
+		e.Fatal("the core did not get the directory after a change")
+	}
+	lost := make(chan struct{})
+	go func() { // the platform may wait for the adapter, and that for the core
+		defer close(lost)
+		e.Disconnect()
+	}()
+	e.wait("a status that is not connected while it still takes a directory", func(c *core) bool { return !c.status.Connected })
+	release()
+	if !within(e.left(long), func() { <-lost }) {
+		e.Fatal("Platform.Disconnect did not return")
+	}
 }
 
 // The core may call the parts before it answers a directory: to store it, it tells people.

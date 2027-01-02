@@ -32,7 +32,9 @@ import (
 type plannedCall struct {
 	EntityID, Category, Action string
 	// Identity is the resource's identity in the directory the decision used (for a
-	// confirmed action: when it was requested); empty if it has none.
+	// confirmed action: when it was requested); empty if it has none. Nothing is carried out or
+	// read on a device that has another one by then (target.is); the adapter compares it again
+	// with what it knows at that moment.
 	Identity string
 	// Params are the parameters by the vocabulary's names with the checked values as
 	// checkParams returns them: an int64 in the vocabulary's unit, or a permitted text. The
@@ -44,8 +46,8 @@ type plannedCall struct {
 
 // readCall is the call of a read: it has no command, but repeats are told apart by the
 // same fingerprint as actions.
-func readCall(entityID, category string) plannedCall {
-	return plannedCall{EntityID: entityID, Category: category, Action: "read"}
+func readCall(entityID, identity, category string) plannedCall {
+	return plannedCall{EntityID: entityID, Identity: identity, Category: category, Action: "read"}
 }
 
 // fingerprint is the digest of a call as its command would carry it (S3-F3): the ID,

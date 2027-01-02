@@ -243,7 +243,7 @@ func TestFingerprintInSteps(t *testing.T) {
 	if want := digest("alarm.x", "alarm", "arm", map[string]any{"mode": "night"}); planned("alarm", "arm", celsius, map[string]any{"mode": "night"}) != want {
 		t.Error("arm")
 	}
-	if got, want := fingerprint(readCall("lock.front_door", "lock")), digest("lock.front_door", "lock", "read", map[string]any{}); got != want {
+	if got, want := fingerprint(readCall("lock.front_door", "reg-1", "lock")), digest("lock.front_door", "lock", "read", map[string]any{}); got != want {
 		t.Errorf("read: %q, want %q", got, want)
 	}
 }

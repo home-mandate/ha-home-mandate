@@ -66,6 +66,8 @@ func checkCommandParamsKept(e *env) {
 	time.Sleep(never)
 }
 
+const noIdentity = "no identity, though the directory has one"
+
 // An adapter refuses a command for another device than it has now, and one it cannot put
 // in the platform's terms; it never repairs one.
 func checkCommandRefused(e *env) {
@@ -74,6 +76,7 @@ func checkCommandRefused(e *env) {
 	for what, change := range map[string]func(*platform.Command){
 		"an unknown target":    func(c *platform.Command) { c.Target.ID += "x" },
 		"another identity":     func(c *platform.Command) { c.Target.Identity += "x" },
+		noIdentity:             func(c *platform.Command) { c.Target.Identity = "" },
 		"another category":     func(c *platform.Command) { c.Target.Category = otherCategory(c.Target.Category) },
 		"an unknown action":    func(c *platform.Command) { c.Action = "adaptertest" },
 		"an unknown parameter": func(c *platform.Command) { c.Params["adaptertest"] = platform.Value{Kind: platform.KindBool} },
@@ -85,6 +88,9 @@ func checkCommandRefused(e *env) {
 	} {
 		c := e.command(commandTime)
 		change(&c)
+		if c.Target == e.Command.Target && what == noIdentity {
+			continue // the platform has none
+		}
 		if got := e.outcome(e.execute(context.Background(), c), long); got != platform.OutcomeRefusedByAdapter {
 			e.Errorf("a command with %s: %s, want %s", what, got, platform.OutcomeRefusedByAdapter)
 		}

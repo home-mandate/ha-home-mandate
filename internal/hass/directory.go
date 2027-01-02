@@ -46,7 +46,7 @@ type DirectoryConfig struct {
 
 const (
 	// directoryResync is how often Run fetches without a request, so that a failed fetch
-	// or two still leave the core's snapshot younger than its maximum age (30 minutes).
+	// or two still leave the core's snapshot younger than platform.MaxDirectoryAge.
 	directoryResync = 10 * time.Minute
 	// maxRetryDelay bounds the wait between attempts of a fetch that keeps failing.
 	maxRetryDelay = 5 * time.Second

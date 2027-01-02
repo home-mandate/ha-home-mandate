@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/home-mandate/ha-home-mandate/platform"
@@ -235,6 +236,22 @@ func TestTheHouseTellsOfItselfInTheContractsOrder(t *testing.T) {
 	if len(c.dir.Resources) != len(c.states) {
 		t.Errorf("%d devices, %d states", len(c.dir.Resources), len(c.states))
 	}
+}
+
+// The core decides nothing on a directory that is too old: the house sends it again in time,
+// also if nothing changed.
+func TestTheDirectoryIsNeverTooOld(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		_, c, _ := running(t, house.Options{})
+		for range 3 {
+			time.Sleep(platform.MaxDirectoryAge)
+			c.mu.Lock()
+			if age := time.Since(c.dir.Started); age >= platform.MaxDirectoryAge {
+				t.Errorf("the directory is %v old", age)
+			}
+			c.mu.Unlock()
+		}
+	})
 }
 
 // Every action changes its device, and the house reports the new state.

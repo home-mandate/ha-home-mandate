@@ -117,7 +117,7 @@ func (w *Watcher) tellApprovers(ctx context.Context, notice func(i18n.Lang) plat
 		}
 	}
 	if reached == 0 {
-		w.failed(ctx, slog.LevelWarn, "certificate monitoring: no approver's device reached; the bell and the UI show it")
+		w.failed(ctx, slog.LevelWarn, "certificate monitoring: no approver's device reached; the hint on the platform and the UI show it")
 	}
 	return reached > 0 || tried == 0 && !unclear
 }
@@ -183,7 +183,7 @@ func (w *Watcher) ringAlarm(ctx context.Context, alarms int) {
 		err = w.cfg.Bell.Clear(ctx, bellAlarm)
 	}
 	if err != nil {
-		w.failed(ctx, slog.LevelWarn, "certificate monitoring: Home Assistant's bell not updated", "error", err)
+		w.failed(ctx, slog.LevelWarn, "certificate monitoring: hint on the platform not updated", "error", err)
 		return
 	}
 	w.mu.Lock()

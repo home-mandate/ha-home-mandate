@@ -49,7 +49,7 @@ func (f *floodNotice) check(ctx context.Context, logger *slog.Logger, count int)
 	}
 	f.last = now
 	f.mu.Unlock()
-	logger.Warn("many renames in Home Assistant in the last hour; a broken integration?", "count", count)
+	logger.Warn("many renames on the platform in the last hour; a broken integration?", "count", count)
 	if err := f.tell(ctx, count); err != nil {
 		failed(ctx, logger, slog.LevelWarn, "administrators not told about the many renames", "error", err)
 	}
@@ -68,7 +68,7 @@ func directoryChanged(ctx context.Context, logger *slog.Logger, marks carrier, a
 		failed(ctx, logger, slog.LevelError, "renames not stored", "error", err)
 	}
 	for _, r := range renames {
-		logger.Warn("entity renamed in Home Assistant; rules naming the old ID keep applying until the rename is resolved", "old", r.Old, "new", r.New)
+		logger.Warn("device renamed on the platform; rules naming the old ID keep applying until the rename is resolved", "old", r.Old, "new", r.New)
 	}
 	carryMarks(ctx, logger, marks, aliases.Edges())
 	flood.check(ctx, logger, aliases.RenamesLastHour())
@@ -87,10 +87,10 @@ func carryMarks(ctx context.Context, logger *slog.Logger, marks carrier, edges [
 			carried, err := marks.Carry(ctx, r.Old, r.New)
 			switch {
 			case err != nil:
-				failed(ctx, logger, slog.LevelError, "critical mark not carried to the renamed entity, trying again with the next refresh", "old", r.Old, "new", r.New, "error", err)
+				failed(ctx, logger, slog.LevelError, "critical mark not carried to the renamed device, trying again with the next refresh", "old", r.Old, "new", r.New, "error", err)
 			case carried:
 				changed = true
-				logger.Warn("critical mark carried to the renamed entity", "old", r.Old, "new", r.New)
+				logger.Warn("critical mark carried to the renamed device", "old", r.Old, "new", r.New)
 			}
 		}
 		if !changed {

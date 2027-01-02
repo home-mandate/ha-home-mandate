@@ -63,7 +63,7 @@ type Reading struct {
 }
 
 // ActionCap is what a resource can do with one action. Nil Modes or nil Params: any;
-// non-nil: only these (an empty non-nil list: none).
+// non-nil: only these (an empty non-nil list: none). The core does not look at Params yet.
 type ActionCap struct {
 	Modes  []string `json:"modes"`
 	Params []string `json:"params"`
@@ -72,7 +72,10 @@ type ActionCap struct {
 // State is the state of one resource, in full: it replaces the one before.
 type State struct {
 	ID string `json:"id"`
-	// Available is false while the platform cannot reach the device.
+	// Available is false while the platform cannot reach the device. Its reading "state" is
+	// then one nobody knows (QualityUnknown), and so is every other whose last value may no
+	// longer hold: a reading left as it was is shown as if it held now, and without a reading
+	// "state" the core takes the device for one whose state nobody may read.
 	Available bool `json:"available"`
 	// Readings by name (ReadingKind).
 	Readings map[string]Reading `json:"readings"`
@@ -110,7 +113,7 @@ var ErrDuplicateState = errors.New("platform: a state twice")
 
 // commonReadings are the readings of every category.
 var commonReadings = map[string]Kind{
-	"state": KindText, // the platform's own word for the state, e.g. "on" or "locked"
+	"state": KindText, // the state in one word, e.g. "on" or "locked" (KnownStates)
 	"class": KindText, // what kind of device it is within its category, e.g. "dimmer"
 }
 
@@ -144,6 +147,26 @@ var categoryReadings = map[string]map[string]Kind{
 		"muted":  KindBool,   // whether it is muted
 	},
 }
+
+// knownStates are the words of the reading "state" the gateway knows, per category.
+var knownStates = map[string][]string{
+	"light":   {"on", "off"},
+	"switch":  {"on", "off"},
+	"climate": {"off", "heat", "cool", "heat_cool", "auto", "dry", "fan_only"},
+	"cover":   {"open", "opening", "closed", "closing", "stopped"},
+	"gate":    {"open", "opening", "closed", "closing", "stopped"},
+	"lock":    {"locked", "unlocked", "locking", "unlocking", "jammed", "open", "opening"},
+	"alarm": {"disarmed", "armed_home", "armed_away", "armed_night", "armed_vacation", "armed_custom_bypass", "arming",
+		"disarming", "pending", "triggered"},
+	"media": {"off", "on", "idle", "standby", "playing", "paused", "buffering"},
+}
+
+// KnownStates returns the words the reading "state" has in category; none for a category
+// whose state is free, such as a measured value. An adapter maps its platform's words to
+// them. Another word is taken, but it is neither recorded with a request nor compared after a
+// person approved it: an action that was carried out meanwhile is then carried out again.
+// Agents see it, but of a climate device only if it is a mode of the action set_mode.
+func KnownStates(category string) []string { return slices.Clone(knownStates[category]) }
 
 // ReadingKind returns the kind of the reading name in category, and whether the gateway
 // knows it. The gateway fixes the names, neutral and per category; an adapter maps its

@@ -53,8 +53,9 @@ type Device struct {
 	Name     string
 	Category string
 	// Identity is the resource's identity in the directory (platform.Resource); empty if
-	// the platform has none. A command carries the identity its decision used, so that
-	// the adapter refuses it if the ID meanwhile names another device.
+	// the platform has none. A command carries the identity its decision used: the core
+	// compares it right before the call, the adapter when it sends, and both refuse if the
+	// ID meanwhile names another device.
 	Identity string
 	// Areas is the set of areas (SPEC-v0 section 3.4): its room, then its floor; nil if
 	// it has none.
@@ -104,13 +105,17 @@ type Catalog struct {
 	connected bool
 	behind    uint64
 	// behindSince is when behind went beyond rev; zero while it is not. fresh is the
-	// revision of the newest connection: events may be missing from a snapshot before it,
-	// so the last directory is not read until a snapshot of that connection is taken.
+	// revision of the newest connection or of the newest loss (platform.Status.Missed),
+	// whichever is higher: events may be missing from a snapshot before it, so the last
+	// directory is neither decided on nor read until a snapshot with that revision is taken.
 	behindSince time.Time
 	fresh       uint64
 	// since is when the adapter told of its newest connection: a directory read before it is
 	// neither decided on nor read, whatever revisions the adapter names.
 	since time.Time
+	// whole: a snapshot begun on the newest connection and not before fresh was taken. Until
+	// then an update is refused: it would keep the states of before the connection or the loss.
+	whole bool
 	// removed: a state update removed a resource's state since the last snapshot. Its ID
 	// may come back as another entity (a rename onto it) whose states would go to the old
 	// resource: while behind, the last directory is not read until a snapshot is taken.
@@ -131,9 +136,9 @@ type Catalog struct {
 	now func() time.Time
 }
 
-// MaxAge is the age of the snapshot beyond which the catalog is not ready: the adapter
-// reads the directory only now and then, and events cannot tell that none was missed.
-const MaxAge = 30 * time.Minute
+// MaxAge is the age of the snapshot beyond which the catalog is not ready, as the contract
+// tells the adapters.
+const MaxAge = platform.MaxDirectoryAge
 
 // StaleReadMax is how long the last directory is still read after it fell behind a
 // change, while the adapter fetches a new one (Readable).
@@ -174,12 +179,13 @@ func New(log *slog.Logger) *Catalog {
 }
 
 // Ready reports whether decisions can be made on the catalog: a snapshot was taken and
-// none refused since, it covers every change the adapter reported, it is at most MaxAge
-// old, the adapter is connected, and no rename is about to be forgotten.
+// none refused since, it covers every change the adapter reported and every one it may have
+// missed, it is at most MaxAge old, the adapter is connected, and no rename is about to be
+// forgotten.
 func (c *Catalog) Ready() bool {
 	c.mu.RLock()
 	defer c.mu.RUnlock()
-	return c.has && !c.needFull && c.connected && !c.loaded.Before(c.since) && c.rev >= c.behind && c.now().Sub(c.loaded) <= MaxAge &&
+	return c.has && !c.needFull && c.connected && !c.loaded.Before(c.since) && c.rev >= max(c.behind, c.fresh) && c.now().Sub(c.loaded) <= MaxAge &&
 		(c.aliases == nil || !c.aliases.Overflowing())
 }
 
@@ -320,7 +326,7 @@ func (c *Catalog) holdLocked(rn Rename) {
 	if h, ok := c.marks.(interface {
 		Hold(oldID, newID string) bool
 	}); ok && h.Hold(rn.Old, rn.New) {
-		c.log.Warn("critical mark held for the renamed entity", "old", rn.Old, "new", rn.New)
+		c.log.Warn("critical mark held for the renamed device", "old", rn.Old, "new", rn.New)
 	}
 	if c.aliases != nil {
 		c.aliases.Hold(rn)

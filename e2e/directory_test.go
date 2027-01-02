@@ -100,7 +100,7 @@ func TestDirectoryRenameIsReported(t *testing.T) {
 	})
 	// The log line is written after the refresh that already shows the stale reference.
 	eventually(t, "the rename in the server log", 30*time.Second, func() bool {
-		return hasLine(logsOf(env.hm), "entity renamed in Home Assistant", old, renamed)
+		return hasLine(logsOf(env.hm), "device renamed on the platform", old, renamed)
 	})
 
 	// The deny rule on the former ID keeps protecting the renamed light, although the

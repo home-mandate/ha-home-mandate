@@ -282,6 +282,18 @@ func TestReadyConditions(t *testing.T) {
 		"no snapshot":     {nil, false},
 		"not connected":   {func(_ *Catalog, h platform.Host) { h.Status(platform.Status{Behind: 1}) }, false},
 		"behind":          {func(_ *Catalog, h platform.Host) { h.Status(platform.Status{Connected: true, Behind: 2}) }, false},
+		// Events were lost up to change 2, though the adapter says that it is behind 1 only.
+		"missed": {func(_ *Catalog, h platform.Host) { h.Status(platform.Status{Connected: true, Behind: 1, Missed: 2}) }, false},
+		"missed, then a status without it": {func(_ *Catalog, h platform.Host) {
+			h.Status(platform.Status{Connected: true, Behind: 1, Missed: 2})
+			h.Status(platform.Status{Connected: true, Behind: 1})
+		}, false},
+		"missed, then read again": {func(_ *Catalog, h platform.Host) {
+			h.Status(platform.Status{Connected: true, Missed: 2})
+			s := hostHouse()
+			s.Rev = 2
+			h.Directory(s)
+		}, true},
 		"too old": {func(c *Catalog, _ platform.Host) {
 			c.now = func() time.Time { return time.Now().Add(MaxAge + time.Minute) }
 		}, false},
@@ -345,6 +357,73 @@ func TestADirectoryFromBeforeALossIsNotUsed(t *testing.T) {
 	c.Directory(s)
 	if !c.Ready() || !c.Readable() {
 		t.Error("not usable with a directory of the new connection")
+	}
+}
+
+// An update never brings back the states of before a loss: the first directory of a connection
+// is a whole one that was begun on it, whatever the revisions and the times of an update say.
+func TestAnUpdateIsNotTheFirstOfAConnection(t *testing.T) {
+	now := time.Now()
+	c := New(nil)
+	c.now = func() time.Time { return now }
+	s := hostHouse()
+	s.Started = now
+	c.Status(platform.Status{Connected: true})
+	c.Directory(s)
+	update := func(from uint64) platform.Ack {
+		return c.Changed(platform.Update{From: from, To: from + 1, Started: now})
+	}
+	if ack := update(s.Rev); ack.NeedFull || !c.Ready() {
+		t.Fatalf("on the same connection: %+v, ready %v", ack, c.Ready())
+	}
+	c.Status(platform.Status{Behind: s.Rev + 1}) // no time passes: the number alone tells
+	c.Status(platform.Status{Connected: true, Behind: s.Rev + 2})
+	refused := func(what string, ack platform.Ack) {
+		t.Helper()
+		if !ack.NeedFull || c.Ready() || c.Readable() {
+			t.Errorf("%s: %+v, ready %v, readable %v", what, ack, c.Ready(), c.Readable())
+		}
+	}
+	refused("first on the next connection", update(s.Rev+1))
+	now = now.Add(time.Second)
+	c.Status(platform.Status{})
+	c.Status(platform.Status{Connected: true, Behind: s.Rev + 2})
+	s.Rev += 2
+	c.Directory(s) // read before the connection
+	refused("after a snapshot of before", update(s.Rev))
+	s.Started = now
+	c.Directory(s)
+	if ack := update(s.Rev); ack.NeedFull || !c.Ready() {
+		t.Errorf("after a snapshot of the connection: %+v, ready %v", ack, c.Ready())
+	}
+}
+
+// Nor does an update bring back the states of before events that were lost on the same
+// connection: only a whole snapshot with that revision does.
+func TestAnUpdateDoesNotMakeUpForLostEvents(t *testing.T) {
+	c := New(nil)
+	c.Status(platform.Status{Connected: true})
+	s := hostHouse()
+	s.Started = time.Now()
+	c.Directory(s)
+	update := func(from uint64) platform.Ack {
+		return c.Changed(platform.Update{From: from, To: from + 1, Started: time.Now()})
+	}
+	lost := s.Rev + 1
+	c.Status(platform.Status{Connected: true, Behind: lost, Missed: lost})
+	refused := func(what string, ack platform.Ack) {
+		t.Helper()
+		if !ack.NeedFull || c.Ready() || c.Readable() {
+			t.Errorf("%s: %+v, ready %v, readable %v", what, ack, c.Ready(), c.Readable())
+		}
+	}
+	refused("after the loss", update(s.Rev))
+	c.Directory(s) // it does not have what was lost
+	refused("after a snapshot of before the loss", update(s.Rev))
+	s.Rev = lost
+	c.Directory(s)
+	if ack := update(s.Rev); ack.NeedFull || !c.Ready() {
+		t.Errorf("after a snapshot with the loss: %+v, ready %v", ack, c.Ready())
 	}
 }
 

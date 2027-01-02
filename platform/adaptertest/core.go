@@ -20,6 +20,7 @@ const (
 	ruleOrder     rule = "order"
 	ruleReports   rule = "reports"
 	ruleRevisions rule = "revisions"
+	ruleStates    rule = "states"
 )
 
 // core is the gateway as an adapter sees it (platform.Host). It keeps what it gets, holds
@@ -37,14 +38,17 @@ type core struct {
 	behind, missed uint64
 	// since is when the connection was told, and told what came on it.
 	since      time.Time
+	lost       time.Time // when the last connection was lost, zero before the first one
 	connection int
 	told       struct{ home, account, directory int }
 	base       *platform.Snapshot // the directory as the adapter sent it
 	started    time.Time          // of the last directory message
 	rev        uint64             // of the last directory message of this connection
 	snapshots  int
+	whole      bool // a snapshot came on this connection
 	states     []platform.StateUpdate
 	current    map[string]platform.State // the newest state of each resource, by ID
+	away       bool                      // a state told of a device out of reach
 	answers    []platform.Answer
 	dismissals []platform.Dismissal
 
@@ -86,11 +90,12 @@ func (c *core) breach(r rule, format string, args ...any) {
 	c.breaches[r] = append(c.breaches[r], fmt.Sprintf(format, args...))
 }
 
-// take notes a message of kind, which needs a connection; c.mu is held until the function
+// take notes a message of kind, which needs a connection as it starts; one that was under way
+// when the connection was lost (underWay) is no fault. c.mu is held until the function
 // it returns is called.
 func (c *core) take(kind string) func() {
 	c.mu.Lock()
-	if !c.status.Connected {
+	if !c.status.Connected && time.Since(c.lost) >= underWay {
 		c.breach(ruleOrder, "%s while not connected", kind)
 	}
 	return c.done
@@ -124,7 +129,10 @@ func (c *core) Status(s platform.Status) {
 	if s.Connected && !c.status.Connected {
 		c.connection++
 		c.since = time.Now()
-		c.told.home, c.told.account, c.told.directory, c.rev = 0, 0, 0, 0
+		c.told.home, c.told.account, c.told.directory, c.rev, c.whole = 0, 0, 0, 0, false
+	}
+	if !s.Connected && c.status.Connected {
+		c.lost = time.Now()
 	}
 	c.status = s
 }
@@ -153,7 +161,10 @@ func (c *core) Directory(s platform.Snapshot) platform.Ack {
 	for _, st := range s.States {
 		c.current[st.ID] = st
 	}
-	return c.takeDirectory(s)
+	c.outOfReach(s.States, categoriesOf(s))
+	ack := c.takeDirectory(s)
+	c.whole = !ack.NeedFull
+	return ack
 }
 
 func (c *core) Changed(u platform.Update) platform.Ack {
@@ -164,6 +175,10 @@ func (c *core) Changed(u platform.Update) platform.Ack {
 	defer c.done()
 	if c.base == nil {
 		c.breach(ruleRevisions, "an update without a snapshot")
+		return platform.Ack{NeedFull: true}
+	}
+	if !c.whole {
+		c.breach(ruleOrder, "an update before a snapshot on this connection")
 		return platform.Ack{NeedFull: true}
 	}
 	next, err := platform.Apply(*c.base, u)
@@ -211,6 +226,27 @@ func (c *core) takeDirectory(s platform.Snapshot) platform.Ack {
 	return platform.Ack{Rejected: rejected}
 }
 
+func categoriesOf(s platform.Snapshot) map[string]string {
+	out := make(map[string]string, len(s.Resources))
+	for _, r := range s.Resources {
+		out[r.ID] = r.Category
+	}
+	return out
+}
+
+// outOfReach notes the devices out of reach that are reported as if their state were known
+// (platform.State.Available), or as if nobody might read it: only a device of category
+// "other" may have a state the adapter keeps to itself. c.mu is held.
+func (c *core) outOfReach(states []platform.State, categories map[string]string) {
+	for _, st := range states {
+		c.away = c.away || !st.Available
+		r, ok := st.Readings["state"]
+		if !st.Available && (ok || categories[st.ID] != "other") && r.Quality != platform.QualityUnknown {
+			c.breach(ruleStates, "%q cannot be reached, but its reading \"state\" is not of quality %q: %+v", st.ID, platform.QualityUnknown, r)
+		}
+	}
+}
+
 // missingAreas names the resources whose areas lack one above an area they have
 // (platform.Resource.Areas).
 func missingAreas(s platform.Snapshot) []string {
@@ -238,10 +274,8 @@ func (c *core) States(u platform.StateUpdate) platform.Ack {
 		c.breach(ruleOrder, "a state update without a directory")
 		return platform.Ack{NeedFull: true}
 	}
-	categories := map[string]string{}
-	for _, r := range c.base.Resources {
-		categories[r.ID] = r.Category
-	}
+	categories := categoriesOf(*c.base)
+	c.outOfReach(u.States, categories)
 	got, rejected, err := platform.CheckStates(u, func(id string) (string, bool) { k, ok := categories[id]; return k, ok }, c.vocabulary)
 	if err != nil {
 		c.breach(ruleReports, "a state update refused: %v", err)

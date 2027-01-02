@@ -632,6 +632,11 @@ func (g *Gateway) lookUp(entityID string) target {
 	return target{entityID: entityID, dev: dev, known: known}
 }
 
+// is reports whether t is the device call was decided for: one removed or renamed since is
+// not, and neither is another device that has its ID now. The identities are compared as the
+// adapter reported them; one that appeared or went is another one.
+func (t target) is(call plannedCall) bool { return t.known && t.dev.Identity == call.Identity }
+
 // decide evaluates action on t with the agent's mandates in snap.
 func (t target) decide(snap *pdp.Snapshot, action string, parameters map[string]evaluator.Value) pdp.Decision {
 	return snap.DecideDevice(t.entityID, t.dev, t.known, action, parameters)
@@ -713,7 +718,7 @@ func (g *Gateway) getState(ctx context.Context, req *sdk.CallToolRequest, in ent
 			_ = g.record(ctx, a, d, true, audit.Result{Status: audit.StatusFailed, Error: code})
 			return nil, stateOut{}, errors.New(codeUnavailable)
 		}
-		res, out, err := g.askHuman(ctx, a, tokenOf(req), d, readCall(in.EntityID, d.Resource.Category), in.Reason, "")
+		res, out, err := g.askHuman(ctx, a, tokenOf(req), d, readCall(in.EntityID, t.dev.Identity, d.Resource.Category), in.Reason, "")
 		return res, stateOf(out), err
 	}
 	if err != nil {
