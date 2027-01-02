@@ -113,8 +113,8 @@ type Catalog struct {
 	// since is when the adapter told of its newest connection: a directory read before it is
 	// neither decided on nor read, whatever revisions the adapter names.
 	since time.Time
-	// whole: a snapshot begun on the newest connection was taken. Until then an update is
-	// refused: it would keep the states of before the connection.
+	// whole: a snapshot begun on the newest connection and not before fresh was taken. Until
+	// then an update is refused: it would keep the states of before the connection or the loss.
 	whole bool
 	// removed: a state update removed a resource's state since the last snapshot. Its ID
 	// may come back as another entity (a rename onto it) whose states would go to the old

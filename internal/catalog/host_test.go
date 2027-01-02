@@ -398,6 +398,35 @@ func TestAnUpdateIsNotTheFirstOfAConnection(t *testing.T) {
 	}
 }
 
+// Nor does an update bring back the states of before events that were lost on the same
+// connection: only a whole snapshot with that revision does.
+func TestAnUpdateDoesNotMakeUpForLostEvents(t *testing.T) {
+	c := New(nil)
+	c.Status(platform.Status{Connected: true})
+	s := hostHouse()
+	s.Started = time.Now()
+	c.Directory(s)
+	update := func(from uint64) platform.Ack {
+		return c.Changed(platform.Update{From: from, To: from + 1, Started: time.Now()})
+	}
+	lost := s.Rev + 1
+	c.Status(platform.Status{Connected: true, Behind: lost, Missed: lost})
+	refused := func(what string, ack platform.Ack) {
+		t.Helper()
+		if !ack.NeedFull || c.Ready() || c.Readable() {
+			t.Errorf("%s: %+v, ready %v, readable %v", what, ack, c.Ready(), c.Readable())
+		}
+	}
+	refused("after the loss", update(s.Rev))
+	c.Directory(s) // it does not have what was lost
+	refused("after a snapshot of before the loss", update(s.Rev))
+	s.Rev = lost
+	c.Directory(s)
+	if ack := update(s.Rev); ack.NeedFull || !c.Ready() {
+		t.Errorf("after a snapshot with the loss: %+v, ready %v", ack, c.Ready())
+	}
+}
+
 // A clock of the adapter that runs ahead makes no directory newer than its message: it
 // counts neither on the next connection nor longer than MaxAge.
 func TestADirectoryFromTheFutureCountsAsOfNow(t *testing.T) {

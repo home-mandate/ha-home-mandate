@@ -45,7 +45,8 @@ type dirModel struct {
 	removed bool
 	taken   *platform.Snapshot
 	refused bool
-	// whole: a snapshot begun on the newest connection was taken, so that updates may follow.
+	// whole: a snapshot begun on the newest connection and not before freshRev was taken, so
+	// that updates may follow.
 	whole bool
 }
 
@@ -213,7 +214,7 @@ func FuzzDirectory(f *testing.F) {
 				s.States = m.states(s.Resources)
 				ack := h.Directory(s)
 				m.take(s)
-				m.whole = m.taken != nil && !m.taken.Started.Before(m.since)
+				m.whole = m.taken != nil && !m.taken.Started.Before(m.since) && m.taken.Rev >= m.freshRev
 				if ack.NeedFull != m.refused {
 					t.Fatalf("snapshot %+v: ack %+v, want NeedFull %v", s, ack, m.refused)
 				}
@@ -246,6 +247,9 @@ func FuzzDirectory(f *testing.F) {
 				m.clock = m.clock.Add(time.Millisecond)
 				if !m.connected && now {
 					m.since, m.whole = m.clock, false
+				}
+				if m.taken == nil || m.taken.Rev < m.freshRev {
+					m.whole = false
 				}
 				m.connected, m.behind = now, uint64(b>>1)%5
 				h.Status(platform.Status{Connected: m.connected, Behind: m.behind, Missed: missed})

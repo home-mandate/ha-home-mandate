@@ -85,6 +85,9 @@ func (c *Catalog) Status(st platform.Status) {
 	if !c.connected && st.Connected {
 		c.since, c.whole = c.now(), false
 	}
+	if c.rev < c.fresh {
+		c.whole = false
+	}
 	c.connected, c.behind = st.Connected, st.Behind
 	c.markBehindLocked()
 }
@@ -109,8 +112,8 @@ func (c *Catalog) Directory(s platform.Snapshot) platform.Ack {
 
 // Changed takes an update: applied to the last snapshot as the adapter sent it, it is
 // taken as that snapshot would be. An update that does not follow it, any update before a
-// snapshot that was begun on the newest connection, and any after a refusal is not taken,
-// and the adapter is asked for a snapshot.
+// snapshot that was begun on the newest connection and has every loss, and any after a
+// refusal is not taken, and the adapter is asked for a snapshot.
 func (c *Catalog) Changed(u platform.Update) platform.Ack {
 	c.mu.Lock()
 	base, ok := c.sent, c.base && c.whole
@@ -299,7 +302,7 @@ func (c *Catalog) take(s platform.Snapshot, snapshot bool) platform.Ack {
 		c.loaded = now
 	}
 	if snapshot {
-		c.whole = !c.loaded.Before(c.since)
+		c.whole = !c.loaded.Before(c.since) && c.rev >= c.fresh
 	}
 	c.markBehindLocked()
 	c.sent, c.base = s, true

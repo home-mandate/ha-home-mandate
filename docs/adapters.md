@@ -418,7 +418,7 @@ func (a *Adapter) changed() {
 
 **The first directory of a connection is always a snapshot.** Until one came that you began to read on
 this connection, the core refuses every update and answers `NeedFull`: the states it still has are
-from before the loss. Send a snapshot too after you raised `Missed`.
+from before the loss. The same holds after you raised `Missed`: the next directory is a snapshot.
 
 After that you can send what changed, as a `platform.Update` with `Host.Changed`. It goes from one
 revision to the next: `From` must be the `Rev` the core has, and `To` must be higher.
@@ -1008,7 +1008,7 @@ Connection and directory:
 - [ ] The household and the account are read again on every connection.
 - [ ] The time zone is that of the house, not of the machine.
 - [ ] The directory is not reported from the goroutine that reads, and not with a lock held.
-- [ ] The first directory of every connection is a whole snapshot.
+- [ ] The first directory of every connection, and after a raised `Missed`, is a whole snapshot.
 - [ ] `Directory`, `Changed` and `States` come one at a time and in order.
 - [ ] `Started` is the time before the first question, and `Rev` is taken before it too.
 - [ ] Every change raises `Rev`; lost events are counted in `Missed`.

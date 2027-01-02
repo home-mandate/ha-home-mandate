@@ -83,7 +83,7 @@ type Snapshot struct {
 
 // Update is what changed between the snapshot with Rev From and the one with Rev To:
 // resources added or changed, in full, and resources removed. It only follows a Snapshot that
-// was begun on the same connection (Status). With SetAreas, Areas
+// was begun on the same connection and reaches Missed (Status). With SetAreas, Areas
 // replaces every area; otherwise the areas stay. States come apart from it (StateUpdate);
 // the state of a removed resource goes with it.
 type Update struct {
@@ -107,9 +107,10 @@ type Update struct {
 // well, also from an adapter that leaves Missed out. Whatever the numbers
 // say, the core waits for a snapshot or update whose Started is not before the connection:
 // not before the first status with Connected after one without, or after none. Started in
-// the future counts as the time the message came. The first one of a connection is a whole
-// Snapshot: before it the core refuses every Update (Ack.NeedFull), as the states it keeps
-// would be those of before the connection.
+// the future counts as the time the message came. The first one of a connection, and the first
+// one that reaches a higher Missed, is a whole Snapshot: before it the core refuses every
+// Update (Ack.NeedFull), as the states it keeps would be those of before the connection or
+// the loss.
 //
 // NoAnswers says that this connection does not report what people answer on their devices,
 // e.g. because the platform refused the events; the first status of a connection counts.
