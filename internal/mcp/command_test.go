@@ -298,10 +298,10 @@ func TestHostileExecutorsThroughTheCore(t *testing.T) {
 	}
 }
 
-// A resource that became another device between the decision and the call (its identity
-// changed under the same ID) is refused by the adapter: recorded as ha_error, nothing
-// sent, the key free again. A confirmed action carries the identity of the time of its
-// request.
+// A resource that became another device after the last check of the core (its identity
+// changed under the same ID) is refused by the adapter: recorded as ha_error, nothing sent,
+// the key free again. What the core sees itself, it refuses itself
+// (TestTheCoreRefusesAnotherDeviceUnderTheSameID).
 func TestAnotherDeviceUnderTheSameIDIsRefused(t *testing.T) {
 	t.Run("direct", func(t *testing.T) {
 		h := newHarness(t, nil)
@@ -329,8 +329,7 @@ func TestAnotherDeviceUnderTheSameIDIsRefused(t *testing.T) {
 		h.changeDevice("lock.front_door", func(d *testDevice) { d.Identity = "reg-lock" })
 		ref, _ := pendingUnlock(t, h, f)
 		id := f.heldIDs()[0]
-		// Another lock under the same ID, in the catalog and the adapter alike.
-		h.changeDevice("lock.front_door", func(d *testDevice) { d.Identity = "reg-new-lock" })
+		h.setAdapterIdentity("lock.front_door", "reg-new-lock")
 		f.end(id, approvedNow(h))
 		out, errText := settledStatus(t, h, ref)
 		if answer := statusText(out, errText); answer != codeFailed {
@@ -343,6 +342,61 @@ func TestAnotherDeviceUnderTheSameIDIsRefused(t *testing.T) {
 			t.Errorf("sent %+v", calls)
 		}
 	})
+}
+
+// Another device under the ID that was decided on is gone for the core, as in a read: nothing
+// reaches the adapter, direct or confirmed, and nobody reads the other device on the
+// confirmation for the first. An identity that appears or goes is another one too. The adapter
+// of this test would carry it out: it still has the device of before.
+func TestTheCoreRefusesAnotherDeviceUnderTheSameID(t *testing.T) {
+	for name, id := range map[string][2]string{"another": {"reg-1", "reg-2"}, "one appears": {"", "reg-2"}, "it goes": {"reg-1", ""}} {
+		before := func(d *testDevice) { d.Identity = id[0] }
+		after := func(d *testDevice) { d.Identity = id[1] }
+		refused := func(t *testing.T, h *harness, answer string) {
+			t.Helper()
+			if !strings.HasSuffix(answer, codeNotFound) {
+				t.Errorf("answer = %q, want %s", answer, codeNotFound)
+			}
+			if e := h.lastEntry(); path(e, "result", "status") != "failed" || path(e, "result", "error") != codeNotFound {
+				t.Errorf("audit entry = %s", mustJSON(e))
+			}
+			if sent := h.ha.recorded(); len(sent) != 0 {
+				t.Errorf("sent %+v", sent)
+			}
+		}
+		t.Run("direct/"+name, func(t *testing.T) {
+			h := newHarness(t, nil)
+			h.changeDevice("light.kitchen", before)
+			h.setAdapterIdentity("light.kitchen", id[0])
+			s := h.session()
+			h.catalog.onNextLookup(func() { h.changeDevice("light.kitchen", after) })
+			_, errText := h.call(s, "perform_action", map[string]any{"entity_id": "light.kitchen", "action": "turn_on"})
+			refused(t, h, errText)
+		})
+		t.Run("confirmed/"+name, func(t *testing.T) {
+			h, f := heldHarness(t, nil)
+			h.changeDevice("lock.front_door", before)
+			h.setAdapterIdentity("lock.front_door", id[0])
+			ref, _ := pendingUnlock(t, h, f)
+			held := f.heldIDs()[0]
+			h.changeDevice("lock.front_door", after)
+			f.end(held, approvedNow(h))
+			out, errText := settledStatus(t, h, ref)
+			refused(t, h, statusText(out, errText))
+		})
+		// The state is that of the other device; the confirmation was not for it.
+		t.Run("confirmed read/"+name, func(t *testing.T) {
+			f := &fakeApprover{result: approval.Result{Outcome: approval.OutcomeApproved, By: approverID, At: answeredAt}}
+			h := askReadHarness(t, f, 0)
+			h.changeDevice("lock.front_door", before)
+			h.catalog.onNextLookup(func() { h.changeDevice("lock.front_door", after) })
+			out, errText := readLock(h)
+			refused(t, h, errText)
+			if out["state"] != nil {
+				t.Errorf("the agent got %v", out)
+			}
+		})
+	}
 }
 
 // A command the core built wrongly is never sent: logged, recorded as ha_error, not sent.

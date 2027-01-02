@@ -76,6 +76,7 @@ func changes() map[string]func(w *world, a *worldAgent, entity string) {
 		"the device is of another category": directory(func(r *platform.Resource) {
 			r.Category = map[string]string{"light": "lock", "lock": "light"}[r.Category]
 		}),
+		"another device has the ID": directory(func(r *platform.Resource) { r.Identity += "-new" }),
 		"the device has another ID": directory(func(r *platform.Resource) { r.ID += "_2" }),
 	}
 }

@@ -286,7 +286,7 @@ func (g *Gateway) cancelled(ctx context.Context, a agent.Agent, token string, d 
 
 // afterApproval checks again what may have changed while the human decided: the
 // emergency stop, the agent's token (revoked, e.g. after refresh token reuse), the device
-// (removed or renamed), the mandate (a revoked agent's mandate denies), whether the request
+// (removed, renamed, or another one under its ID), the mandate (a revoked agent's mandate denies), whether the request
 // still describes the device (stale) and the availability.
 //
 // A confirmation is valid until expires, its timeout after it was given (SPEC-v0 section
@@ -311,8 +311,8 @@ func (g *Gateway) afterApproval(ctx context.Context, a agent.Agent, token string
 	}
 	// A device removed or renamed meanwhile is gone, not a changed mandate; while the
 	// directory is not current it may only seem gone.
-	dev, exists := g.cfg.Catalog.Lookup(d.Resource.EntityID)
-	if !exists {
+	t := g.lookUp(d.Resource.EntityID)
+	if !t.is(call) {
 		code := cmp.Or(g.unavailable(), codeNotFound)
 		_ = g.recordApproval(ctx, a, d, audit.Result{Status: audit.StatusFailed, Error: code}, appr)
 		if code != codeNotFound {
@@ -330,7 +330,7 @@ func (g *Gateway) afterApproval(ctx context.Context, a agent.Agent, token string
 		_ = g.recordApproval(ctx, a, d, audit.Result{Status: audit.StatusDenied, DeniedBy: audit.DeniedByMandate}, appr)
 		return nil, actionOut{}, errors.New(codeDenied + ": mandate_changed")
 	}
-	if stale(d, dev) {
+	if stale(d, t.dev) {
 		_ = g.recordApproval(ctx, a, d, audit.Result{Status: audit.StatusDenied, DeniedBy: audit.DeniedByApproval, Error: errApprovalStale}, appr)
 		return nil, actionOut{}, staleAnswer(canRead)
 	}
@@ -353,13 +353,13 @@ func (g *Gateway) afterApproval(ctx context.Context, a agent.Agent, token string
 	}
 	// The state that was shown (SPEC-v0 section 11.1 item 10, state.go); Home Assistant
 	// is connected and the directory current here (checked above).
-	dev, exists = g.cfg.Catalog.Lookup(d.Resource.EntityID)
-	if code := stateCheck(d.Resource.Category, d.Action, call, state, dev, exists); code != "" {
+	t = g.lookUp(d.Resource.EntityID)
+	if code := stateCheck(d.Resource.Category, d.Action, call, state, t.dev, t.known); code != "" {
 		_ = g.recordApproval(ctx, a, d, audit.Result{Status: audit.StatusFailed, Error: code}, appr)
 		return nil, actionOut{}, errors.New(codeFailed + ": " + agentCode(code, canRead))
 	}
 	if d.Action == "read" {
-		return g.readConfirmed(ctx, a, d, appr)
+		return g.readConfirmed(ctx, a, d, call, appr)
 	}
 	return g.execute(ctx, a, d, call, appr, guard{token: token, expires: expires, state: state, canRead: canRead})
 }
@@ -412,19 +412,20 @@ func executableAfterConfirmation(confirmed, now evaluator.Result) bool {
 
 // readConfirmed reads the device after a confirmation (issue #46): the state goes to the
 // agent only if the read is in the audit log, and it is never stored elsewhere (the
-// journal keeps only that it was read).
-func (g *Gateway) readConfirmed(ctx context.Context, a agent.Agent, d pdp.Decision, appr approvalRef) (*sdk.CallToolResult, actionOut, error) {
-	dev, ok := g.cfg.Catalog.Lookup(d.Resource.EntityID)
-	if !ok {
+// journal keeps only that it was read). It is the state of the device that was confirmed:
+// another one under its ID is not read.
+func (g *Gateway) readConfirmed(ctx context.Context, a agent.Agent, d pdp.Decision, call plannedCall, appr approvalRef) (*sdk.CallToolResult, actionOut, error) {
+	t := g.lookUp(d.Resource.EntityID)
+	if !t.is(call) {
 		_ = g.recordApproval(ctx, a, d, audit.Result{Status: audit.StatusFailed, Error: codeNotFound}, appr)
 		return nil, actionOut{}, errors.New(codeNotFound)
 	}
 	if err := g.recordApproval(ctx, a, d, audit.Result{Status: audit.StatusExecuted}, appr); err != nil {
 		return nil, actionOut{}, errors.New(codeUnavailable)
 	}
-	state, attrs := g.readDevice(dev)
-	return nil, actionOut{Status: statusExecuted, Read: &readOut{EntityID: dev.EntityID, State: state, Attributes: attrs,
-		TemperatureUnit: g.temperatureUnitOf(dev.Category)}}, nil
+	state, attrs := g.readDevice(t.dev)
+	return nil, actionOut{Status: statusExecuted, Read: &readOut{EntityID: t.dev.EntityID, State: state, Attributes: attrs,
+		TemperatureUnit: g.temperatureUnitOf(t.dev.Category)}}, nil
 }
 
 // approvalValidity is how long a confirmation stays valid: the timeout of the request,

@@ -40,8 +40,9 @@ type Target struct {
 	// ID is the resource's ID in the directory.
 	ID string `json:"id"`
 	// Identity is the resource's identity in the directory the decision used; empty if the
-	// core knew none. An adapter refuses the command if it now knows the resource under
-	// another identity, or under one at all where Identity is empty.
+	// core knew none. The core compares it with its directory right before the call; what
+	// changed since, only the adapter knows. It refuses the command if it now knows the
+	// resource under another identity, or under one at all where Identity is empty.
 	Identity string `json:"identity"`
 	// Category is the resource's category in the vocabulary (SPEC-v0 section 5). An
 	// adapter refuses the command if the category it has for the ID is another.
