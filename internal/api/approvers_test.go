@@ -221,6 +221,7 @@ func TestAListReadDuringAChangeIsNotTheNewVersion(t *testing.T) {
 	body := putBody([]map[string]any{dev("mobile_app_iphone_von_markus", true)}, false, false, nil)
 	body["base_version"] = list.Version
 	h.ok(http.MethodPut, "/api/approvers/"+adminID, body, &list)
+	h.awaitHooks() // what the change announces lists the approvers too, and would take meanwhile
 	dir := &whileListing{ChannelDirectory: h.channels}
 	h.channels = dir
 	h.build()
