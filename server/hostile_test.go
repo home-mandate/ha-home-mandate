@@ -277,6 +277,13 @@ func TestAStaleDirectory(t *testing.T) {
 			w.send(fake.Step{Snapshot: &now})
 			w.livesOn()
 		},
+		"events were missed, but the adapter does not say that it is behind": func(w *world) {
+			now := w.house()
+			w.send(fake.Step{Status: &platform.Status{Connected: true, Missed: now.Rev}})
+			w.agent.asks("light.hall", "turn_off")
+			w.send(fake.Step{Snapshot: &now})
+			w.livesOn()
+		},
 		"older than it may be": func(w *world) {
 			s := w.house()
 			s.Started = time.Now().Add(-time.Hour)

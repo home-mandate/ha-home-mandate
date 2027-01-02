@@ -76,7 +76,8 @@ func (c *Catalog) Status(st platform.Status) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	// A status while disconnected, and the first one after, carry the revision of a lost
-	// connection, Missed that of other lost events: no snapshot before it is read any more.
+	// connection, Missed that of other lost events: nothing is decided on
+	// a snapshot before it, and none is read.
 	c.fresh = max(c.fresh, st.Missed)
 	if !st.Connected || !c.connected {
 		c.fresh = max(c.fresh, st.Behind)

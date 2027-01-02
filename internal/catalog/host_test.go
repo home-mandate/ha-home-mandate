@@ -282,6 +282,18 @@ func TestReadyConditions(t *testing.T) {
 		"no snapshot":     {nil, false},
 		"not connected":   {func(_ *Catalog, h platform.Host) { h.Status(platform.Status{Behind: 1}) }, false},
 		"behind":          {func(_ *Catalog, h platform.Host) { h.Status(platform.Status{Connected: true, Behind: 2}) }, false},
+		// Events were lost up to change 2, though the adapter says that it is behind 1 only.
+		"missed": {func(_ *Catalog, h platform.Host) { h.Status(platform.Status{Connected: true, Behind: 1, Missed: 2}) }, false},
+		"missed, then a status without it": {func(_ *Catalog, h platform.Host) {
+			h.Status(platform.Status{Connected: true, Behind: 1, Missed: 2})
+			h.Status(platform.Status{Connected: true, Behind: 1})
+		}, false},
+		"missed, then read again": {func(_ *Catalog, h platform.Host) {
+			h.Status(platform.Status{Connected: true, Missed: 2})
+			s := hostHouse()
+			s.Rev = 2
+			h.Directory(s)
+		}, true},
 		"too old": {func(c *Catalog, _ platform.Host) {
 			c.now = func() time.Time { return time.Now().Add(MaxAge + time.Minute) }
 		}, false},

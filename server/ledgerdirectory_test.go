@@ -155,7 +155,7 @@ func (d *toldDirectory) states(u platform.StateUpdate) (refused bool) {
 
 // decides tells whether the directory is the platform's of now: nothing is decided else.
 func (d *toldDirectory) decides() bool {
-	return d.connected && !d.needFull && !d.loaded.Before(d.met) && d.rev >= d.behind && time.Since(d.loaded) <= directoryLasts
+	return d.connected && !d.needFull && !d.loaded.Before(d.met) && d.rev >= max(d.behind, d.fresh) && time.Since(d.loaded) <= directoryLasts
 }
 
 // reads tells whether the directory may be read: also for a while behind a change, never

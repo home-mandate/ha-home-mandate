@@ -104,8 +104,9 @@ type Catalog struct {
 	connected bool
 	behind    uint64
 	// behindSince is when behind went beyond rev; zero while it is not. fresh is the
-	// revision of the newest connection: events may be missing from a snapshot before it,
-	// so the last directory is not read until a snapshot of that connection is taken.
+	// revision of the newest connection or of the newest loss (platform.Status.Missed),
+	// whichever is higher: events may be missing from a snapshot before it, so the last
+	// directory is neither decided on nor read until a snapshot with that revision is taken.
 	behindSince time.Time
 	fresh       uint64
 	// since is when the adapter told of its newest connection: a directory read before it is
@@ -174,12 +175,13 @@ func New(log *slog.Logger) *Catalog {
 }
 
 // Ready reports whether decisions can be made on the catalog: a snapshot was taken and
-// none refused since, it covers every change the adapter reported, it is at most MaxAge
-// old, the adapter is connected, and no rename is about to be forgotten.
+// none refused since, it covers every change the adapter reported and every one it may have
+// missed, it is at most MaxAge old, the adapter is connected, and no rename is about to be
+// forgotten.
 func (c *Catalog) Ready() bool {
 	c.mu.RLock()
 	defer c.mu.RUnlock()
-	return c.has && !c.needFull && c.connected && !c.loaded.Before(c.since) && c.rev >= c.behind && c.now().Sub(c.loaded) <= MaxAge &&
+	return c.has && !c.needFull && c.connected && !c.loaded.Before(c.since) && c.rev >= max(c.behind, c.fresh) && c.now().Sub(c.loaded) <= MaxAge &&
 		(c.aliases == nil || !c.aliases.Overflowing())
 }
 

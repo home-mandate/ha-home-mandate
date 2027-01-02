@@ -184,7 +184,7 @@ func (m *dirModel) fresh() *Catalog {
 // adapter sends, valid or not, the catalog never panics, answers as the rules of platform
 // say, offers what a fresh catalog given only the last snapshot it took offers, with the
 // states of the state updates since, and is ready exactly when that snapshot covers the
-// status, was not begun before the newest connection, and nothing was refused since; it is readable as well, and also behind the status
+// status and every loss, was not begun before the newest connection, and nothing was refused since; it is readable as well, and also behind the status
 // while that snapshot is of the newest connection.
 func FuzzDirectory(f *testing.F) {
 	for _, seed := range [][]byte{
@@ -268,7 +268,7 @@ func FuzzDirectory(f *testing.F) {
 			}
 			// Of the newest connection, whatever the revisions say.
 			usable := m.taken != nil && !m.refused && m.connected && !m.taken.Started.Before(m.since)
-			want := usable && m.taken.Rev >= m.behind
+			want := usable && m.taken.Rev >= m.behind && m.taken.Rev >= m.freshRev
 			if c.Ready() != want {
 				t.Fatalf("ready %v, want %v", c.Ready(), want)
 			}
