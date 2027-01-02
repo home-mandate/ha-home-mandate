@@ -484,7 +484,8 @@ What the core does with it:
 - **The core still sends commands.** It does not refuse one because a device is out of reach. Your
   adapter gets it, tries or refuses, and says what happened. In the example the bus refuses it, so
   the answer is `platform.OutcomeRefusedByPlatform`. One exception: if a person was asked while the
-  device was in reach and approves when it no longer is, the state has changed, and nothing is sent.
+  device was in reach and approves when it no longer is, the state has changed. Most actions are then
+  not sent.
 
 ### What agents do not see
 
