@@ -249,7 +249,7 @@ func (s *Server) finishSignIn(w http.ResponseWriter, r *http.Request) {
 	defer cancel()
 	user, busy, err := s.exchange(ctx, q.Get("code"))
 	if busy {
-		s.cfg.Logger.Warn("UI sign-in refused: too many waiting for Home Assistant")
+		s.cfg.Logger.Warn("UI sign-in refused: too many waiting for the platform")
 		http.Redirect(w, r, signInBusy, http.StatusSeeOther)
 		return
 	}
@@ -258,7 +258,7 @@ func (s *Server) finishSignIn(w http.ResponseWriter, r *http.Request) {
 		user, err = people.SignedIn(user)
 	}
 	if err != nil {
-		s.cfg.Logger.Warn("UI sign-in through Home Assistant failed", "error", err)
+		s.cfg.Logger.Warn("UI sign-in with the platform failed", "error", err)
 		http.Redirect(w, r, signInFailed, http.StatusSeeOther)
 		return
 	}

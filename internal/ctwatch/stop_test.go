@@ -177,7 +177,7 @@ func TestAFailureDuringARoundIsReported(t *testing.T) {
 		"key again":     {[]string{"own certificate not readable"}, []string{"server key not stored", store, store}},
 		"approvers":     {[]string{"approvers unreadable"}, []string{store, store}},
 		"send":          {[]string{"notification not delivered"}, []string{store, store}},
-		"ring":          {[]string{"bell not updated"}, []string{store}},
+		"ring":          {[]string{"hint on the platform not updated"}, []string{store}},
 		"status":        {[]string{record}, []string{record}},
 		"take back":     {[]string{"notification not removed"}, nil},
 	} {

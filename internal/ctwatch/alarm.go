@@ -183,7 +183,7 @@ func (w *Watcher) ringAlarm(ctx context.Context, alarms int) {
 		err = w.cfg.Bell.Clear(ctx, bellAlarm)
 	}
 	if err != nil {
-		w.failed(ctx, slog.LevelWarn, "certificate monitoring: Home Assistant's bell not updated", "error", err)
+		w.failed(ctx, slog.LevelWarn, "certificate monitoring: hint on the platform not updated", "error", err)
 		return
 	}
 	w.mu.Lock()

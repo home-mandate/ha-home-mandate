@@ -86,6 +86,11 @@ and every build tag included, and holds these rules:
 - **R8:** only test files import `platform/adaptertest`, which needs `testing`: no program
   contains it.
 
+A second check there reads every string of the core's programs: none names Home Assistant. What
+the core logs or returns as an error speaks of "the platform" or names the adapter, as it does
+not know which one it runs on. The codes of the audit log (`ha_*`) stay until a new audit
+version.
+
 R2 watched over a list of files excepted from R1; it went with the list in step 7c.
 
 Since step 5a no sender of notifications and no answer path of the core imports the adapter:

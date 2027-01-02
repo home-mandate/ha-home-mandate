@@ -490,7 +490,7 @@ func TestTheGatewayEndsWithItsAdapter(t *testing.T) {
 		err  error
 		want string
 	}{
-		"credentials refused": {fake.Refused(), `"level":"ERROR","msg":"Home Assistant rejected the access token"}`},
+		"credentials refused": {fake.Refused(), `"level":"ERROR","msg":"the platform refused the gateway's credentials","adapter":"hass"}`},
 		"an error":            {errors.New("lost the wire"), `"level":"ERROR","msg":"the platform's adapter ended, stopping","adapter":"hass","error":"ended by itself: lost the wire"}`},
 		"hostile text":        {errHostile, `"level":"ERROR","msg":"the platform's adapter ended, stopping","adapter":"hass","error":"ended by itself: lost the wire `},
 		"no error":            {nil, `"level":"ERROR","msg":"the platform's adapter ended, stopping","adapter":"hass","error":"ended by itself"}`},

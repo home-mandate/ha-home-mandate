@@ -68,8 +68,8 @@ func (g *gateway) lookAtPhones(ctx context.Context) bool {
 	return true
 }
 
-// clearBells removes hints of approval requests a crash left in Home Assistant's
-// notification bell; requests do not survive a restart. The end of the adapter calls it off.
+// clearBells removes hints of approval requests a crash left on the platform's board;
+// requests do not survive a restart. The end of the adapter calls it off.
 func (g *gateway) clearBells() {
 	ctx, cancel := context.WithTimeout(g.host.gone, bellCleanup)
 	defer cancel()
@@ -79,12 +79,12 @@ func (g *gateway) clearBells() {
 	}
 	ids, err := bell.Leftovers(ctx)
 	if err != nil {
-		failed(ctx, g.logger, slog.LevelWarn, "cannot list approval hints left in Home Assistant", "error", err)
+		failed(ctx, g.logger, slog.LevelWarn, "cannot list approval hints left on the platform", "adapter", g.adapter.Name(), "error", err)
 		return
 	}
 	for _, id := range ids {
 		if err := bell.Clear(ctx, id); err != nil {
-			failed(ctx, g.logger, slog.LevelWarn, "approval hint left in Home Assistant not removed", "error", err)
+			failed(ctx, g.logger, slog.LevelWarn, "approval hint left on the platform not removed", "adapter", g.adapter.Name(), "error", err)
 		}
 	}
 }
@@ -126,7 +126,7 @@ func (g *gateway) run(ctx context.Context) int {
 	g.api.Close()       // the announcements these made for the UI read the database as well
 	switch {
 	case errors.Is(err, platform.ErrCredentialsRefused):
-		g.logger.Error("Home Assistant rejected the access token")
+		g.logger.Error("the platform refused the gateway's credentials", "adapter", g.adapter.Name())
 		return ExitFailure
 	case errors.Is(err, errAdapterEnded):
 		g.logger.Error("the platform's adapter ended, stopping", "adapter", g.adapter.Name(), "error", shownFailure(err))

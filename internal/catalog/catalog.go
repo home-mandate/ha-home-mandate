@@ -320,7 +320,7 @@ func (c *Catalog) holdLocked(rn Rename) {
 	if h, ok := c.marks.(interface {
 		Hold(oldID, newID string) bool
 	}); ok && h.Hold(rn.Old, rn.New) {
-		c.log.Warn("critical mark held for the renamed entity", "old", rn.Old, "new", rn.New)
+		c.log.Warn("critical mark held for the renamed device", "old", rn.Old, "new", rn.New)
 	}
 	if c.aliases != nil {
 		c.aliases.Hold(rn)

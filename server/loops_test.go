@@ -305,7 +305,7 @@ func (leftBoard) Clear(context.Context, string) error { return errors.New("not r
 
 // The hints a crash left are removed while the adapter is there; its end calls that off.
 func TestAStopWhileTheBellIsCleared(t *testing.T) {
-	for says, left := range map[string][]string{"cannot list approval hints left": nil, "approval hint left in Home Assistant not removed": {"a"}} {
+	for says, left := range map[string][]string{"cannot list approval hints left": nil, "approval hint left on the platform not removed": {"a"}} {
 		for _, stopped := range []bool{true, false} {
 			g, logs := idleGateway(t, household(nil))
 			g.parts.Board = leftBoard{asked: func() {

@@ -186,7 +186,7 @@ func TestARejectedTokenEndsTheGateway(t *testing.T) {
 	case <-time.After(waitLong):
 		t.Fatal("the gateway went on")
 	}
-	if code := r.stop(); code != server.ExitFailure || !strings.Contains(r.logs.String(), `"level":"ERROR","msg":"Home Assistant rejected the access token"}`) {
+	if code := r.stop(); code != server.ExitFailure || !strings.Contains(r.logs.String(), `"level":"ERROR","msg":"the platform refused the gateway's credentials","adapter":"hass"}`) {
 		t.Errorf("exit %d, log %s", code, r.logs)
 	}
 }

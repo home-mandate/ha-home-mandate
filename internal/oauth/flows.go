@@ -163,7 +163,7 @@ func (s *Server) callback(w http.ResponseWriter, r *http.Request) {
 		user, err = people.SignedIn(user)
 	}
 	if err != nil {
-		s.warn("sign-in through Home Assistant failed", "error", err)
+		s.warn("sign-in with the platform failed", "error", err)
 		s.endSession(w, id)
 		s.fail(w, r, http.StatusBadGateway, i18n.PageSignInFailed)
 		return

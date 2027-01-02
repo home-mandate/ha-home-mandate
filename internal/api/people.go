@@ -19,7 +19,7 @@ import (
 )
 
 // errHAUnavailable means the adapter did not answer what the API asked.
-var errHAUnavailable = errors.New("api: home assistant unavailable")
+var errHAUnavailable = errors.New("api: platform unavailable")
 
 // unavailableOr maps a failure to ask the platform to unavailable.
 func unavailableOr(err error) error {

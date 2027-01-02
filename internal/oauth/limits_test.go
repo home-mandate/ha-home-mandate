@@ -237,7 +237,7 @@ func TestRefusalWarningsAreThrottled(t *testing.T) {
 	for range 3 {
 		h.tokenRequest(url.Values{"grant_type": {"refresh_token"}, "refresh_token": {"x"}, "client_id": {testClient}})
 	}
-	for msg, want := range map[string]int{"authorization request refused": 1, "sign-in through Home Assistant failed": 1,
+	for msg, want := range map[string]int{"authorization request refused": 1, "sign-in with the platform failed": 1,
 		"refresh token reused": 1} {
 		if n := strings.Count(log.String(), `msg="`+msg); n != want {
 			t.Errorf("%q logged %d times, want %d\n%s", msg, n, want, log.String())
