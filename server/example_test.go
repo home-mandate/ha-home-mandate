@@ -86,7 +86,9 @@ func TestTheExampleUnderTheGateway(t *testing.T) {
 
 	// Out of reach: an agent sees no old value, and a command still goes to the adapter.
 	bus.SetReachable(example.Lamp, false)
-	waitUntil(t, func() bool { return f.reads(example.Lamp) == `{"attributes":{"color_modes":["brightness"]},"entity_id":"dimmer-0001","state":"unavailable"}` })
+	waitUntil(t, func() bool {
+		return f.reads(example.Lamp) == `{"attributes":{"color_modes":["brightness"]},"entity_id":"dimmer-0001","state":"unavailable"}`
+	})
 	if got := f.asks(example.Lamp, "turn_on"); !strings.Contains(got, `"failed"`) {
 		t.Errorf("turn_on out of reach: %s", got)
 	}

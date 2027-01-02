@@ -63,7 +63,7 @@ type Reading struct {
 }
 
 // ActionCap is what a resource can do with one action. Nil Modes or nil Params: any;
-// non-nil: only these (an empty non-nil list: none).
+// non-nil: only these (an empty non-nil list: none). The core does not look at Params yet.
 type ActionCap struct {
 	Modes  []string `json:"modes"`
 	Params []string `json:"params"`
@@ -163,9 +163,9 @@ var knownStates = map[string][]string{
 
 // KnownStates returns the words the reading "state" has in category; none for a category
 // whose state is free, such as a measured value. An adapter maps its platform's words to
-// them. Another word is taken and shown, but it is neither recorded with a request nor
-// compared after a person approved it: an action that was carried out meanwhile is then
-// carried out again.
+// them. Another word is taken, but it is neither recorded with a request nor compared after a
+// person approved it: an action that was carried out meanwhile is then carried out again.
+// Agents see it, but of a climate device only if it is a mode of the action set_mode.
 func KnownStates(category string) []string { return slices.Clone(knownStates[category]) }
 
 // ReadingKind returns the kind of the reading name in category, and whether the gateway

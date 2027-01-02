@@ -46,9 +46,9 @@ func (a *Adapter) Parts() platform.Parts {
 }
 ```
 
-- **Name** never changes: the gateway stores people and their phones under it. It has letters,
-  digits, `_` and `-` only (`platform.ValidAdapterName`), so `knx-tp`, not `knx.tp`. With another one
-  the gateway does not start.
+- **Name** never changes: the gateway stores people and their phones under it. It has letters, digits,
+  `_` and `-` only, at most 64 (`platform.ValidAdapterName`), so `knx-tp`, not `knx.tp`. With another
+  one the gateway does not start.
 - **Parts** are the interfaces the core calls. `platform.Executor` (commands) and
   `platform.Identity` (people) are required. Everything else may be missing (nil), and the core
   then does without:
@@ -58,7 +58,7 @@ func (a *Adapter) Parts() platform.Parts {
 | `Executor` | Commands ([section 7](#7-commands)) | The gateway does not start |
 | `Identity` | People ([section 9](#9-people)) | The gateway does not start |
 | `SignIn` | Signing in with the platform's own login | People cannot sign in to the gateway in a browser, so no agent can be admitted over OAuth. For a real adapter this part is as good as required. The example has none, so it admits no agent |
-| `Notifier` | Messages on people's phones ([section 10](#10-messages-channels-and-the-board)) | Approvers answer in the gateway's UI only |
+| `Notifier` | Messages on people's phones ([section 10](#10-messages-channels-and-the-board)) | Approvers answer in the gateway's UI only, and **only administrators can do that**. Nobody else can ever approve |
 | `Channels` | The list of phones a person can choose | No phone can be chosen |
 | `Board` | A hint in the platform's own interface | The hint is in the gateway's UI only |
 | `Frontend` | The gateway's UI inside the platform's interface | The UI has its own address only |
@@ -103,7 +103,8 @@ simulated platform; you can skip it.
 ### Build and run a gateway with it
 
 The package [`server`](../server) is the gateway. Your program makes the adapter and hands it over.
-This is the whole gateway on the example, with its commands (`approver`, `mandate`, `audit` …):
+This is the whole gateway on the example, with its commands (`mandate`, `audit` …; `approver add` is
+refused here, as the bus has no phones):
 
 ```go
 func gateway(ctx context.Context, e server.Env, args []string) int {
@@ -116,7 +117,10 @@ func gateway(ctx context.Context, e server.Env, args []string) int {
 				return server.StartFailed(e.Stderr, "read the configuration", err)
 			}
 			cfg.Mode = "container"
-			password := platform.Secret(e.Getenv("BUS_PASSWORD"))
+			password, err := server.ReadSecret(e, "BUS_PASSWORD") // or BUS_PASSWORD_FILE
+			if err != nil {
+				return server.StartFailed(e.Stderr, "read the password", err)
+			}
 			a := example.New(example.NewBus("open-the-bus"), password, slog.New(slog.NewJSONHandler(e.Stderr, nil)))
 			return server.New(cfg, a, program, e.Stderr).Run(ctx)
 		}}.Run(ctx, args)
@@ -155,10 +159,10 @@ Read them again on the next one; never send what you read before.
 
 ### Two goroutines
 
-`Host.Directory` and `Host.Changed` may call your parts before they return. For example, the core
-asks for the administrators to tell them about renamed devices. If you call `Host.Directory` from
-the goroutine that reads the platform's messages, the answer to that question is never read, and
-both sides wait until the time is over.
+`Host.Directory` and `Host.Changed` may call your parts before they return. For example, after many
+renames the core sends a message to every approver, through your `Notifier` and `Channels`. If you call
+`Host.Directory` from the goroutine that reads the platform's messages, the answer to that question is
+never read, and both sides wait until the time is over.
 
 So one goroutine reads, and another one reports the directory:
 
@@ -185,8 +189,9 @@ the example only one goroutine sends each of them.
 ### When the connection is lost
 
 ```go
-	// From here on the other goroutine starts no report. The core hears of the loss at once,
-	// also while it still takes the last one. Only the next connection waits for its end.
+	// From here on the other goroutine starts no report; one it is just about to make may still
+	// arrive, and the core decides nothing on it. The core hears of the loss at once, also
+	// while it still takes the last one. Only the next connection waits for its end.
 	a.disconnected()
 	cancel()
 	if run.Err() == nil {
@@ -197,7 +202,9 @@ the example only one goroutine sends each of them.
 ```
 
 The order matters. `Host.Directory` can take a while, and if you wait for it first, the core goes on
-deciding for that time. And no report may start after the loss, so each one asks first:
+deciding for that time. And start no report after the loss: each one asks first. One that passed this
+question just before may still arrive after the status. That does no harm: the core ignores the
+household and the account then, and decides nothing on the directory.
 
 ```go
 // send makes one report of what was read on l, unless that connection is lost by now. The
@@ -271,7 +278,9 @@ func idOf(d device) string { return d.serial }
 ```
 
 If the platform has nothing of that kind, keep a table of your own: a new random ID for each entry,
-and another one if the entry may be another device. If you can do neither, say so to your users: they
+and another one if the entry may be another device. Write it to disk **before** you report an ID, and
+have it in the backup: if the table is lost, all devices get new IDs, and no rule that names a device
+applies any more, also none that denies. If you can do neither, say so to your users: they
 have to look at their mandates whenever they use an address again.
 
 **`Identity` answers another question: is this still the device it was?** It changes **exactly** when
@@ -281,7 +290,7 @@ the device may be another one.
 |---|---|
 | Same ID, same identity | It is the same device |
 | Another ID, same identity | The device was renamed. Rules for the old ID keep applying to it until a person decides what they should mean |
-| Same ID, another identity | It is a new device: its old state is dropped, and open requests and commands for the old one are not carried out. **Rules for the ID apply to it** |
+| Same ID, another identity | It is a new device: its old state is dropped, and the core refuses open requests and commands for the old one. **Rules for the ID apply to the new one** |
 | No identity (`""`) | The ID is the identity: a new ID is a new device |
 
 Use a serial number, a registry ID, a UUID. Not the name, and not the address. If there is nothing
@@ -291,10 +300,11 @@ should not and stays when it should change.
 More than 50 renames in an hour look like a broken platform: the gateway then sends a message to every
 approver. So do not let identities jump from ID to ID.
 
-If you check the identity and then send the command to an address, the device can change in
-between. So after an event about the directory, send no command until you have read the directory
-again; the example answers "not sent" in that time. If the platform can check the identity itself,
-send it along with the command, as the example does.
+The core compares the identity right before it calls you. What changes after that, only you can see, so
+compare it again ([section 7](#7-commands)). And if you send the command to an address, the device can
+change even after your check. So after an event about the directory, send no command until you have read
+the directory again; the example answers "not sent" in that time. If the platform can check the identity
+itself, send it along with the command, as the example does.
 
 ### Categories, actions and words
 
@@ -406,8 +416,12 @@ func (a *Adapter) changed() {
 
 ### Updates are optional
 
-Instead of a new snapshot you can send what changed, as a `platform.Update` with `Host.Changed`. It
-goes from one revision to the next: `From` must be the `Rev` the core has, and `To` must be higher.
+**The first directory of a connection is always a snapshot.** Until one came that you began to read on
+this connection, the core refuses every update and answers `NeedFull`: the states it still has are
+from before the loss. Send a snapshot too after you raised `Missed`.
+
+After that you can send what changed, as a `platform.Update` with `Host.Changed`. It goes from one
+revision to the next: `From` must be the `Rev` the core has, and `To` must be higher.
 A device that is new in an update, or comes with another identity or category, has no state after it:
 send one with `Host.States`. Updates are worth it only for a large home with many changes. The example
 always sends a snapshot. A new state is not a change of the directory: it needs no new `Rev`.
@@ -434,8 +448,13 @@ request for it is denied. If a state goes away, name the device in `Gone` of
   is lost without a message: the gateway writes down the state when it asks a person, and looks again
   before it sends the command. Two agents ask to open the gate, and two people press "Allow": with
   `open` the second command is not sent, as the gate is open. With `offen` that check is off, and the
-  second command goes out. On a gate with one button that closes it again. For `climate`, agents also
-  see no state then.
+  second command goes out. On a gate with one button that closes it again. Of a `climate` device, agents
+  see such a word only if it is a mode of `set_mode`, such as `sleep`; otherwise they see no state.
+- **Report new states at once.** That check only knows what you reported by then: if `opening` comes
+  after the second command, the second command goes out. If your platform is slow with its states,
+  remember the command yourself, and refuse a second one while the first still moves.
+- **`position` is how far open** a cover or gate is, in readings and in commands: 100 is open. KNX
+  counts how far it is closed, so turn it round.
 - **Numbers** are in the units of the vocabulary: brightness in percent, not 0 to 255. Do not round
   them. **Temperatures in states are in degrees**, in the unit of the household, and `Unit` says which
   (in commands [they are not](#parameters)).
@@ -529,7 +548,8 @@ func (a *Adapter) Execute(ctx context.Context, c platform.Command) platform.Resu
 ```
 
 Here the ID is made from the serial number, and the identity is that number too. Compare the identity
-all the same: it costs nothing, and it is the last check if the ID is ever made another way.
+all the same. The core did it just before, but the device can have changed since, and only you can see
+that. An **empty** `Target.Identity` means that the core knew none: if you know one now, refuse too.
 
 ### At most once
 
@@ -561,9 +581,10 @@ Say what you **know**, not what you hope:
 | `platform.OutcomeRefusedByPlatform` | You sent it, and the platform answered that it does not do it: a device out of reach, a missing right. No answer is not a refusal | Yes |
 | `platform.OutcomeUnknown` | Everything else: no answer in time, the connection lost while you waited, an error while writing, an answer you do not understand | Yes |
 
-**If in doubt, it is unknown.** A wrong "not sent" is the worst answer. People read "not executed"
-in the audit log, while the door is open. Here the order matters: the certain cases have a
-name, and what is left is unknown.
+**If in doubt, it is unknown.** A wrong "not sent" is the worst answer. People read "not executed" in
+the audit log, while the door is open. The core also frees the key the agent sent with its request, so
+the same request acts a second time when the agent repeats it; after "unknown" it does not. Here the
+order matters: the certain cases have a name, and what is left is unknown.
 
 ```go
 func resultOf(err error) platform.Result {
@@ -658,8 +679,9 @@ decided.
 - `Persons`: every **account** of the platform. `Admin` says who may administer the platform *now*;
   this is the only source of administrator rights in the gateway. `Active` says whether the account
   may sign in, and only an active one can be an administrator. `System` marks accounts of services.
-- `HouseholdPersons`: the **people** of the home who can be asked for an approval, each with the
-  account they sign in with and references to their devices.
+- `HouseholdPersons`: the **people** of the home who can be approvers, each with the account they sign
+  in with and references to their devices. That account must be in `Persons`, `Active` and not
+  `System`; the core leaves out everybody else.
 
 ```go
 // users asks the bus for its accounts. It never answers from memory: who was an
@@ -692,8 +714,12 @@ somebody who approves. So your adapter has to bring them:
 - a list of people in its own settings, with who is an administrator. `Persons` returns it, and it is
   the only source of administrators,
 - a login for them (next section),
+- these people in `HouseholdPersons` too, else nobody can be an approver,
 - an account for `platform.Account` that is none of these people, such as `gateway`. List it in
   `Persons` too, with `System: true`.
+
+Without a `Notifier`, approvers answer in the gateway's UI, and only administrators get in there. So on
+such a platform **every approver has to be an administrator**.
 
 ### Sign-in
 
@@ -701,9 +727,10 @@ somebody who approves. So your adapter has to bring them:
 `SignInURL` is the platform's login page, `Complete` turns the code that comes back into a person.
 It says only **who** signed in. Rights always come from `Persons`. Your duties:
 
-- `state` goes to the login page and comes back **unchanged**. The core checks it.
-- The callback is only a path. Put the gateway's public address before it; your adapter needs that as
-  a setting.
+- The callback is only a path. Put the gateway's public address before it. Your adapter needs that
+  address as a setting; never take it from a request, or codes go to whoever wrote the request.
+- The browser comes back to this address with two query parameters, each once: `code`, and `state`
+  **unchanged**. The core checks it.
 - A code works **once**, for a short time, and only for the callback it was made for.
 - The subject is the same as in `Persons` for this person.
 - Keep no token of that person, and end the platform's session if it opened one.
@@ -746,9 +773,11 @@ that reads.
 
 - **`User` comes only from what the platform has authenticated**, never from the text or the data of
   the message: anybody could write a name there.
+- An answer of somebody who was not asked ends the request as refused as well, and the core warns the
+  approvers. So report only answers to messages of the gateway.
 - If the platform does not say who answered, leave `User` empty. **Such an answer never approves.** It
   ends the request as refused, also if the person pressed "Allow". So a platform that can never say who
-  answered should have no `Notifier`; people then answer in the gateway's UI.
+  answered should have no `Notifier`; administrators then answer in the gateway's UI.
 - **Do not keep answers back.** An answer counts also while the core knows of no connection. One that
   waited in a queue of yours may be for something the person no longer wants.
 
@@ -789,7 +818,9 @@ Never hide an error. An empty list means "there is none", and the core believes 
 ## 12. Time limits
 
 - A method with a context must return when the context ends, also if the platform says nothing. The
-  core goes on without you about **one second** later.
+  core goes on without you about **one second** later, for a command a quarter of a second later.
+- How long a call has, the context says. Today a command has 10 seconds, or less if its approval ends
+  before; a question for people has 5, and the other calls have between 5 and 30.
 - A call that has not returned then is left behind. With **32** of them, the core makes no new calls
   until some return: commands then count as not sent. Only the removal of messages has a small
   reserve. So one call that hangs for ever each time will stop your adapter.
@@ -838,6 +869,14 @@ ones you meet first:
 | `platform.MaxReadings`, `platform.MaxTextBytes`, `platform.MaxUnitBytes` | States |
 | `platform.MaxSubjectLength`, `platform.MaxPersonDevices` | People |
 | `platform.MaxAddressLength` | Channels |
+
+What is outside the rules is left out, and sometimes that costs more than it seems:
+
+- A text in a reading with a line break, a tab or another control character, or longer than
+  `platform.MaxTextBytes`, is no reading. If it was `state`, agents see no state, and the check before a
+  confirmed command is off.
+- A device whose name is longer than `platform.MaxNameBytes` or not UTF-8 is left out as a whole. An
+  area with such a name refuses the whole directory.
 
 If an ID of your platform does not fit, map it in a fixed way. Do not just cut it: two devices could
 then get the same ID.
@@ -889,6 +928,15 @@ adapter has, from [the table](#categories-actions-and-words), with `read` for ea
 type vocabulary map[string][]string
 
 func (v vocabulary) Category(category string) bool { _, ok := v[category]; return ok }
+
+func (v vocabulary) Action(category, action string) bool {
+	for _, a := range v[category] {
+		if a == action {
+			return true
+		}
+	}
+	return false
+}
 ```
 
 **The function** returns the adapter and hooks that make something happen on the platform:
@@ -911,10 +959,11 @@ func (v vocabulary) Category(category string) bool { _, ok := v[category]; retur
 	}
 ```
 
-Behind the hooks the stand-in has to be able to do a few things: to go away and come back, to count
-the commands it got, and to keep back its answers until it is told otherwise. In the example these are
-`setAway`, `written` and `hold`, in [`contract_test.go`](../platform/example/contract_test.go). Let
-`ChangeState` take a device out of reach and back, else what you report then is not checked.
+`Command` needs at least one parameter, and its device must be in the directory. Behind the hooks the
+stand-in must go away and come back, count the commands it got, and keep back its answers until it is
+told otherwise. In the example these are `setAway`, `written` and `hold`, in
+[`contract_test.go`](../platform/example/contract_test.go). Let `ChangeState` take a device out of reach
+and back, else what you report then is not checked.
 
 Run it with the race detector. One check works only with it:
 
@@ -953,11 +1002,14 @@ Connection and directory:
 
 - [ ] The name is fixed and passes `platform.ValidAdapterName`.
 - [ ] The first status comes after the events are confirmed and before anything is read.
-- [ ] `Connected: false` comes at once after a loss, and no report starts after it.
+- [ ] `Connected: false` comes at once after a loss, also while `Host.Directory` runs, and no report
+      starts after it.
 - [ ] A connection that dies without a word is noticed.
 - [ ] The household and the account are read again on every connection.
 - [ ] The time zone is that of the house, not of the machine.
 - [ ] The directory is not reported from the goroutine that reads, and not with a lock held.
+- [ ] The first directory of every connection is a whole snapshot.
+- [ ] `Directory`, `Changed` and `States` come one at a time and in order.
 - [ ] `Started` is the time before the first question, and `Rev` is taken before it too.
 - [ ] Every change raises `Rev`; lost events are counted in `Missed`.
 - [ ] The whole directory is sent again well before `platform.MaxDirectoryAge`.
@@ -965,11 +1017,14 @@ Connection and directory:
 
 Devices and states:
 
-- [ ] No ID is ever given to another device.
+- [ ] No ID is ever given to another device. A table of IDs is on disk before an ID is reported, and in
+      the backup.
 - [ ] The identity changes exactly when the device may be another one.
 - [ ] An unknown kind of device is `other`; no category is guessed; a garage door is a `gate`.
 - [ ] Every device has all its areas, up to the floor.
 - [ ] `state` has only words of `platform.KnownStates`, and never a place of a person or a code.
+- [ ] New states are reported at once, and `position` counts how far open.
+- [ ] Temperatures in states are degrees, with `Unit`.
 - [ ] A device out of reach has `Available: false` and an unknown `state`.
 
 Commands:
@@ -977,20 +1032,28 @@ Commands:
 - [ ] A command is sent at most once, and your client library does not repeat it.
 - [ ] Nothing is sent after the deadline or without a connection.
 - [ ] Nothing is sent between an event about the directory and its next reading.
-- [ ] Another identity or category is refused, and parameters are never repaired.
+- [ ] Another identity or category is refused, also an empty identity where you know one, and parameters
+      are never repaired.
 - [ ] Temperatures in commands are read as hundredths of a degree.
 - [ ] Every doubt is `platform.OutcomeUnknown`.
 
 People and messages:
 
 - [ ] Lists of people are never old or incomplete; an error is an error.
+- [ ] Every approver is in `HouseholdPersons`, with an account in `Persons` that is active and no
+      service.
+- [ ] The gateway's own account is no person's: it never approves.
+- [ ] Without a `Notifier`, every approver is an administrator.
+- [ ] A sign-in comes back to the address from your settings, with `code` and the unchanged `state`; a
+      code works once and only for its callback.
 - [ ] The binding of a phone is checked before every message.
 - [ ] `User` of an answer comes from the platform's login, never from the message.
 - [ ] No answer is kept back or sent from memory.
 
 Everything:
 
-- [ ] Every call returns when its context ends.
+- [ ] Every call returns when its context ends, and those of [section 12](#12-time-limits) without a
+      context answer at once.
 - [ ] No goroutine of yours can panic on a strange message.
 - [ ] Secrets are in `platform.Secret`, and your own log lines contain none.
 - [ ] `go test -race` with `adaptertest` is green, and you know every skipped check.

@@ -115,8 +115,9 @@ func (a *Adapter) connection(run context.Context, h platform.Host) error {
 	}()
 	err = a.listen(h, l)
 
-	// From here on the other goroutine starts no report. The core hears of the loss at once,
-	// also while it still takes the last one. Only the next connection waits for its end.
+	// From here on the other goroutine starts no report; one it is just about to make may still
+	// arrive, and the core decides nothing on it. The core hears of the loss at once, also
+	// while it still takes the last one. Only the next connection waits for its end.
 	a.disconnected()
 	cancel()
 	if run.Err() == nil {

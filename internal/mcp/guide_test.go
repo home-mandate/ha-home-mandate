@@ -25,15 +25,17 @@ const adapterGuide = "../../docs/adapters.md"
 
 var quoted = regexp.MustCompile("`([^`]+)`")
 
-// names returns what cell has in backquotes, sorted.
-func names(cell string) []string {
+// quotedIn returns what cell has in backquotes.
+func quotedIn(cell string) []string {
 	var out []string
 	for _, m := range quoted.FindAllStringSubmatch(cell, -1) {
 		out = append(out, m[1])
 	}
-	slices.Sort(out)
 	return out
 }
+
+// names is quotedIn, sorted.
+func names(cell string) []string { return slices.Sorted(slices.Values(quotedIn(cell))) }
 
 // rows returns the cells of the table in text that begins with the line header.
 func rows(text, header string) [][]string {
@@ -95,7 +97,9 @@ func guideFaults(text string) []string {
 				same("values of "+key, names(row[2]), slices.Clone(p.values))
 			case strings.TrimSpace(row[2]) != fmt.Sprintf("%d to %d", p.min, p.max):
 				fault("range of %s: %s, want %d to %d", key, row[2], p.min, p.max)
-			case p.scale == 100 != strings.Contains(row[3], "hundredths"):
+			case p.scale == 100 != strings.Contains(row[3], "hundredths"),
+				strings.Contains(row[3], "Celsius") != (p.scale == 100 && !strings.HasSuffix(name, "_f")),
+				strings.Contains(row[3], "Fahrenheit") != strings.HasSuffix(name, "_f"):
 				fault("unit of %s: %s", key, row[3])
 			}
 		}
@@ -110,8 +114,55 @@ func guideFaults(text string) []string {
 	}
 	same("parameters", slices.Sorted(maps.Keys(params)), all)
 
+	for _, f := range capsFaults(text) {
+		wrong = append(wrong, f)
+	}
+
 	same("categories not served", names(between(text, "- **Not served yet:**", ". ")), notServed())
 	return wrong
+}
+
+// capsFaults returns what the table of Modes in text says otherwise than canDo: an action of
+// it takes what the named modes allow and nothing else, and no other action looks at them.
+func capsFaults(text string) []string {
+	var wrong []string
+	fault := func(format string, args ...any) { wrong = append(wrong, fmt.Sprintf(format, args...)) }
+	modes := map[string][]string{}
+	for _, row := range rows(text, "| Action | `Modes` |") {
+		modes[strings.Join(quotedIn(row[0]), ".")] = quotedIn(row[1])
+	}
+	var looked []string
+	for category, actions := range vocabulary {
+		for action, spec := range actions {
+			if spec.executable && !canDo(category, action, plannedCall{Params: map[string]any{"mode": "x", "brightness": int64(1)}},
+				map[string]platform.ActionCap{action: {Modes: []string{}}}) {
+				looked = append(looked, category+"."+action)
+			}
+		}
+	}
+	slices.Sort(looked)
+	if got := slices.Sorted(maps.Keys(modes)); !slices.Equal(got, looked) {
+		fault("actions with modes: %q, want %q", got, looked)
+	}
+	can := func(action, mode, param string) bool {
+		category, name, _ := strings.Cut(action, ".")
+		return canDo(category, name, plannedCall{Params: map[string]any{param: int64(1)}}, map[string]platform.ActionCap{name: {Modes: []string{mode}}})
+	}
+	light, setpoint := modes["light.set"], modes["climate.set_temperature"]
+	// The last one of each is that of the second parameter.
+	if n := len(light); n < 2 || !can("light.set", light[n-1], "color_temp_kelvin") {
+		fault("modes for the color temperature: %q", light)
+	} else if got := slices.Clone(light[:n-1]); !sameSet(got, brightnessModes) {
+		fault("modes for the brightness: %q, want %q", got, brightnessModes)
+	}
+	if len(setpoint) != 2 || !can("climate.set_temperature", setpoint[0], "temperature") || !can("climate.set_temperature", setpoint[1], "temperature_low") {
+		fault("modes for the temperature: %q", setpoint)
+	}
+	return wrong
+}
+
+func sameSet(a, b []string) bool {
+	return slices.Equal(slices.Sorted(slices.Values(a)), slices.Sorted(slices.Values(b)))
 }
 
 // between returns the part of text from start to end, empty without start.
@@ -144,16 +195,22 @@ func TestTheGuideForAdaptersHasTheVocabulary(t *testing.T) {
 	}
 	// The same look finds what is wrong.
 	for name, change := range map[string][2]string{
-		"an action left out":      {"`close`, `stop`, `set_position`", "`close`, `stop`"},
-		"an action too many":      {"`turn_on`, `turn_off`, `set` |", "`turn_on`, `turn_off`, `set`, `dim` |"},
-		"a word left out":         {", `jammed`", ""},
-		"another word":            {"`disarmed`, `armed_home`", "`off`, `armed_home`"},
-		"another range":           {"1000 to 12000", "2000 to 6500"},
-		"a parameter left out":    {"`temperature`, `temperature_low`, ", "`temperature`, "},
-		"degrees, not hundredths": {"**hundredths** of a degree Celsius", "degrees Celsius"},
-		"a mode left out":         {", `custom_bypass` |", " |"},
-		"a category left out":     {"| `scene` | Scenes |", "| scene | Scenes |"},
-		"served after all":        {"`fan`, `valve`", "`valve`"},
+		"an action left out":       {"`close`, `stop`, `set_position`", "`close`, `stop`"},
+		"an action too many":       {"`turn_on`, `turn_off`, `set` |", "`turn_on`, `turn_off`, `set`, `dim` |"},
+		"a word left out":          {", `jammed`", ""},
+		"another word":             {"`disarmed`, `armed_home`", "`off`, `armed_home`"},
+		"another range":            {"1000 to 12000", "2000 to 6500"},
+		"a parameter left out":     {"`temperature`, `temperature_low`, ", "`temperature`, "},
+		"degrees, not hundredths":  {"**hundredths** of a degree Celsius", "degrees Celsius"},
+		"Celsius for Fahrenheit":   {"**hundredths** of a degree Fahrenheit", "**hundredths** of a degree Celsius"},
+		"Fahrenheit for Celsius":   {"**hundredths** of a degree Celsius", "**hundredths** of a degree Fahrenheit"},
+		"a color mode left out":    {"`rgbww`, ", ""},
+		"a color mode too many":    {"`rgbww`, ", "`rgbww`, `rgbx`, "},
+		"another mode for a range": {"`setpoint_range` for", "`range` for"},
+		"no row for arming":        {"| `alarm`, `arm` | The modes", "| `alarm`, `disarm` | The modes"},
+		"a mode left out":          {", `custom_bypass` |", " |"},
+		"a category left out":      {"| `scene` | Scenes |", "| scene | Scenes |"},
+		"served after all":         {"`fan`, `valve`", "`valve`"},
 	} {
 		changed := strings.Replace(text, change[0], change[1], 1)
 		if changed == text {
