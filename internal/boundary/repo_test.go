@@ -22,7 +22,7 @@ func TestRepository(t *testing.T) {
 		Wiring:       []string{"cmd/home-mandate", "internal/hassconfig"},
 		Leaf:         "platform",
 		CoreOnly:     []string{"e2e/core", "tools/fakegateway"},
-		TestOnly:     []string{"platform/adaptertest"},
+		TestOnly:     []string{"platform/adaptertest", "platform/example"},
 	})
 	if err != nil {
 		t.Fatal(err)

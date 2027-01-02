@@ -26,7 +26,8 @@
 //
 // What the checks cannot see is left to the adapter's own tests: that Home and Account
 // were read on the connection they are sent on, that the directory is complete and sent
-// again before it is too old (platform.MaxDirectoryAge), and that the texts and values of commands mean on the platform what they mean in the vocabulary.
+// again before it is too old (platform.MaxDirectoryAge), and that the texts and values of
+// commands mean on the platform what they mean in the vocabulary.
 //
 // No program uses this package, only tests (internal/boundary).
 package adaptertest

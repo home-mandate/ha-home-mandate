@@ -19,8 +19,8 @@
 //   - R7: the core's own tests and tools below directories that may import the adapter (the
 //     end-to-end tests without Home Assistant, the program they run) belong to the core:
 //     they import neither the adapter nor what may import it.
-//   - R8: only test files import the packages that test (platform/adaptertest): they are in
-//     no program.
+//   - R8: only test files import the packages that test (platform/adaptertest) or are
+//     written to be read (platform/example): they are in no program.
 //
 // Test files count like any other: the tests move with their packages. R2 was the check of
 // a list of files excepted from R1, which is gone.

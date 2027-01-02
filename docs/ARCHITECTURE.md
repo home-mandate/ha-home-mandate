@@ -83,8 +83,8 @@ and every build tag included, and holds these rules:
   Go builds it, but the test does not read its imports.
 - **R7:** the directories below `e2e/` and `tools/` that belong to the core (`e2e/core`,
   `tools/fakegateway`) import neither `internal/hass` nor anything that may import it.
-- **R8:** only test files import `platform/adaptertest`, which needs `testing`: no program
-  contains it.
+- **R8:** only test files import `platform/adaptertest`, which needs `testing`, and
+  `platform/example`, the adapter of the guide: no program contains them.
 
 A second check there reads every string of the core's programs: none names Home Assistant. What
 the core logs or returns as an error speaks of "the platform" or names the adapter, as it does

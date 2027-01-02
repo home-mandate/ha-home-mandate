@@ -4,6 +4,7 @@ package server
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -46,6 +47,7 @@ type fakePlatform struct {
 	rev      uint64
 	met      time.Time   // when the newest connection was told of
 	over     atomic.Bool // the adapter's Run has returned
+	approver string      // who the mandate names, ownerID if empty
 	// before, if set, changes the gateway before it runs.
 	before func(*gateway)
 }
@@ -183,7 +185,7 @@ func (f *fakePlatform) admit() {
 	if err != nil {
 		f.t.Fatal(err)
 	}
-	doc := strings.ReplaceAll(mandateFor(f.t, f.state.household, a.ClientID), "user-1", ownerID)
+	doc := strings.ReplaceAll(mandateFor(f.t, f.state.household, a.ClientID), "user-1", cmp.Or(f.approver, ownerID))
 	if _, err := f.state.mandates.Put(ctx, []byte(doc), localAdmin); err != nil {
 		f.t.Fatal(err)
 	}
