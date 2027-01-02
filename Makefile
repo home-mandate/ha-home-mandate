@@ -69,10 +69,12 @@ COVER_DEFAULT := 85
 STRICT_PKGS   := platform internal/pdp internal/oauth internal/approval internal/audit internal/api internal/dpop internal/ctwatch
 COVER_FLAGS   := -default $(COVER_DEFAULT) $(foreach p,$(STRICT_PKGS),$(if $(wildcard $(p)),-min $(p)=95))
 
-# The parts of the Go tests on the CI (cover-part): the slowest packages in parts 1 and 2,
-# every other package in part 3, so a new package can't be left out.
-COVER_PART1 := ./internal/mcp
-COVER_PART2 := ./internal/approval ./internal/api
+# The parts of the Go tests on the CI (cover-part), about as long as each other: the slowest
+# packages in parts 1 and 2, every other package in part 3, so a new package can't be left
+# out. A runner tests two packages at a time in this order: the slowest comes first, as one
+# that starts last runs alone at the end.
+COVER_PART1 := ./server ./internal/ctwatch
+COVER_PART2 := ./internal/mcp ./internal/approval ./internal/oauth
 COVER_PROFILES ?= cover.out
 
 # The parts of the E2E tests on the CI (e2e-part): the long ones and the browser tests in
@@ -123,8 +125,8 @@ cover:
 
 ## cover-part: the race tests of one part (PART=1, 2 or 3) with the profile cover-PART.out,
 ## as the CI runs them; make covercheck COVER_PROFILES='cover-1.out cover-2.out cover-3.out'
-## checks the parts together. The limit is above the 10 minutes Go has by default, as part 3
-## shares its CPUs among many packages, and below that of the job
+## checks the parts together. The limit is above the 10 minutes Go has by default, as the
+## packages of a part share its CPUs, and below that of the job
 cover-part:
 	@case '$(PART)' in \
 	1) pkgs='$(COVER_PART1)' ;; \
