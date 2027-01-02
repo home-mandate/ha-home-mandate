@@ -56,7 +56,8 @@ type Command struct {
 	// Action is an action of the target's category in the vocabulary.
 	Action string `json:"action"`
 	// Params are the parameters by their names in the vocabulary, each number a whole
-	// number of the vocabulary's unit (e.g. brightness in percent, temperature in 0.01 °C).
+	// number of the vocabulary's unit (e.g. brightness in percent). A temperature is in hundredths of a degree, unlike in a
+	// reading: 2150 is 21.5 °C, and the names of those in Fahrenheit end in "_f".
 	// Nil and empty both mean none.
 	Params map[string]Value `json:"params"`
 	// Deadline is the time after which nothing is sent.

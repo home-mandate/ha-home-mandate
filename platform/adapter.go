@@ -57,6 +57,10 @@ type DirectoryHost interface {
 // they were read on: the core ignores them while not connected, and an adapter must not
 // send what it read on an earlier connection. Either may come again when it changed. They
 // may wait for the core's database.
+//
+// The other messages are not ignored without a connection. An answer or a dismissal counts
+// whenever it comes, so an adapter never keeps one back to send it later; a directory is
+// taken, but nothing is decided or read on it.
 type Host interface {
 	DirectoryHost
 	Inbox

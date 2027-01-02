@@ -41,13 +41,17 @@ type Area struct {
 // Resource is what an adapter reports of one resource: who it is and where, not its state.
 type Resource struct {
 	// ID is the resource's identifier (SPEC-v0 section 3.4), stable as long as the platform
-	// keeps it; mandates name it.
+	// keeps it. Mandates name it, and a rule that does holds for whatever resource has the ID
+	// now: an adapter never gives the ID of one device to another. If the platform can use an
+	// address again, the ID is made from something that belongs to the device.
 	ID string `json:"id"`
 	// Identity changes exactly when the resource may be another device: an ID that
 	// stays with a new identity is a new resource, an identity that comes back under
-	// another ID is a renamed one. Opaque to the core. Empty if the platform cannot
-	// follow the resource across a change of its ID: then the ID is its identity, and a
-	// new ID is a new resource.
+	// another ID is a renamed one. Opaque to the core. A new identity drops the state, and
+	// requests and commands for the old one are not carried out; it does not protect from
+	// rules, which name IDs, categories and areas, never identities. Empty if the platform
+	// cannot follow the resource across a change of its ID: then the ID is its identity, and
+	// a new ID is a new resource.
 	Identity string `json:"identity"`
 	// Name is the platform's name for it, as shown to people; untrusted text.
 	Name string `json:"name"`

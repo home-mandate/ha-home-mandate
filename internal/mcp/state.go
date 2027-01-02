@@ -89,25 +89,12 @@ const (
 	volumeTolerance = 100 * valueTolerance
 )
 
-// knownStates are the states of each category that are recorded and shown with a
-// request; anything else (unknown, unavailable, a timestamp, text from an integration) is
-// neither shown nor checked.
-var knownStates = map[string][]string{
-	"light":   {"on", "off"},
-	"switch":  {"on", "off"},
-	"climate": {"off", "heat", "cool", "heat_cool", "auto", "dry", "fan_only"},
-	"cover":   {"open", "opening", "closed", "closing", "stopped"},
-	"gate":    {"open", "opening", "closed", "closing", "stopped"},
-	"lock":    {"locked", "unlocked", "locking", "unlocking", "jammed", "open", "opening"},
-	"alarm": {"disarmed", "armed_home", "armed_away", "armed_night", "armed_vacation", "armed_custom_bypass", "arming",
-		"disarming", "pending", "triggered"},
-	"media": {"off", "on", "idle", "standby", "playing", "paused", "buffering"},
-}
-
 // shownState is the state recorded and shown with a request for a device of category;
-// empty when it is not one of the known states, and then the request has no state check.
+// empty when it is not one of the words the gateway knows (platform.KnownStates: not for
+// unavailable, a timestamp or text from an integration), and then the request has no state
+// check.
 func shownState(category, state string) string {
-	if slices.Contains(knownStates[category], state) {
+	if slices.Contains(platform.KnownStates(category), state) {
 		return state
 	}
 	return ""

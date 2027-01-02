@@ -113,7 +113,7 @@ var ErrDuplicateState = errors.New("platform: a state twice")
 
 // commonReadings are the readings of every category.
 var commonReadings = map[string]Kind{
-	"state": KindText, // the platform's own word for the state, e.g. "on" or "locked"
+	"state": KindText, // the state in one word, e.g. "on" or "locked" (KnownStates)
 	"class": KindText, // what kind of device it is within its category, e.g. "dimmer"
 }
 
@@ -147,6 +147,26 @@ var categoryReadings = map[string]map[string]Kind{
 		"muted":  KindBool,   // whether it is muted
 	},
 }
+
+// knownStates are the words of the reading "state" the gateway knows, per category.
+var knownStates = map[string][]string{
+	"light":   {"on", "off"},
+	"switch":  {"on", "off"},
+	"climate": {"off", "heat", "cool", "heat_cool", "auto", "dry", "fan_only"},
+	"cover":   {"open", "opening", "closed", "closing", "stopped"},
+	"gate":    {"open", "opening", "closed", "closing", "stopped"},
+	"lock":    {"locked", "unlocked", "locking", "unlocking", "jammed", "open", "opening"},
+	"alarm": {"disarmed", "armed_home", "armed_away", "armed_night", "armed_vacation", "armed_custom_bypass", "arming",
+		"disarming", "pending", "triggered"},
+	"media": {"off", "on", "idle", "standby", "playing", "paused", "buffering"},
+}
+
+// KnownStates returns the words the reading "state" has in category; none for a category
+// whose state is free, such as a measured value. An adapter maps its platform's words to
+// them. Another word is taken and shown, but it is neither recorded with a request nor
+// compared after a person approved it: an action that was carried out meanwhile is then
+// carried out again.
+func KnownStates(category string) []string { return slices.Clone(knownStates[category]) }
 
 // ReadingKind returns the kind of the reading name in category, and whether the gateway
 // knows it. The gateway fixes the names, neutral and per category; an adapter maps its
