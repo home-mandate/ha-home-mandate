@@ -211,8 +211,9 @@ invent one, for example from the name and the room: it changes when it should no
 should change.
 
 If you check the identity and then send the command to an address, the device can change in
-between. Hold no command back after an event about the directory; if the platform can take the
-identity along with the command, send it.
+between. So after an event about the directory, send no command until you have read the directory
+again; the example answers "not sent" in that time. If the platform can check the identity itself,
+send it along with the command.
 
 ### What makes a directory invalid
 

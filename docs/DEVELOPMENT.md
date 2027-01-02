@@ -50,7 +50,7 @@ The CI runs the race tests, the short fuzzing and the E2E tests in parts, side b
 job per check that is required waits for its parts and reports under the old name, and
 the one for Go checks the coverage of the three parts' profiles together. A new package
 lands in the last part of the race tests, a new E2E test in the second part, so neither is
-left out; move a slow one into an earlier part in the Makefile. An E2E test that needs
+left out; move packages in the Makefile so that the parts take about as long as each other. An E2E test that needs
 what another did before (as the browser tests need scenario 6) belongs in its part.
 
 Checks run against the version of the specification pinned in `go.mod` (`GOWORK=off` in
